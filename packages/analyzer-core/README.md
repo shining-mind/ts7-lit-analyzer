@@ -11,9 +11,28 @@ The package entry point exports:
 - immutable `RegistryView` indexes and lookup helpers;
 - checker-backed `RegistrySemantics` over snapshot-scoped semantic references;
 - eager and lazy single-project `RegistrySession` interfaces and `createRegistrySession`;
-- adopted discovery, component-record, provenance, and overlay contracts from `cem-analyzer-ts7`.
+- `TemplateAnalysisSession` for per-open-file analysis and serializable diagnostics;
+- host-neutral property completion, hover, and definition DTOs with UTF-16 offsets and canonical declaration evidence;
+- adopted discovery, component-record, provenance, tagged-template, and overlay contracts from `cem-analyzer-ts7`.
 
-The exported TypeScript declarations are the API reference. This guide does not duplicate individual method signatures.
+The exported TypeScript declarations are the API reference. This guide does not duplicate individual method signatures. Core returns data only: CLI formatting, VS Code provider registration, LSP messages, and native-preview transport belong to their host integrations. The current binding diagnostics are fixed local checks, not a configurable rule registry or general rule-parity claim.
+
+## Template documents and source mapping
+
+Lit template analysis uses cooked static segments and collision-resistant expression markers to build virtual HTML. Parse5 supplies tolerant HTML structure and virtual source locations; the analyzer retains original property casing and exact binding-name ranges separately from HTML's normalized attribute names. Incomplete markup and unavailable cooked text produce explicit issues rather than semantic success.
+
+The segmented map uses UTF-16 offsets and distinguishes four mapping kinds:
+
+- `exact` — an ordinary one-to-one run with exact positions in both directions;
+- `enclosing` — cooked text, such as an escape or normalized CRLF, maps to its enclosing raw source range and is not edit-safe evidence;
+- `boundary` — omitted raw text, such as a line continuation, maps to a virtual insertion boundary;
+- `interpolation` — a virtual marker identifies both the original `${...}` extent and its nested expression range.
+
+Parsed template documents are immutable. A successor snapshot may reuse a document only when its complete extraction record and absolute source ranges are unchanged; changed or shifted records are rebuilt. Semantic checks never reuse old checker handles or results through this document cache.
+
+Static Lit HTML tags are recognized without evaluating or expanding `literal` or `unsafeStatic`. A possible static substitution makes the affected semantic region incomplete. Ordinary attribute conversion and mixed/directive bindings remain outside the current slice.
+
+Lit exports `lit-html/private-ssr-support.js` through package `exports`, but `_getTemplateHtml` belongs to the explicitly private `_$LH` contract and warns consumers not to rely on it. It is an internal Lit implementation detail, not a supported public analyzer API; this package implements marker preparation independently.
 
 ## Session controls
 

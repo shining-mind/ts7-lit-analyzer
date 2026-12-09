@@ -76,6 +76,12 @@ After changing only an overlay from `count: number` to `count: string` and calli
 
 These operations work on the exact beta: tagged-template AST access, symbol/declaration resolution, signatures, literal unions, expression and target types, and real `checker.isTypeAssignableTo(source, target)` ([async API declarations](https://unpkg.com/typescript@7.1.0-beta/dist/api/async/api.d.ts)).
 
+Update (2026-12-09): `packages/cem-analyzer-ts7/test/tagged-template-probe.test.ts` records executable tagged-template evidence on the pinned beta. The probe confirms ordered array overloads of `checker.getSymbolAtLocation` and `checker.getTypeAtLocation`, repeated `getImmediateAliasedSymbol` across renamed re-exports, and explicit unresolved-alias detection with `isUnknownSymbol`. An unknown alias can still expose a local declaration, so declaration presence alone is not proof of resolution. Direct, renamed, namespace, and re-exported Lit tags resolve to their canonical declaration files, while static and ordinary `html` declarations remain distinct.
+
+The same probe verifies `StaticValue` classification from the real expression type's symbol and declaration, boolean/union inspection through `TypeFlags` and `Type.getTypes()`, and event callability through `Type.getCallSignatures()` plus a resolved `handleEvent` member type. It does not establish event payload checking or static-literal evaluation.
+
+One AST limitation matters for extraction: `rawText` was absent on a no-substitution template literal even though its declaration marks the property as required; interpolated heads and tails exposed it in the tested escape case. Raw source must therefore also be recoverable from exact literal delimiters and source ranges. Cooked `text` preserved the tested ordinary content and converted raw `\\n` to a newline. The probe does not claim complete invalid-escape recovery; unavailable cooked values remain an explicit analysis-incomplete case for the implementation.
+
 ### `getDeclaredTypeOfSymbol` anomaly
 
 The anomaly first observed on 7.0.2 persists on 7.1 beta. Declarations say `getDeclaredTypeOfSymbol` should always return the symbol’s declared type, but the runtime result for the tested property was `any`.
@@ -288,6 +294,8 @@ Material Web is a stress-test candidate, not a claim that one kit covers all sup
 6. **POC acceptance hardening**
    - Complete project-reference and cancellation evidence across hosts.
    - Measure cold/warm latency, memory, request counts, and IPC against issue #2 and record preliminary budgets.
+
+Update (2026-12-09): the core portion of stage 3 is implemented and exercised in `tests/template-analysis-integration.test.ts`. It covers canonical ordinary/static Lit tags, expression-only property diagnostics, legacy-strict boolean checks, event callability/`handleEvent`, and host-neutral property feature DTOs over eager/lazy snapshots and referenced-source overlays. Static literals are not expanded, ordinary attributes await explicit converter semantics, and event payload checking is excluded. These are local checks rather than a configurable rule system. CLI delivery remains #24; VS Code providers, native-preview transport, and runtime packaging remain #25. Lit runtime accepts truthy/falsy boolean-attribute values, while the implemented source-type policy intentionally follows the stricter legacy analyzer.
 
 ## Open questions
 
