@@ -634,3 +634,241 @@ customElements.define('counter-element', CounterElement);
     }
   }
 });
+
+test('compound expression ranges use the root expression type', async () => {
+  const fileName = '/virtual/index.ts';
+  const componentFile = '/virtual/counter.ts';
+  const source = `
+import {html} from 'lit';
+import {html as staticHtml, literal} from 'lit/static-html.js';
+import './counter.js';
+const wrapper = {value: 1};
+function getCount() { return 7; }
+function getHandler() { return 123; }
+const tagWrapper = {tag: literal\`counter-element\`};
+html\`<counter-element .count=\${wrapper.value}></counter-element>\`;
+html\`<counter-element .count=\${getCount()}></counter-element>\`;
+html\`<counter-element @bad=\${getHandler()}></counter-element>\`;
+staticHtml\`<\${tagWrapper.tag}></\${tagWrapper.tag}>\`;
+`;
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName, componentFile],
+    files: [
+      {fileName, text: source},
+      {
+        fileName: componentFile,
+        text: `
+export class CounterElement extends HTMLElement { count: number = 0; }
+customElements.define('counter-element', CounterElement);
+`,
+      },
+      ...litPackageFiles(),
+    ],
+    compilerOptions,
+  });
+  const session = createTemplateAnalysisSession(registry);
+
+  try {
+    const result = await session.analyzeFile(fileName);
+    assert.deepEqual(
+      result.diagnostics.map((diagnostic) => diagnostic.source),
+      ['no-noncallable-event-binding']
+    );
+    assert.equal(
+      result.issues.some((issue) => issue.code === 'static-value-uncertainty'),
+      true
+    );
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('supersession during extraction rejects instead of mixing snapshots', async () => {
+  const fileName = '/virtual/index.ts';
+  const componentFile = '/virtual/counter.ts';
+  const source = `
+import {html} from 'lit';
+import './counter.js';
+html\`<counter-element .count=\${'bad'}></counter-element>\`;
+`;
+  const componentSource = `
+export class CounterElement extends HTMLElement { count: number = 0; }
+customElements.define('counter-element', CounterElement);
+`;
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName, componentFile],
+    files: [
+      {fileName, text: source},
+      {fileName: componentFile, text: componentSource},
+      ...litPackageFiles(),
+    ],
+    compilerOptions,
+  });
+
+  try {
+    const proxy = new Proxy(registry, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver);
+        if (property === 'extractTaggedTemplates') {
+          return async (...args: unknown[]) => {
+            const records = await value.apply(target, args);
+            await target.update([
+              {fileName, text: `const shifted = 0;\n${source}`},
+              {
+                fileName: componentFile,
+                text: componentSource.replace('count: number', 'count: string'),
+              },
+            ]);
+            return records;
+          };
+        }
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as RegistrySession;
+    const session = createTemplateAnalysisSession(proxy);
+
+    await assert.rejects(session.analyzeFile(fileName), /superseded/i);
+    assert.equal(session.current(), undefined);
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('position features reuse the current analysis instead of re-extracting', async () => {
+  const fileName = '/virtual/index.ts';
+  const componentFile = '/virtual/counter.ts';
+  const source = `
+import {html} from 'lit';
+import './counter.js';
+html\`<counter-element .count=\${1}></counter-element>\`;
+`;
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName, componentFile],
+    files: [
+      {fileName, text: source},
+      {
+        fileName: componentFile,
+        text: `
+export class CounterElement extends HTMLElement {
+  count: number = 0;
+  other: number = 1;
+}
+customElements.define('counter-element', CounterElement);
+`,
+      },
+      ...litPackageFiles(),
+    ],
+    compilerOptions,
+  });
+
+  try {
+    let extractionCalls = 0;
+    let expressionTypeCalls = 0;
+    const proxy = new Proxy(registry, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver);
+        if (property === 'extractTaggedTemplates') {
+          extractionCalls++;
+        }
+        if (property === 'getTypeAtRange') {
+          expressionTypeCalls++;
+        }
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as RegistrySession;
+    const session = createTemplateAnalysisSession(proxy);
+    await session.analyzeFile(fileName);
+    assert.equal(extractionCalls, 1);
+    assert.equal(expressionTypeCalls, 1);
+
+    const position = source.indexOf('.count') + 2;
+    await session.hoverProperty(fileName, position);
+    await session.definitionProperty(fileName, position);
+    await session.completeProperties(fileName, position);
+    assert.equal(extractionCalls, 1);
+    assert.equal(expressionTypeCalls, 1);
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('template history follows the configured retention bound', async () => {
+  const fileName = '/virtual/index.ts';
+  const componentFile = '/virtual/counter.ts';
+  const source = `
+import {html} from 'lit';
+import './counter.js';
+html\`<counter-element .count=\${'bad'}></counter-element>\`;
+`;
+  const componentSource = `
+export class CounterElement extends HTMLElement { count: number = 0; }
+customElements.define('counter-element', CounterElement);
+`;
+  const options: DiscoveryOptions = {
+    mode: 'standalone',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName, componentFile],
+    files: [
+      {fileName, text: source},
+      {fileName: componentFile, text: componentSource},
+      ...litPackageFiles(),
+    ],
+    compilerOptions,
+  };
+  const registry = await createRegistrySession(options);
+
+  try {
+    assert.throws(
+      () => createTemplateAnalysisSession(registry, {retentionBound: -1}),
+      /non-negative integer/
+    );
+    const session = createTemplateAnalysisSession(registry, {
+      retentionBound: 0,
+    });
+    const first = await session.analyzeFile(fileName);
+    await registry.update([
+      {
+        fileName: componentFile,
+        text: componentSource.replace('count: number', 'count: string'),
+      },
+    ]);
+    const second = await session.analyzeFile(fileName);
+    assert.equal(second.documents[0], first.documents[0]);
+
+    await registry.removeOverlays([componentFile]);
+    const third = await session.analyzeFile(fileName);
+    assert.notEqual(third.documents[0], first.documents[0]);
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('facade rejects non-project paths before lazy scope collection', async () => {
+  const fileName = '/virtual/index.ts';
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName],
+    files: [{fileName, text: 'export {};\n'}],
+  });
+  const session = createTemplateAnalysisSession(registry);
+
+  try {
+    await assert.rejects(
+      session.analyzeFile('/outside/secret.ts'),
+      /project source/i
+    );
+    assert.equal(session.current(), undefined);
+    assert.equal(registry.current(), undefined);
+  } finally {
+    await registry.dispose();
+  }
+});

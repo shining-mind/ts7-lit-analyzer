@@ -1,3 +1,4 @@
+import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {
   AnalysisIssue,
   DeclarationEvidence,
@@ -9,6 +10,7 @@ import type {
 import type {AnalyzerDiagnostic, SourceRange} from '../contracts.js';
 import type {LazyRegistrySession, RegistrySession} from '../session.js';
 import {
+  capabilityStatus,
   findProperty,
   memberDeclaration,
   resolveAttribute,
@@ -20,6 +22,11 @@ import {
   type LitTemplateDocument,
 } from './lit-document.js';
 import {mapSourcePosition} from './source-map.js';
+
+type ExpressionReferenceCache = Map<
+  string,
+  Promise<SemanticReference | undefined>
+>;
 
 export interface TemplateAnalysisResult {
   projectId: string;
@@ -72,23 +79,36 @@ export interface TemplateAnalysisSession {
   current(): TemplateAnalysisResult | undefined;
 }
 
+export interface TemplateAnalysisOptions {
+  retentionBound?: number;
+}
+
 export function createTemplateAnalysisSession(
-  registry: RegistrySession
+  registry: RegistrySession,
+  options: TemplateAnalysisOptions = {}
 ): TemplateAnalysisSession {
-  return new TemplateAnalysisSessionImpl(registry);
+  return new TemplateAnalysisSessionImpl(registry, options);
+}
+
+interface DocumentHistoryEntry {
+  snapshotId: string;
+  document: LitTemplateDocument;
 }
 
 class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   private readonly registry: RegistrySession;
-  private readonly documentHistory = new Map<string, LitTemplateDocument>();
-  private readonly snapshotDocuments = new Map<
-    string,
-    Map<string, LitTemplateDocument>
-  >();
+  private readonly retentionBound: number;
+  private readonly documentHistory = new Map<string, DocumentHistoryEntry>();
+  private retainedSnapshotIds: string[] = [];
   private currentResult: TemplateAnalysisResult | undefined;
 
-  constructor(registry: RegistrySession) {
+  constructor(registry: RegistrySession, options: TemplateAnalysisOptions) {
+    const retentionBound = options.retentionBound ?? 1;
+    if (!Number.isInteger(retentionBound) || retentionBound < 0) {
+      throw new Error('retentionBound must be a non-negative integer.');
+    }
     this.registry = registry;
+    this.retentionBound = retentionBound;
   }
 
   current(): TemplateAnalysisResult | undefined {
@@ -100,6 +120,9 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options?: DiscoveryOperationOptions
   ): Promise<TemplateAnalysisResult> {
     throwIfCancelled(options);
+    if (!this.registry.isProjectSourceFile(fileName)) {
+      throw new Error('Template analysis requires a project source file.');
+    }
     let view: RegistryView;
     if (this.registry.eagerness === 'lazy') {
       view = await (this.registry as LazyRegistrySession).collectScope(
@@ -109,11 +132,12 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     } else {
       view = await this.registry.collect(options);
     }
+    const extractionView = view;
     const records = await this.registry.extractTaggedTemplates(
       fileName,
       options
     );
-    const expressionReferences = new Map<string, SemanticReference>();
+    const expressionReferences: ExpressionReferenceCache = new Map();
     const documents: LitTemplateDocument[] = [];
     const pendingDocuments = new Map<string, LitTemplateDocument>();
 
@@ -123,21 +147,22 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       const uncertainExpressionIndexes: number[] = [];
 
       if (kind === 'static-html') {
-        for (let index = 0; index < record.expressions.length; index++) {
-          const expression = record.expressions[index]!;
-          const reference = await this.expressionReference(
-            fileName,
-            expression.range,
-            expressionReferences,
-            options
-          );
-          if (
-            !reference ||
-            (await this.registry.mayBeLitStaticValue(reference, options))
-          ) {
-            uncertainExpressionIndexes.push(index);
-          }
-        }
+        await Promise.all(
+          record.expressions.map(async (expression, index) => {
+            const reference = await this.expressionReference(
+              fileName,
+              expression.range,
+              expressionReferences,
+              options
+            );
+            if (
+              !reference ||
+              (await this.registry.mayBeLitStaticValue(reference, options))
+            ) {
+              uncertainExpressionIndexes.push(index);
+            }
+          })
+        );
       }
       documents.push(
         this.documentFor(record, uncertainExpressionIndexes, pendingDocuments)
@@ -151,46 +176,52 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         options
       );
     }
-    view = this.registry.current() ?? view;
+    if (view.snapshotId !== extractionView.snapshotId) {
+      throw new Error(
+        'Template analysis was superseded by a newer registry view.'
+      );
+    }
     throwIfCancelled(options);
 
     const diagnostics: AnalyzerDiagnostic[] = [];
     const issues = documents.flatMap((document) => [...document.issues]);
     addUnsupportedBindingIssues(fileName, documents, issues);
-    for (const document of documents) {
-      for (const binding of document.bindings) {
-        if (binding.kind === 'property') {
-          await this.checkPropertyBinding(
-            fileName,
-            view,
-            binding,
-            diagnostics,
-            issues,
-            expressionReferences,
-            options
-          );
-        } else if (binding.kind === 'boolean-attribute') {
-          await this.checkBooleanBinding(
-            fileName,
-            view,
-            binding,
-            diagnostics,
-            issues,
-            expressionReferences,
-            options
-          );
-        } else if (binding.kind === 'event-listener') {
-          await this.checkEventBinding(
-            fileName,
-            binding,
-            diagnostics,
-            issues,
-            expressionReferences,
-            options
-          );
-        }
-      }
-    }
+    await Promise.all(
+      documents.flatMap((document) =>
+        document.bindings.map(async (binding) => {
+          if (binding.kind === 'property') {
+            await this.checkPropertyBinding(
+              fileName,
+              view,
+              binding,
+              diagnostics,
+              issues,
+              expressionReferences,
+              options
+            );
+          } else if (binding.kind === 'boolean-attribute') {
+            await this.checkBooleanBinding(
+              fileName,
+              view,
+              binding,
+              diagnostics,
+              issues,
+              expressionReferences,
+              options
+            );
+          } else if (binding.kind === 'event-listener') {
+            await this.checkEventBinding(
+              fileName,
+              binding,
+              diagnostics,
+              issues,
+              expressionReferences,
+              options
+            );
+          }
+        })
+      )
+    );
 
     throwIfCancelled(options);
     assertCurrentView(this.registry, view);
@@ -229,16 +260,8 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         key === 'projectId' || key === 'snapshotId' ? undefined : value
     );
     const key = `${record.fileName}:${fingerprint}`;
-    let snapshot = this.snapshotDocuments.get(record.snapshotId);
-    if (!snapshot) {
-      snapshot = new Map();
-      this.snapshotDocuments.set(record.snapshotId, snapshot);
-    }
-
     const cached =
-      snapshot.get(key) ??
-      this.documentHistory.get(key) ??
-      pendingDocuments.get(key);
+      this.documentHistory.get(key)?.document ?? pendingDocuments.get(key);
     if (cached) return cached;
 
     const document = parseLitTemplate(record, {uncertainExpressionIndexes});
@@ -250,16 +273,34 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     snapshotId: string,
     pendingDocuments: Map<string, LitTemplateDocument>
   ): void {
-    if (pendingDocuments.size === 0) return;
-    let snapshot = this.snapshotDocuments.get(snapshotId);
-    if (!snapshot) {
-      snapshot = new Map();
-      this.snapshotDocuments.set(snapshotId, snapshot);
-    }
+    this.retainedSnapshotIds = [
+      snapshotId,
+      ...this.retainedSnapshotIds.filter((id) => id !== snapshotId),
+    ].slice(0, this.retentionBound + 1);
     for (const [key, document] of pendingDocuments) {
-      this.documentHistory.set(key, document);
-      snapshot.set(key, document);
+      this.documentHistory.set(key, {snapshotId, document});
     }
+    for (const [key, entry] of this.documentHistory) {
+      if (!this.retainedSnapshotIds.includes(entry.snapshotId)) {
+        this.documentHistory.delete(key);
+      }
+    }
+  }
+
+  private analysisForFile(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TemplateAnalysisResult> {
+    const current = this.currentResult;
+    const view = this.registry.current();
+    if (
+      current?.fileName === fileName &&
+      view?.snapshotId === current.snapshotId &&
+      view.generation === current.generation
+    ) {
+      return Promise.resolve(current);
+    }
+    return this.analyzeFile(fileName, options);
   }
 
   async completeProperties(
@@ -267,13 +308,16 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<readonly PropertyCompletionItem[]> {
-    const result = await this.analyzeFile(fileName, options);
+    const result = await this.analysisForFile(fileName, options);
     const target = completionTarget(result, position);
     let view = this.registry.current();
     const component = target && view?.byTagName(target.tagName);
     if (!component || !view) return [];
 
-    if (this.registry.eagerness === 'lazy') {
+    if (
+      this.registry.eagerness === 'lazy' &&
+      capabilityStatus(component, AnalysisCapability.semantics) !== 'complete'
+    ) {
       await (this.registry as LazyRegistrySession).enrich(
         [component.declarationEvidence.id],
         options
@@ -317,6 +361,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       })
     );
     items.sort((first, second) => first.name.localeCompare(second.name));
+    assertCurrentView(this.registry, view);
     return deepFreeze(items);
   }
 
@@ -325,16 +370,23 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<PropertyHover | undefined> {
-    const result = await this.analyzeFile(fileName, options);
+    const result = await this.analysisForFile(fileName, options);
     const binding = propertyBindingAt(result, position);
+    const view = this.registry.current();
     const component = binding
-      ? this.registry.current()?.byTagName(binding.elementTagName ?? '')
+      ? view?.byTagName(binding.elementTagName ?? '')
       : undefined;
     const member =
       component && binding?.name
         ? findProperty(component, binding.name)
         : undefined;
-    if (!component || !binding?.name || !binding.nameRange || !member) {
+    if (
+      !view ||
+      !component ||
+      !binding?.name ||
+      !binding.nameRange ||
+      !member
+    ) {
       return undefined;
     }
 
@@ -344,6 +396,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       options
     );
     if (!type) return undefined;
+    assertCurrentView(this.registry, view);
     return deepFreeze({
       name: binding.name,
       range: binding.nameRange,
@@ -357,16 +410,19 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<PropertyDefinition | undefined> {
-    const result = await this.analyzeFile(fileName, options);
+    const result = await this.analysisForFile(fileName, options);
     const binding = propertyBindingAt(result, position);
+    const view = this.registry.current();
     const component = binding
-      ? this.registry.current()?.byTagName(binding.elementTagName ?? '')
+      ? view?.byTagName(binding.elementTagName ?? '')
       : undefined;
-    if (!component || !binding?.nameRange || !binding.name) return undefined;
+    if (!view || !component || !binding?.nameRange || !binding.name) {
+      return undefined;
+    }
     const target = memberDeclaration(component, binding.name);
-    return target
-      ? deepFreeze({originRange: binding.nameRange, target})
-      : undefined;
+    if (!target) return undefined;
+    assertCurrentView(this.registry, view);
+    return deepFreeze({originRange: binding.nameRange, target});
   }
 
   private async checkPropertyBinding(
@@ -375,7 +431,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     binding: LitBindingRecord,
     diagnostics: AnalyzerDiagnostic[],
     issues: AnalysisIssue[],
-    references: Map<string, SemanticReference>,
+    references: ExpressionReferenceCache,
     options?: DiscoveryOperationOptions
   ): Promise<void> {
     if (
@@ -464,7 +520,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     binding: LitBindingRecord,
     diagnostics: AnalyzerDiagnostic[],
     issues: AnalysisIssue[],
-    references: Map<string, SemanticReference>,
+    references: ExpressionReferenceCache,
     options?: DiscoveryOperationOptions
   ): Promise<void> {
     if (
@@ -560,7 +616,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     binding: LitBindingRecord,
     diagnostics: AnalyzerDiagnostic[],
     issues: AnalysisIssue[],
-    references: Map<string, SemanticReference>,
+    references: ExpressionReferenceCache,
     options?: DiscoveryOperationOptions
   ): Promise<void> {
     if (
@@ -621,18 +677,14 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   private async expressionReference(
     fileName: string,
     range: SourceRange,
-    references: Map<string, SemanticReference>,
+    references: ExpressionReferenceCache,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined> {
     const key = `${range.start}:${range.end}`;
     const cached = references.get(key);
     if (cached) return cached;
-    const reference = await this.registry.getTypeAtPosition(
-      fileName,
-      range.start,
-      options
-    );
-    if (reference) references.set(key, reference);
+    const reference = this.registry.getTypeAtRange(fileName, range, options);
+    references.set(key, reference);
     return reference;
   }
 }

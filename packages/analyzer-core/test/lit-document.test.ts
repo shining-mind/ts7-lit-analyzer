@@ -233,3 +233,14 @@ test('tolerates incomplete markup and rejects implicit elements', () => {
     true
   );
 });
+
+test('keeps fallback bindings uncertain outside a parsed start tag', () => {
+  const {record} = makeTemplate(['<p>plain text < .count=', ''], ['value']);
+  const document = parseLitTemplate(record);
+  const fallback = document.bindings.find(
+    (binding) => binding.kind === 'property' && binding.name === 'count'
+  );
+
+  assert.ok(fallback);
+  assert.equal(fallback.shape, 'unknown');
+});

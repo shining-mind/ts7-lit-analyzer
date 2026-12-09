@@ -64,6 +64,11 @@ export class SessionConfiguration {
     return resolve(this.currentDirectory, fileName);
   }
 
+  includesRoot(fileName: string): boolean {
+    const canonical = this.absolutePath(fileName);
+    return this.roots.includes(canonical);
+  }
+
   fileExists(fileName: string, overlays: ReadonlyMap<string, string>): boolean {
     const absolute = this.absolutePath(fileName);
     return (

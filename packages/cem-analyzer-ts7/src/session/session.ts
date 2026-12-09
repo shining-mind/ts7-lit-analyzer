@@ -15,6 +15,7 @@ import type {
   ProjectIdentity,
   SemanticReference,
   SourceOverlay,
+  SourceRange,
   TaggedTemplateRecord,
   WebComponentRecord,
 } from '../contracts.js';
@@ -66,6 +67,12 @@ export interface DiscoverySession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined>;
+  getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined>;
+  isProjectSourceFile(fileName: string): boolean;
   extractTaggedTemplates(
     fileName: string,
     options?: DiscoveryOperationOptions
@@ -253,6 +260,12 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
     if (scope.size === 0) {
       return this.emptyResult();
+    }
+    if (
+      this.state !== undefined &&
+      scope.size === this.registry.activeScope.size
+    ) {
+      return this.assembleLazyResult(this.state);
     }
     if (this.state === undefined) {
       let state: SessionState | undefined;
@@ -528,16 +541,34 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return result;
   }
 
+  async getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const result = await state.semantics.getTypeAtRange(fileName, range);
+    assertNotCancelled(options);
+    return result;
+  }
+
+  isProjectSourceFile(fileName: string): boolean {
+    const canonical = this.configuration.absolutePath(fileName);
+    return (
+      !canonical.replaceAll('\\', '/').includes('/node_modules/') &&
+      this.configuration.includesRoot(canonical)
+    );
+  }
+
   async extractTaggedTemplates(
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TaggedTemplateRecord[]> {
     assertNotCancelled(options);
-    const state = this.ensureActive();
     const canonicalFileName = this.configuration.absolutePath(fileName);
-    if (canonicalFileName.replaceAll('\\', '/').includes('/node_modules/')) {
-      throw new Error('Dependency sources are not template-analysis inputs.');
-    }
+    this.assertProjectSource(canonicalFileName);
+    const state = this.ensureActive();
     const result = await extractRecords({
       program: state.project.program,
       project: this.project,
@@ -782,6 +813,16 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
     await this.retention.disposeAll();
     await this.api.close();
+  }
+
+  private assertProjectSource(fileName: string): void {
+    const canonical = this.configuration.absolutePath(fileName);
+    if (canonical.replaceAll('\\', '/').includes('/node_modules/')) {
+      throw new Error('Dependency sources are not template-analysis inputs.');
+    }
+    if (!this.configuration.includesRoot(canonical)) {
+      throw new Error('Template analysis requires a project source file.');
+    }
   }
 
   private ensureNotDisposed(): void {

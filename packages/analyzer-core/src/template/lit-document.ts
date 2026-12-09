@@ -151,6 +151,7 @@ export function parseLitTemplate(
     virtual.text,
     virtual.mappings,
     bindings,
+    elements,
     uncertain
   );
   addChildBindings(record, virtual.mappings, bindings, elements, uncertain);
@@ -280,6 +281,7 @@ function addFallbackAttributeBindings(
   virtualText: string,
   mappings: readonly SourceMapping[],
   bindings: LitBindingRecord[],
+  elements: readonly LitElementRecord[],
   uncertain: ReadonlySet<number>
 ): void {
   const collected = new Set(
@@ -311,10 +313,11 @@ function addFallbackAttributeBindings(
     const modifier = match[1]!;
     const nameStart = match.index + (modifier ? 1 : 0);
     const name = match[2]!;
-    const openTagStart = virtualText.lastIndexOf('<', nameStart);
-    const tagName = /^<([^\s/>]+)/.exec(
-      virtualText.slice(openTagStart, nameStart)
-    )?.[1];
+    const owner = elements.find(
+      (element) =>
+        element.startTagRange.start < nameStart &&
+        nameStart < element.startTagRange.end
+    );
     const kind: LitBindingKind =
       modifier === '.'
         ? 'property'
@@ -331,8 +334,11 @@ function addFallbackAttributeBindings(
 
     bindings.push({
       kind,
-      shape: uncertain.has(expressionIndex) ? 'unknown' : 'expression-only',
-      ...(tagName ? {elementTagName: tagName} : {}),
+      shape:
+        uncertain.has(expressionIndex) || !owner
+          ? 'unknown'
+          : 'expression-only',
+      ...(owner ? {elementTagName: owner.tagName} : {}),
       name,
       ...(nameRange ? {nameRange} : {}),
       expressionIndexes: [expressionIndex],

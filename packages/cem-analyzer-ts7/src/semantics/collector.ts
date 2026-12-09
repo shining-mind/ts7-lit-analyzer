@@ -26,6 +26,7 @@ import type {
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
+  SourceRange,
   WebComponentRecord,
 } from '../contracts.js';
 import {findClassNode, MemberTypeResolver} from './member-types.js';
@@ -80,6 +81,10 @@ export interface SemanticCollector {
     fileName: string,
     position: number
   ): Promise<SemanticReference | undefined>;
+  getTypeAtRange(
+    fileName: string,
+    range: SourceRange
+  ): Promise<SemanticReference | undefined>;
   isAssignable(
     source: SemanticReference,
     target: SemanticReference
@@ -112,6 +117,7 @@ class CheckerSemanticCollector implements SemanticCollector {
   private readonly project: ProjectIdentity;
   private readonly handles: SemanticHandleStore;
   private readonly memberTypes: MemberTypeResolver;
+  private readonly nodesByRange = new Map<string, Map<string, Node>>();
 
   constructor(options: SemanticCollectorOptions) {
     this.program = options.program;
@@ -251,6 +257,33 @@ class CheckerSemanticCollector implements SemanticCollector {
     return type && !type.isErrorType()
       ? this.handles.storeHandle('type', type)
       : undefined;
+  }
+
+  async getTypeAtRange(
+    fileName: string,
+    range: SourceRange
+  ): Promise<SemanticReference | undefined> {
+    const sourceFile = await this.program.getSourceFile(fileName);
+    const node = sourceFile ? this.nodeAtRange(sourceFile, range) : undefined;
+    const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
+    return type && !type.isErrorType()
+      ? this.handles.storeHandle('type', type)
+      : undefined;
+  }
+
+  private nodeAtRange(sourceFile: Node, range: SourceRange): Node | undefined {
+    const fileName = sourceFile.getSourceFile().fileName;
+    let nodes = this.nodesByRange.get(fileName);
+    if (!nodes) {
+      nodes = new Map();
+      function visit(node: Node): void {
+        nodes!.set(`${node.getStart()}:${node.end}`, node);
+        node.forEachChild(visit);
+      }
+      visit(sourceFile);
+      this.nodesByRange.set(fileName, nodes);
+    }
+    return nodes.get(`${range.start}:${range.end}`);
   }
 
   async isAssignable(

@@ -194,3 +194,22 @@ test('session rejects dependency templates and pre-cancelled extraction', async 
     await session.dispose();
   }
 });
+
+test('session identifies and rejects non-project template sources', async () => {
+  const source = "import {html} from 'lit';\nhtml`<p>Hello</p>`;\n";
+  const session = await createDiscoverySession({
+    ...options(source),
+    eagerness: 'lazy',
+  });
+
+  try {
+    assert.equal(session.isProjectSourceFile(fileName), true);
+    assert.equal(session.isProjectSourceFile('/outside/secret.ts'), false);
+    await assert.rejects(
+      session.extractTaggedTemplates('/outside/secret.ts'),
+      /project source/i
+    );
+  } finally {
+    await session.dispose();
+  }
+});

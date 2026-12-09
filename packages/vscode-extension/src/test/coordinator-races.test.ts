@@ -103,6 +103,12 @@ function controlledSession(fileName: string): ControlledSession {
     async getTypeAtPosition() {
       return undefined;
     },
+    async getTypeAtRange() {
+      return undefined;
+    },
+    isProjectSourceFile() {
+      return true;
+    },
     async extractTaggedTemplates() {
       return [];
     },

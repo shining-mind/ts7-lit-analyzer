@@ -11,6 +11,7 @@ import {
   type MemberTypeQuery,
   type SemanticReference,
   type SourceOverlay,
+  type SourceRange,
   type TaggedTemplateRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
@@ -67,6 +68,16 @@ export interface RegistrySession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined>;
+
+  /** Returns the expression type reference for an exact AST range. */
+  getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined>;
+
+  /** Returns whether a file belongs to the configured project source set. */
+  isProjectSourceFile(fileName: string): boolean;
 
   /** Extracts serializable tagged templates from a project source file. */
   extractTaggedTemplates(
@@ -266,6 +277,20 @@ class RegistrySessionImpl implements LazyRegistrySession {
   ): Promise<SemanticReference | undefined> {
     this.ensureActive();
     return this.engine.getTypeAtPosition(fileName, position, options);
+  }
+
+  async getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined> {
+    this.ensureActive();
+    return this.engine.getTypeAtRange(fileName, range, options);
+  }
+
+  isProjectSourceFile(fileName: string): boolean {
+    this.ensureActive();
+    return this.engine.isProjectSourceFile(fileName);
   }
 
   async extractTaggedTemplates(
