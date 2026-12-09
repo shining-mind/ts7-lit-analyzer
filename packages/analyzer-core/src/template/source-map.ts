@@ -1,0 +1,331 @@
+import type {
+  AnalysisIssue,
+  SourceRange,
+  TaggedTemplateRecord,
+  TaggedTemplateSegment,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+
+export type SourceMappingKind =
+  'exact' | 'enclosing' | 'boundary' | 'interpolation';
+
+export interface SourceMapping {
+  kind: SourceMappingKind;
+  virtualRange: SourceRange;
+  sourceRange: SourceRange;
+  expressionRange?: SourceRange;
+  expressionIndex?: number;
+}
+
+export interface VirtualTemplate {
+  text: string;
+  mappings: readonly SourceMapping[];
+  issues: readonly AnalysisIssue[];
+}
+
+export interface VirtualPositionMapping {
+  mapping: SourceMapping;
+  sourcePosition?: number;
+}
+
+export interface SourcePositionMapping {
+  mapping: SourceMapping;
+  virtualPosition?: number;
+}
+
+export function buildVirtualTemplate(
+  record: TaggedTemplateRecord,
+  markers: readonly string[]
+): VirtualTemplate {
+  let text = '';
+  const mappings: SourceMapping[] = [];
+  const issues: AnalysisIssue[] = [];
+
+  if (markers.length !== record.expressions.length) {
+    issues.push({
+      code: 'template-marker-count-mismatch',
+      message: 'The number of expression markers does not match the template.',
+      fileName: record.fileName,
+      range: record.range,
+    });
+  }
+
+  for (let index = 0; index < record.staticSegments.length; index++) {
+    const segment = record.staticSegments[index]!;
+    if (segment.cookedText === undefined) {
+      issues.push({
+        code: 'cooked-text-unavailable',
+        message: 'The cooked template segment is unavailable.',
+        fileName: record.fileName,
+        range: segment.rawRange,
+      });
+    } else {
+      const virtualStart = text.length;
+      text += segment.cookedText;
+      mappings.push(...mapStaticSegment(segment, virtualStart));
+    }
+
+    const expression = record.expressions[index];
+    const marker = markers[index];
+    if (expression && marker !== undefined) {
+      const virtualStart = text.length;
+      text += marker;
+      mappings.push({
+        kind: 'interpolation',
+        virtualRange: {start: virtualStart, end: text.length},
+        sourceRange: expression.interpolationRange,
+        expressionRange: expression.range,
+        expressionIndex: index,
+      });
+    }
+  }
+
+  return {text, mappings, issues};
+}
+
+function mapStaticSegment(
+  segment: TaggedTemplateSegment,
+  virtualStart: number
+): SourceMapping[] {
+  const raw = segment.rawText;
+  const cooked = segment.cookedText!;
+  const mappings: SourceMapping[] = [];
+  let rawIndex = 0;
+  let cookedIndex = 0;
+
+  while (rawIndex < raw.length || cookedIndex < cooked.length) {
+    if (
+      rawIndex < raw.length &&
+      cookedIndex < cooked.length &&
+      raw[rawIndex] === cooked[cookedIndex] &&
+      raw[rawIndex] !== '\r' &&
+      raw[rawIndex] !== '\\'
+    ) {
+      const rawRunStart = rawIndex;
+      const cookedRunStart = cookedIndex;
+      while (
+        rawIndex < raw.length &&
+        cookedIndex < cooked.length &&
+        raw[rawIndex] === cooked[cookedIndex] &&
+        raw[rawIndex] !== '\r' &&
+        raw[rawIndex] !== '\\'
+      ) {
+        rawIndex++;
+        cookedIndex++;
+      }
+      pushExactRun(mappings, segment.rawRange.start, virtualStart, {
+        rawStart: rawRunStart,
+        rawEnd: rawIndex,
+        cookedStart: cookedRunStart,
+        cookedEnd: cookedIndex,
+      });
+      continue;
+    }
+
+    if (raw.startsWith('\r\n', rawIndex) && cooked[cookedIndex] === '\n') {
+      pushMapping(mappings, {
+        kind: 'enclosing',
+        sourceRange: {
+          start: segment.rawRange.start + rawIndex,
+          end: segment.rawRange.start + rawIndex + 2,
+        },
+        virtualRange: {
+          start: virtualStart + cookedIndex,
+          end: virtualStart + cookedIndex + 1,
+        },
+      });
+      rawIndex += 2;
+      cookedIndex++;
+      continue;
+    }
+
+    if (raw[rawIndex] === '\r' && cooked[cookedIndex] === '\n') {
+      pushMapping(mappings, {
+        kind: 'enclosing',
+        sourceRange: {
+          start: segment.rawRange.start + rawIndex,
+          end: segment.rawRange.start + rawIndex + 1,
+        },
+        virtualRange: {
+          start: virtualStart + cookedIndex,
+          end: virtualStart + cookedIndex + 1,
+        },
+      });
+      rawIndex++;
+      cookedIndex++;
+      continue;
+    }
+
+    if (raw[rawIndex] === '\\') {
+      const rawLength = templateEscapeLength(raw.slice(rawIndex));
+      const isLineContinuation = /^\\(?:\r\n|\r|\n|\u2028|\u2029)/.test(
+        raw.slice(rawIndex)
+      );
+      if (isLineContinuation) {
+        pushMapping(mappings, {
+          kind: 'boundary',
+          sourceRange: {
+            start: segment.rawRange.start + rawIndex,
+            end: segment.rawRange.start + rawIndex + rawLength,
+          },
+          virtualRange: {
+            start: virtualStart + cookedIndex,
+            end: virtualStart + cookedIndex,
+          },
+        });
+        rawIndex += rawLength;
+        continue;
+      }
+
+      const cookedLength = cookedCodePointLength(cooked, cookedIndex);
+      pushMapping(mappings, {
+        kind: 'enclosing',
+        sourceRange: {
+          start: segment.rawRange.start + rawIndex,
+          end: segment.rawRange.start + rawIndex + rawLength,
+        },
+        virtualRange: {
+          start: virtualStart + cookedIndex,
+          end: virtualStart + cookedIndex + cookedLength,
+        },
+      });
+      rawIndex += rawLength;
+      cookedIndex += cookedLength;
+      continue;
+    }
+
+    const cookedLength = Math.min(
+      cookedCodePointLength(cooked, cookedIndex),
+      cooked.length - cookedIndex
+    );
+    pushMapping(mappings, {
+      kind: 'enclosing',
+      sourceRange: {
+        start: segment.rawRange.start + rawIndex,
+        end: segment.rawRange.start + Math.min(rawIndex + 1, raw.length),
+      },
+      virtualRange: {
+        start: virtualStart + cookedIndex,
+        end: virtualStart + cookedIndex + cookedLength,
+      },
+    });
+    rawIndex++;
+    cookedIndex += cookedLength;
+  }
+
+  return mappings;
+}
+
+function templateEscapeLength(raw: string): number {
+  const match =
+    /^\\(?:\r\n|\r|\n|\u2028|\u2029|x[\dA-Fa-f]{2}|u\{[\dA-Fa-f]+\}|u[\dA-Fa-f]{4}|.)/.exec(
+      raw
+    );
+  return match?.[0].length ?? 1;
+}
+
+function cookedCodePointLength(cooked: string, index: number): number {
+  if (index >= cooked.length) return 0;
+  const codePoint = cooked.codePointAt(index)!;
+  return codePoint > 0xffff ? 2 : 1;
+}
+
+function pushExactRun(
+  mappings: SourceMapping[],
+  rawBase: number,
+  virtualBase: number,
+  run: {
+    rawStart: number;
+    rawEnd: number;
+    cookedStart: number;
+    cookedEnd: number;
+  }
+): void {
+  if (run.rawStart === run.rawEnd) return;
+  pushMapping(mappings, {
+    kind: 'exact',
+    sourceRange: {
+      start: rawBase + run.rawStart,
+      end: rawBase + run.rawEnd,
+    },
+    virtualRange: {
+      start: virtualBase + run.cookedStart,
+      end: virtualBase + run.cookedEnd,
+    },
+  });
+}
+
+function pushMapping(mappings: SourceMapping[], mapping: SourceMapping): void {
+  const previous = mappings.at(-1);
+  if (
+    previous?.kind === 'exact' &&
+    mapping.kind === 'exact' &&
+    previous.sourceRange.end === mapping.sourceRange.start &&
+    previous.virtualRange.end === mapping.virtualRange.start
+  ) {
+    previous.sourceRange.end = mapping.sourceRange.end;
+    previous.virtualRange.end = mapping.virtualRange.end;
+    return;
+  }
+  mappings.push(mapping);
+}
+
+export function mapVirtualPosition(
+  mappings: readonly SourceMapping[],
+  position: number
+): VirtualPositionMapping | undefined {
+  const mapping = findMapping(mappings, position, 'virtualRange');
+  if (!mapping) return undefined;
+  return {
+    mapping,
+    ...(mapping.kind === 'exact'
+      ? {
+          sourcePosition:
+            mapping.sourceRange.start + position - mapping.virtualRange.start,
+        }
+      : {}),
+  };
+}
+
+export function mapSourcePosition(
+  mappings: readonly SourceMapping[],
+  position: number
+): SourcePositionMapping | undefined {
+  const mapping = findMapping(mappings, position, 'sourceRange');
+  if (!mapping) return undefined;
+  return {
+    mapping,
+    ...(mapping.kind === 'exact'
+      ? {
+          virtualPosition:
+            mapping.virtualRange.start + position - mapping.sourceRange.start,
+        }
+      : {}),
+  };
+}
+
+function findMapping(
+  mappings: readonly SourceMapping[],
+  position: number,
+  rangeKind: 'virtualRange' | 'sourceRange'
+): SourceMapping | undefined {
+  let low = 0;
+  let high = mappings.length;
+
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    const mapping = mappings[middle]!;
+    const range = mapping[rangeKind];
+    if (position < range.start) {
+      high = middle;
+    } else if (
+      position > range.end ||
+      (position === range.end && range.start !== range.end)
+    ) {
+      low = middle + 1;
+    } else {
+      return mapping;
+    }
+  }
+
+  return undefined;
+}

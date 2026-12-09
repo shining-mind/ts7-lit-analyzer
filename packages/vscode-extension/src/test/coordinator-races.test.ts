@@ -96,9 +96,28 @@ function controlledSession(fileName: string): ControlledSession {
     return current;
   };
   const session: ControlledSession = {
+    eagerness: 'lazy',
     disposed: false,
     scopeCalls: 0,
     activeScopeCalls: 0,
+    async getTypeAtPosition() {
+      return undefined;
+    },
+    async extractTaggedTemplates() {
+      return [];
+    },
+    async mayBeLitStaticValue() {
+      return false;
+    },
+    async getTypeText() {
+      return 'unknown';
+    },
+    async checkBooleanBinding() {
+      return 'compatible';
+    },
+    async checkEventListener() {
+      return 'compatible';
+    },
     async collect() {
       return current;
     },

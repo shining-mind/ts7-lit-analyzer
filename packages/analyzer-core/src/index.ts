@@ -11,6 +11,7 @@ export type {
 export {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 export type {
   AnalysisIssue,
+  BooleanBindingCompatibility,
   ComponentAnalysis,
   ConsumerDiscoveryOptions,
   ConsumerProvenance,
@@ -20,6 +21,7 @@ export type {
   DiscoveryResult,
   DiscoverySession,
   DiscoveryTimingInfo,
+  EventListenerCompatibility,
   DocumentationEvidence,
   LazyDiscoverySession,
   MemberSemantics,
@@ -30,6 +32,10 @@ export type {
   SemanticReference,
   SourceOverlay,
   StandaloneDiscoveryOptions,
+  TaggedTemplateExpression,
+  TaggedTemplateRecord,
+  TaggedTemplateSegment,
+  TaggedTemplateTag,
   VirtualSourceFile,
   VirtualSymlink,
   WebComponentRecord,
@@ -59,3 +65,27 @@ export {
   type LazyRegistrySession,
   type RegistrySession,
 } from './session.js';
+
+export {
+  createTemplateAnalysisSession,
+  type PropertyCompletionItem,
+  type PropertyDefinition,
+  type PropertyHover,
+  type TemplateAnalysisResult,
+  type TemplateAnalysisSession,
+} from './template/analysis.js';
+export type {
+  LitBindingKind,
+  LitBindingRecord,
+  LitBindingShape,
+  LitDocumentOptions,
+  LitElementRecord,
+  LitTemplateDocument,
+} from './template/lit-document.js';
+export type {
+  SourceMapping,
+  SourceMappingKind,
+  SourcePositionMapping,
+  VirtualPositionMapping,
+  VirtualTemplate,
+} from './template/source-map.js';
