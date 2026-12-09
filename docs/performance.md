@@ -119,8 +119,10 @@ A single run on 2026-12-09 with Node.js v26.12.1 on macOS arm64 recorded:
 
 | Work                                      |  Wall time | TS7 requests | Bytes received |
 | ----------------------------------------- | ---------: | -----------: | -------------: |
-| Tagged-template extraction, two templates |   1.921 ms |            7 |          6,197 |
-| Virtual documents and parse5, two records |   0.377 ms |            0 |              0 |
-| Full eager analysis                       | 216.405 ms |        1,533 |     14,636,266 |
+| Tagged-template extraction, two templates |   1.854 ms |            7 |          6,197 |
+| Virtual documents and parse5, two records |   0.426 ms |            0 |              0 |
+| Cold eager analysis                       | 219.986 ms |        1,531 |     14,636,490 |
+| Repeated analysis                         |   0.992 ms |            8 |          3,832 |
+| Hover after repeated analysis             |   0.150 ms |            0 |              0 |
 
-The full analysis includes initial eager registry collection and therefore is not a warm-template measurement. The normal-mode control produced the expected diagnostic with zero `getTimingInfo` retrievals. These values are one small-fixture record, not representative-project evidence or new budgets; they establish no performance gate.
+Cold eager analysis includes initial registry collection and therefore is not a warm-template measurement. The repeated analysis reuses the immutable document but rechecks current semantics; the following hover reuses the current analysis without re-extraction. The normal-mode control produced the expected diagnostic with zero `getTimingInfo` retrievals. These values are one small-fixture record, not representative-project evidence or new budgets; they establish no performance gate.

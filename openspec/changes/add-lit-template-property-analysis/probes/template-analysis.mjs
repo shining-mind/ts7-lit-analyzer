@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -76,6 +77,18 @@ try {
   );
   assert.equal(analysis.value.diagnostics.length, 1);
 
+  const warmAnalysis = await measure(registry, () =>
+    session.analyzeFile(consumerFile)
+  );
+  assert.equal(warmAnalysis.value.diagnostics.length, 1);
+
+  const source = await readFile(consumerFile, 'utf8');
+  const hoverPosition = source.lastIndexOf('.count') + 2;
+  const hover = await measure(registry, () =>
+    session.hoverProperty(consumerFile, hoverPosition)
+  );
+  assert.equal(hover.value.typeText, 'number');
+
   console.log(
     JSON.stringify(
       {
@@ -109,6 +122,22 @@ try {
           transportOverheadMs: analysis.transportOverheadMs,
           bytesSent: analysis.bytesSent,
           bytesReceived: analysis.bytesReceived,
+        },
+        warmAnalysis: {
+          diagnostics: warmAnalysis.value.diagnostics.length,
+          wallMs: warmAnalysis.wallMs,
+          requestCount: warmAnalysis.requestCount,
+          roundTripMs: warmAnalysis.roundTripMs,
+          bytesSent: warmAnalysis.bytesSent,
+          bytesReceived: warmAnalysis.bytesReceived,
+        },
+        hover: {
+          typeText: hover.value.typeText,
+          wallMs: hover.wallMs,
+          requestCount: hover.requestCount,
+          roundTripMs: hover.roundTripMs,
+          bytesSent: hover.bytesSent,
+          bytesReceived: hover.bytesReceived,
         },
       },
       null,

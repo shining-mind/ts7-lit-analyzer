@@ -71,6 +71,7 @@ export {
   type PropertyCompletionItem,
   type PropertyDefinition,
   type PropertyHover,
+  type TemplateAnalysisOptions,
   type TemplateAnalysisResult,
   type TemplateAnalysisSession,
 } from './template/analysis.js';

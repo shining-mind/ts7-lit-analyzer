@@ -29,6 +29,7 @@ export class MemberTypeResolver {
   private readonly program: Program;
   private readonly checker: Checker;
   private readonly handles: SemanticHandleStore;
+  private readonly instanceTypes = new Map<string, Promise<Type | undefined>>();
 
   constructor(
     program: Program,
@@ -136,7 +137,17 @@ export class MemberTypeResolver {
     return stored;
   }
 
-  private async instanceTypeFromEvidence(
+  private instanceTypeFromEvidence(
+    evidence: DeclarationEvidence
+  ): Promise<Type | undefined> {
+    const cached = this.instanceTypes.get(evidence.id);
+    if (cached) return cached;
+    const instanceType = this.resolveInstanceType(evidence);
+    this.instanceTypes.set(evidence.id, instanceType);
+    return instanceType;
+  }
+
+  private async resolveInstanceType(
     evidence: DeclarationEvidence
   ): Promise<Type | undefined> {
     const node = await findClassNode(this.program, evidence);

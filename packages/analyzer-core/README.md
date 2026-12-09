@@ -28,7 +28,7 @@ The segmented map uses UTF-16 offsets and distinguishes four mapping kinds:
 - `boundary` — omitted raw text, such as a line continuation, maps to a virtual insertion boundary;
 - `interpolation` — a virtual marker identifies both the original `${...}` extent and its nested expression range.
 
-Parsed template documents are immutable. A successor snapshot may reuse a document only when its complete extraction record and absolute source ranges are unchanged; changed or shifted records are rebuilt. Semantic checks never reuse old checker handles or results through this document cache.
+Parsed template documents are immutable. A successor snapshot may reuse a document only when its complete extraction record and absolute source ranges are unchanged; changed or shifted records are rebuilt. Semantic checks never reuse old checker handles or results through this document cache. History is bounded by `TemplateAnalysisOptions.retentionBound` (one previous snapshot by default), and older entries are evicted after publication.
 
 Static Lit HTML tags are recognized without evaluating or expanding `literal` or `unsafeStatic`. A possible static substitution makes the affected semantic region incomplete. Ordinary attribute conversion and mixed/directive bindings remain outside the current slice.
 

@@ -21,7 +21,7 @@
 
 - **Open project source** — `tests/template-analysis-integration.test.ts` exercises host-selected consumer files through `TemplateAnalysisSession`; open-file tracking itself remains the existing editor-host responsibility.
 - **Closed project source** — the referenced-project integration case leaves the declaring source unrequested while using its updated member semantics; only the consumer file yields documents.
-- **Opened dependency source** — `packages/cem-analyzer-ts7/test/template-session.test.ts` proves explicit `node_modules` extraction rejection.
+- **Opened dependency source** — `packages/cem-analyzer-ts7/test/template-session.test.ts` proves explicit `node_modules` extraction rejection and rejects non-project absolute paths before lazy snapshot construction.
 - **Dependency semantics remain available** — eager/lazy referenced-source overlays update consumer diagnostics without returning render documents from the declaring source; discovery dependency evidence remains in `tests/registry-integration.test.ts`.
 
 ### Canonical Lit template identity
@@ -58,7 +58,7 @@
 - **Unsaved member type change** — cache and referenced-project integration cases show successor acceptance and immutable prior diagnostics.
 - **Boolean binding policy** — `binding-types.test.ts` covers source/target incompatibility, nullable boolean, explicit `any`, and incomplete types; integration checks exact `active`/`count` diagnostics. The legacy-versus-runtime distinction is documented in `docs/parity.md` and the research note.
 - **Callable event listener** — `binding-types.test.ts` accepts functions, callable `handleEvent`, nullish removal, and explicit `any`; integration accepts function/object/nullish listeners.
-- **Non-callable event listener** — engine tests reject numbers and non-callable `handleEvent`; integration reports exact `no-noncallable-event-binding` on `bad`.
+- **Non-callable event listener** — engine tests reject numbers and non-callable `handleEvent`; integration reports exact `no-noncallable-event-binding` on `bad`. The compound-expression regression verifies root-range typing for calls and property access rather than leftmost-leaf typing.
 
 ### Explicit template-analysis incompleteness
 
@@ -76,9 +76,9 @@
 
 ### Snapshot-scoped template operations
 
-- **Cancelled analysis** — integration pre-cancellation preserves the prior current result; existing engine/core cancellation suites cover in-flight logical cancellation and mutation boundaries.
+- **Cancelled analysis** — integration pre-cancellation preserves the prior current result; existing engine/core cancellation suites cover in-flight logical cancellation and mutation boundaries. A dedicated extraction-window update regression rejects supersession instead of publishing mixed snapshots.
 - **Cross-snapshot semantic input** — `packages/cem-analyzer-ts7/test/session.test.ts` rejects foreign, stale, and forged references; `packages/analyzer-core/test/session.test.ts` verifies forwarding validation.
-- **Compatible template reuse** — integration proves identical document reuse after a member-type overlay, rebuild after source-range shifting, current-snapshot semantic recomputation, and immutable prior results.
+- **Compatible template reuse** — integration proves identical document reuse after a member-type overlay, rebuild after source-range shifting, current-snapshot semantic recomputation, immutable prior results, and history eviction through `retentionBound`. Feature queries reuse the current analysis without re-extraction.
 
 ### Lazy and referenced-project analysis
 
@@ -88,4 +88,4 @@
 
 ## Measurement evidence
 
-`probes/template-analysis.mjs` separates extraction request metrics from zero-request virtual-document/parse5 work, checks one real diagnostic in normal and instrumented modes, and asserts zero normal-mode timing retrievals. The dated small-fixture record is in `docs/performance.md`; it establishes no representative-project budget.
+`probes/template-analysis.mjs` separates extraction request metrics from zero-request virtual-document/parse5 work, checks one real diagnostic in normal and instrumented modes, and asserts zero normal-mode timing retrievals. Its warm section records eight requests for repeated analysis and zero requests for hover after analysis. The dated small-fixture record is in `docs/performance.md`; it establishes no representative-project budget.
