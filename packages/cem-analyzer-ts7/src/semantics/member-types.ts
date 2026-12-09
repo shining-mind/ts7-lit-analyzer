@@ -13,7 +13,11 @@ import type {
   WebComponentRecord,
 } from '../contracts.js';
 import {findEvidenceNode} from '../discovery/metadata.js';
-import {collectParameters, selectDeclaration} from './collection.js';
+import {
+  collectParameters,
+  getTypeIssues,
+  selectDeclaration,
+} from './collection.js';
 import type {SemanticHandleStore} from './handles.js';
 
 /**
@@ -56,6 +60,11 @@ export class MemberTypeResolver {
       property,
       declaration
     );
+    if (
+      getTypeIssues(memberName, type, classEvidence, declaration).length > 0
+    ) {
+      return undefined;
+    }
     return {
       text: await this.checker.typeToString(type, declaration),
       reference: this.handles.storeHandle('type', type),

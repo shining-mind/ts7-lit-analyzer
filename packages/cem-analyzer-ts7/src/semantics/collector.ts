@@ -7,17 +7,21 @@ import type {
 } from 'custom-elements-manifest';
 import {
   SymbolFlags,
+  TypeFlags,
   type Checker,
   type Program,
   type ProjectId,
   type Symbol,
+  type Type,
 } from 'typescript/async';
-import type {Declaration} from 'typescript/ast';
+import type {Declaration, Node} from 'typescript/ast';
 
 import {AnalysisCapability} from '../contracts.js';
 import type {
   AnalysisIssue,
+  BooleanBindingCompatibility,
   DeclarationEvidence,
+  EventListenerCompatibility,
   MemberSemantics,
   MemberTypeQuery,
   ProjectIdentity,
@@ -35,6 +39,10 @@ import {
   selectDeclaration,
 } from './collection.js';
 import {SemanticHandleStore} from './handles.js';
+import {
+  booleanBindingCompatibility,
+  eventListenerCompatibility,
+} from './binding-types.js';
 
 export interface SemanticCollectorOptions {
   program: Program<ProjectId>;
@@ -76,6 +84,15 @@ export interface SemanticCollector {
     source: SemanticReference,
     target: SemanticReference
   ): Promise<boolean>;
+  mayBeLitStaticValue(reference: SemanticReference): Promise<boolean>;
+  getTypeText(reference: SemanticReference): Promise<string>;
+  checkBooleanBinding(
+    source: SemanticReference,
+    target: SemanticReference
+  ): Promise<BooleanBindingCompatibility>;
+  checkEventListener(
+    reference: SemanticReference
+  ): Promise<EventListenerCompatibility>;
 }
 
 export function createSemanticCollector(
@@ -226,8 +243,14 @@ class CheckerSemanticCollector implements SemanticCollector {
     fileName: string,
     position: number
   ): Promise<SemanticReference | undefined> {
-    const type = await this.checker.getTypeAtPosition(fileName, position);
-    return type && this.handles.storeHandle('type', type);
+    const sourceFile = await this.program.getSourceFile(fileName);
+    const node = sourceFile
+      ? findDeepestNodeAtPosition(sourceFile, position)
+      : undefined;
+    const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
+    return type && !type.isErrorType()
+      ? this.handles.storeHandle('type', type)
+      : undefined;
   }
 
   async isAssignable(
@@ -243,6 +266,38 @@ class CheckerSemanticCollector implements SemanticCollector {
       'type'
     );
     return this.checker.isTypeAssignableTo(sourceType, targetType);
+  }
+
+  async mayBeLitStaticValue(reference: SemanticReference): Promise<boolean> {
+    const type = await this.handles.resolveOperationHandle(reference, 'type');
+    return mayBeLitStaticValue(type);
+  }
+
+  async getTypeText(reference: SemanticReference): Promise<string> {
+    const type = await this.handles.resolveOperationHandle(reference, 'type');
+    return this.checker.typeToString(type);
+  }
+
+  async checkBooleanBinding(
+    source: SemanticReference,
+    target: SemanticReference
+  ): Promise<BooleanBindingCompatibility> {
+    const sourceType = await this.handles.resolveOperationHandle(
+      source,
+      'type'
+    );
+    const targetType = await this.handles.resolveOperationHandle(
+      target,
+      'type'
+    );
+    return booleanBindingCompatibility(sourceType, targetType);
+  }
+
+  async checkEventListener(
+    reference: SemanticReference
+  ): Promise<EventListenerCompatibility> {
+    const type = await this.handles.resolveOperationHandle(reference, 'type');
+    return eventListenerCompatibility(this.checker, type);
   }
 
   private async collectClass(
@@ -475,4 +530,38 @@ class CheckerSemanticCollector implements SemanticCollector {
       issues,
     };
   }
+}
+
+function findDeepestNodeAtPosition(
+  node: Node,
+  position: number
+): Node | undefined {
+  if (position < node.getStart() || position >= node.end) return undefined;
+  let result = node;
+  node.forEachChild((child) => {
+    const nested = findDeepestNodeAtPosition(child, position);
+    if (nested) result = nested;
+  });
+  return result;
+}
+
+async function mayBeLitStaticValue(type: Type): Promise<boolean> {
+  if (type.flags & (TypeFlags.Any | TypeFlags.Unknown) || type.isErrorType()) {
+    return true;
+  }
+  if (type.isUnionType()) {
+    for (const constituent of await type.getTypes()) {
+      if (await mayBeLitStaticValue(constituent)) return true;
+    }
+    return false;
+  }
+
+  const symbol = await type.getSymbol();
+  const declaration = symbol ? await selectDeclaration(symbol) : undefined;
+  const fileName = declaration?.getSourceFile().fileName.replaceAll('\\', '/');
+  return (
+    symbol?.name === 'StaticValue' &&
+    fileName?.includes('/node_modules/lit-html/') === true &&
+    fileName.endsWith('/static.d.ts')
+  );
 }

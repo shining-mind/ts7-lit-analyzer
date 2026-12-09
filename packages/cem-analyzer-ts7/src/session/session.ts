@@ -5,14 +5,17 @@ import {API} from 'typescript/async';
 
 import {ComponentRegistry} from '../registry/component-registry.js';
 import type {
+  BooleanBindingCompatibility,
   DiscoveryOperationOptions,
   DiscoveryOptions,
   DiscoveryResult,
   DiscoveryTimingInfo,
+  EventListenerCompatibility,
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
   SourceOverlay,
+  TaggedTemplateRecord,
   WebComponentRecord,
 } from '../contracts.js';
 import {
@@ -33,6 +36,7 @@ import {SessionConfiguration} from './configuration.js';
 import {SnapshotFactory, type DiscoverySnapshot} from './snapshot-factory.js';
 import {SnapshotRetention} from './snapshot-retention.js';
 import {assertNotCancelled} from './operations.js';
+import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
 import {
   collectFrameworkMetadata,
   type ComponentFrameworkFragment,
@@ -62,6 +66,27 @@ export interface DiscoverySession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined>;
+  extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]>;
+  mayBeLitStaticValue(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean>;
+  getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string>;
+  checkBooleanBinding(
+    source: SemanticReference,
+    target: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<BooleanBindingCompatibility>;
+  checkEventListener(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<EventListenerCompatibility>;
   isAssignable(
     source: SemanticReference,
     target: SemanticReference,
@@ -499,6 +524,71 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       canonicalFileName,
       position
     );
+    assertNotCancelled(options);
+    return result;
+  }
+
+  async extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const canonicalFileName = this.configuration.absolutePath(fileName);
+    if (canonicalFileName.replaceAll('\\', '/').includes('/node_modules/')) {
+      throw new Error('Dependency sources are not template-analysis inputs.');
+    }
+    const result = await extractRecords({
+      program: state.project.program,
+      project: this.project,
+      snapshotId: state.snapshotId,
+      fileName: canonicalFileName,
+    });
+    assertNotCancelled(options);
+    return result;
+  }
+
+  async mayBeLitStaticValue(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const result = await state.semantics.mayBeLitStaticValue(reference);
+    assertNotCancelled(options);
+    return result;
+  }
+
+  async getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const result = await state.semantics.getTypeText(reference);
+    assertNotCancelled(options);
+    return result;
+  }
+
+  async checkBooleanBinding(
+    source: SemanticReference,
+    target: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<BooleanBindingCompatibility> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const result = await state.semantics.checkBooleanBinding(source, target);
+    assertNotCancelled(options);
+    return result;
+  }
+
+  async checkEventListener(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<EventListenerCompatibility> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const result = await state.semantics.checkEventListener(reference);
     assertNotCancelled(options);
     return result;
   }
