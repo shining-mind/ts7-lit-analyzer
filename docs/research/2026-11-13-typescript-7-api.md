@@ -80,6 +80,8 @@ Update (2026-12-09): `packages/cem-analyzer-ts7/test/tagged-template-probe.test.
 
 The same probe verifies `StaticValue` classification from the real expression type's symbol and declaration, boolean/union inspection through `TypeFlags` and `Type.getTypes()`, and event callability through `Type.getCallSignatures()` plus a resolved `handleEvent` member type. It does not establish event payload checking or static-literal evaluation.
 
+Update (2026-12-11): session regressions additionally verify `Type.getConstraint()`, `Type.isTypeParameter()`, `Type.isIntersectionType()`, and `checker.getBaseConstraintOfType()` on the pinned beta. Static-value classification covers canonical aliases, constrained parameters, symbol-less conditional base constraints, heritage, unions, and intersections, with unconstrained parameters treated conservatively as uncertain. Boolean tests cover constrained parameters, `boolean & {}`, an incomplete unconstrained source, and an incompatible unconstrained target under the strict target policy. Exact-range type queries accept project-relative paths through the same canonicalization as extraction.
+
 One AST limitation matters for extraction: `rawText` was absent on a no-substitution template literal even though its declaration marks the property as required; interpolated heads and tails exposed it in the tested escape case. Raw source must therefore also be recoverable from exact literal delimiters and source ranges. Cooked `text` preserved the tested ordinary content and converted raw `\\n` to a newline. The probe does not claim complete invalid-escape recovery; unavailable cooked values remain an explicit analysis-incomplete case for the implementation.
 
 ### `getDeclaredTypeOfSymbol` anomaly

@@ -19,7 +19,7 @@
 
 ### Open project-file analysis boundary
 
-- **Open project source** — `tests/template-analysis-integration.test.ts` exercises host-selected consumer files through `TemplateAnalysisSession`; open-file tracking itself remains the existing editor-host responsibility.
+- **Open project source** — `tests/template-analysis-integration.test.ts` exercises host-selected consumer files through `TemplateAnalysisSession`; open-file tracking itself remains the existing editor-host responsibility. `template-session.test.ts` also verifies project-relative extraction and exact-range semantic lookup.
 - **Closed project source** — the referenced-project integration case leaves the declaring source unrequested while using its updated member semantics; only the consumer file yields documents.
 - **Opened dependency source** — `packages/cem-analyzer-ts7/test/template-session.test.ts` proves explicit `node_modules` extraction rejection and rejects non-project absolute paths before lazy snapshot construction.
 - **Dependency semantics remain available** — eager/lazy referenced-source overlays update consumer diagnostics without returning render documents from the declaring source; discovery dependency evidence remains in `tests/registry-integration.test.ts`.
@@ -30,7 +30,7 @@
 - **Namespace and re-export access** — both probes cover namespace access and a multi-module renamed re-export chain.
 - **Unrelated local html function** — `template-session.test.ts` retains the local declaration rather than canonical Lit identity; facade classification rejects it because it is not the canonical Lit declaration.
 - **Static tag without static substitutions** — `template-session.test.ts` distinguishes static declarations and proves ordinary values are not `StaticValue`; facade analysis accepts such bindings without expanding values.
-- **Static value may affect markup** — `lit-document.test.ts` checks uncertainty records and `template-analysis-integration.test.ts` verifies `literal` produces `static-value-uncertainty` without a binding diagnostic.
+- **Static value may affect markup** — `lit-document.test.ts` checks uncertainty records and `template-analysis-integration.test.ts` verifies `literal` produces `static-value-uncertainty` without a binding diagnostic. `template-session.test.ts` also proves canonical aliases, constrained and unconstrained type parameters, symbol-less conditional types, heritage, and intersections through real TS7 types.
 
 ### Virtual HTML and expression identity
 
@@ -46,7 +46,7 @@
 
 ### Tolerant expression-only binding extraction
 
-- **Expression-only property binding** — `lit-document.test.ts` identifies the element, property, exact name range, and expression range; the legacy counter integration confirms the resulting range.
+- **Expression-only property binding** — `lit-document.test.ts` identifies the element, property, exact name range, and expression range; the legacy counter integration confirms the resulting range. Quoted and unquoted single-expression modifiers have dedicated parser and integration regressions matching Lit's expression-only behavior.
 - **Boolean and event bindings** — the same suite checks `?active` and `@change` ranges excluding modifiers.
 - **Incomplete markup** — an unfinished start-tag case produces parse issues and retains a reliable property through the mapping-backed fallback without throwing.
 - **Mixed or unsupported value** — parser tests retain mixed/attribute/child structures; integration analysis reports unsupported issues without incompatible-type or callability diagnostics.
@@ -56,7 +56,7 @@
 - **Incompatible property expression** — the legacy counter integration reports `no-incompatible-type-binding` with exact `count` range and real source/target type text.
 - **Compatible property expression** — the same fixture's numeric binding produces no diagnostic.
 - **Unsaved member type change** — cache and referenced-project integration cases show successor acceptance and immutable prior diagnostics.
-- **Boolean binding policy** — `binding-types.test.ts` covers source/target incompatibility, nullable boolean, explicit `any`, and incomplete types; integration checks exact `active`/`count` diagnostics. The legacy-versus-runtime distinction is documented in `docs/parity.md` and the research note.
+- **Boolean binding policy** — `binding-types.test.ts` covers source/target incompatibility, nullable boolean, constrained and unconstrained source/target parameters, boolean intersections, explicit `any`, and incomplete types; integration checks exact `active`/`count` diagnostics. The legacy-versus-runtime distinction is documented in `docs/parity.md` and the research note.
 - **Callable event listener** — `binding-types.test.ts` accepts functions, callable `handleEvent`, nullish removal, and explicit `any`; integration accepts function/object/nullish listeners.
 - **Non-callable event listener** — engine tests reject numbers and non-callable `handleEvent`; integration reports exact `no-noncallable-event-binding` on `bad`. The compound-expression regression verifies root-range typing for calls and property access rather than leftmost-leaf typing.
 
@@ -72,13 +72,13 @@
 - **Property hover** — hover returns current type, documentation, and exact origin range for local and inherited members.
 - **Property definition** — definitions link exact origin ranges to local and inherited canonical declaration files.
 - **Unknown property feature target** — hover/definition requests outside a resolvable member return `undefined`.
-- **Host delivery remains separate** — public DTO tests contain only serializable data; `analyzer-core` declares no VS Code/LSP dependency or provider registration. The probe's normal control returns diagnostics without timing/host transport calls.
+- **Host delivery remains separate** — public DTO tests contain only serializable data; `analyzer-core` declares no VS Code/LSP dependency or provider registration. Mapping and parsing utilities are imported through the public package entry point in tests and the probe, with virtual-versus-source coordinates documented in the core guide. The probe's normal control returns diagnostics without timing/host transport calls.
 
 ### Snapshot-scoped template operations
 
 - **Cancelled analysis** — integration pre-cancellation preserves the prior current result; existing engine/core cancellation suites cover in-flight logical cancellation and mutation boundaries. A dedicated extraction-window update regression rejects supersession instead of publishing mixed snapshots.
 - **Cross-snapshot semantic input** — `packages/cem-analyzer-ts7/test/session.test.ts` rejects foreign, stale, and forged references; `packages/analyzer-core/test/session.test.ts` verifies forwarding validation.
-- **Compatible template reuse** — integration proves identical document reuse after a member-type overlay, rebuild after source-range shifting, current-snapshot semantic recomputation, immutable prior results, and history eviction through `retentionBound`. Feature queries reuse the current analysis without re-extraction.
+- **Compatible template reuse** — integration proves identical document reuse after a member-type overlay, rebuild after source-range shifting, current-snapshot semantic recomputation, immutable prior results, and last-use history retention with `retentionBound: 0` across successive snapshots. Feature queries reuse the current analysis without re-extraction.
 
 ### Lazy and referenced-project analysis
 
