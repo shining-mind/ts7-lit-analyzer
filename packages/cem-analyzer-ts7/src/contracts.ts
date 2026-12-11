@@ -51,6 +51,8 @@ export interface SemanticReference {
   snapshotId: string;
 }
 
+export type FrameworkName = 'vanilla' | 'lit';
+
 export const AnalysisCapability = {
   registration: 1 << 0,
   semantics: 1 << 1,
@@ -139,6 +141,28 @@ export interface MemberTypeQuery {
   reference: SemanticReference;
 }
 
+export type BooleanBindingCompatibility =
+  'compatible' | 'incompatible-source' | 'incompatible-target' | 'incomplete';
+
+export type EventListenerCompatibility =
+  'compatible' | 'incompatible' | 'incomplete';
+
+export interface TemplateBindingSemantics {
+  mayBeStaticValue(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean>;
+  checkBooleanBinding(
+    source: SemanticReference,
+    target: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<BooleanBindingCompatibility>;
+  checkEventListener(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<EventListenerCompatibility>;
+}
+
 export interface VirtualSourceFile {
   fileName: string;
   text: string;
@@ -146,6 +170,34 @@ export interface VirtualSourceFile {
 
 export interface SourceOverlay extends VirtualSourceFile {
   version?: number;
+}
+
+export interface TaggedTemplateTag {
+  range: SourceRange;
+  text: string;
+  declaration?: DeclarationEvidence;
+  unresolvedAlias?: boolean;
+}
+
+export interface TaggedTemplateSegment {
+  rawRange: SourceRange;
+  rawText: string;
+  cookedText?: string;
+}
+
+export interface TaggedTemplateExpression {
+  range: SourceRange;
+  interpolationRange: SourceRange;
+}
+
+export interface TaggedTemplateRecord {
+  projectId: string;
+  snapshotId: string;
+  fileName: string;
+  range: SourceRange;
+  tag: TaggedTemplateTag;
+  staticSegments: TaggedTemplateSegment[];
+  expressions: TaggedTemplateExpression[];
 }
 
 export interface DiscoveryOperationOptions {

@@ -96,9 +96,38 @@ function controlledSession(fileName: string): ControlledSession {
     return current;
   };
   const session: ControlledSession = {
+    eagerness: 'lazy',
     disposed: false,
     scopeCalls: 0,
     activeScopeCalls: 0,
+    async getTypeAtPosition() {
+      return undefined;
+    },
+    async getTypeAtRange() {
+      return undefined;
+    },
+    isProjectSourceFile() {
+      return true;
+    },
+    async extractTaggedTemplates() {
+      return [];
+    },
+    getTemplateBindingSemantics() {
+      return {
+        async mayBeStaticValue() {
+          return false;
+        },
+        async checkBooleanBinding() {
+          return 'compatible';
+        },
+        async checkEventListener() {
+          return 'compatible';
+        },
+      };
+    },
+    async getTypeText() {
+      return 'unknown';
+    },
     async collect() {
       return current;
     },

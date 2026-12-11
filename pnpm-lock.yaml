@@ -196,6 +196,9 @@ importers:
       custom-elements-manifest:
         specifier: 2.1.0
         version: 2.1.0
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
 
   packages/cem-analyzer-ts7:
     dependencies:

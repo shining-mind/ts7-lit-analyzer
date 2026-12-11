@@ -110,3 +110,19 @@ These budgets are deliberately loose regression-detection targets for this exact
 | Overlay removal, either mode        |           350 ms |                1,600 |                7 MiB |
 
 For this fixture, use 100 MB whole-probe heap after cold collection and 256 MB aggregate matching native RSS after any measured operation as preliminary memory observation budgets. These values are intentionally above the observed spread and are not per-registry limits. Representative memory evidence, final budgets, and any adaptive memory-based residency policy remain #26 work.
+
+## Template-analysis probe
+
+The opt-in `openspec/changes/add-lit-template-property-analysis/probes/template-analysis.mjs` probe measures the legacy counter fixture on the pinned runtime. Reproduce it after `pnpm --dir tests/fixtures/legacy install --frozen-lockfile` and `pnpm build` by running `node openspec/changes/add-lit-template-property-analysis/probes/template-analysis.mjs`.
+
+A single run on 2026-12-09 with Node.js v26.12.1 on macOS arm64 recorded:
+
+| Work                                      |  Wall time | TS7 requests | Bytes received |
+| ----------------------------------------- | ---------: | -----------: | -------------: |
+| Tagged-template extraction, two templates |   1.854 ms |            7 |          6,197 |
+| Virtual documents and parse5, two records |   0.426 ms |            0 |              0 |
+| Cold eager analysis                       | 219.986 ms |        1,531 |     14,636,490 |
+| Repeated analysis                         |   0.992 ms |            8 |          3,832 |
+| Hover after repeated analysis             |   0.150 ms |            0 |              0 |
+
+Cold eager analysis includes initial registry collection and therefore is not a warm-template measurement. The repeated analysis reuses the immutable document but rechecks current semantics; the following hover reuses the current analysis without re-extraction. The normal-mode control produced the expected diagnostic with zero `getTimingInfo` retrievals. These values are one small-fixture record, not representative-project evidence or new budgets; they establish no performance gate.

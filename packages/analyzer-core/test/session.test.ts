@@ -119,6 +119,57 @@ test('eager member type queries return materialized text and reference', async (
   }
 });
 
+test('forwards template extraction and expression semantics with validation', async () => {
+  const templateSource = [
+    'declare const html: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;',
+    "const value = 'bad';",
+    'html`<x-count .count=${value}></x-count>`;',
+    'export class CountElement extends HTMLElement { count: number = 0; }',
+    "customElements.define('x-count', CountElement);",
+  ].join('\n');
+  const session = await createRegistrySession({
+    ...options(),
+    files: [{fileName, text: templateSource}],
+  });
+
+  try {
+    const records = await session.extractTaggedTemplates(fileName);
+    assert.equal(records.length, 1);
+    const expression = records[0]!.expressions[0]!;
+    assert.equal(
+      templateSource.slice(expression.range.start, expression.range.end),
+      'value'
+    );
+
+    const reference = await session.getTypeAtPosition(
+      fileName,
+      expression.range.start
+    );
+    assert.ok(reference);
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(reference),
+      false
+    );
+    await assert.rejects(
+      session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue({...reference, id: 'forged'}),
+      /reference|snapshot/i
+    );
+
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(
+      session.extractTaggedTemplates(fileName, {signal: controller.signal}),
+      /abort/i
+    );
+  } finally {
+    await session.dispose();
+  }
+});
+
 test('disposed session rejects further operations', async () => {
   const session = await createRegistrySession(options());
   await session.collect();

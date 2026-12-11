@@ -45,6 +45,7 @@ import {
   type FrameworkStrategyContext,
   type MutableFragment,
 } from './abstract.js';
+import {litTemplateSemantics} from './lit-template-semantics.js';
 
 interface DecoratorIdentity {
   customElement: Set<number>;
@@ -59,6 +60,7 @@ interface ReactiveOptions {
 
 export class LitFrameworkStrategy implements FrameworkStrategy {
   readonly name = 'lit';
+  readonly templateSemantics = litTemplateSemantics;
 
   index(
     context: FrameworkStrategyContext

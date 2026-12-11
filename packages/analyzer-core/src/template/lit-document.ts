@@ -1,0 +1,404 @@
+import {parseFragment, type DefaultTreeAdapterTypes} from 'parse5';
+
+import type {
+  AnalysisIssue,
+  SourceRange,
+  TaggedTemplateRecord,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {deepFreeze} from './deep-freeze.js';
+import {
+  buildVirtualTemplate,
+  mapVirtualPosition,
+  type SourceMapping,
+} from './source-map.js';
+
+export type LitBindingKind =
+  | 'property'
+  | 'boolean-attribute'
+  | 'event-listener'
+  | 'attribute'
+  | 'element'
+  | 'child';
+
+export type LitBindingShape =
+  'expression-only' | 'mixed' | 'static' | 'unknown';
+
+export interface LitElementRecord {
+  tagName: string;
+  /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
+  range: SourceRange;
+  /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
+  startTagRange: SourceRange;
+  /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
+  endTagRange?: SourceRange;
+}
+
+export interface LitBindingRecord {
+  kind: LitBindingKind;
+  shape: LitBindingShape;
+  elementTagName?: string;
+  name?: string;
+  /** UTF-16 offsets in the original TypeScript source. */
+  nameRange?: SourceRange;
+  expressionIndexes: readonly number[];
+  /** UTF-16 offsets in the original TypeScript source. */
+  expressionRanges: readonly SourceRange[];
+}
+
+export interface LitTemplateDocument {
+  fileName: string;
+  templateRange: SourceRange;
+  virtualText: string;
+  mappings: readonly SourceMapping[];
+  elements: readonly LitElementRecord[];
+  bindings: readonly LitBindingRecord[];
+  issues: readonly AnalysisIssue[];
+}
+
+export interface LitDocumentOptions {
+  uncertainExpressionIndexes?: readonly number[];
+}
+
+export function createExpressionMarkers(
+  record: TaggedTemplateRecord
+): string[] {
+  const staticText = record.staticSegments
+    .map((segment) => segment.cookedText ?? segment.rawText)
+    .join('');
+  let prefix = '__ts7_lit_';
+  while (staticText.includes(prefix)) prefix = `_${prefix}`;
+  return record.expressions.map((_, index) => `${prefix}${index}__`);
+}
+
+export function parseLitTemplate(
+  record: TaggedTemplateRecord,
+  options: LitDocumentOptions = {}
+): LitTemplateDocument {
+  const markers = createExpressionMarkers(record);
+  const virtual = buildVirtualTemplate(record, markers);
+  const issues = [...virtual.issues];
+  const uncertain = new Set(options.uncertainExpressionIndexes ?? []);
+
+  for (const expressionIndex of uncertain) {
+    const expression = record.expressions[expressionIndex];
+    if (expression) {
+      issues.push({
+        code: 'static-value-uncertainty',
+        message:
+          'A static value may affect the template markup; static literals are not expanded.',
+        fileName: record.fileName,
+        range: expression.interpolationRange,
+      });
+    }
+  }
+
+  const fragment = parseFragment(virtual.text, {
+    sourceCodeLocationInfo: true,
+    onParseError(error) {
+      issues.push({
+        code: 'html-parse-error',
+        message: `HTML parse uncertainty: ${error.code}.`,
+        fileName: record.fileName,
+        range: sourceRangeAtOffset(
+          virtual.mappings,
+          error.startOffset,
+          record.range
+        ),
+      });
+    },
+  });
+  const elements: LitElementRecord[] = [];
+  const bindings: LitBindingRecord[] = [];
+  visitElements(fragment, (element) => {
+    const location = element.sourceCodeLocation;
+    if (!location?.startTag) return;
+
+    elements.push({
+      tagName: element.tagName,
+      range: {start: location.startOffset, end: location.endOffset},
+      startTagRange: {
+        start: location.startTag.startOffset,
+        end: location.startTag.endOffset,
+      },
+      ...(location.endTag
+        ? {
+            endTagRange: {
+              start: location.endTag.startOffset,
+              end: location.endTag.endOffset,
+            },
+          }
+        : {}),
+    });
+
+    for (const attribute of element.attrs) {
+      const attributeLocation = location.attrs?.[attribute.name];
+      if (attributeLocation) {
+        bindings.push(
+          createAttributeBinding(
+            virtual.text,
+            virtual.mappings,
+            markers,
+            element.tagName,
+            attribute.name,
+            attribute.value,
+            {
+              start: attributeLocation.startOffset,
+              end: attributeLocation.endOffset,
+            },
+            uncertain
+          )
+        );
+      }
+    }
+  });
+
+  addFallbackAttributeBindings(
+    record,
+    virtual.text,
+    virtual.mappings,
+    bindings,
+    elements,
+    uncertain
+  );
+  addChildBindings(record, virtual.mappings, bindings, elements, uncertain);
+  return deepFreeze({
+    fileName: record.fileName,
+    templateRange: record.range,
+    virtualText: virtual.text,
+    mappings: virtual.mappings,
+    elements,
+    bindings,
+    issues,
+  });
+}
+
+function visitElements(
+  node: DefaultTreeAdapterTypes.ParentNode,
+  visit: (element: DefaultTreeAdapterTypes.Element) => void
+): void {
+  for (const child of node.childNodes) {
+    if ('tagName' in child) {
+      visit(child);
+      visitElements(child, visit);
+      if ('content' in child) visitElements(child.content, visit);
+    }
+  }
+}
+
+function createAttributeBinding(
+  virtualText: string,
+  mappings: readonly SourceMapping[],
+  markers: readonly string[],
+  elementTagName: string,
+  parserName: string,
+  value: string,
+  location: SourceRange,
+  uncertain: ReadonlySet<number>
+): LitBindingRecord {
+  const expressionMappings = mappings.filter(
+    (mapping) =>
+      mapping.kind === 'interpolation' &&
+      mapping.virtualRange.start >= location.start &&
+      mapping.virtualRange.end <= location.end
+  );
+  const expressionIndexes = expressionMappings.map(
+    (mapping) => mapping.expressionIndex!
+  );
+  const expressionRanges = expressionMappings.map(
+    (mapping) => mapping.expressionRange!
+  );
+  const modifier = virtualText[location.start];
+  const kind: LitBindingKind =
+    modifier === '.'
+      ? 'property'
+      : modifier === '?'
+        ? 'boolean-attribute'
+        : modifier === '@'
+          ? 'event-listener'
+          : expressionIndexes.length > 0 && value === ''
+            ? 'element'
+            : 'attribute';
+  const hasModifier = ['.', '?', '@'].includes(modifier);
+  const nameStart = location.start + (hasModifier ? 1 : 0);
+  const nameEnd = attributeNameEnd(virtualText, nameStart);
+  const name = virtualText.slice(nameStart, nameEnd);
+  const nameRange = exactSourceRange(mappings, nameStart, nameEnd);
+  const shape: LitBindingShape = uncertainExpression(
+    expressionIndexes,
+    uncertain
+  )
+    ? 'unknown'
+    : expressionIndexes.length === 0
+      ? 'static'
+      : expressionIndexes.length === 1 &&
+          value === markers[expressionIndexes[0]!]
+        ? 'expression-only'
+        : kind === 'element' && expressionIndexes.length === 1
+          ? 'expression-only'
+          : 'mixed';
+
+  return {
+    kind,
+    shape,
+    elementTagName,
+    ...(name ? {name} : {name: parserName}),
+    ...(nameRange ? {nameRange} : {}),
+    expressionIndexes,
+    expressionRanges,
+  };
+}
+
+function attributeNameEnd(virtualText: string, start: number): number {
+  let end = start;
+  while (end < virtualText.length && !/[\s=/>]/.test(virtualText[end]!)) {
+    end++;
+  }
+  return end;
+}
+
+function exactSourceRange(
+  mappings: readonly SourceMapping[],
+  start: number,
+  end: number
+): SourceRange | undefined {
+  if (end <= start) return undefined;
+  const first = mapVirtualPosition(mappings, start);
+  const last = mapVirtualPosition(mappings, end - 1);
+  if (
+    first?.mapping.kind !== 'exact' ||
+    last?.mapping.kind !== 'exact' ||
+    first.sourcePosition === undefined ||
+    last.sourcePosition === undefined
+  ) {
+    return undefined;
+  }
+  return {start: first.sourcePosition, end: last.sourcePosition + 1};
+}
+
+function uncertainExpression(
+  indexes: readonly number[],
+  uncertain: ReadonlySet<number>
+): boolean {
+  return indexes.some((index) => uncertain.has(index));
+}
+
+function addFallbackAttributeBindings(
+  record: TaggedTemplateRecord,
+  virtualText: string,
+  mappings: readonly SourceMapping[],
+  bindings: LitBindingRecord[],
+  elements: readonly LitElementRecord[],
+  uncertain: ReadonlySet<number>
+): void {
+  const collected = new Set(
+    bindings.flatMap((binding) => binding.expressionIndexes)
+  );
+
+  for (const mapping of mappings) {
+    const expressionIndex = mapping.expressionIndex;
+    if (
+      mapping.kind !== 'interpolation' ||
+      expressionIndex === undefined ||
+      collected.has(expressionIndex)
+    ) {
+      continue;
+    }
+
+    const before = virtualText.slice(0, mapping.virtualRange.start);
+    const match = /([.?@]?)([^\s=<>/]+)\s*=\s*(["']?)$/.exec(before);
+    if (!match) continue;
+    const quote = match[3]!;
+    const after = virtualText.slice(mapping.virtualRange.end);
+    if (
+      (quote && !after.startsWith(quote)) ||
+      (!quote && !/^(?:[\s/>]|$)/.test(after))
+    ) {
+      continue;
+    }
+
+    const modifier = match[1]!;
+    const nameStart = match.index + (modifier ? 1 : 0);
+    const name = match[2]!;
+    const owner = elements.find(
+      (element) =>
+        element.startTagRange.start < nameStart &&
+        nameStart < element.startTagRange.end
+    );
+    const kind: LitBindingKind =
+      modifier === '.'
+        ? 'property'
+        : modifier === '?'
+          ? 'boolean-attribute'
+          : modifier === '@'
+            ? 'event-listener'
+            : 'attribute';
+    const nameRange = exactSourceRange(
+      mappings,
+      nameStart,
+      nameStart + name.length
+    );
+
+    bindings.push({
+      kind,
+      shape:
+        uncertain.has(expressionIndex) || !owner
+          ? 'unknown'
+          : 'expression-only',
+      ...(owner ? {elementTagName: owner.tagName} : {}),
+      name,
+      ...(nameRange ? {nameRange} : {}),
+      expressionIndexes: [expressionIndex],
+      expressionRanges: [record.expressions[expressionIndex]!.range],
+    });
+    collected.add(expressionIndex);
+  }
+}
+
+function addChildBindings(
+  record: TaggedTemplateRecord,
+  mappings: readonly SourceMapping[],
+  bindings: LitBindingRecord[],
+  elements: readonly LitElementRecord[],
+  uncertain: ReadonlySet<number>
+): void {
+  const attributeExpressionIndexes = new Set(
+    bindings.flatMap((binding) => binding.expressionIndexes)
+  );
+
+  for (const mapping of mappings) {
+    const expressionIndex = mapping.expressionIndex;
+    if (
+      mapping.kind !== 'interpolation' ||
+      expressionIndex === undefined ||
+      attributeExpressionIndexes.has(expressionIndex)
+    ) {
+      continue;
+    }
+    const expression = record.expressions[expressionIndex]!;
+    const owner = elements.find(
+      (element) =>
+        element.startTagRange.end <= mapping.virtualRange.start &&
+        element.range.end >= mapping.virtualRange.end
+    );
+    bindings.push({
+      kind: 'child',
+      shape: uncertain.has(expressionIndex) ? 'unknown' : 'expression-only',
+      ...(owner ? {elementTagName: owner.tagName} : {}),
+      expressionIndexes: [expressionIndex],
+      expressionRanges: [expression.range],
+    });
+  }
+}
+
+function sourceRangeAtOffset(
+  mappings: readonly SourceMapping[],
+  offset: number,
+  fallback: SourceRange
+): SourceRange {
+  const mapped = mapVirtualPosition(mappings, offset);
+  if (!mapped) return fallback;
+  if (mapped.sourcePosition !== undefined) {
+    return {start: mapped.sourcePosition, end: mapped.sourcePosition};
+  }
+  return mapped.mapping.sourceRange;
+}

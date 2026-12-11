@@ -9,10 +9,14 @@ import type {
   DiscoveryOptions,
   DiscoveryResult,
   DiscoveryTimingInfo,
+  FrameworkName,
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
   SourceOverlay,
+  SourceRange,
+  TaggedTemplateRecord,
+  TemplateBindingSemantics,
   WebComponentRecord,
 } from '../contracts.js';
 import {
@@ -33,7 +37,9 @@ import {SessionConfiguration} from './configuration.js';
 import {SnapshotFactory, type DiscoverySnapshot} from './snapshot-factory.js';
 import {SnapshotRetention} from './snapshot-retention.js';
 import {assertNotCancelled} from './operations.js';
+import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
 import {
+  builtInFrameworkStrategies,
   collectFrameworkMetadata,
   type ComponentFrameworkFragment,
 } from '../strategies/index.js';
@@ -62,6 +68,23 @@ export interface DiscoverySession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined>;
+  getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined>;
+  isProjectSourceFile(fileName: string): boolean;
+  extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]>;
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics;
+  getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string>;
   isAssignable(
     source: SemanticReference,
     target: SemanticReference,
@@ -228,6 +251,12 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
     if (scope.size === 0) {
       return this.emptyResult();
+    }
+    if (
+      this.state !== undefined &&
+      scope.size === this.registry.activeScope.size
+    ) {
+      return this.assembleLazyResult(this.state);
     }
     if (this.state === undefined) {
       let state: SessionState | undefined;
@@ -503,6 +532,107 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return result;
   }
 
+  async getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const canonicalFileName = this.configuration.absolutePath(fileName);
+    const result = await state.semantics.getTypeAtRange(
+      canonicalFileName,
+      range
+    );
+    assertNotCancelled(options);
+    return result;
+  }
+
+  isProjectSourceFile(fileName: string): boolean {
+    return this.projectSourceError(fileName) === undefined;
+  }
+
+  async extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]> {
+    assertNotCancelled(options);
+    const canonicalFileName = this.configuration.absolutePath(fileName);
+    this.assertProjectSource(canonicalFileName);
+    const state = this.ensureActive();
+    const result = await extractRecords({
+      program: state.project.program,
+      project: this.project,
+      snapshotId: state.snapshotId,
+      fileName: canonicalFileName,
+    });
+    assertNotCancelled(options);
+    return result;
+  }
+
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics {
+    const templateSemantics = builtInFrameworkStrategies.find(
+      (strategy) => strategy.name === framework
+    )?.templateSemantics;
+    if (!templateSemantics) {
+      throw new Error(
+        `Template binding semantics are unavailable for framework '${framework}'.`
+      );
+    }
+    return {
+      mayBeStaticValue: async (reference, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const type = await state.semantics.resolveType(reference);
+        const result = await templateSemantics.mayBeStaticValue(
+          state.project.checker,
+          type
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+      checkBooleanBinding: async (source, target, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const [sourceType, targetType] = await Promise.all([
+          state.semantics.resolveType(source),
+          state.semantics.resolveType(target),
+        ]);
+        const result = await templateSemantics.checkBooleanBinding(
+          state.project.checker,
+          sourceType,
+          targetType
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+      checkEventListener: async (reference, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const type = await state.semantics.resolveType(reference);
+        const result = await templateSemantics.checkEventListener(
+          state.project.checker,
+          type
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+    };
+  }
+
+  async getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const result = await state.semantics.getTypeText(reference);
+    assertNotCancelled(options);
+    return result;
+  }
+
   async isAssignable(
     source: SemanticReference,
     target: SemanticReference,
@@ -692,6 +822,22 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
     await this.retention.disposeAll();
     await this.api.close();
+  }
+
+  private assertProjectSource(fileName: string): void {
+    const error = this.projectSourceError(fileName);
+    if (error) throw error;
+  }
+
+  private projectSourceError(fileName: string): Error | undefined {
+    const canonical = this.configuration.absolutePath(fileName);
+    if (canonical.replaceAll('\\', '/').includes('/node_modules/')) {
+      return new Error('Dependency sources are not template-analysis inputs.');
+    }
+    if (!this.configuration.includesRoot(canonical)) {
+      return new Error('Template analysis requires a project source file.');
+    }
+    return undefined;
   }
 
   private ensureNotDisposed(): void {

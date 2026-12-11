@@ -11,8 +11,9 @@ import {
   type Program,
   type ProjectId,
   type Symbol,
+  type Type,
 } from 'typescript/async';
-import type {Declaration} from 'typescript/ast';
+import type {Declaration, Node} from 'typescript/ast';
 
 import {AnalysisCapability} from '../contracts.js';
 import type {
@@ -22,6 +23,7 @@ import type {
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
+  SourceRange,
   WebComponentRecord,
 } from '../contracts.js';
 import {findClassNode, MemberTypeResolver} from './member-types.js';
@@ -72,10 +74,16 @@ export interface SemanticCollector {
     fileName: string,
     position: number
   ): Promise<SemanticReference | undefined>;
+  getTypeAtRange(
+    fileName: string,
+    range: SourceRange
+  ): Promise<SemanticReference | undefined>;
   isAssignable(
     source: SemanticReference,
     target: SemanticReference
   ): Promise<boolean>;
+  resolveType(reference: SemanticReference): Promise<Type>;
+  getTypeText(reference: SemanticReference): Promise<string>;
 }
 
 export function createSemanticCollector(
@@ -95,6 +103,7 @@ class CheckerSemanticCollector implements SemanticCollector {
   private readonly project: ProjectIdentity;
   private readonly handles: SemanticHandleStore;
   private readonly memberTypes: MemberTypeResolver;
+  private readonly nodesByRange = new Map<string, Map<string, Node>>();
 
   constructor(options: SemanticCollectorOptions) {
     this.program = options.program;
@@ -226,8 +235,42 @@ class CheckerSemanticCollector implements SemanticCollector {
     fileName: string,
     position: number
   ): Promise<SemanticReference | undefined> {
-    const type = await this.checker.getTypeAtPosition(fileName, position);
-    return type && this.handles.storeHandle('type', type);
+    const sourceFile = await this.program.getSourceFile(fileName);
+    const node = sourceFile
+      ? findDeepestNodeAtPosition(sourceFile, position)
+      : undefined;
+    const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
+    return type && !type.isErrorType()
+      ? this.handles.storeHandle('type', type)
+      : undefined;
+  }
+
+  async getTypeAtRange(
+    fileName: string,
+    range: SourceRange
+  ): Promise<SemanticReference | undefined> {
+    const sourceFile = await this.program.getSourceFile(fileName);
+    const node = sourceFile ? this.nodeAtRange(sourceFile, range) : undefined;
+    const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
+    return type && !type.isErrorType()
+      ? this.handles.storeHandle('type', type)
+      : undefined;
+  }
+
+  private nodeAtRange(sourceFile: Node, range: SourceRange): Node | undefined {
+    const fileName = sourceFile.getSourceFile().fileName;
+    let nodes = this.nodesByRange.get(fileName);
+    if (!nodes) {
+      nodes = new Map();
+      function visit(node: Node): void {
+        // Child visits replace same-range parents so lookups retain the deepest node.
+        nodes!.set(`${node.getStart()}:${node.end}`, node);
+        node.forEachChild(visit);
+      }
+      visit(sourceFile);
+      this.nodesByRange.set(fileName, nodes);
+    }
+    return nodes.get(`${range.start}:${range.end}`);
   }
 
   async isAssignable(
@@ -243,6 +286,15 @@ class CheckerSemanticCollector implements SemanticCollector {
       'type'
     );
     return this.checker.isTypeAssignableTo(sourceType, targetType);
+  }
+
+  async resolveType(reference: SemanticReference): Promise<Type> {
+    return this.handles.resolveOperationHandle(reference, 'type');
+  }
+
+  async getTypeText(reference: SemanticReference): Promise<string> {
+    const type = await this.handles.resolveOperationHandle(reference, 'type');
+    return this.checker.typeToString(type);
   }
 
   private async collectClass(
@@ -475,4 +527,22 @@ class CheckerSemanticCollector implements SemanticCollector {
       issues,
     };
   }
+}
+
+/**
+ * Finds the complete expression instead of relying on TS7's token-level
+ * getTypeAtPosition, which may return the leftmost token's type.
+ * See https://github.com/microsoft/TypeScript/issues/65932.
+ */
+function findDeepestNodeAtPosition(
+  node: Node,
+  position: number
+): Node | undefined {
+  if (position < node.getStart() || position >= node.end) return undefined;
+  let result = node;
+  node.forEachChild((child) => {
+    const nested = findDeepestNodeAtPosition(child, position);
+    if (nested) result = nested;
+  });
+  return result;
 }
