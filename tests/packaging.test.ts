@@ -128,7 +128,7 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
     '0.0.0'
   );
   assert.equal(coreManifest.dependencies['custom-elements-manifest'], '2.1.0');
-  assert.equal(coreManifest.dependencies.parse5, '8.0.0');
+  assert.equal(coreManifest.dependencies.parse5, '8.0.1');
 
   for (const packageName of packageNames) {
     const installedName =

@@ -21,6 +21,6 @@
   "dependencies": {
     "@ts7-lit-analyzer/cem-analyzer-ts7": "workspace:*",
     "custom-elements-manifest": "2.1.0",
-    "parse5": "8.0.0"
+    "parse5": "8.0.1"
   }
 }
