@@ -30,7 +30,7 @@
 - **Namespace and re-export access** — both probes cover namespace access and a multi-module renamed re-export chain.
 - **Unrelated local html function** — `template-session.test.ts` retains the local declaration rather than canonical Lit identity; facade classification rejects it because it is not the canonical Lit declaration.
 - **Static tag without static substitutions** — `template-session.test.ts` distinguishes static declarations and proves ordinary values are not `StaticValue`; facade analysis accepts such bindings without expanding values.
-- **Static value may affect markup** — `lit-document.test.ts` checks uncertainty records and `template-analysis-integration.test.ts` verifies `literal` produces `static-value-uncertainty` without a binding diagnostic. `template-session.test.ts` also proves canonical aliases, constrained and unconstrained type parameters, symbol-less conditional types, heritage, and intersections through real TS7 types.
+- **Static value may affect markup** — `lit-document.test.ts` checks uncertainty records and `template-analysis-integration.test.ts` verifies `literal` produces `static-value-uncertainty` without a binding diagnostic. `template-session.test.ts` also proves canonical aliases, constrained and unconstrained type parameters, symbol-less conditional types, heritage, and intersections through real TS7 types, all dispatched through `getTemplateBindingSemantics('lit')`.
 
 ### Virtual HTML and expression identity
 
@@ -56,7 +56,7 @@
 - **Incompatible property expression** — the legacy counter integration reports `no-incompatible-type-binding` with exact `count` range and real source/target type text.
 - **Compatible property expression** — the same fixture's numeric binding produces no diagnostic.
 - **Unsaved member type change** — cache and referenced-project integration cases show successor acceptance and immutable prior diagnostics.
-- **Boolean binding policy** — `binding-types.test.ts` covers source/target incompatibility, nullable boolean, constrained and unconstrained source/target parameters, boolean intersections, explicit `any`, and incomplete types; integration checks exact `active`/`count` diagnostics. The legacy-versus-runtime distinction is documented in `docs/parity.md` and the research note.
+- **Boolean binding policy** — `binding-types.test.ts` covers source/target incompatibility, nullable boolean, constrained and unconstrained source/target parameters, boolean intersections, explicit `any`, and incomplete types; integration checks exact `active`/`count` diagnostics. The legacy-versus-runtime distinction is documented in `docs/parity.md` and the research note. The same suite verifies that `vanilla` has no template-binding strategy rather than falling back to Lit semantics.
 - **Callable event listener** — `binding-types.test.ts` accepts functions, callable `handleEvent`, nullish removal, and explicit `any`; integration accepts function/object/nullish listeners.
 - **Non-callable event listener** — engine tests reject numbers and non-callable `handleEvent`; integration reports exact `no-noncallable-event-binding` on `bad`. The compound-expression regression verifies root-range typing for calls and property access rather than leftmost-leaf typing.
 
@@ -72,7 +72,7 @@
 - **Property hover** — hover returns current type, documentation, and exact origin range for local and inherited members.
 - **Property definition** — definitions link exact origin ranges to local and inherited canonical declaration files.
 - **Unknown property feature target** — hover/definition requests outside a resolvable member return `undefined`.
-- **Host delivery remains separate** — public DTO tests contain only serializable data; `analyzer-core` declares no VS Code/LSP dependency or provider registration. Mapping and parsing utilities are imported through the public package entry point in tests and the probe, with virtual-versus-source coordinates documented in the core guide. The probe's normal control returns diagnostics without timing/host transport calls.
+- **Host delivery remains separate** — public DTO tests contain only serializable data; `analyzer-core` declares no VS Code/LSP dependency or provider registration. Mapping and parsing utilities are imported through the public package entry point in tests and the probe, with virtual-versus-source coordinates documented in the core guide. Binding policies are dispatched through `getTemplateBindingSemantics`, not Lit-specific collector/session methods. The probe's normal control returns diagnostics without timing/host transport calls.
 
 ### Snapshot-scoped template operations
 
