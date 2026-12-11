@@ -548,17 +548,17 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   ): Promise<SemanticReference | undefined> {
     assertNotCancelled(options);
     const state = this.ensureActive();
-    const result = await state.semantics.getTypeAtRange(fileName, range);
+    const canonicalFileName = this.configuration.absolutePath(fileName);
+    const result = await state.semantics.getTypeAtRange(
+      canonicalFileName,
+      range
+    );
     assertNotCancelled(options);
     return result;
   }
 
   isProjectSourceFile(fileName: string): boolean {
-    const canonical = this.configuration.absolutePath(fileName);
-    return (
-      !canonical.replaceAll('\\', '/').includes('/node_modules/') &&
-      this.configuration.includesRoot(canonical)
-    );
+    return this.projectSourceError(fileName) === undefined;
   }
 
   async extractTaggedTemplates(
@@ -816,13 +816,19 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   }
 
   private assertProjectSource(fileName: string): void {
+    const error = this.projectSourceError(fileName);
+    if (error) throw error;
+  }
+
+  private projectSourceError(fileName: string): Error | undefined {
     const canonical = this.configuration.absolutePath(fileName);
     if (canonical.replaceAll('\\', '/').includes('/node_modules/')) {
-      throw new Error('Dependency sources are not template-analysis inputs.');
+      return new Error('Dependency sources are not template-analysis inputs.');
     }
     if (!this.configuration.includesRoot(canonical)) {
-      throw new Error('Template analysis requires a project source file.');
+      return new Error('Template analysis requires a project source file.');
     }
+    return undefined;
   }
 
   private ensureNotDisposed(): void {

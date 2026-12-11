@@ -277,6 +277,7 @@ class CheckerSemanticCollector implements SemanticCollector {
     if (!nodes) {
       nodes = new Map();
       function visit(node: Node): void {
+        // Child visits replace same-range parents so lookups retain the deepest node.
         nodes!.set(`${node.getStart()}:${node.end}`, node);
         node.forEachChild(visit);
       }
@@ -303,7 +304,7 @@ class CheckerSemanticCollector implements SemanticCollector {
 
   async mayBeLitStaticValue(reference: SemanticReference): Promise<boolean> {
     const type = await this.handles.resolveOperationHandle(reference, 'type');
-    return mayBeLitStaticValue(type);
+    return mayBeLitStaticValue(this.checker, type);
   }
 
   async getTypeText(reference: SemanticReference): Promise<string> {
@@ -578,13 +579,17 @@ function findDeepestNodeAtPosition(
   return result;
 }
 
-async function mayBeLitStaticValue(type: Type): Promise<boolean> {
+async function mayBeLitStaticValue(
+  checker: Checker,
+  type: Type,
+  seen = new Set<string>()
+): Promise<boolean> {
   if (type.flags & (TypeFlags.Any | TypeFlags.Unknown) || type.isErrorType()) {
     return true;
   }
-  if (type.isUnionType()) {
+  if (type.isUnionType() || type.isIntersectionType()) {
     for (const constituent of await type.getTypes()) {
-      if (await mayBeLitStaticValue(constituent)) return true;
+      if (await mayBeLitStaticValue(checker, constituent, seen)) return true;
     }
     return false;
   }
@@ -592,9 +597,34 @@ async function mayBeLitStaticValue(type: Type): Promise<boolean> {
   const symbol = await type.getSymbol();
   const declaration = symbol ? await selectDeclaration(symbol) : undefined;
   const fileName = declaration?.getSourceFile().fileName.replaceAll('\\', '/');
-  return (
+  if (
     symbol?.name === 'StaticValue' &&
     fileName?.includes('/node_modules/lit-html/') === true &&
     fileName.endsWith('/static.d.ts')
-  );
+  ) {
+    return true;
+  }
+
+  const declarationKey = declaration
+    ? `${fileName}:${declaration.getStart()}:${declaration.end}`
+    : undefined;
+  if (declarationKey) {
+    if (seen.has(declarationKey)) return false;
+    seen.add(declarationKey);
+  }
+
+  if (type.isTypeParameter()) {
+    const constraint = await type.getConstraint();
+    return constraint ? mayBeLitStaticValue(checker, constraint, seen) : true;
+  }
+
+  for (const baseType of (await type.getBaseTypes()) ?? []) {
+    if (await mayBeLitStaticValue(checker, baseType, seen)) return true;
+  }
+
+  if (symbol || type.flags & TypeFlags.Conditional) {
+    const constraint = await checker.getBaseConstraintOfType(type);
+    if (constraint) return mayBeLitStaticValue(checker, constraint, seen);
+  }
+  return false;
 }

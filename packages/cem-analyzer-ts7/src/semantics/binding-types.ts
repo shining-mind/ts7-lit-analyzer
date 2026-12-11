@@ -27,6 +27,19 @@ async function legacyBooleanSource(
     }
     return 'compatible';
   }
+  if (type.isIntersectionType()) {
+    let incomplete = false;
+    for (const constituent of await type.getTypes()) {
+      const result = await legacyBooleanSource(constituent);
+      if (result === 'compatible') return 'compatible';
+      if (result === 'incomplete') incomplete = true;
+    }
+    return incomplete ? 'incomplete' : 'incompatible-source';
+  }
+  if (type.isTypeParameter()) {
+    const constraint = await type.getConstraint();
+    return constraint ? legacyBooleanSource(constraint) : 'incomplete';
+  }
   return type.flags &
     (TypeFlags.Boolean |
       TypeFlags.BooleanLiteral |
@@ -39,11 +52,16 @@ async function legacyBooleanSource(
 async function acceptsBoolean(type: Type): Promise<boolean> {
   if (type.flags & TypeFlags.Any) return true;
   if (type.isErrorType()) return false;
-  if (type.isUnionType()) {
+  if (type.isUnionType() || type.isIntersectionType()) {
+    // Keep the legacy boolean-compatible target policy, not exact assignability.
     for (const constituent of await type.getTypes()) {
       if (await acceptsBoolean(constituent)) return true;
     }
     return false;
+  }
+  if (type.isTypeParameter()) {
+    const constraint = await type.getConstraint();
+    return constraint ? acceptsBoolean(constraint) : false;
   }
   return Boolean(type.flags & (TypeFlags.Boolean | TypeFlags.BooleanLiteral));
 }

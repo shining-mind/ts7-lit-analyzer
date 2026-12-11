@@ -149,9 +149,37 @@ test('session detects possible static values from real checker types', async () 
   const source = `
 import {html} from 'lit';
 import {html as staticHtml, literal, unsafeStatic} from 'lit/static-html.js';
+import type {StaticValue} from 'lit-html/static.js';
+type StaticAlias = StaticValue;
+interface ExtendedStatic extends StaticValue {}
+declare const aliasValue: StaticAlias;
+declare const extendedValue: ExtendedStatic;
+declare const intersectionValue: StaticValue & {readonly extra?: string};
+function acceptStatic<T extends StaticValue>(staticParameter: T) {
+  staticParameter;
+}
+function acceptString<T extends string>(ordinaryParameter: T) {
+  ordinaryParameter;
+}
+function acceptUnknown<T>(unconstrainedParameter: T) {
+  unconstrainedParameter;
+}
+function acceptConditionalStatic<T extends StaticValue>(
+  conditionalStaticParameter: T extends StaticValue ? T : string
+) {
+  conditionalStaticParameter;
+}
+function acceptConditionalString<T extends string>(
+  conditionalStringParameter: T extends string ? T : number
+) {
+  conditionalStringParameter;
+}
 const ordinary = 'value';
 const staticLiteral = literal\`div\`;
 const staticUnsafe = unsafeStatic('div');
+aliasValue;
+extendedValue;
+intersectionValue;
 html\`<p>\${ordinary}</p>\`;
 staticHtml\`<\${staticLiteral}></\${staticLiteral}>\`;
 staticHtml\`<p>\${staticUnsafe}</p>\`;
@@ -166,10 +194,82 @@ staticHtml\`<p>\${staticUnsafe}</p>\`;
       source,
       'staticUnsafe}</p>'
     );
+    const aliasValue = await referenceAt(session, source, 'aliasValue;');
+    const extendedValue = await referenceAt(session, source, 'extendedValue;');
+    const intersectionValue = await referenceAt(
+      session,
+      source,
+      'intersectionValue;'
+    );
+    const staticParameter = await referenceAt(
+      session,
+      source,
+      'staticParameter;'
+    );
+    const ordinaryParameter = await referenceAt(
+      session,
+      source,
+      'ordinaryParameter;'
+    );
+    const unconstrainedParameter = await referenceAt(
+      session,
+      source,
+      'unconstrainedParameter;'
+    );
+    const conditionalStaticParameter = await referenceAt(
+      session,
+      source,
+      'conditionalStaticParameter;'
+    );
+    const conditionalStringParameter = await referenceAt(
+      session,
+      source,
+      'conditionalStringParameter;'
+    );
 
     assert.equal(await session.mayBeLitStaticValue(ordinary), false);
     assert.equal(await session.mayBeLitStaticValue(staticLiteral), true);
     assert.equal(await session.mayBeLitStaticValue(staticUnsafe), true);
+    assert.equal(await session.mayBeLitStaticValue(aliasValue), true);
+    assert.equal(await session.mayBeLitStaticValue(extendedValue), true);
+    assert.equal(await session.mayBeLitStaticValue(intersectionValue), true);
+    assert.equal(await session.mayBeLitStaticValue(staticParameter), true);
+    assert.equal(await session.mayBeLitStaticValue(ordinaryParameter), false);
+    assert.equal(
+      await session.mayBeLitStaticValue(unconstrainedParameter),
+      true
+    );
+    assert.equal(
+      await session.mayBeLitStaticValue(conditionalStaticParameter),
+      true
+    );
+    assert.equal(
+      await session.mayBeLitStaticValue(conditionalStringParameter),
+      false
+    );
+  } finally {
+    await session.dispose();
+  }
+});
+
+test('session normalizes relative paths for exact-range type queries', async () => {
+  const source = `
+declare const html: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;
+declare const value: string;
+html\`<p>\${value}</p>\`;
+`;
+  const session = await createDiscoverySession(options(source));
+
+  try {
+    const records = await session.extractTaggedTemplates('index.ts');
+    const expression = records[0]?.expressions[0];
+    assert.ok(expression);
+    const reference = await session.getTypeAtRange(
+      'index.ts',
+      expression.range
+    );
+    assert.ok(reference);
+    assert.equal(await session.getTypeText(reference), 'string');
   } finally {
     await session.dispose();
   }

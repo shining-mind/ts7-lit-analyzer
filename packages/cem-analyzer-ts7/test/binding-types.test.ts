@@ -10,7 +10,9 @@ import {
 const fileName = '/virtual/index.ts';
 const source = `
 declare const booleanValue: boolean;
+declare const trueValue: true;
 declare const nullableBoolean: boolean | null | undefined;
+declare const intersectionBoolean: boolean & {};
 declare const stringValue: string;
 declare const anyValue: any;
 declare const unknownValue: unknown;
@@ -19,8 +21,19 @@ declare const fn: () => void;
 declare const listener: {handleEvent(event: Event): void};
 declare const badListener: {handleEvent: number};
 declare const numberValue: number;
+function acceptBoolean<T extends boolean>(booleanParameter: T) {
+  booleanParameter;
+}
+function acceptString<T extends string>(stringParameter: T) {
+  stringParameter;
+}
+function acceptUnknown<T>(unconstrainedParameter: T) {
+  unconstrainedParameter;
+}
 nullableBoolean;
+intersectionBoolean;
 booleanValue;
+trueValue;
 stringValue;
 anyValue;
 unknownValue;
@@ -52,13 +65,52 @@ test('checker-backed boolean binding distinguishes source, target, any, and inco
 
   try {
     const booleanValue = await referenceAt(session, 'booleanValue');
+    const trueValue = await referenceAt(session, 'trueValue');
     const nullableBoolean = await referenceAt(session, 'nullableBoolean');
+    const intersectionBoolean = await referenceAt(
+      session,
+      'intersectionBoolean'
+    );
+    const booleanParameter = await referenceAt(session, 'booleanParameter');
+    const stringParameter = await referenceAt(session, 'stringParameter');
+    const unconstrainedParameter = await referenceAt(
+      session,
+      'unconstrainedParameter'
+    );
     const stringValue = await referenceAt(session, 'stringValue');
     const anyValue = await referenceAt(session, 'anyValue');
     const unknownValue = await referenceAt(session, 'unknownValue');
 
     assert.equal(
       await session.checkBooleanBinding(nullableBoolean, booleanValue),
+      'compatible'
+    );
+    assert.equal(
+      await session.checkBooleanBinding(intersectionBoolean, booleanValue),
+      'compatible'
+    );
+    assert.equal(
+      await session.checkBooleanBinding(booleanParameter, booleanValue),
+      'compatible'
+    );
+    assert.equal(
+      await session.checkBooleanBinding(booleanValue, booleanParameter),
+      'compatible'
+    );
+    assert.equal(
+      await session.checkBooleanBinding(stringParameter, booleanValue),
+      'incompatible-source'
+    );
+    assert.equal(
+      await session.checkBooleanBinding(unconstrainedParameter, booleanValue),
+      'incomplete'
+    );
+    assert.equal(
+      await session.checkBooleanBinding(booleanValue, unconstrainedParameter),
+      'incompatible-target'
+    );
+    assert.equal(
+      await session.checkBooleanBinding(booleanValue, trueValue),
       'compatible'
     );
     assert.equal(
