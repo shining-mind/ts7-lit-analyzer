@@ -1,73 +1,77 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {
-  TaggedTemplateRecord,
-  TaggedTemplateSegment,
-} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import type {TaggedTemplateRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {createRegistrySession} from '../dist/index.js';
 import {
   buildVirtualTemplate,
   mapSourcePosition,
   mapVirtualPosition,
 } from '../dist/template/source-map.js';
 
-function record(
-  staticSegments: TaggedTemplateSegment[],
-  expressions: TaggedTemplateRecord['expressions'] = []
-): TaggedTemplateRecord {
-  return {
-    projectId: 'project',
-    snapshotId: 'snapshot',
-    fileName: '/virtual/index.ts',
-    range: {start: 0, end: 100},
-    tag: {range: {start: 0, end: 4}, text: 'html'},
-    staticSegments,
-    expressions,
-  };
+async function extractTemplate(templateSource: string): Promise<{
+  record: TaggedTemplateRecord;
+  source: string;
+}> {
+  const fileName = '/virtual/index.ts';
+  const source = [
+    'declare const html: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;',
+    templateSource,
+  ].join('\n');
+  const session = await createRegistrySession({
+    mode: 'standalone',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName],
+    files: [{fileName, text: source}],
+  });
+
+  try {
+    const records = await session.extractTaggedTemplates(fileName);
+    assert.equal(records.length, 1);
+    return {record: records[0]!, source};
+  } finally {
+    await session.dispose();
+  }
 }
 
-function segment(
-  rawText: string,
-  cookedText: string | undefined,
-  start = 10
-): TaggedTemplateSegment {
-  return {
-    rawRange: {start, end: start + rawText.length},
-    rawText,
-    ...(cookedText === undefined ? {} : {cookedText}),
-  };
-}
-
-test('maps ordinary runs and interpolation markers in both directions', () => {
-  const template = record(
-    [segment('<p>', '<p>'), segment('</p>', '</p>', 30)],
-    [{range: {start: 22, end: 27}, interpolationRange: {start: 20, end: 29}}]
+test('maps ordinary runs and interpolation markers in both directions', async () => {
+  const {record, source} = await extractTemplate(
+    ['declare const value: string;', 'html`<p>${value}</p>`;'].join('\n')
   );
-  const document = buildVirtualTemplate(template, ['MARKER']);
+  const document = buildVirtualTemplate(record, ['MARKER']);
+  const staticStart = record.staticSegments[0]!.rawRange.start;
+  const expression = record.expressions[0]!;
 
   assert.equal(document.text, '<p>MARKER</p>');
   assert.deepEqual(document.issues, []);
   assert.deepEqual(mapVirtualPosition(document.mappings, 1), {
     mapping: document.mappings[0]!,
-    sourcePosition: 11,
+    sourcePosition: staticStart + 1,
   });
-  assert.deepEqual(mapSourcePosition(document.mappings, 12), {
+  assert.deepEqual(mapSourcePosition(document.mappings, staticStart + 2), {
     mapping: document.mappings[0]!,
     virtualPosition: 2,
   });
 
   const marker = mapVirtualPosition(document.mappings, 4);
   assert.equal(marker?.mapping.kind, 'interpolation');
-  assert.deepEqual(marker?.mapping.sourceRange, {start: 20, end: 29});
-  assert.deepEqual(marker?.mapping.expressionRange, {start: 22, end: 27});
+  assert.deepEqual(marker?.mapping.sourceRange, expression.interpolationRange);
+  assert.deepEqual(marker?.mapping.expressionRange, expression.range);
   assert.equal(marker?.sourcePosition, undefined);
 
-  const sourceMarker = mapSourcePosition(document.mappings, 24);
+  const sourceMarker = mapSourcePosition(
+    document.mappings,
+    expression.range.start + 2
+  );
   assert.equal(sourceMarker?.mapping.kind, 'interpolation');
   assert.equal(sourceMarker?.virtualPosition, undefined);
+  assert.equal(
+    source.slice(expression.range.start, expression.range.end),
+    'value'
+  );
 });
 
-test('maps supported escape families to their enclosing raw ranges', () => {
+test('maps supported escape families to their enclosing raw ranges', async () => {
   const cases = [
     ['\\n', '\n'],
     ['\\t', '\t'],
@@ -80,15 +84,17 @@ test('maps supported escape families to their enclosing raw ranges', () => {
   ] as const;
 
   for (const [rawText, cookedText] of cases) {
-    const document = buildVirtualTemplate(
-      record([segment(rawText, cookedText)]),
-      []
-    );
+    const {record} = await extractTemplate(`html\`${rawText}\`;`);
+    const segment = record.staticSegments[0]!;
+    const document = buildVirtualTemplate(record, []);
+
+    assert.equal(segment.rawText, rawText);
+    assert.equal(segment.cookedText, cookedText);
     assert.equal(document.text, cookedText, rawText);
     assert.equal(document.mappings.length, 1, rawText);
     assert.deepEqual(document.mappings[0], {
       kind: 'enclosing',
-      sourceRange: {start: 10, end: 10 + rawText.length},
+      sourceRange: segment.rawRange,
       virtualRange: {start: 0, end: cookedText.length},
     });
     assert.equal(
@@ -96,18 +102,21 @@ test('maps supported escape families to their enclosing raw ranges', () => {
       undefined
     );
     assert.equal(
-      mapSourcePosition(document.mappings, 10)?.mapping.kind,
+      mapSourcePosition(document.mappings, segment.rawRange.start)?.mapping
+        .kind,
       'enclosing'
     );
   }
 });
 
-test('maps CRLF and CR normalization without byte-based offsets', () => {
-  const document = buildVirtualTemplate(
-    record([segment('a\r\nb\rc', 'a\nb\nc')]),
-    []
-  );
+test('maps CRLF and CR normalization without byte-based offsets', async () => {
+  const {record} = await extractTemplate('html`a\r\nb\rc`;');
+  const segment = record.staticSegments[0]!;
+  const start = segment.rawRange.start;
+  const document = buildVirtualTemplate(record, []);
 
+  assert.equal(segment.rawText, 'a\r\nb\rc');
+  assert.equal(segment.cookedText, 'a\nb\nc');
   assert.equal(document.text, 'a\nb\nc');
   assert.deepEqual(
     document.mappings.map((mapping) => ({
@@ -118,27 +127,27 @@ test('maps CRLF and CR normalization without byte-based offsets', () => {
     [
       {
         kind: 'exact',
-        sourceRange: {start: 10, end: 11},
+        sourceRange: {start, end: start + 1},
         virtualRange: {start: 0, end: 1},
       },
       {
         kind: 'enclosing',
-        sourceRange: {start: 11, end: 13},
+        sourceRange: {start: start + 1, end: start + 3},
         virtualRange: {start: 1, end: 2},
       },
       {
         kind: 'exact',
-        sourceRange: {start: 13, end: 14},
+        sourceRange: {start: start + 3, end: start + 4},
         virtualRange: {start: 2, end: 3},
       },
       {
         kind: 'enclosing',
-        sourceRange: {start: 14, end: 15},
+        sourceRange: {start: start + 4, end: start + 5},
         virtualRange: {start: 3, end: 4},
       },
       {
         kind: 'exact',
-        sourceRange: {start: 15, end: 16},
+        sourceRange: {start: start + 5, end: start + 6},
         virtualRange: {start: 4, end: 5},
       },
     ]
@@ -148,53 +157,65 @@ test('maps CRLF and CR normalization without byte-based offsets', () => {
     'enclosing'
   );
   assert.equal(
-    mapSourcePosition(document.mappings, 12)?.mapping.kind,
+    mapSourcePosition(document.mappings, start + 2)?.mapping.kind,
     'enclosing'
   );
 });
 
-test('preserves UTF-16 ranges around non-BMP Unicode', () => {
-  const document = buildVirtualTemplate(
-    record([segment('😀.count', '😀.count')]),
-    []
-  );
+test('preserves UTF-16 ranges around non-BMP Unicode', async () => {
+  const {record} = await extractTemplate('html`😀.count`;');
+  const start = record.staticSegments[0]!.rawRange.start;
+  const document = buildVirtualTemplate(record, []);
 
   assert.equal(document.text.length, 8);
   assert.deepEqual(mapVirtualPosition(document.mappings, 3), {
     mapping: document.mappings[0]!,
-    sourcePosition: 13,
+    sourcePosition: start + 3,
   });
-  assert.deepEqual(mapSourcePosition(document.mappings, 15), {
+  assert.deepEqual(mapSourcePosition(document.mappings, start + 5), {
     mapping: document.mappings[0]!,
     virtualPosition: 5,
   });
 });
 
-test('maps omitted line continuations to virtual boundaries', () => {
+test('maps omitted line continuations to virtual boundaries', async () => {
   for (const rawText of ['a\\\nb', 'a\\\rb', 'a\\\r\nb']) {
-    const document = buildVirtualTemplate(record([segment(rawText, 'ab')]), []);
+    const {record} = await extractTemplate(`html\`${rawText}\`;`);
+    const start = record.staticSegments[0]!.rawRange.start;
+    const document = buildVirtualTemplate(record, []);
+
     assert.equal(document.text, 'ab');
     const boundary = document.mappings.find(
       (mapping) => mapping.kind === 'boundary'
     );
     assert.ok(boundary);
     assert.deepEqual(boundary.sourceRange, {
-      start: 11,
-      end: 10 + rawText.length - 1,
+      start: start + 1,
+      end: start + rawText.length - 1,
     });
     assert.deepEqual(boundary.virtualRange, {start: 1, end: 1});
-    assert.equal(mapSourcePosition(document.mappings, 11)?.mapping, boundary);
     assert.equal(
-      mapSourcePosition(document.mappings, 11)?.virtualPosition,
+      mapSourcePosition(document.mappings, start + 1)?.mapping,
+      boundary
+    );
+    assert.equal(
+      mapSourcePosition(document.mappings, start + 1)?.virtualPosition,
       undefined
     );
     assert.equal(mapVirtualPosition(document.mappings, 1)?.mapping, boundary);
   }
 });
 
-test('reports unavailable cooked text without treating raw text as cooked', () => {
+test('reports unavailable cooked text without treating raw text as cooked', async () => {
+  const {record} = await extractTemplate('html`\\u{ZZ}`;');
+  const segment = record.staticSegments[0]!;
+
+  // Pinned TS7 reports invalid escapes as raw cooked text, so model the missing-cooked contract explicitly.
   const document = buildVirtualTemplate(
-    record([segment('\\invalid', undefined)]),
+    {
+      ...record,
+      staticSegments: [{rawRange: segment.rawRange, rawText: segment.rawText}],
+    },
     []
   );
 
@@ -205,7 +226,7 @@ test('reports unavailable cooked text without treating raw text as cooked', () =
       code: 'cooked-text-unavailable',
       message: 'The cooked template segment is unavailable.',
       fileName: '/virtual/index.ts',
-      range: {start: 10, end: 18},
+      range: segment.rawRange,
     },
   ]);
 });

@@ -1,63 +1,45 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {
-  TaggedTemplateRecord,
-  TaggedTemplateSegment,
-} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import type {TaggedTemplateRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {createRegistrySession} from '../dist/index.js';
 import {
   createExpressionMarkers,
   parseLitTemplate,
 } from '../dist/template/lit-document.js';
 
-function makeTemplate(
-  staticText: readonly string[],
-  expressionText: readonly string[]
-): {record: TaggedTemplateRecord; source: string} {
-  let source = '';
-  const staticSegments: TaggedTemplateSegment[] = [];
-  const expressions: TaggedTemplateRecord['expressions'] = [];
+async function extractTemplates(templateSource: string): Promise<{
+  records: TaggedTemplateRecord[];
+  source: string;
+}> {
+  const fileName = '/virtual/index.ts';
+  const source = [
+    'declare const html: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;',
+    templateSource,
+  ].join('\n');
+  const session = await createRegistrySession({
+    mode: 'standalone',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName],
+    files: [{fileName, text: source}],
+  });
 
-  for (let index = 0; index < staticText.length; index++) {
-    const rawText = staticText[index]!;
-    const rawStart = source.length;
-    source += rawText;
-    staticSegments.push({
-      rawRange: {start: rawStart, end: source.length},
-      rawText,
-      cookedText: rawText,
-    });
-
-    const currentExpression = expressionText[index];
-    if (currentExpression !== undefined) {
-      const interpolationStart = source.length;
-      source += '${';
-      const expressionStart = source.length;
-      source += currentExpression;
-      expressions.push({
-        range: {start: expressionStart, end: source.length},
-        interpolationRange: {start: interpolationStart, end: source.length + 1},
-      });
-      source += '}';
-    }
+  try {
+    return {records: await session.extractTaggedTemplates(fileName), source};
+  } finally {
+    await session.dispose();
   }
-
-  return {
-    source,
-    record: {
-      projectId: 'project',
-      snapshotId: 'snapshot',
-      fileName: '/virtual/index.ts',
-      range: {start: 0, end: source.length},
-      tag: {range: {start: 0, end: 4}, text: 'html'},
-      staticSegments,
-      expressions,
-    },
-  };
 }
 
-test('uses collision-resistant deterministic expression markers', () => {
-  const {record} = makeTemplate(['<p>__ts7_lit_0__', '</p>'], ['value']);
+test('uses collision-resistant deterministic expression markers', async () => {
+  const {records} = await extractTemplates(
+    [
+      'declare const value: string;',
+      'html`<p>__ts7_lit_0__${value}</p>`;',
+    ].join('\n')
+  );
+  assert.equal(records.length, 1);
+  const record = records[0]!;
   const first = createExpressionMarkers(record);
   const second = createExpressionMarkers(record);
 
@@ -72,12 +54,15 @@ test('uses collision-resistant deterministic expression markers', () => {
   assert.equal(document.bindings[0]?.expressionIndexes[0], 0);
 });
 
-test('parses multiple expression-only properties with original casing and exact ranges', () => {
-  const {record, source} = makeTemplate(
-    ['<counter-element .itemCount=', ' .count=', '></counter-element>'],
-    ['first', 'second']
+test('parses multiple expression-only properties with original casing and exact ranges', async () => {
+  const {records, source} = await extractTemplates(
+    [
+      'declare const first: string, second: string;',
+      'html`<counter-element .itemCount=${first} .count=${second}></counter-element>`;',
+    ].join('\n')
   );
-  const document = parseLitTemplate(record);
+  assert.equal(records.length, 1);
+  const document = parseLitTemplate(records[0]!);
   const properties = document.bindings.filter(
     (binding) => binding.kind === 'property'
   );
@@ -113,12 +98,15 @@ test('parses multiple expression-only properties with original casing and exact 
   );
 });
 
-test('parses boolean and event names without their modifiers', () => {
-  const {record, source} = makeTemplate(
-    ['<counter-element ?active=', ' @change=', '></counter-element>'],
-    ['enabled', 'handler']
+test('parses boolean and event names without their modifiers', async () => {
+  const {records, source} = await extractTemplates(
+    [
+      'declare const enabled: boolean, handler: () => void;',
+      'html`<counter-element ?active=${enabled} @change=${handler}></counter-element>`;',
+    ].join('\n')
   );
-  const document = parseLitTemplate(record);
+  assert.equal(records.length, 1);
+  const document = parseLitTemplate(records[0]!);
 
   assert.deepEqual(
     document.bindings.map((binding) => ({
@@ -144,17 +132,26 @@ test('parses boolean and event names without their modifiers', () => {
   );
 });
 
-test('keeps nested templates as independent documents', () => {
-  const nested = makeTemplate(
-    ['<counter-element .count=', '></counter-element>'],
-    ['value']
+test('keeps nested templates as independent documents', async () => {
+  const {records, source} = await extractTemplates(
+    [
+      'declare const value: number;',
+      'html`<div>${html`<counter-element .count=${value}></counter-element>`}</div>`;',
+    ].join('\n')
   );
-  const outer = makeTemplate(
-    ['<div>', '</div>'],
-    ['html`<counter-element .count=${value}></counter-element>`']
+  assert.equal(records.length, 2);
+  const outer = records.find((record) =>
+    source.slice(record.range.start, record.range.end).startsWith('html`<div>')
   );
-  const outerDocument = parseLitTemplate(outer.record);
-  const nestedDocument = parseLitTemplate(nested.record);
+  const nested = records.find((record) =>
+    source
+      .slice(record.range.start, record.range.end)
+      .startsWith('html`<counter-element')
+  );
+  assert.ok(outer);
+  assert.ok(nested);
+  const outerDocument = parseLitTemplate(outer);
+  const nestedDocument = parseLitTemplate(nested);
 
   assert.deepEqual(
     outerDocument.elements.map((element) => element.tagName),
@@ -171,17 +168,15 @@ test('keeps nested templates as independent documents', () => {
   assert.equal(nestedDocument.bindings[0]?.kind, 'property');
 });
 
-test('retains mixed and unsupported structures without semantic-ready shapes', () => {
-  const {record} = makeTemplate(
+test('retains mixed and unsupported structures without semantic-ready shapes', async () => {
+  const {records} = await extractTemplates(
     [
-      '<counter-element .count="before ',
-      ' after" title=',
-      '><span>',
-      '</span></counter-element>',
-    ],
-    ['count', 'title', 'child']
+      'declare const count: number, title: string, child: string;',
+      'html`<counter-element .count="before ${count} after" title=${title}><span>${child}</span></counter-element>`;',
+    ].join('\n')
   );
-  const document = parseLitTemplate(record);
+  assert.equal(records.length, 1);
+  const document = parseLitTemplate(records[0]!);
 
   assert.deepEqual(
     document.bindings.map(({kind, shape}) => ({kind, shape})),
@@ -193,12 +188,15 @@ test('retains mixed and unsupported structures without semantic-ready shapes', (
   );
 });
 
-test('marks static-value uncertainty and returns immutable documents', () => {
-  const {record} = makeTemplate(
-    ['<', ' .count=', '></', '>'],
-    ['tag', 'value', 'tag']
+test('marks static-value uncertainty and returns immutable documents', async () => {
+  const {records} = await extractTemplates(
+    [
+      'declare const tag: string, value: number;',
+      'html`<${tag} .count=${value}></${tag}>`;',
+    ].join('\n')
   );
-  const document = parseLitTemplate(record, {
+  assert.equal(records.length, 1);
+  const document = parseLitTemplate(records[0]!, {
     uncertainExpressionIndexes: [0, 2],
   });
 
@@ -212,9 +210,15 @@ test('marks static-value uncertainty and returns immutable documents', () => {
   assert.equal(Object.isFrozen(document.mappings), true);
 });
 
-test('tolerates incomplete markup and rejects implicit elements', () => {
-  const incomplete = makeTemplate(['<counter-element .count=', ''], ['value']);
-  const document = parseLitTemplate(incomplete.record);
+test('tolerates incomplete markup and rejects implicit elements', async () => {
+  const {records} = await extractTemplates(
+    [
+      'declare const value: number;',
+      'html`<counter-element .count=${value}`;',
+    ].join('\n')
+  );
+  assert.equal(records.length, 1);
+  const document = parseLitTemplate(records[0]!);
 
   assert.equal(
     document.issues.some((issue) => issue.code === 'html-parse-error'),
@@ -234,9 +238,15 @@ test('tolerates incomplete markup and rejects implicit elements', () => {
   );
 });
 
-test('keeps fallback bindings uncertain outside a parsed start tag', () => {
-  const {record} = makeTemplate(['<p>plain text < .count=', ''], ['value']);
-  const document = parseLitTemplate(record);
+test('keeps fallback bindings uncertain outside a parsed start tag', async () => {
+  const {records} = await extractTemplates(
+    [
+      'declare const value: number;',
+      'html`<p>plain text < .count=${value}`;',
+    ].join('\n')
+  );
+  assert.equal(records.length, 1);
+  const document = parseLitTemplate(records[0]!);
   const fallback = document.bindings.find(
     (binding) => binding.kind === 'property' && binding.name === 'count'
   );
