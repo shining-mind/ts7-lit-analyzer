@@ -88,4 +88,4 @@
 
 ## Measurement evidence
 
-`probes/template-analysis.mjs` separates extraction request metrics from zero-request virtual-document/parse5 work, checks one real diagnostic in normal and instrumented modes, and asserts zero normal-mode timing retrievals. Its warm section records eight requests for repeated analysis and zero requests for hover after analysis. The dated small-fixture record is in `docs/performance.md`; it establishes no representative-project budget.
+`probes/template-analysis.mjs` separates extraction request metrics from zero-request virtual-document/parse5 work, checks one real diagnostic in normal and instrumented modes, and asserts zero normal-mode timing retrievals. Its warm section records eight requests for repeated analysis and zero requests for hover after analysis. The dated small-fixture record is in `docs/performance.md`; it establishes no representative-project budget. TS7-specific API observations and limitations are recorded separately in [Template-analysis API evidence](../../../docs/research/2026-12-11-template-analysis-api.md).
