@@ -146,9 +146,16 @@ test('forwards template extraction and expression semantics with validation', as
       expression.range.start
     );
     assert.ok(reference);
-    assert.equal(await session.mayBeLitStaticValue(reference), false);
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(reference),
+      false
+    );
     await assert.rejects(
-      session.mayBeLitStaticValue({...reference, id: 'forged'}),
+      session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue({...reference, id: 'forged'}),
       /reference|snapshot/i
     );
 

@@ -5,6 +5,7 @@ import type {
   DiscoveryOperationOptions,
   SemanticReference,
   TaggedTemplateRecord,
+  TemplateBindingSemantics,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 import type {AnalyzerDiagnostic, SourceRange} from '../contracts.js';
@@ -98,6 +99,7 @@ interface DocumentHistoryEntry {
 
 class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   private readonly registry: RegistrySession;
+  private readonly litSemantics: TemplateBindingSemantics;
   private readonly retentionBound: number;
   private readonly documentHistory = new Map<string, DocumentHistoryEntry>();
   private retainedSnapshotIds: string[] = [];
@@ -109,6 +111,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       throw new Error('retentionBound must be a non-negative integer.');
     }
     this.registry = registry;
+    this.litSemantics = registry.getTemplateBindingSemantics('lit');
     this.retentionBound = retentionBound;
   }
 
@@ -158,7 +161,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
             );
             if (
               !reference ||
-              (await this.registry.mayBeLitStaticValue(reference, options))
+              (await this.litSemantics.mayBeStaticValue(reference, options))
             ) {
               uncertainExpressionIndexes.push(index);
             }
@@ -579,7 +582,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
 
-    const compatibility = await this.registry.checkBooleanBinding(
+    const compatibility = await this.litSemantics.checkBooleanBinding(
       source,
       target.reference,
       options
@@ -650,7 +653,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
 
-    const compatibility = await this.registry.checkEventListener(
+    const compatibility = await this.litSemantics.checkEventListener(
       source,
       options
     );

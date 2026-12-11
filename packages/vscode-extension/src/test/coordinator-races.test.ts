@@ -112,17 +112,21 @@ function controlledSession(fileName: string): ControlledSession {
     async extractTaggedTemplates() {
       return [];
     },
-    async mayBeLitStaticValue() {
-      return false;
+    getTemplateBindingSemantics() {
+      return {
+        async mayBeStaticValue() {
+          return false;
+        },
+        async checkBooleanBinding() {
+          return 'compatible';
+        },
+        async checkEventListener() {
+          return 'compatible';
+        },
+      };
     },
     async getTypeText() {
       return 'unknown';
-    },
-    async checkBooleanBinding() {
-      return 'compatible';
-    },
-    async checkEventListener() {
-      return 'compatible';
     },
     async collect() {
       return current;

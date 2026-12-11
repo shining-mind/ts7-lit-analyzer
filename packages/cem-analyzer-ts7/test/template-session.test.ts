@@ -227,24 +227,70 @@ staticHtml\`<p>\${staticUnsafe}</p>\`;
       'conditionalStringParameter;'
     );
 
-    assert.equal(await session.mayBeLitStaticValue(ordinary), false);
-    assert.equal(await session.mayBeLitStaticValue(staticLiteral), true);
-    assert.equal(await session.mayBeLitStaticValue(staticUnsafe), true);
-    assert.equal(await session.mayBeLitStaticValue(aliasValue), true);
-    assert.equal(await session.mayBeLitStaticValue(extendedValue), true);
-    assert.equal(await session.mayBeLitStaticValue(intersectionValue), true);
-    assert.equal(await session.mayBeLitStaticValue(staticParameter), true);
-    assert.equal(await session.mayBeLitStaticValue(ordinaryParameter), false);
     assert.equal(
-      await session.mayBeLitStaticValue(unconstrainedParameter),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(ordinary),
+      false
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(staticLiteral),
       true
     );
     assert.equal(
-      await session.mayBeLitStaticValue(conditionalStaticParameter),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(staticUnsafe),
       true
     );
     assert.equal(
-      await session.mayBeLitStaticValue(conditionalStringParameter),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(aliasValue),
+      true
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(extendedValue),
+      true
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(intersectionValue),
+      true
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(staticParameter),
+      true
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(ordinaryParameter),
+      false
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(unconstrainedParameter),
+      true
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(conditionalStaticParameter),
+      true
+    );
+    assert.equal(
+      await session
+        .getTemplateBindingSemantics('lit')
+        .mayBeStaticValue(conditionalStringParameter),
       false
     );
   } finally {

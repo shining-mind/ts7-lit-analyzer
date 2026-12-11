@@ -1,18 +1,18 @@
 import {
   createDiscoverySession,
-  type BooleanBindingCompatibility,
   type DiscoveryOperationOptions,
   type DiscoveryOptions,
   type DiscoveryResult,
   type DiscoverySession,
   type DiscoveryTimingInfo,
-  type EventListenerCompatibility,
+  type FrameworkName,
   type LazyDiscoverySession,
   type MemberTypeQuery,
   type SemanticReference,
   type SourceOverlay,
   type SourceRange,
   type TaggedTemplateRecord,
+  type TemplateBindingSemantics,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 import {
@@ -85,30 +85,16 @@ export interface RegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<TaggedTemplateRecord[]>;
 
-  /** Returns whether an expression may be a Lit static value. */
-  mayBeLitStaticValue(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<boolean>;
+  /** Returns template-binding semantics for a registered framework strategy. */
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics;
 
   /** Materializes checker-provided display text for a semantic reference. */
   getTypeText(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions
   ): Promise<string>;
-
-  /** Applies the local legacy boolean-binding policy to real checker types. */
-  checkBooleanBinding(
-    source: SemanticReference,
-    target: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<BooleanBindingCompatibility>;
-
-  /** Checks whether a real type has a Lit-compatible listener shape. */
-  checkEventListener(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<EventListenerCompatibility>;
 
   /**
    * Checks assignability through the TypeScript checker. Both references must
@@ -301,12 +287,11 @@ class RegistrySessionImpl implements LazyRegistrySession {
     return this.engine.extractTaggedTemplates(fileName, options);
   }
 
-  async mayBeLitStaticValue(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<boolean> {
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics {
     this.ensureActive();
-    return this.engine.mayBeLitStaticValue(reference, options);
+    return this.engine.getTemplateBindingSemantics(framework);
   }
 
   async getTypeText(
@@ -315,23 +300,6 @@ class RegistrySessionImpl implements LazyRegistrySession {
   ): Promise<string> {
     this.ensureActive();
     return this.engine.getTypeText(reference, options);
-  }
-
-  async checkBooleanBinding(
-    source: SemanticReference,
-    target: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<BooleanBindingCompatibility> {
-    this.ensureActive();
-    return this.engine.checkBooleanBinding(source, target, options);
-  }
-
-  async checkEventListener(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<EventListenerCompatibility> {
-    this.ensureActive();
-    return this.engine.checkEventListener(reference, options);
   }
 
   async isAssignable(

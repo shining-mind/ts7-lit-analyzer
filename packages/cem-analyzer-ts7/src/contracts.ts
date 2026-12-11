@@ -51,6 +51,8 @@ export interface SemanticReference {
   snapshotId: string;
 }
 
+export type FrameworkName = 'vanilla' | 'lit';
+
 export const AnalysisCapability = {
   registration: 1 << 0,
   semantics: 1 << 1,
@@ -144,6 +146,22 @@ export type BooleanBindingCompatibility =
 
 export type EventListenerCompatibility =
   'compatible' | 'incompatible' | 'incomplete';
+
+export interface TemplateBindingSemantics {
+  mayBeStaticValue(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean>;
+  checkBooleanBinding(
+    source: SemanticReference,
+    target: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<BooleanBindingCompatibility>;
+  checkEventListener(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<EventListenerCompatibility>;
+}
 
 export interface VirtualSourceFile {
   fileName: string;

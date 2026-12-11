@@ -5,18 +5,18 @@ import {API} from 'typescript/async';
 
 import {ComponentRegistry} from '../registry/component-registry.js';
 import type {
-  BooleanBindingCompatibility,
   DiscoveryOperationOptions,
   DiscoveryOptions,
   DiscoveryResult,
   DiscoveryTimingInfo,
-  EventListenerCompatibility,
+  FrameworkName,
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
   SourceOverlay,
   SourceRange,
   TaggedTemplateRecord,
+  TemplateBindingSemantics,
   WebComponentRecord,
 } from '../contracts.js';
 import {
@@ -39,6 +39,7 @@ import {SnapshotRetention} from './snapshot-retention.js';
 import {assertNotCancelled} from './operations.js';
 import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
 import {
+  builtInFrameworkStrategies,
   collectFrameworkMetadata,
   type ComponentFrameworkFragment,
 } from '../strategies/index.js';
@@ -77,23 +78,13 @@ export interface DiscoverySession {
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TaggedTemplateRecord[]>;
-  mayBeLitStaticValue(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<boolean>;
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics;
   getTypeText(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions
   ): Promise<string>;
-  checkBooleanBinding(
-    source: SemanticReference,
-    target: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<BooleanBindingCompatibility>;
-  checkEventListener(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<EventListenerCompatibility>;
   isAssignable(
     source: SemanticReference,
     target: SemanticReference,
@@ -579,15 +570,56 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return result;
   }
 
-  async mayBeLitStaticValue(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<boolean> {
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const result = await state.semantics.mayBeLitStaticValue(reference);
-    assertNotCancelled(options);
-    return result;
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics {
+    const templateSemantics = builtInFrameworkStrategies.find(
+      (strategy) => strategy.name === framework
+    )?.templateSemantics;
+    if (!templateSemantics) {
+      throw new Error(
+        `Template binding semantics are unavailable for framework '${framework}'.`
+      );
+    }
+    return {
+      mayBeStaticValue: async (reference, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const type = await state.semantics.resolveType(reference);
+        const result = await templateSemantics.mayBeStaticValue(
+          state.project.checker,
+          type
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+      checkBooleanBinding: async (source, target, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const [sourceType, targetType] = await Promise.all([
+          state.semantics.resolveType(source),
+          state.semantics.resolveType(target),
+        ]);
+        const result = await templateSemantics.checkBooleanBinding(
+          state.project.checker,
+          sourceType,
+          targetType
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+      checkEventListener: async (reference, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const type = await state.semantics.resolveType(reference);
+        const result = await templateSemantics.checkEventListener(
+          state.project.checker,
+          type
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+    };
   }
 
   async getTypeText(
@@ -597,29 +629,6 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     assertNotCancelled(options);
     const state = this.ensureActive();
     const result = await state.semantics.getTypeText(reference);
-    assertNotCancelled(options);
-    return result;
-  }
-
-  async checkBooleanBinding(
-    source: SemanticReference,
-    target: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<BooleanBindingCompatibility> {
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const result = await state.semantics.checkBooleanBinding(source, target);
-    assertNotCancelled(options);
-    return result;
-  }
-
-  async checkEventListener(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<EventListenerCompatibility> {
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const result = await state.semantics.checkEventListener(reference);
     assertNotCancelled(options);
     return result;
   }

@@ -64,6 +64,10 @@ test('checker-backed boolean binding distinguishes source, target, any, and inco
   });
 
   try {
+    assert.throws(
+      () => session.getTemplateBindingSemantics('vanilla'),
+      /unavailable/
+    );
     const booleanValue = await referenceAt(session, 'booleanValue');
     const trueValue = await referenceAt(session, 'trueValue');
     const nullableBoolean = await referenceAt(session, 'nullableBoolean');
@@ -82,51 +86,75 @@ test('checker-backed boolean binding distinguishes source, target, any, and inco
     const unknownValue = await referenceAt(session, 'unknownValue');
 
     assert.equal(
-      await session.checkBooleanBinding(nullableBoolean, booleanValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(nullableBoolean, booleanValue),
       'compatible'
     );
     assert.equal(
-      await session.checkBooleanBinding(intersectionBoolean, booleanValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(intersectionBoolean, booleanValue),
       'compatible'
     );
     assert.equal(
-      await session.checkBooleanBinding(booleanParameter, booleanValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(booleanParameter, booleanValue),
       'compatible'
     );
     assert.equal(
-      await session.checkBooleanBinding(booleanValue, booleanParameter),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(booleanValue, booleanParameter),
       'compatible'
     );
     assert.equal(
-      await session.checkBooleanBinding(stringParameter, booleanValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(stringParameter, booleanValue),
       'incompatible-source'
     );
     assert.equal(
-      await session.checkBooleanBinding(unconstrainedParameter, booleanValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(unconstrainedParameter, booleanValue),
       'incomplete'
     );
     assert.equal(
-      await session.checkBooleanBinding(booleanValue, unconstrainedParameter),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(booleanValue, unconstrainedParameter),
       'incompatible-target'
     );
     assert.equal(
-      await session.checkBooleanBinding(booleanValue, trueValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(booleanValue, trueValue),
       'compatible'
     );
     assert.equal(
-      await session.checkBooleanBinding(stringValue, booleanValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(stringValue, booleanValue),
       'incompatible-source'
     );
     assert.equal(
-      await session.checkBooleanBinding(booleanValue, stringValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(booleanValue, stringValue),
       'incompatible-target'
     );
     assert.equal(
-      await session.checkBooleanBinding(anyValue, anyValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(anyValue, anyValue),
       'compatible'
     );
     assert.equal(
-      await session.checkBooleanBinding(unknownValue, booleanValue),
+      await session
+        .getTemplateBindingSemantics('lit')
+        .checkBooleanBinding(unknownValue, booleanValue),
       'incomplete'
     );
   } finally {
@@ -155,7 +183,9 @@ test('checker-backed event listener accepts callables, handleEvent, nullish, and
     for (const [name, compatibility] of expected) {
       const reference = await referenceAt(session, name);
       assert.equal(
-        await session.checkEventListener(reference),
+        await session
+          .getTemplateBindingSemantics('lit')
+          .checkEventListener(reference),
         compatibility,
         name
       );

@@ -11,6 +11,7 @@ export type {
   DiscoveryResult,
   DocumentationEvidence,
   EventListenerCompatibility,
+  FrameworkName,
   MemberSemantics,
   MemberTypeQuery,
   PackageIdentity,
@@ -23,6 +24,7 @@ export type {
   TaggedTemplateRecord,
   TaggedTemplateSegment,
   TaggedTemplateTag,
+  TemplateBindingSemantics,
   VirtualSourceFile,
   WebComponentRecord,
 } from './contracts.js';
