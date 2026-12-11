@@ -75,18 +75,23 @@ export {
   type TemplateAnalysisResult,
   type TemplateAnalysisSession,
 } from './template/analysis.js';
-export type {
-  LitBindingKind,
-  LitBindingRecord,
-  LitBindingShape,
-  LitDocumentOptions,
-  LitElementRecord,
-  LitTemplateDocument,
+export {
+  createExpressionMarkers,
+  parseLitTemplate,
+  type LitBindingKind,
+  type LitBindingRecord,
+  type LitBindingShape,
+  type LitDocumentOptions,
+  type LitElementRecord,
+  type LitTemplateDocument,
 } from './template/lit-document.js';
-export type {
-  SourceMapping,
-  SourceMappingKind,
-  SourcePositionMapping,
-  VirtualPositionMapping,
-  VirtualTemplate,
+export {
+  buildVirtualTemplate,
+  mapSourcePosition,
+  mapVirtualPosition,
+  type SourceMapping,
+  type SourceMappingKind,
+  type SourcePositionMapping,
+  type VirtualPositionMapping,
+  type VirtualTemplate,
 } from './template/source-map.js';

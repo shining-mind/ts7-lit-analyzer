@@ -13,13 +13,14 @@ The package entry point exports:
 - eager and lazy single-project `RegistrySession` interfaces and `createRegistrySession`;
 - `TemplateAnalysisSession` for per-open-file analysis and serializable diagnostics;
 - host-neutral property completion, hover, and definition DTOs with UTF-16 offsets and canonical declaration evidence;
+- virtual-template construction, Lit document parsing, expression markers, and bidirectional source-position mapping utilities;
 - adopted discovery, component-record, provenance, tagged-template, and overlay contracts from `cem-analyzer-ts7`.
 
 The exported TypeScript declarations are the API reference. This guide does not duplicate individual method signatures. Core returns data only: CLI formatting, VS Code provider registration, LSP messages, and native-preview transport belong to their host integrations. The current binding diagnostics are fixed local checks, not a configurable rule registry or general rule-parity claim.
 
 ## Template documents and source mapping
 
-Lit template analysis uses cooked static segments and collision-resistant expression markers to build virtual HTML. Parse5 supplies tolerant HTML structure and virtual source locations; the analyzer retains original property casing and exact binding-name ranges separately from HTML's normalized attribute names. Incomplete markup and unavailable cooked text produce explicit issues rather than semantic success.
+Lit template analysis uses cooked static segments and collision-resistant expression markers to build virtual HTML. Parse5 supplies tolerant HTML structure and virtual source locations; the analyzer retains original property casing and exact binding-name ranges separately from HTML's normalized attribute names. `LitElementRecord` ranges use virtual-HTML UTF-16 offsets, while binding name and expression ranges use original TypeScript-source offsets. Hosts use `mapSourcePosition` and `mapVirtualPosition` when converting between these coordinate spaces. Incomplete markup and unavailable cooked text produce explicit issues rather than semantic success.
 
 The segmented map uses UTF-16 offsets and distinguishes four mapping kinds:
 
@@ -28,7 +29,7 @@ The segmented map uses UTF-16 offsets and distinguishes four mapping kinds:
 - `boundary` — omitted raw text, such as a line continuation, maps to a virtual insertion boundary;
 - `interpolation` — a virtual marker identifies both the original `${...}` extent and its nested expression range.
 
-Parsed template documents are immutable. A successor snapshot may reuse a document only when its complete extraction record and absolute source ranges are unchanged; changed or shifted records are rebuilt. Semantic checks never reuse old checker handles or results through this document cache. History is bounded by `TemplateAnalysisOptions.retentionBound` (one previous snapshot by default), and older entries are evicted after publication.
+Parsed template documents are immutable. A successor snapshot may reuse a document only when its complete extraction record and absolute source ranges are unchanged; changed or shifted records are rebuilt. Semantic checks never reuse old checker handles or results through this document cache. History is bounded by `TemplateAnalysisOptions.retentionBound` (one previous snapshot by default). Reused entries are stamped with the latest published snapshot, and entries unused within the retention window are evicted after publication.
 
 Static Lit HTML tags are recognized without evaluating or expanding `literal` or `unsafeStatic`. A possible static substitution makes the affected semantic region incomplete. Ordinary attribute conversion and mixed/directive bindings remain outside the current slice.
 

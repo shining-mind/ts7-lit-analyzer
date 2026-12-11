@@ -6,8 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {
   createRegistrySession,
   createTemplateAnalysisSession,
+  parseLitTemplate,
 } from '../../../../packages/analyzer-core/dist/index.js';
-import {parseLitTemplate} from '../../../../packages/analyzer-core/dist/template/lit-document.js';
 
 const fixtureDirectory = fileURLToPath(
   new URL('../../../../tests/fixtures/legacy/', import.meta.url)

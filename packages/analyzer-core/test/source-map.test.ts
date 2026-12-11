@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {TaggedTemplateRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
-import {createRegistrySession} from '../dist/index.js';
 import {
   buildVirtualTemplate,
+  createRegistrySession,
   mapSourcePosition,
   mapVirtualPosition,
-} from '../dist/template/source-map.js';
+} from '../dist/index.js';
 
 async function extractTemplate(templateSource: string): Promise<{
   record: TaggedTemplateRecord;

@@ -5,6 +5,7 @@ import type {
   SourceRange,
   TaggedTemplateRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {deepFreeze} from './deep-freeze.js';
 import {
   buildVirtualTemplate,
   mapVirtualPosition,
@@ -24,8 +25,11 @@ export type LitBindingShape =
 
 export interface LitElementRecord {
   tagName: string;
+  /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
   range: SourceRange;
+  /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
   startTagRange: SourceRange;
+  /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
   endTagRange?: SourceRange;
 }
 
@@ -34,8 +38,10 @@ export interface LitBindingRecord {
   shape: LitBindingShape;
   elementTagName?: string;
   name?: string;
+  /** UTF-16 offsets in the original TypeScript source. */
   nameRange?: SourceRange;
   expressionIndexes: readonly number[];
+  /** UTF-16 offsets in the original TypeScript source. */
   expressionRanges: readonly SourceRange[];
 }
 
@@ -395,12 +401,4 @@ function sourceRangeAtOffset(
     return {start: mapped.sourcePosition, end: mapped.sourcePosition};
   }
   return mapped.mapping.sourceRange;
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) deepFreeze(child);
-    Object.freeze(value);
-  }
-  return value;
 }

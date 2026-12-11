@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {TaggedTemplateRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
-import {createRegistrySession} from '../dist/index.js';
 import {
   createExpressionMarkers,
+  createRegistrySession,
   parseLitTemplate,
-} from '../dist/template/lit-document.js';
+} from '../dist/index.js';
 
 async function extractTemplates(templateSource: string): Promise<{
   records: TaggedTemplateRecord[];
@@ -166,6 +166,26 @@ test('keeps nested templates as independent documents', async () => {
     ['counter-element']
   );
   assert.equal(nestedDocument.bindings[0]?.kind, 'property');
+});
+
+test('treats quoted single-expression modifiers as expression-only like Lit', async () => {
+  const {records} = await extractTemplates(
+    [
+      'declare const count: number, active: boolean, handler: () => void;',
+      'html`<counter-element .count="${count}" ?active=\'${active}\' @change="${handler}"></counter-element>`;',
+    ].join('\n')
+  );
+  assert.equal(records.length, 1);
+  const document = parseLitTemplate(records[0]!);
+
+  assert.deepEqual(
+    document.bindings.map(({kind, shape}) => ({kind, shape})),
+    [
+      {kind: 'property', shape: 'expression-only'},
+      {kind: 'boolean-attribute', shape: 'expression-only'},
+      {kind: 'event-listener', shape: 'expression-only'},
+    ]
+  );
 });
 
 test('retains mixed and unsupported structures without semantic-ready shapes', async () => {

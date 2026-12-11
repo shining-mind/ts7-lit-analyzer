@@ -119,6 +119,8 @@ import {html as staticHtml} from 'lit/static-html.js';
 import './counter.js';
 html\`<counter-element .count=\${2}></counter-element>\`;
 html\`<counter-element .count=\${'bad'}></counter-element>\`;
+html\`<counter-element .count="\${2}"></counter-element>\`;
+html\`<counter-element .count='\${'bad'}'></counter-element>\`;
 staticHtml\`<counter-element .count=\${2}></counter-element>\`;
 staticHtml\`<counter-element .count=\${'bad'}></counter-element>\`;
 html\`<counter-element .choice=\${'foo'}></counter-element>\`;
@@ -159,7 +161,7 @@ customElements.define('other-element', OtherElement);
 
   try {
     const result = await session.analyzeFile(fileName);
-    assert.equal(result.diagnostics.length, 3);
+    assert.equal(result.diagnostics.length, 4);
     assert.deepEqual(
       result.diagnostics.map((diagnostic) => ({
         name: source.slice(diagnostic.range.start, diagnostic.range.end),
@@ -167,6 +169,7 @@ customElements.define('other-element', OtherElement);
         targetType: diagnostic.targetTypeText,
       })),
       [
+        {name: 'count', sourceType: '"bad"', targetType: 'number'},
         {name: 'count', sourceType: '"bad"', targetType: 'number'},
         {name: 'count', sourceType: '"bad"', targetType: 'number'},
         {name: 'choice', sourceType: '"baz"', targetType: '"bar" | "foo"'},
@@ -184,7 +187,7 @@ customElements.define('other-element', OtherElement);
   const lazySession = createTemplateAnalysisSession(lazyRegistry);
   try {
     const result = await lazySession.analyzeFile(fileName);
-    assert.equal(result.diagnostics.length, 3);
+    assert.equal(result.diagnostics.length, 4);
     const view = lazyRegistry.current();
     assert.ok(view);
     assert.equal(
@@ -844,7 +847,16 @@ customElements.define('counter-element', CounterElement);
 
     await registry.removeOverlays([componentFile]);
     const third = await session.analyzeFile(fileName);
-    assert.notEqual(third.documents[0], first.documents[0]);
+    assert.equal(third.documents[0], first.documents[0]);
+
+    await registry.update([
+      {
+        fileName: componentFile,
+        text: componentSource.replace('count: number', 'count: boolean'),
+      },
+    ]);
+    const fourth = await session.analyzeFile(fileName);
+    assert.equal(fourth.documents[0], first.documents[0]);
   } finally {
     await registry.dispose();
   }

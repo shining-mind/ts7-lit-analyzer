@@ -16,6 +16,7 @@ import {
   resolveAttribute,
   type RegistryView,
 } from '../registry.js';
+import {deepFreeze} from './deep-freeze.js';
 import {
   parseLitTemplate,
   type LitBindingRecord,
@@ -262,7 +263,10 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     const key = `${record.fileName}:${fingerprint}`;
     const cached =
       this.documentHistory.get(key)?.document ?? pendingDocuments.get(key);
-    if (cached) return cached;
+    if (cached) {
+      pendingDocuments.set(key, cached);
+      return cached;
+    }
 
     const document = parseLitTemplate(record, {uncertainExpressionIndexes});
     pendingDocuments.set(key, document);
@@ -834,12 +838,4 @@ function assertCurrentView(
       'Template analysis was superseded by a newer registry view.'
     );
   }
-}
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) deepFreeze(child);
-    Object.freeze(value);
-  }
-  return value;
 }
