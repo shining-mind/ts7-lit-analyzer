@@ -8,11 +8,60 @@ import {selectDeclaration} from '../semantics/collection.js';
 import type {FrameworkTemplateSemantics} from './abstract.js';
 
 export const litTemplateSemantics: FrameworkTemplateSemantics = {
+  classifyBindingValue: classifyLitBindingValue,
   mayBeStaticValue: mayBeLitStaticValue,
   checkBooleanBinding: (_checker, source, target) =>
     booleanBindingCompatibility(source, target),
   checkEventListener: eventListenerCompatibility,
 };
+
+async function classifyLitBindingValue(
+  checker: Checker,
+  type: Type,
+  seen = new Set<number>()
+): Promise<'ordinary' | 'unsupported' | 'incomplete'> {
+  if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
+    return 'incomplete';
+  }
+
+  if (type.isTypeParameter()) {
+    if (seen.has(type.id)) {
+      return 'incomplete';
+    }
+
+    const constraint = await type.getConstraint();
+    return constraint
+      ? classifyLitBindingValue(checker, constraint, new Set(seen).add(type.id))
+      : 'incomplete';
+  }
+
+  if (type.isUnionType() || type.isIntersectionType()) {
+    let incomplete = false;
+    for (const constituent of await type.getTypes()) {
+      const result = await classifyLitBindingValue(checker, constituent, seen);
+      if (result === 'unsupported') {
+        return result;
+      }
+      incomplete ||= result === 'incomplete';
+    }
+
+    return incomplete ? 'incomplete' : 'ordinary';
+  }
+
+  const symbol = await type.getSymbol();
+  const declaration = symbol ? await selectDeclaration(symbol) : undefined;
+  const fileName = declaration?.getSourceFile().fileName.replaceAll('\\', '/');
+  if (!symbol || !fileName?.includes('/node_modules/lit-html/')) {
+    return 'ordinary';
+  }
+
+  const isDirective =
+    symbol.name === 'DirectiveResult' && fileName.endsWith('/directive.d.ts');
+  const isSentinel =
+    (symbol.name === 'noChange' || symbol.name === 'nothing') &&
+    (fileName.endsWith('/lit-html.d.ts') || fileName.endsWith('/index.d.ts'));
+  return isDirective || isSentinel ? 'unsupported' : 'ordinary';
+}
 
 async function mayBeLitStaticValue(
   checker: Checker,
@@ -143,12 +192,12 @@ async function classifyBooleanSource(
 }
 
 async function acceptsBoolean(type: Type): Promise<boolean> {
-  if (type.flags & TypeFlags.Any) {
-    return true;
-  }
-
   if (type.isErrorType()) {
     return false;
+  }
+
+  if (type.flags & TypeFlags.Any) {
+    return true;
   }
 
   if (type.isUnionType() || type.isIntersectionType()) {
@@ -174,14 +223,15 @@ async function eventListenerCompatibility(
   checker: Checker,
   type: Type
 ): Promise<EventListenerCompatibility> {
+  if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
+    return 'incomplete';
+  }
+
   if (
     type.flags &
     (TypeFlags.Any | TypeFlags.Never | TypeFlags.Null | TypeFlags.Undefined)
   ) {
     return 'compatible';
-  }
-  if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
-    return 'incomplete';
   }
 
   if (type.isUnionType()) {
@@ -213,15 +263,15 @@ async function eventListenerCompatibility(
     declaration
   );
 
-  if (handleEventType.flags & TypeFlags.Any) {
-    return 'compatible';
-  }
-
   if (
     handleEventType.flags & TypeFlags.Unknown ||
     handleEventType.isErrorType()
   ) {
     return 'incomplete';
+  }
+
+  if (handleEventType.flags & TypeFlags.Any) {
+    return 'compatible';
   }
 
   return (await handleEventType.getCallSignatures()).length > 0

@@ -18,10 +18,13 @@ export interface DiscoverySnapshot extends ProjectSnapshot {
   indexGraph?: ModuleGraph | undefined;
   snapshotId: string;
   semantics: SemanticCollector;
+  sourceFiles: ReadonlySet<string>;
 }
 
 export interface SnapshotBuildOptions {
   graphRoots: readonly string[];
+  initial?: ProjectSnapshot;
+  validateSourceFiles?: readonly string[];
   indexGraphRoots?: readonly string[];
   overlays: ReadonlyMap<string, string>;
   retainProgramRoots?: readonly string[];
@@ -56,6 +59,12 @@ export class SnapshotFactory {
       collectModuleResolutionFallbackCount;
   }
 
+  async createInitialProgram(
+    overlays: ReadonlyMap<string, string>
+  ): Promise<ProjectSnapshot> {
+    return this.createProgramSnapshot(this.configuration.roots, overlays);
+  }
+
   async build(options: SnapshotBuildOptions): Promise<DiscoverySnapshot> {
     assertNotCancelled(options.operation);
     const initialProgramRoots = options.previous
@@ -68,13 +77,35 @@ export class SnapshotFactory {
           ]),
         ]
       : this.configuration.roots;
-    const initial = await this.createProgramSnapshot(
-      initialProgramRoots,
-      options.overlays,
-      options.previous?.snapshot
-    );
+    const initial =
+      options.initial ??
+      (await this.createProgramSnapshot(
+        initialProgramRoots,
+        options.overlays,
+        options.previous?.snapshot
+      ));
     let current: ProjectSnapshot = initial;
     try {
+      for (const fileName of options.validateSourceFiles ?? []) {
+        assertNotCancelled(options.operation);
+        if (fileName.replaceAll('\\', '/').includes('/node_modules/')) {
+          throw new Error(
+            'Dependency sources are not template-analysis inputs.'
+          );
+        }
+
+        const sourceFile =
+          await initial.project.program.getSourceFile(fileName);
+        if (
+          !sourceFile ||
+          (await initial.project.program.isSourceFileFromExternalLibrary(
+            sourceFile
+          )) ||
+          (await initial.project.program.isSourceFileDefaultLibrary(sourceFile))
+        ) {
+          throw new Error('Template analysis requires a project source file.');
+        }
+      }
       assertNotCancelled(options.operation);
       const built = await buildModuleGraph({
         api: this.api,
@@ -156,11 +187,37 @@ export class SnapshotFactory {
           project: this.project,
           snapshotId,
         }),
+        sourceFiles: await this.sourceFiles(final),
       };
     } catch (error) {
-      await current.snapshot.dispose();
+      if (!options.initial || current !== initial) {
+        await current.snapshot.dispose();
+      }
       throw error;
     }
+  }
+
+  async sourceFiles(snapshot: ProjectSnapshot): Promise<ReadonlySet<string>> {
+    const sourceFiles = new Set<string>();
+    const names = await snapshot.project.program.getSourceFileNames();
+    await Promise.all(
+      names.map(async (fileName) => {
+        if (fileName.replaceAll('\\', '/').includes('/node_modules/')) {
+          return;
+        }
+
+        const metadata =
+          await snapshot.project.program.getSourceFileMetadata(fileName);
+        if (
+          metadata &&
+          !metadata.isDefaultLibrary &&
+          !metadata.isFromExternalLibrary
+        ) {
+          sourceFiles.add(fileName);
+        }
+      })
+    );
+    return sourceFiles;
   }
 
   private async createProgramSnapshot(

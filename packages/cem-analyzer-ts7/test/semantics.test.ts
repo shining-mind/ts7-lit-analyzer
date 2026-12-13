@@ -295,3 +295,30 @@ export {RawElement as PublicRaw};
     }
   );
 });
+
+test('interns expression references separately from member references', async () => {
+  const fileName = '/virtual/handle-interning.ts';
+  const source = dedent`
+    export class CounterElement extends HTMLElement { count: number = 0; }
+    const candidate: number = 1;
+  `;
+  await withSemanticTestProgram(
+    {[fileName]: source},
+    async ({program, snapshotId}) => {
+      const collector = createSemanticCollector({program, project, snapshotId});
+      const [component] = await collector.collectSourceFile(fileName);
+      const member = component.members.find(
+        (candidate) => candidate.memberName === 'count'
+      );
+      const start = source.indexOf('candidate: number');
+      const range = {start, end: start + 'candidate'.length};
+      const first = await collector.getTypeAtRange(fileName, range);
+      const second = await collector.getTypeAtRange(fileName, range);
+
+      assert.ok(first);
+      assert.ok(member?.type);
+      assert.equal(second?.id, first.id);
+      assert.notEqual(first.id, member.type.id);
+    }
+  );
+});

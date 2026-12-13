@@ -5,6 +5,7 @@ interface LazyQuery {
   reference: SemanticReference;
   classEvidence: DeclarationEvidence;
   memberName: string;
+  access: 'read' | 'write';
 }
 
 /**
@@ -19,11 +20,12 @@ export class LazyQueryTracker {
   track(
     reference: SemanticReference,
     classEvidence: DeclarationEvidence,
-    memberName: string
+    memberName: string,
+    access: 'read' | 'write' = 'read'
   ): void {
     this.queries.set(
       `${reference.projectId}:${reference.snapshotId}:${reference.id}`,
-      {reference, classEvidence, memberName}
+      {reference, classEvidence, memberName, access}
     );
   }
 
@@ -35,12 +37,11 @@ export class LazyQueryTracker {
       if (!reusedComponentIds.has(query.classEvidence.id)) {
         this.queries.delete(key);
       } else {
-        const {reference, classEvidence, memberName} = query;
+        const {reference, classEvidence, memberName, access} = query;
         semantics.registerSuccessorQuery(reference, async () => {
-          const resolved = await semantics.getMemberTypeQuery(
-            classEvidence,
-            memberName
-          );
+          const resolved = await (access === 'write'
+            ? semantics.getMemberWriteTypeQuery(classEvidence, memberName)
+            : semantics.getMemberTypeQuery(classEvidence, memberName));
           if (!resolved) {
             throw new Error(
               `Cannot resolve successor type for ${classEvidence.id}.${memberName}`

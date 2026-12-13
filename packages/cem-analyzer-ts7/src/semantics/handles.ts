@@ -23,6 +23,7 @@ export class SemanticHandleStore {
   private readonly snapshotId: string;
   private readonly handles = new Map<string, SemanticHandle>();
   private readonly references = new Map<Type | Signature, SemanticReference>();
+  private readonly snapshotTypes = new Map<Type, SemanticReference>();
   private readonly successorHandles = new Map<string, SuccessorHandle>();
   private nextHandleId = 1;
 
@@ -38,11 +39,8 @@ export class SemanticHandleStore {
     if (existing) {
       return existing;
     }
-    const reference: SemanticReference = {
-      id: `semantic-${this.nextHandleId++}`,
-      projectId: this.project.id,
-      snapshotId: this.snapshotId,
-    };
+
+    const reference = this.createReference();
     this.references.set(value, reference);
     this.handles.set(
       reference.id,
@@ -51,6 +49,27 @@ export class SemanticHandleStore {
         : {kind, value: value as Signature}
     );
     return reference;
+  }
+
+  /** Interns expression references separately from transferable member handles. */
+  storeSnapshotType(value: Type): SemanticReference {
+    const existing = this.snapshotTypes.get(value);
+    if (existing) {
+      return existing;
+    }
+
+    const reference = this.createReference();
+    this.snapshotTypes.set(value, reference);
+    this.handles.set(reference.id, {kind: 'type', value});
+    return reference;
+  }
+
+  private createReference(): SemanticReference {
+    return {
+      id: `semantic-${this.nextHandleId++}`,
+      projectId: this.project.id,
+      snapshotId: this.snapshotId,
+    };
   }
 
   registerSuccessor(

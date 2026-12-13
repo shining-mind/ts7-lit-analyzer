@@ -20,6 +20,7 @@ import {
 
 import type {
   ProjectIdentity,
+  SourceRange,
   TaggedTemplateRecord,
   TaggedTemplateSegment,
 } from '../contracts.js';
@@ -34,6 +35,7 @@ export interface TaggedTemplateExtractionOptions {
   project: ProjectIdentity;
   snapshotId: string;
   fileName: string;
+  registerExpressionNode?(range: SourceRange, node: Expression): void;
 }
 
 type TemplatePart =
@@ -51,12 +53,21 @@ export async function extractTaggedTemplates(
     nodes.map((node) => node.tag)
   );
   const records: TaggedTemplateRecord[] = [];
+  const tagResolutions = new Map<Symbol, ReturnType<typeof resolveTag>>();
 
   for (let index = 0; index < nodes.length; index++) {
     const node = nodes[index]!;
     const symbol = symbols[index];
     records.push(
-      await createRecord(options, checker, sourceFile, node, node.tag, symbol)
+      await createRecord(
+        options,
+        checker,
+        sourceFile,
+        node,
+        node.tag,
+        symbol,
+        tagResolutions
+      )
     );
   }
 
@@ -83,22 +94,34 @@ async function createRecord(
   sourceFile: SourceFile,
   node: TaggedTemplateNode,
   tag: Expression,
-  symbol: Symbol | undefined
+  symbol: Symbol | undefined,
+  tagResolutions: Map<Symbol, ReturnType<typeof resolveTag>>
 ): Promise<TaggedTemplateRecord> {
-  const resolved = await resolveTag(checker, symbol);
+  let resolution = symbol ? tagResolutions.get(symbol) : undefined;
+  if (!resolution) {
+    resolution = resolveTag(checker, symbol);
+    if (symbol) {
+      tagResolutions.set(symbol, resolution);
+    }
+  }
+  const resolved = await resolution;
   const {parts, staticSegments} = extractSegments(node);
   const expressions =
     node.template.kind === SyntaxKind.TemplateExpression
-      ? [...node.template.templateSpans].map((span, index) => ({
-          range: {
+      ? [...node.template.templateSpans].map((span, index) => {
+          const range = {
             start: span.expression.getStart(),
             end: span.expression.end,
-          },
-          interpolationRange: {
-            start: parts[index]!.end - 2,
-            end: parts[index + 1]!.getStart() + 1,
-          },
-        }))
+          };
+          options.registerExpressionNode?.(range, span.expression);
+          return {
+            range,
+            interpolationRange: {
+              start: parts[index]!.end - 2,
+              end: parts[index + 1]!.getStart() + 1,
+            },
+          };
+        })
       : [];
 
   return {

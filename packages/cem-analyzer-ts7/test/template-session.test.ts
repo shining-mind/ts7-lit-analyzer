@@ -350,10 +350,59 @@ test('session identifies and rejects non-project template sources', async () => 
 
   try {
     assert.equal(session.isProjectSourceFile(fileName), true);
-    assert.equal(session.isProjectSourceFile('/outside/secret.ts'), false);
+    assert.throws(
+      () => session.isProjectSourceFile('/outside/secret.ts'),
+      /not initialized/i
+    );
     await assert.rejects(
       session.extractTaggedTemplates('/outside/secret.ts'),
       /project source/i
+    );
+  } finally {
+    await session.dispose();
+  }
+});
+
+test('warm extraction resolves a repeated tag symbol only once', async () => {
+  const source =
+    "import {html} from 'lit-html';\n" + 'html`<p>${1}</p>`;\n'.repeat(200);
+  const session = await createDiscoverySession({
+    ...options(source),
+    collectTiming: true,
+  });
+
+  try {
+    assert.equal((await session.extractTaggedTemplates(fileName)).length, 200);
+    await session.resetTimingInfo();
+    const before = await session.getTimingInfo();
+    const records = await session.extractTaggedTemplates(fileName);
+    const after = await session.getTimingInfo();
+
+    assert.equal(records.length, 200);
+    assert.equal(after.totals.requestCount - before.totals.requestCount, 3);
+  } finally {
+    await session.dispose();
+  }
+});
+
+test('eager member collection queries the readonly flag once per field', async () => {
+  const source =
+    'export class CounterElement extends HTMLElement { count: number = 0; }\n' +
+    "customElements.define('counter-element', CounterElement);\n";
+  const session = await createDiscoverySession({
+    ...options(source),
+    collectTiming: true,
+  });
+
+  try {
+    await session.resetTimingInfo();
+    await session.collect();
+    const timing = await session.getTimingInfo();
+    assert.equal(
+      timing.recentRequests.filter(
+        (request) => request.method === 'isReadonlySymbol'
+      ).length,
+      1
     );
   } finally {
     await session.dispose();

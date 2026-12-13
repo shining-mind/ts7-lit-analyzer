@@ -1,9 +1,14 @@
-import type {Checker, Program, Type} from 'typescript/async';
+import type {Checker, Program, Symbol, Type} from 'typescript/async';
 import {
   isClassDeclaration,
   isClassExpression,
+  isGetAccessorDeclaration,
+  isSetAccessorDeclaration,
   type Declaration,
   type Node,
+  type NodeArray,
+  type SetAccessorDeclaration,
+  type TypeParameterDeclaration,
 } from 'typescript/ast';
 
 import type {
@@ -69,6 +74,47 @@ export class MemberTypeResolver {
     return {
       text: await this.checker.typeToString(type, declaration),
       reference: this.handles.storeHandle('type', type),
+    };
+  }
+
+  async getMemberWriteTypeQuery(
+    classEvidence: DeclarationEvidence,
+    memberName: string
+  ): Promise<MemberTypeQuery | undefined> {
+    const instanceType = await this.instanceTypeFromEvidence(classEvidence);
+    if (!instanceType) {
+      return undefined;
+    }
+
+    const property = await instanceType.getProperty(memberName);
+    const declaration = property
+      ? await selectDeclaration(property)
+      : undefined;
+    if (!property || !declaration) {
+      return undefined;
+    }
+
+    const readType = await this.checker.getTypeOfSymbolAtLocation(
+      property,
+      declaration
+    );
+    const write = await resolveMemberWriteType(
+      this.checker,
+      property,
+      declaration,
+      readType
+    );
+    if (
+      !write ||
+      getTypeIssues(memberName, write.type, classEvidence, write.declaration)
+        .length > 0
+    ) {
+      return undefined;
+    }
+
+    return {
+      text: await this.checker.typeToString(write.type, write.declaration),
+      reference: this.handles.storeHandle('type', write.type),
     };
   }
 
@@ -161,6 +207,57 @@ export class MemberTypeResolver {
       ? this.checker.getReturnTypeOfSignature(signature)
       : undefined;
   }
+}
+
+export async function resolveMemberWriteType(
+  checker: Checker,
+  symbol: Symbol,
+  readDeclaration: Declaration,
+  readType: Type,
+  readonly?: boolean
+): Promise<{type: Type; declaration: Declaration} | undefined> {
+  const setters: SetAccessorDeclaration[] = [];
+  let hasGetter = false;
+  const handles = symbol.valueDeclaration
+    ? [symbol.valueDeclaration, ...symbol.declarations]
+    : symbol.declarations;
+
+  for (const handle of handles) {
+    const declaration = await handle.resolve();
+    if (declaration && isSetAccessorDeclaration(declaration)) {
+      setters.push(declaration);
+    }
+    hasGetter ||= declaration ? isGetAccessorDeclaration(declaration) : false;
+  }
+
+  const setter =
+    setters.find(
+      (declaration) => declaration.getSourceFile().isDeclarationFile
+    ) ?? setters[0];
+  if (!setter) {
+    return hasGetter || (readonly ?? (await checker.isReadonlySymbol(symbol)))
+      ? undefined
+      : {type: readType, declaration: readDeclaration};
+  }
+
+  const typeParameters = (
+    setter.parent as Declaration & {
+      typeParameters?: NodeArray<TypeParameterDeclaration>;
+    }
+  ).typeParameters;
+  if (typeParameters?.length) {
+    return undefined;
+  }
+
+  const parameter = setter.parameters[0];
+  if (parameter) {
+    return {
+      type: await checker.getTypeAtLocation(parameter),
+      declaration: parameter,
+    };
+  }
+
+  return undefined;
 }
 
 export async function findClassNode(

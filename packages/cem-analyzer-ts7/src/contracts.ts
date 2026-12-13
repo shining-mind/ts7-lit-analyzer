@@ -99,6 +99,7 @@ export interface MemberSemantics {
   memberName: string;
   declaration: DeclarationEvidence;
   type?: SemanticReference;
+  writeType?: SemanticReference;
   signature?: SemanticReference;
 }
 
@@ -147,7 +148,14 @@ export type BooleanBindingCompatibility =
 export type EventListenerCompatibility =
   'compatible' | 'incompatible' | 'incomplete';
 
+export type BindingValueClassification =
+  'ordinary' | 'unsupported' | 'incomplete';
+
 export interface TemplateBindingSemantics {
+  classifyBindingValue(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<BindingValueClassification>;
   mayBeStaticValue(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions

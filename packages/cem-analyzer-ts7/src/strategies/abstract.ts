@@ -29,6 +29,7 @@ import {
 
 import type {
   AnalysisIssue,
+  BindingValueClassification,
   BooleanBindingCompatibility,
   DeclarationEvidence,
   EventListenerCompatibility,
@@ -78,6 +79,10 @@ export interface FrameworkStrategyContext {
 }
 
 export interface FrameworkTemplateSemantics {
+  classifyBindingValue(
+    checker: Checker,
+    type: Type
+  ): Promise<BindingValueClassification>;
   mayBeStaticValue(checker: Checker, type: Type): Promise<boolean>;
   checkBooleanBinding(
     checker: Checker,

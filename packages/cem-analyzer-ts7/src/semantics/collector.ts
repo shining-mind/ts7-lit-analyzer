@@ -26,7 +26,11 @@ import type {
   SourceRange,
   WebComponentRecord,
 } from '../contracts.js';
-import {findClassNode, MemberTypeResolver} from './member-types.js';
+import {
+  findClassNode,
+  MemberTypeResolver,
+  resolveMemberWriteType,
+} from './member-types.js';
 import {
   collectParameters,
   createDeclarationEvidence,
@@ -62,6 +66,10 @@ export interface SemanticCollector {
     classEvidence: DeclarationEvidence,
     memberName: string
   ): Promise<MemberTypeQuery | undefined>;
+  getMemberWriteTypeQuery(
+    classEvidence: DeclarationEvidence,
+    memberName: string
+  ): Promise<MemberTypeQuery | undefined>;
   materializeRecordTypes(
     record: WebComponentRecord
   ): Promise<{memberName: string; reference: SemanticReference}[]>;
@@ -78,6 +86,7 @@ export interface SemanticCollector {
     fileName: string,
     range: SourceRange
   ): Promise<SemanticReference | undefined>;
+  registerNodeAtRange(fileName: string, range: SourceRange, node: Node): void;
   isAssignable(
     source: SemanticReference,
     target: SemanticReference
@@ -104,6 +113,7 @@ class CheckerSemanticCollector implements SemanticCollector {
   private readonly handles: SemanticHandleStore;
   private readonly memberTypes: MemberTypeResolver;
   private readonly nodesByRange = new Map<string, Map<string, Node>>();
+  private readonly fullyIndexedFiles = new Set<string>();
 
   constructor(options: SemanticCollectorOptions) {
     this.program = options.program;
@@ -172,6 +182,13 @@ class CheckerSemanticCollector implements SemanticCollector {
     return this.memberTypes.getMemberTypeQuery(classEvidence, memberName);
   }
 
+  getMemberWriteTypeQuery(
+    classEvidence: DeclarationEvidence,
+    memberName: string
+  ): Promise<MemberTypeQuery | undefined> {
+    return this.memberTypes.getMemberWriteTypeQuery(classEvidence, memberName);
+  }
+
   materializeRecordTypes(
     record: WebComponentRecord
   ): Promise<{memberName: string; reference: SemanticReference}[]> {
@@ -193,13 +210,18 @@ class CheckerSemanticCollector implements SemanticCollector {
     };
     const getCurrentReference = async (
       memberName: string,
-      kind: 'type' | 'signature'
+      kind: 'type' | 'writeType' | 'signature'
     ): Promise<SemanticReference> => {
       const component = await getCurrentComponent();
       const member = component?.members.find(
         (candidate) => candidate.memberName === memberName
       );
-      const reference = kind === 'type' ? member?.type : member?.signature;
+      const reference =
+        kind === 'signature'
+          ? member?.signature
+          : kind === 'writeType'
+            ? member?.writeType
+            : member?.type;
       if (!reference) {
         throw new Error(
           `Cannot resolve successor ${kind} for ${record.declarationEvidence.id}.${memberName}`
@@ -213,6 +235,12 @@ class CheckerSemanticCollector implements SemanticCollector {
         const reference = member.type;
         this.handles.registerSuccessor(reference, 'type', () =>
           getCurrentReference(member.memberName, 'type')
+        );
+      }
+      if (member.writeType) {
+        const reference = member.writeType;
+        this.handles.registerSuccessor(reference, 'type', () =>
+          getCurrentReference(member.memberName, 'writeType')
         );
       }
       if (member.signature) {
@@ -241,7 +269,7 @@ class CheckerSemanticCollector implements SemanticCollector {
       : undefined;
     const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
     return type && !type.isErrorType()
-      ? this.handles.storeHandle('type', type)
+      ? this.handles.storeSnapshotType(type)
       : undefined;
   }
 
@@ -253,15 +281,30 @@ class CheckerSemanticCollector implements SemanticCollector {
     const node = sourceFile ? this.nodeAtRange(sourceFile, range) : undefined;
     const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
     return type && !type.isErrorType()
-      ? this.handles.storeHandle('type', type)
+      ? this.handles.storeSnapshotType(type)
       : undefined;
+  }
+
+  registerNodeAtRange(fileName: string, range: SourceRange, node: Node): void {
+    let nodes = this.nodesByRange.get(fileName);
+    if (!nodes) {
+      nodes = new Map();
+      this.nodesByRange.set(fileName, nodes);
+    }
+    nodes.set(`${range.start}:${range.end}`, node);
   }
 
   private nodeAtRange(sourceFile: Node, range: SourceRange): Node | undefined {
     const fileName = sourceFile.getSourceFile().fileName;
+    const key = `${range.start}:${range.end}`;
     let nodes = this.nodesByRange.get(fileName);
-    if (!nodes) {
-      nodes = new Map();
+    const registered = nodes?.get(key);
+    if (registered) {
+      return registered;
+    }
+
+    if (!this.fullyIndexedFiles.has(fileName)) {
+      nodes ??= new Map();
       function visit(node: Node): void {
         // Child visits replace same-range parents so lookups retain the deepest node.
         nodes!.set(`${node.getStart()}:${node.end}`, node);
@@ -269,8 +312,9 @@ class CheckerSemanticCollector implements SemanticCollector {
       }
       visit(sourceFile);
       this.nodesByRange.set(fileName, nodes);
+      this.fullyIndexedFiles.add(fileName);
     }
-    return nodes.get(`${range.start}:${range.end}`);
+    return nodes?.get(key);
   }
 
   async isAssignable(
@@ -434,9 +478,6 @@ class CheckerSemanticCollector implements SemanticCollector {
       memberSymbol,
       declaration
     );
-    const typeReference = materializeTypes
-      ? this.handles.storeHandle('type', memberType)
-      : undefined;
     const description = await memberSymbol.getDocumentationComment(
       this.checker
     );
@@ -446,6 +487,10 @@ class CheckerSemanticCollector implements SemanticCollector {
       memberEvidence,
       declaration
     );
+    const typeReference =
+      materializeTypes && issues.length === 0
+        ? this.handles.storeHandle('type', memberType)
+        : undefined;
 
     if (isMethod(memberSymbol, declaration)) {
       const [signature] = await memberType.getCallSignatures();
@@ -514,15 +559,44 @@ class CheckerSemanticCollector implements SemanticCollector {
     if (inheritedFrom) {
       member.inheritedFrom = inheritedFrom;
     }
-    if (await this.checker.isReadonlySymbol(memberSymbol)) {
+    const readonly = await this.checker.isReadonlySymbol(memberSymbol);
+    if (readonly) {
       member.readonly = true;
     }
+
+    const write = await resolveMemberWriteType(
+      this.checker,
+      memberSymbol,
+      declaration,
+      memberType,
+      readonly
+    );
+    const sharesReadType =
+      write?.type === memberType && write.declaration === declaration;
+    const writeIssues =
+      !write || sharesReadType
+        ? []
+        : getTypeIssues(
+            memberSymbol.name,
+            write.type,
+            memberEvidence,
+            write.declaration
+          );
+    issues.push(...writeIssues);
+    const writeTypeReference =
+      write &&
+      materializeTypes &&
+      (sharesReadType ? typeReference !== undefined : writeIssues.length === 0)
+        ? this.handles.storeHandle('type', write.type)
+        : undefined;
+
     return {
       member,
       semantics: {
         memberName: memberSymbol.name,
         declaration: memberEvidence,
         ...(typeReference ? {type: typeReference} : {}),
+        ...(writeTypeReference ? {writeType: writeTypeReference} : {}),
       },
       issues,
     };
