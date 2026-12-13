@@ -87,6 +87,15 @@ export class AnalysisScheduler {
     this.appendMutation(() => session.dispose(), {operation: 'dispose'});
   }
 
+  serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.mutationQueue.then(operation);
+    this.mutationQueue = result.then(
+      () => {},
+      () => {}
+    );
+    return result;
+  }
+
   async settled(): Promise<void> {
     await this.mutationQueue;
   }
@@ -99,6 +108,7 @@ export class AnalysisScheduler {
       for (const runtime of runtimes.values()) {
         if (runtime.pending && runtime.resident) {
           this.clearTimers(runtime);
+          runtime.due = true;
           this.enqueue(runtime);
         }
       }

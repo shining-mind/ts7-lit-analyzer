@@ -8,6 +8,7 @@ export interface ProjectAssociationRegistryOptions {
   logger: CoordinatorLogger;
   isDisposed(): boolean;
   maxResidentProjects(): number;
+  invalidate?(runtime: ProjectRuntime): void;
   clearTimers(runtime: ProjectRuntime): void;
   isDocumentOpen(document: TrackedDocument): boolean;
 }
@@ -27,6 +28,7 @@ export class ProjectAssociationRegistry {
   private readonly logger: CoordinatorLogger;
   private readonly isDisposed: () => boolean;
   private readonly maxResidentProjects: () => number;
+  private readonly invalidate: ProjectAssociationRegistryOptions['invalidate'];
   private readonly clearTimers: (runtime: ProjectRuntime) => void;
   private readonly isDocumentOpen: (document: TrackedDocument) => boolean;
 
@@ -35,6 +37,7 @@ export class ProjectAssociationRegistry {
     this.logger = options.logger;
     this.isDisposed = options.isDisposed;
     this.maxResidentProjects = options.maxResidentProjects;
+    this.invalidate = options.invalidate;
     this.clearTimers = options.clearTimers;
     this.isDocumentOpen = options.isDocumentOpen;
   }
@@ -46,7 +49,10 @@ export class ProjectAssociationRegistry {
     }
     let pending = this.routing.get(document.uri);
     if (!pending) {
-      pending = this.createAssociation(document);
+      pending = this.createAssociation(document).finally(() => {
+        if (this.routing.get(document.uri) === pending)
+          this.routing.delete(document.uri);
+      });
       this.routing.set(document.uri, pending);
     }
     await pending;
@@ -66,6 +72,7 @@ export class ProjectAssociationRegistry {
         : undefined;
 
     if (candidate) {
+      this.invalidate?.(candidate);
       candidate.controller?.abort();
       candidate.stale = true;
       candidate.pending = false;
@@ -83,35 +90,47 @@ export class ProjectAssociationRegistry {
       .values()
       .filter((candidate) => candidate.resident)
       .toArray();
-    if (residents.length <= this.maxResidentProjects()) {
-      runtime.resident = true;
-      return;
+    for (
+      let count = residents.length;
+      count > this.maxResidentProjects();
+      count--
+    ) {
+      const candidate =
+        this.evictionCandidate(runtime) ??
+        (this.activeProjectKey === runtime.association.key
+          ? undefined
+          : runtime);
+      if (!candidate) break;
+      candidate.controller?.abort();
+      candidate.resident = false;
+      candidate.stale = true;
+      candidate.pending = false;
+      this.clearTimers(candidate);
+      this.invalidate?.(candidate);
+      await candidate.release();
+      candidate.appliedOverlays.clear();
+      candidate.savedVersions.clear();
+      this.logger.verbose('project.evicted', {
+        projectKey: candidate.association.key,
+        reason: runtime.association.key,
+      });
     }
-    const candidate =
-      this.evictionCandidate(runtime) ??
-      (this.activeProjectKey === runtime.association.key ? undefined : runtime);
-    if (!candidate) {
-      runtime.resident = true;
-      return;
-    }
-    candidate.controller?.abort();
-    candidate.resident = false;
-    candidate.stale = true;
-    candidate.pending = false;
-    this.clearTimers(candidate);
-    await candidate.session?.dispose();
-    candidate.session = undefined;
-    candidate.appliedOverlays.clear();
-    candidate.savedVersions.clear();
-    this.logger.verbose('project.evicted', {
-      projectKey: candidate.association.key,
-      reason: runtime.association.key,
-    });
   }
 
   runtimeFor(document: TrackedDocument): ProjectRuntime | undefined {
     const key = this.associations.get(document.uri);
     return key ? this.runtimes.get(key) : undefined;
+  }
+
+  forget(uri: string): void {
+    this.routing.delete(uri);
+    const key = this.associations.get(uri);
+    this.associations.delete(uri);
+    if (key) this.runtimes.get(key)?.openFiles.delete(uri);
+  }
+
+  async settled(): Promise<void> {
+    await Promise.allSettled(this.routing.values());
   }
 
   private evictionCandidate(
@@ -132,13 +151,11 @@ export class ProjectAssociationRegistry {
   private createAssociation(document: TrackedDocument): Promise<void> {
     return this.router.associate(document).then((association) => {
       if (this.isDisposed() || !this.isDocumentOpen(document)) {
-        this.routing.delete(document.uri);
         return;
       }
       this.associations.set(document.uri, association.key);
       const runtime = this.getOrCreateRuntime(association);
       runtime.openFiles.add(document.uri);
-      this.routing.delete(document.uri);
       this.logger.verbose('project.associated', {
         uri: document.uri,
         projectKey: association.key,

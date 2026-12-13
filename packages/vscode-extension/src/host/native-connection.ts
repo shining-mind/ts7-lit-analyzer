@@ -38,6 +38,8 @@ export class NativeConnection {
   private readonly connect: typeof connectToServer;
   private readonly subscription: Disposable;
   private readonly pending = new Set<Promise<void>>();
+  private readonly disconnects: number[] = [];
+  private waiting: TypeScriptSDK | undefined;
   private attempt: AbortController | undefined;
   private active:
     {sdk: TypeScriptSDK; connection: ServerConnection} | undefined;
@@ -52,9 +54,10 @@ export class NativeConnection {
     this.editorFile = editorFile;
     this.report = report;
     this.connect = connect;
-    this.subscription = server.onLanguageServerInitialized((sdk) =>
-      this.start(sdk)
-    );
+    this.subscription = server.onLanguageServerInitialized((sdk) => {
+      this.disconnects.length = 0;
+      this.start(sdk);
+    });
   }
 
   current(): ServerConnection | undefined {
@@ -64,11 +67,22 @@ export class NativeConnection {
 
   /** Only a failure of the still-active pipe can schedule a reconnect. */
   disconnected(connection: ServerConnection): void {
-    if (this.active?.connection === connection) this.start(this.active.sdk);
+    if (this.active?.connection !== connection) return;
+    const now = Date.now();
+    while (this.disconnects.length && now - this.disconnects[0]! >= 60_000) {
+      this.disconnects.shift();
+    }
+    this.disconnects.push(now);
+    this.start(this.active.sdk);
+  }
+
+  resume(): void {
+    if (this.waiting && this.editorFile()) this.start(this.waiting);
   }
 
   private start(sdk: TypeScriptSDK): void {
     if (this.closing) return;
+    this.waiting = undefined;
     this.attempt?.abort();
     const attempt = new AbortController();
     this.attempt = attempt;
@@ -76,27 +90,39 @@ export class NativeConnection {
     this.active = undefined;
     this.report({status: 'connecting'});
     const {signal} = attempt;
-    const pending = this.initialize(sdk, signal, previous?.connection).catch(
-      (error) => {
-        if (!signal.aborted)
-          this.report({
-            status: 'unavailable',
-            message: error instanceof Error ? error.message : String(error),
-          });
-      }
-    );
+    // A dead pipe may never reply to a pending operation. Allow a new epoch
+    // to start immediately, but retain cleanup for deactivation.
+    if (previous) {
+      const cleanup = Promise.allSettled([
+        previous.connection.dispose({disconnected: true}),
+      ]).then(() => {});
+      this.pending.add(cleanup);
+      void cleanup.then(() => this.pending.delete(cleanup));
+    }
+    // A server can accept the handshake and immediately drop every new pipe.
+    if (this.disconnects.length > 3) {
+      this.report({
+        status: 'unavailable',
+        message:
+          'TypeScript repeatedly disconnected. Restart the TypeScript server.',
+      });
+      return;
+    }
+    const pending = this.initialize(sdk, signal).catch((error) => {
+      if (!signal.aborted)
+        this.report({
+          status: 'unavailable',
+          message: error instanceof Error ? error.message : String(error),
+        });
+    });
     this.pending.add(pending);
     void pending.then(() => this.pending.delete(pending));
   }
 
   private async initialize(
     sdk: TypeScriptSDK,
-    signal: AbortSignal,
-    previous?: ServerConnection
+    signal: AbortSignal
   ): Promise<void> {
-    // A disconnected server may reject snapshot release. Recovery must
-    // still open a new pipe after local cleanup settles.
-    if (previous) await Promise.allSettled([previous.dispose()]);
     if (signal.aborted) return;
     checkSDK(sdk.version);
     if (
@@ -114,6 +140,11 @@ export class NativeConnection {
         throw new Error(
           'The TypeScript SDK is no longer active. Restart the TypeScript server.'
         );
+      if (!this.editorFile()) {
+        this.waiting = sdk;
+        return;
+      }
+
       const connection = await this.tryConnect(sdk, signal);
       if (connection) {
         if (signal.aborted || !sdk.isCurrent()) {
@@ -124,7 +155,16 @@ export class NativeConnection {
           );
         }
 
+        if (connection.disconnected.aborted) {
+          await Promise.allSettled([connection.dispose({disconnected: true})]);
+          continue;
+        }
         this.active = {sdk, connection};
+        connection.disconnected.addEventListener(
+          'abort',
+          () => this.disconnected(connection),
+          {once: true, signal}
+        );
         this.report({status: 'ready', connection});
         return;
       }

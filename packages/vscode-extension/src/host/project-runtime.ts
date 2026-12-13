@@ -4,6 +4,7 @@ import {
   type RegistryView,
 } from '@ts7-lit-analyzer/analyzer-core';
 
+import type {ServerProject} from '@ts7-lit-analyzer/analyzer-core/server';
 import type {DocumentTracker, TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
 import type {HostProjectAssociation} from './project-router.js';
@@ -37,6 +38,23 @@ export class ProjectRuntime {
   association: HostProjectAssociation;
   readonly openFiles = new Set<string>();
   session: LazyRegistrySession | undefined;
+  serverProject: ServerProject | undefined;
+  readonly restoreFiles = new Set<string>();
+  acceptedRun: AnalysisRun | undefined;
+
+  async release(): Promise<void> {
+    this.view = undefined;
+    await this.releaseSession();
+  }
+
+  /** Retain the immutable view for stale status while replacing the live session. */
+  async releaseSession(): Promise<void> {
+    const session = this.serverProject ?? this.session;
+    this.session = undefined;
+    this.serverProject = undefined;
+    this.acceptedRun = undefined;
+    await session?.dispose();
+  }
   appliedOverlays = new Map<string, string>();
   readonly savedVersions = new Map<string, number>();
   view: RegistryView | undefined;

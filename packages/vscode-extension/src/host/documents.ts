@@ -9,6 +9,7 @@ import {
 } from 'vscode';
 
 export interface TrackedDocument {
+  lifetime?: symbol;
   uri: string;
   fileName: string;
   version: number;
@@ -109,8 +110,8 @@ export class DocumentTracker implements Disposable {
   private changeDocument(document: TextDocument): void {
     const tracked = this.track(document);
     if (tracked) {
+      // VS Code can emit a content change before it updates isDirty.
       tracked.isDirty = true;
-      this.open.set(tracked.uri, tracked);
       this.dirty.set(tracked.uri, tracked);
       this.listener.changed(tracked);
     }
@@ -190,6 +191,7 @@ export class DocumentTracker implements Disposable {
     }
     const tracked: TrackedDocument = {
       uri: key,
+      lifetime: this.open.get(key)?.lifetime ?? Symbol(),
       fileName: document.fileName,
       version: document.version,
       text: document.getText(),
@@ -212,7 +214,7 @@ export class DocumentTracker implements Disposable {
   }
 }
 
-function isSupported(document: TextDocument): boolean {
+export function isSupported(document: TextDocument): boolean {
   return (
     document.uri.scheme === 'file' &&
     ['typescript', 'typescriptreact', 'javascript', 'javascriptreact'].includes(

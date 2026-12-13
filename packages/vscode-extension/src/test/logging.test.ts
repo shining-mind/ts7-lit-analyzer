@@ -1,10 +1,11 @@
+import {createRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
 import assert from 'node:assert/strict';
 import type {LogOutputChannel} from 'vscode';
 import * as vscode from 'vscode';
 
 import {EditorAnalysisCoordinator} from '../host/coordinator.js';
 import {ExtensionLogger} from '../host/logging.js';
-import {SpawnedProjectRouter} from '../host/project-router.js';
+import {SpawnedProjectRouter} from './spawned-project-router.js';
 
 function fixtureUri(folder: string, ...segments: string[]): vscode.Uri {
   const workspaceFolder = vscode.workspace.workspaceFolders?.find(
@@ -61,6 +62,7 @@ suite('Diagnostic logging', () => {
       collectTiming: false,
     };
     const coordinator = new EditorAnalysisCoordinator({
+      createSession: createRegistrySession,
       router: await SpawnedProjectRouter.create(),
       settings,
       logger,

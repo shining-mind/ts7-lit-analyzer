@@ -8,6 +8,7 @@ import {
   NativeConnection,
   type ConnectionState,
 } from '../host/native-connection.js';
+import {transportFailed} from '../host/transport.js';
 import {NativeProjectRouter} from '../host/native-project-router.js';
 
 function sdk(version: string, open = async () => 'test-pipe'): TypeScriptSDK {
@@ -41,6 +42,7 @@ function fixture(connect: (pipe: string) => Promise<ServerConnection>) {
 function client(): ServerConnection & {closed: number} {
   return {
     closed: 0,
+    disconnected: new AbortController().signal,
     async defaultProject() {
       return {id: 'inferred', currentDirectory: '/workspace'};
     },
@@ -54,6 +56,22 @@ function client(): ServerConnection & {closed: number} {
 }
 
 suite('Native-preview connection', () => {
+  test('only treats transport errors as disconnects', () => {
+    const wrapped = new Error('RPC failed', {
+      cause: Object.assign(new Error(), {code: -32099}),
+    });
+    assert.ok(transportFailed(wrapped));
+    assert.ok(
+      transportFailed(Object.assign(new Error(), {code: 'ECONNRESET'}))
+    );
+    assert.ok(
+      !transportFailed(Object.assign(new Error('Invalid project'), {code: 1}))
+    );
+    const cycle = new Error('Connection is closed.');
+    cycle.cause = new Error('Not a socket failure', {cause: cycle});
+    assert.ok(!transportFailed(cycle));
+  });
+
   test('uses SemVer precedence including prereleases and build metadata', () => {
     for (const version of [
       undefined,
@@ -78,6 +96,68 @@ suite('Native-preview connection', () => {
       '8.0.0',
     ]) {
       checkSDK(version);
+    }
+  });
+
+  test('replaces a closed pipe without a new SDK event and bounds repeated losses', async () => {
+    const losses = Array.from({length: 5}, () => new AbortController());
+    const clients = losses.map((loss) => ({
+      ...client(),
+      disconnected: loss.signal,
+    }));
+    let opened = 0;
+    const {events, owner, states} = fixture(async () => clients[opened++]!);
+    const current = sdk('7.1.0-beta');
+    try {
+      events.fire(current);
+      for (let i = 0; i < 4; i++) {
+        await tick();
+        assert.equal(owner.current(), clients[i]);
+        losses[i]!.abort();
+        assert.equal(owner.current(), undefined);
+      }
+      await tick();
+      assert.equal(opened, 4);
+      assert.equal(states.at(-1)?.status, 'unavailable');
+      assert.ok(clients.slice(0, 4).every((c) => c.closed === 1));
+      events.fire(current);
+      await tick();
+      assert.equal(owner.current(), clients[4]);
+    } finally {
+      await owner.dispose();
+      events.dispose();
+    }
+  });
+
+  test('reconnects before old disposal completes and drains both epochs at shutdown', async () => {
+    const slow = client();
+    const next = client();
+    const release = Promise.withResolvers<void>();
+    slow.dispose = async () => {
+      slow.closed++;
+      await release.promise;
+    };
+    const {events, owner} = fixture(async () => (slow.closed ? next : slow));
+    try {
+      events.fire(sdk('7.1.0-beta'));
+      await tick();
+      assert.equal(owner.current(), slow);
+      events.fire(sdk('7.1.0-beta'));
+      await tick();
+      assert.equal(owner.current(), next);
+      let done = false;
+      const closing = owner.dispose().then(() => {
+        done = true;
+      });
+      await tick();
+      assert.equal(done, false);
+      release.resolve();
+      await closing;
+      assert.deepEqual([slow.closed, next.closed], [1, 1]);
+    } finally {
+      release.resolve();
+      await owner.dispose();
+      events.dispose();
     }
   });
 

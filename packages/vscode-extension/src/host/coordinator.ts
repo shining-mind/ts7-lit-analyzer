@@ -1,8 +1,12 @@
 import {
-  createRegistrySession,
   type DiscoveryOptions,
   type LazyRegistrySession,
 } from '@ts7-lit-analyzer/analyzer-core';
+import {
+  ServerAnalysis,
+  type Feature,
+  type ServerHost,
+} from './server-analysis.js';
 import {Uri, window, type Disposable} from 'vscode';
 
 import {AnalysisScheduler} from './analysis-scheduler.js';
@@ -55,6 +59,7 @@ export interface OrchestrationDiagnostic {
 
 export interface CoordinatorOptions {
   router: ProjectRouter;
+  server?: ServerHost;
   settings: CoordinatorSettings;
   logger?: CoordinatorLogger;
   createSession?(
@@ -75,6 +80,11 @@ const silentLogger: CoordinatorLogger = {
  */
 export class EditorAnalysisCoordinator implements Disposable {
   private readonly logger: CoordinatorLogger;
+  private readonly server: ServerAnalysis | undefined;
+  private readonly host: ServerHost | undefined;
+  private readonly router: ProjectRouter;
+  private deferred = false;
+  private readonly lifetime = new AbortController();
   private readonly createSession: (
     options: DiscoveryOptions & {eagerness: 'lazy'}
   ) => Promise<LazyRegistrySession>;
@@ -89,8 +99,14 @@ export class EditorAnalysisCoordinator implements Disposable {
 
   constructor(options: CoordinatorOptions) {
     this.settings = options.settings;
+    this.host = options.server;
+    this.router = options.router;
     this.logger = options.logger ?? silentLogger;
-    this.createSession = options.createSession ?? createRegistrySession;
+    this.createSession =
+      options.createSession ??
+      (() => {
+        throw new Error('A project session provider is required.');
+      });
     this.tracker = new DocumentTracker({
       opened: this.opened.bind(this),
       changed: this.changed.bind(this),
@@ -103,22 +119,35 @@ export class EditorAnalysisCoordinator implements Disposable {
       execute: this.execute.bind(this),
       logger: this.logger,
     });
+    const acceptance = new RunAcceptance({
+      tracker: this.tracker,
+      owns: (runtime) =>
+        (!this.host || this.host.current()) &&
+        this.runtimes.get(runtime.association.key) === runtime &&
+        runtime.openFiles
+          .values()
+          .every(
+            (uri) => this.associations.get(uri) === runtime.association.key
+          ),
+      isDisposed: () => this.disposed,
+      logger: this.logger,
+    });
+    this.server =
+      options.server &&
+      new ServerAnalysis(options.server, acceptance, this.logger);
     this.registry = new ProjectAssociationRegistry({
+      invalidate: (runtime) => this.server?.invalidate(runtime),
       router: options.router,
       logger: this.logger,
       isDisposed: () => this.disposed,
       maxResidentProjects: () => this.settings.maxResidentProjects,
       clearTimers: (runtime) => this.scheduler.clearTimers(runtime),
       isDocumentOpen: (document) =>
-        this.tracker.get(Uri.parse(document.uri)) !== undefined,
+        this.tracker.get(Uri.parse(document.uri)) !== undefined &&
+        this.tracker.get(Uri.parse(document.uri))?.lifetime ===
+          document.lifetime,
     });
-    this.executor = new ProjectRunExecutor(
-      new RunAcceptance({
-        tracker: this.tracker,
-        isDisposed: () => this.disposed,
-        logger: this.logger,
-      })
-    );
+    this.executor = new ProjectRunExecutor(acceptance, this.server);
     this.activeSubscription = window.onDidChangeActiveTextEditor((editor) => {
       if (editor) {
         const document = this.tracker.get(editor.document.uri);
@@ -151,6 +180,14 @@ export class EditorAnalysisCoordinator implements Disposable {
   updateSettings(settings: CoordinatorSettings): void {
     const previous = this.settings;
     this.settings = settings;
+    if (this.server) {
+      this.invalidateResidents(true);
+      this.deferred =
+        settings.trigger === 'onSave' &&
+        this.tracker.dirtyDocuments().length > 0;
+      if (!this.deferred) this.scheduleResidents(true);
+      return;
+    }
     if (
       previous.trigger !== settings.trigger &&
       settings.trigger === 'onSave'
@@ -220,7 +257,9 @@ export class EditorAnalysisCoordinator implements Disposable {
   }
 
   async idle(): Promise<void> {
+    await this.registry.settled();
     await this.scheduler.idle(this.runtimes);
+    await this.scheduler.settled();
   }
 
   async dispose(): Promise<void> {
@@ -228,30 +267,56 @@ export class EditorAnalysisCoordinator implements Disposable {
       return;
     }
     this.disposed = true;
+    this.lifetime.abort();
     this.activeSubscription.dispose();
     this.tracker.dispose();
+    this.invalidateResidents(true);
     for (const runtime of this.runtimes.values()) {
       this.scheduler.clearTimers(runtime);
       runtime.controller?.abort();
       runtime.resident = false;
     }
-    await this.scheduler.settled();
-    for (const runtime of this.runtimes.values()) {
-      await runtime.session?.dispose();
-      runtime.session = undefined;
-    }
+    await Promise.all([this.scheduler.settled(), this.registry.settled()]);
+    await Promise.allSettled(
+      [...this.runtimes.values()].map((runtime) => runtime.release())
+    );
     this.logger.normal('coordinator.disposed');
   }
 
   private opened(document: TrackedDocument): void {
     this.logger.verbose('document.opened', this.documentFields(document));
-    void this.registry
-      .associate(document)
-      .then(() => this.scheduleDocument(document, true));
+    if (this.server) {
+      this.deferred = false;
+      this.invalidateResidents(true);
+    }
+    void this.associate(document).then(() => {
+      if (
+        this.deferred ||
+        this.disposed ||
+        this.tracker.get(Uri.parse(document.uri))?.lifetime !==
+          document.lifetime
+      )
+        return;
+      if (this.associations.has(document.uri))
+        this.scheduleDocument(document, true);
+      else this.scheduleResidents(true);
+    });
   }
 
   private changed(document: TrackedDocument): void {
     this.logger.verbose('document.changed', this.documentFields(document));
+    if (this.server) {
+      this.deferred = this.settings.trigger === 'onSave';
+      this.invalidateResidents(this.deferred);
+      if (!this.deferred) {
+        if (this.associations.has(document.uri)) this.scheduleResidents(false);
+        else
+          void this.associate(document).then(() => {
+            if (!this.deferred && !this.disposed) this.scheduleResidents(false);
+          });
+      }
+      return;
+    }
     this.savedDocuments.delete(document.uri);
     void this.registry.associate(document).then(() => {
       if (this.settings.trigger === 'onSave') {
@@ -269,6 +334,14 @@ export class EditorAnalysisCoordinator implements Disposable {
 
   private saved(document: TrackedDocument): void {
     this.logger.verbose('document.saved', this.documentFields(document));
+    if (this.server) {
+      this.deferred = false;
+      this.invalidateResidents(true);
+      void this.associate(document).then(() => {
+        if (!this.deferred) this.scheduleResidents(true);
+      });
+      return;
+    }
     this.savedDocuments.set(document.uri, document);
     void this.registry
       .associate(document)
@@ -278,27 +351,146 @@ export class EditorAnalysisCoordinator implements Disposable {
   private closed(document: TrackedDocument): void {
     this.logger.verbose('document.closed', this.documentFields(document));
     this.savedDocuments.delete(document.uri);
-    const key = this.associations.get(document.uri);
-    this.associations.delete(document.uri);
-    if (key) {
-      const runtime = this.runtimes.get(key);
-      runtime?.openFiles.delete(document.uri);
-      if (runtime) {
-        runtime.stale = true;
+    const previous = this.registry.runtimeFor(document);
+    this.registry.forget(document.uri);
+    this.server?.close(document, this.runtimes.values());
+    if (previous) previous.stale = true;
+    if (this.server) {
+      this.deferred = false;
+      this.invalidateResidents(true);
+      if (previous && !previous.openFiles.size) {
+        previous.resident = false;
+        this.runtimes.delete(previous.association.key);
+        void this.scheduler.serialize(() => previous.release()).catch(() => {});
       }
     }
     this.scheduleResidents(true);
   }
 
   private async activate(document: TrackedDocument): Promise<void> {
-    await this.registry.associate(document);
+    await this.associate(document);
+    if (
+      this.disposed ||
+      this.deferred ||
+      this.tracker.get(Uri.parse(document.uri))?.lifetime !== document.lifetime
+    )
+      return;
     const key = this.associations.get(document.uri);
     if (key) {
       const runtime = this.runtimes.get(key);
       if (runtime) {
         this.registry.activate(runtime);
-        this.scheduler.schedule(runtime, true);
+        if (!this.server || runtime.stale || !runtime.serverProject) {
+          this.scheduler.schedule(runtime, true);
+        }
       }
+    }
+  }
+
+  private async associate(document: TrackedDocument): Promise<void> {
+    if (this.server && !isInput(document)) return;
+    try {
+      await this.registry.associate(document);
+    } catch (error) {
+      if (
+        !this.disposed &&
+        this.tracker.get(Uri.parse(document.uri))?.lifetime ===
+          document.lifetime
+      ) {
+        this.logger.error('project.unavailable', {
+          uri: document.uri,
+          error: String(error),
+        });
+      }
+    }
+  }
+
+  private invalidateResidents(stopTimers: boolean): void {
+    for (const runtime of this.runtimes.values()) {
+      if (!runtime.resident) continue;
+      runtime.controller?.abort();
+      this.server?.invalidate(runtime);
+      runtime.revision++;
+      if (stopTimers) {
+        this.scheduler.clearTimers(runtime);
+        runtime.pending = false;
+        runtime.due = false;
+      }
+    }
+  }
+
+  async feature<T>(
+    uri: Uri,
+    version: number,
+    signal: AbortSignal,
+    operation: Feature<T>
+  ): Promise<T | undefined> {
+    const document = this.tracker.get(uri);
+    const server = this.server;
+    if (
+      !document ||
+      !server ||
+      this.disposed ||
+      this.deferred ||
+      signal.aborted ||
+      document.version !== version
+    )
+      return;
+    const runtime = this.registry.runtimeFor(document);
+    if (!runtime?.resident || !isInput(document)) return;
+    const revision = runtime.revision;
+    if (runtime.pending) {
+      runtime.due = true;
+      this.scheduler.enqueue(runtime);
+    }
+    signal = AbortSignal.any([signal, this.lifetime.signal]);
+    const work = this.scheduler.serialize(async () => {
+      if (
+        this.deferred ||
+        this.disposed ||
+        signal.aborted ||
+        runtime.revision !== revision ||
+        this.tracker.get(uri)?.lifetime !== document.lifetime ||
+        this.registry.runtimeFor(document) !== runtime
+      )
+        return;
+      try {
+        return await server.feature(runtime, signal, operation);
+      } catch (error) {
+        if (
+          !signal.aborted &&
+          !this.disposed &&
+          !runtime.stale &&
+          runtime.revision === revision
+        ) {
+          this.logger.error('feature.failed', {
+            uri: document.uri,
+            error: String(error),
+          });
+        }
+        return;
+      } finally {
+        // Cancellation can arrive after enrichment has already advanced the view.
+        if (
+          !this.disposed &&
+          !runtime.stale &&
+          runtime.revision === revision &&
+          runtime.serverProject?.current() !== runtime.view
+        ) {
+          server.invalidate(runtime);
+          this.scheduler.schedule(runtime, true);
+        }
+      }
+    });
+    // The native request may outlive both the editor request and its server.
+    // Keep draining it on the queue without blocking the provider response.
+    const cancelled = Promise.withResolvers<undefined>();
+    const cancel = () => cancelled.resolve(undefined);
+    signal.addEventListener('abort', cancel, {once: true});
+    try {
+      return await Promise.race([work, cancelled.promise]);
+    } finally {
+      signal.removeEventListener('abort', cancel);
     }
   }
 
@@ -343,8 +535,58 @@ export class EditorAnalysisCoordinator implements Disposable {
       runtime.pending = false;
       return;
     }
+    const scheduledRevision = runtime.revision;
     await this.registry.makeResident(runtime);
+    if (scheduledRevision !== runtime.revision || this.disposed || !runtime.due)
+      return;
+    if (this.host) {
+      if (!runtime.resident || this.deferred || !this.host.current()) {
+        runtime.pending = false;
+        return;
+      }
+      const revision = runtime.revision;
+      for (const uri of runtime.openFiles) {
+        const document = this.tracker.get(Uri.parse(uri));
+        if (!document) continue;
+        try {
+          const selected = await this.router.associate(document);
+          if (
+            revision !== runtime.revision ||
+            this.disposed ||
+            !this.host.current()
+          )
+            return;
+          if (selected.key !== runtime.association.key) {
+            this.registry.forget(uri);
+            if (!runtime.openFiles.size) {
+              runtime.resident = false;
+              runtime.pending = false;
+              this.runtimes.delete(runtime.association.key);
+              await runtime.release();
+            }
+            this.opened(document);
+            return;
+          }
+        } catch (error) {
+          if (revision === runtime.revision && !this.disposed) {
+            runtime.pending = false;
+            runtime.error = String(error);
+            this.logger.error('project.unavailable', {
+              uri,
+              error: runtime.error,
+            });
+          }
+          return;
+        }
+      }
+    }
     await this.executor.execute(runtime, this.executionContext());
+  }
+
+  refreshProjects(): void {
+    if (!this.server || this.disposed) return;
+    this.invalidateResidents(true);
+    if (!this.deferred) this.scheduleResidents(true);
   }
 
   private executionContext(): ProjectRuntimeExecutionContext {
@@ -364,4 +606,8 @@ export class EditorAnalysisCoordinator implements Disposable {
   ): Readonly<Record<string, unknown>> {
     return {uri: document.uri, version: document.version};
   }
+}
+
+function isInput(document: TrackedDocument): boolean {
+  return !/(^|[\\/])node_modules[\\/]|\.d\.[cm]?ts$/i.test(document.fileName);
 }

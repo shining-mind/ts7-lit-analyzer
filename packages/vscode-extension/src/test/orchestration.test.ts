@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 
 import {DocumentTracker, type TrackedDocument} from '../host/documents.js';
-import {SpawnedProjectRouter} from '../host/project-router.js';
+import {SpawnedProjectRouter} from './spawned-project-router.js';
 
 function fixtureUri(folder: string, ...segments: string[]): vscode.Uri {
   const workspaceFolder = vscode.workspace.workspaceFolders?.find(

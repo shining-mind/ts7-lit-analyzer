@@ -1,13 +1,10 @@
 import type {RegistryView} from '@ts7-lit-analyzer/analyzer-core';
 
-import type {DocumentTracker} from './documents.js';
+import type {DocumentTracker, TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
 import type {ProjectRuntime} from './project-runtime.js';
 
-export type DocumentVersions = ReadonlyMap<
-  string,
-  {version: number; isDirty: boolean}
->;
+export type DocumentVersions = ReadonlyMap<string, TrackedDocument>;
 
 export interface AnalysisRun {
   runtime: ProjectRuntime;
@@ -18,31 +15,29 @@ export interface AnalysisRun {
 }
 
 export interface RunAcceptanceOptions {
-  tracker: DocumentTracker;
+  tracker: Pick<DocumentTracker, 'documents'>;
   isDisposed(): boolean;
+  owns(runtime: ProjectRuntime): boolean;
   logger: CoordinatorLogger;
 }
 
 /** Decides whether an analysis run and its candidate view remain current. */
 export class RunAcceptance {
-  private readonly tracker: DocumentTracker;
+  private readonly tracker: Pick<DocumentTracker, 'documents'>;
+  private readonly owns: RunAcceptanceOptions['owns'];
   private readonly isDisposed: () => boolean;
   private readonly logger: CoordinatorLogger;
 
   constructor(options: RunAcceptanceOptions) {
     this.tracker = options.tracker;
     this.isDisposed = options.isDisposed;
+    this.owns = options.owns;
     this.logger = options.logger;
   }
 
   captureVersions(): DocumentVersions {
     return new Map(
-      this.tracker
-        .documents()
-        .map((document) => [
-          document.uri,
-          {version: document.version, isDirty: document.isDirty},
-        ])
+      this.tracker.documents().map((document) => [document.uri, {...document}])
     );
   }
 
@@ -59,7 +54,10 @@ export class RunAcceptance {
         viewGeneration: view?.generation,
         resident: runtime.resident,
         aborted: controller.signal.aborted,
-        capturedVersions: Object.fromEntries(versions),
+        capturedVersions: [...versions.values()].map(({uri, version}) => ({
+          uri,
+          version,
+        })),
         currentVersions: this.tracker.documents().map((document) => ({
           uri: document.uri,
           version: document.version,
@@ -90,14 +88,20 @@ export class RunAcceptance {
     return (
       !this.isDisposed() &&
       runtime.resident &&
+      this.owns(runtime) &&
       runtime.revision === revision &&
       !controller.signal.aborted &&
+      versions.size === this.tracker.documents().length &&
       this.tracker.documents().every((document) => {
         const captured = versions.get(document.uri);
         if (!captured || captured.isDirty !== document.isDirty) {
           return false;
         }
-        return !document.isDirty || captured.version === document.version;
+        return (
+          captured.lifetime === document.lifetime &&
+          captured.version === document.version &&
+          captured.text === document.text
+        );
       })
     );
   }
@@ -105,10 +109,8 @@ export class RunAcceptance {
   handleFailure(run: AnalysisRun, error: unknown): void {
     const {runtime, revision, controller} = run;
     if (!this.isCurrent(run)) {
-      return;
-    }
-    if (controller.signal.aborted) {
       this.logger.debug('analysis.cancelled', {
+        aborted: controller.signal.aborted,
         projectKey: runtime.association.key,
         revision,
       });

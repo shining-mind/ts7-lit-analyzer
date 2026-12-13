@@ -1,9 +1,10 @@
+import {createRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
 import assert from 'node:assert/strict';
 import {findProperty, type RegistryView} from '@ts7-lit-analyzer/analyzer-core';
 import * as vscode from 'vscode';
 
 import {EditorAnalysisCoordinator} from '../host/coordinator.js';
-import {SpawnedProjectRouter} from '../host/project-router.js';
+import {SpawnedProjectRouter} from './spawned-project-router.js';
 
 function fixtureUri(folder: string, ...segments: string[]): vscode.Uri {
   const workspaceFolder = vscode.workspace.workspaceFolders?.find(
@@ -93,6 +94,7 @@ suite('Editor analysis coordinator', () => {
       vscode.ConfigurationTarget.Workspace
     );
     const coordinator = new EditorAnalysisCoordinator({
+      createSession: createRegistrySession,
       router: await SpawnedProjectRouter.create(),
       settings: {
         trigger: 'onType',
@@ -175,6 +177,7 @@ suite('Editor analysis coordinator', () => {
       await vscode.workspace.fs.readFile(libSource)
     ).toString();
     const coordinator = new EditorAnalysisCoordinator({
+      createSession: createRegistrySession,
       router: await SpawnedProjectRouter.create(),
       settings: {
         trigger: 'onSave',
@@ -228,6 +231,7 @@ suite('Editor analysis coordinator', () => {
 
   test('creates an isolated inferred registry session', async () => {
     const coordinator = new EditorAnalysisCoordinator({
+      createSession: createRegistrySession,
       router: await SpawnedProjectRouter.create(),
       settings: {
         trigger: 'onType',
@@ -297,6 +301,7 @@ suite('Editor analysis coordinator', () => {
       await vscode.workspace.fs.readFile(secondSource)
     ).toString();
     const coordinator = new EditorAnalysisCoordinator({
+      createSession: createRegistrySession,
       router: await SpawnedProjectRouter.create(),
       settings: {
         trigger: 'onType',
