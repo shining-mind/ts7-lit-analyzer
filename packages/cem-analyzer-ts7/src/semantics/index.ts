@@ -1,3 +1,4 @@
+import {ClassTargets} from './class-targets.js';
 import {ComponentCollector} from './collector.js';
 import {MemberTypeResolver} from './member-types.js';
 import {
@@ -15,9 +16,10 @@ export function createSnapshotServices(
   options: SnapshotSemanticsOptions
 ): SnapshotServices {
   const semantics = new SnapshotSemantics(options);
+  const targets = new ClassTargets(semantics);
   return {
     semantics,
-    collector: new ComponentCollector(semantics),
-    memberTypes: new MemberTypeResolver(semantics),
+    collector: new ComponentCollector(semantics, targets),
+    memberTypes: new MemberTypeResolver(semantics, targets),
   };
 }

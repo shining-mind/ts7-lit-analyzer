@@ -17,6 +17,7 @@ import {
   type ParameterDeclaration,
 } from 'typescript/ast';
 
+import {mapInBatches} from '../batches.js';
 import type {AnalysisIssue, DeclarationEvidence} from '../contracts.js';
 
 export {selectDeclaration} from './declaration.js';
@@ -96,6 +97,37 @@ export function getTypeIssues(
   return [];
 }
 
+// An unaliased primitive has the same spelling at every declaration.
+// Ask the checker once per native type. All contextual types retain their
+// original enclosing declaration, and handles are still stored per origin.
+const primitiveText = new WeakMap<Checker, WeakMap<Type, Promise<string>>>();
+
+export async function displayType(
+  checker: Checker,
+  type: Type,
+  declaration: Node
+): Promise<string> {
+  if (
+    !type.isIntrinsicType() ||
+    type.isErrorType() ||
+    (await type.getAliasSymbol())
+  )
+    return checker.typeToString(type, declaration);
+  let cache = primitiveText.get(checker);
+  if (!cache) {
+    cache = new WeakMap();
+    primitiveText.set(checker, cache);
+  }
+  const cached = cache.get(type);
+  if (cached) return cached;
+  const pending = checker.typeToString(type, declaration);
+  cache.set(type, pending);
+  pending.catch(() => cache.delete(type));
+  return pending;
+}
+
+const parameterBatchSize = 8;
+
 export async function collectParameters(
   checker: Checker,
   signature: Signature,
@@ -103,35 +135,47 @@ export async function collectParameters(
   issues: AnalysisIssue[],
   materializeTypes: boolean
 ): Promise<Parameter[]> {
-  const parameters: Parameter[] = [];
   const symbols = await signature.getParameters();
-  for (let index = 0; index < symbols.length; index++) {
-    const symbol = symbols[index];
-    const declaration = (await symbol.valueDeclaration?.resolve()) ?? location;
-    const type = await checker.getTypeOfSymbolAtLocation(symbol, declaration);
-    const parameterDeclaration = declaration as ParameterDeclaration;
-    const parameter: Parameter = {
-      name: symbol.name,
-      optional: Boolean(
-        parameterDeclaration.questionToken || parameterDeclaration.initializer
-      ),
-      rest: signature.hasRestParameter && index === symbols.length - 1,
-    };
-    if (materializeTypes) {
-      parameter.type = {
-        text: await checker.typeToString(type, declaration),
+  const collected = await mapInBatches(
+    symbols,
+    parameterBatchSize,
+    async (symbol, index) => {
+      const declaration =
+        (await symbol.valueDeclaration?.resolve()) ?? location;
+      const type = await checker.getTypeOfSymbolAtLocation(symbol, declaration);
+      const parameterDeclaration = declaration as ParameterDeclaration;
+      const parameter: Parameter = {
+        name: symbol.name,
+        optional: Boolean(
+          parameterDeclaration.questionToken || parameterDeclaration.initializer
+        ),
+        rest: signature.hasRestParameter && index === symbols.length - 1,
+      };
+
+      if (materializeTypes) {
+        parameter.type = {
+          text: await displayType(checker, type, declaration),
+        };
+      }
+
+      return {
+        parameter,
+        issues: getTypeIssues(
+          symbol.name,
+          type,
+          createDeclarationEvidence(declaration, symbol.name),
+          declaration
+        ),
       };
     }
-    parameters.push(parameter);
-    issues.push(
-      ...getTypeIssues(
-        symbol.name,
-        type,
-        createDeclarationEvidence(declaration, symbol.name),
-        declaration
-      )
-    );
+  );
+
+  const parameters: Parameter[] = [];
+  for (const result of collected) {
+    parameters.push(result.parameter);
+    issues.push(...result.issues);
   }
+
   return parameters;
 }
 
