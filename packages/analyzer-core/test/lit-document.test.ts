@@ -415,3 +415,29 @@ test('handles complete comment, declaration, and raw-text delimiters', async () 
     );
   }
 });
+
+test('recovers after interrupted raw-text closing candidates', async () => {
+  const {records} = await extractTemplates(
+    [
+      'declare const handler: () => void;',
+      ...['textarea', 'title', 'style', 'script'].map(
+        (tag) =>
+          `html\`<${tag}></${tag.slice(0, 2)}</${tag}><input @input=\${handler}/>\`;`
+      ),
+      'html`<textarea name=/foo>text</textarea><input @input=${handler}/>`;',
+      'html`<textarea name=/foo><input @input=${handler}/></textarea>`;',
+    ].join('\n')
+  );
+  const documents = records.map((record) => parseLitTemplate(record));
+
+  for (const document of documents.slice(0, 5)) {
+    const binding = document.bindings.find(
+      (candidate) => candidate.kind === 'event-listener'
+    );
+    assert.equal(binding?.shape, 'expression-only');
+  }
+  assert.equal(
+    documents[5]?.bindings.some((binding) => binding.kind === 'event-listener'),
+    false
+  );
+});

@@ -30,6 +30,16 @@ type HtmlState =
   | 'quoted-value'
   | 'unquoted-value';
 
+function isHtmlSpace(character: string): boolean {
+  return (
+    character === ' ' ||
+    character === '\t' ||
+    character === '\n' ||
+    character === '\f' ||
+    character === '\r'
+  );
+}
+
 export class HtmlScanner {
   private state: HtmlState = 'text';
   private position = 0;
@@ -108,13 +118,10 @@ export class HtmlScanner {
         break;
       case 'rcdata':
       case 'rawtext':
-        if (character === '<' && next.startsWith('/')) {
-          this.rawEndIndex = 0;
-          this.state = 'raw-end-tag';
-        }
+        this.writeRawText(character, next);
         break;
       case 'raw-end-tag':
-        this.writeRawEndTag(character);
+        this.writeRawEndTag(character, next);
         break;
       case 'ambiguous-tag':
         if (character === '>' || !/\s/.test(character)) {
@@ -179,9 +186,6 @@ export class HtmlScanner {
           this.state = 'quoted-value';
         } else if (character === '>') {
           this.closeStartTag();
-        } else if (character === '/') {
-          this.selfClosing = true;
-          this.state = 'before-attribute';
         } else if (!/\s/.test(character)) {
           this.attributeValueStart = position;
           this.state = 'unquoted-value';
@@ -232,24 +236,36 @@ export class HtmlScanner {
     }
   }
 
-  private writeRawEndTag(character: string): void {
+  private writeRawText(character: string, next: string): void {
+    if (character === '<' && next.startsWith('/')) {
+      this.rawEndIndex = 0;
+      this.state = 'raw-end-tag';
+    }
+  }
+
+  private writeRawEndTag(character: string, next: string): void {
     const expected = `/${this.rawTextTagName}`;
     if (this.rawEndIndex < expected.length) {
       if (character.toLowerCase() === expected[this.rawEndIndex]) {
         this.rawEndIndex++;
       } else {
-        this.state = this.rawTextState;
+        this.resumeRawText(character, next);
       }
       return;
     }
 
     if (character === '>') {
       this.state = 'text';
-    } else if (/\s/.test(character)) {
+    } else if (character === '/' || isHtmlSpace(character)) {
       this.state = 'end-tag';
     } else {
-      this.state = this.rawTextState;
+      this.resumeRawText(character, next);
     }
+  }
+
+  private resumeRawText(character: string, next: string): void {
+    this.state = this.rawTextState;
+    this.writeRawText(character, next);
   }
 
   private closeStartTag(): void {
