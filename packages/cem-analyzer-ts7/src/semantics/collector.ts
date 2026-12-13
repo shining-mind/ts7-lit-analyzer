@@ -9,28 +9,19 @@ import {
   SymbolFlags,
   type Checker,
   type Program,
-  type ProjectId,
   type Symbol,
-  type Type,
 } from 'typescript/async';
-import type {Declaration, Node} from 'typescript/ast';
+import type {Declaration} from 'typescript/ast';
 
 import {AnalysisCapability} from '../contracts.js';
 import type {
   AnalysisIssue,
   DeclarationEvidence,
   MemberSemantics,
-  MemberTypeQuery,
   ProjectIdentity,
-  SemanticReference,
-  SourceRange,
   WebComponentRecord,
 } from '../contracts.js';
-import {
-  findClassNode,
-  MemberTypeResolver,
-  resolveMemberWriteType,
-} from './member-types.js';
+import {findClassNode, resolveMemberWriteType} from './member-types.js';
 import {
   collectParameters,
   createDeclarationEvidence,
@@ -38,93 +29,32 @@ import {
   getTypeIssues,
   isMethod,
   isPrivateOrProtected,
+  memberOrigin,
   selectDeclaration,
 } from './collection.js';
-import {SemanticHandleStore} from './handles.js';
-
-export interface SemanticCollectorOptions {
-  program: Program<ProjectId>;
-  project: ProjectIdentity;
-  snapshotId: string;
-}
+import type {SnapshotSemantics} from './snapshot-semantics.js';
 
 export interface CollectSourceFileOptions {
   materializeTypes?: boolean;
   candidates?: ReadonlySet<string>;
 }
 
-export interface SemanticCollector {
-  collectSourceFile(
-    fileName: string,
-    options?: CollectSourceFileOptions
-  ): Promise<WebComponentRecord[]>;
-  collectClassSemantics(
-    evidence: DeclarationEvidence,
-    materializeTypes: boolean
-  ): Promise<WebComponentRecord | undefined>;
-  getMemberTypeQuery(
-    classEvidence: DeclarationEvidence,
-    memberName: string
-  ): Promise<MemberTypeQuery | undefined>;
-  getMemberWriteTypeQuery(
-    classEvidence: DeclarationEvidence,
-    memberName: string
-  ): Promise<MemberTypeQuery | undefined>;
-  materializeRecordTypes(
-    record: WebComponentRecord
-  ): Promise<{memberName: string; reference: SemanticReference}[]>;
-  registerSuccessorRecord(record: WebComponentRecord): void;
-  registerSuccessorQuery(
-    reference: SemanticReference,
-    resolve: () => Promise<SemanticReference>
-  ): void;
-  getTypeAtPosition(
-    fileName: string,
-    position: number
-  ): Promise<SemanticReference | undefined>;
-  getTypeAtRange(
-    fileName: string,
-    range: SourceRange
-  ): Promise<SemanticReference | undefined>;
-  registerNodeAtRange(fileName: string, range: SourceRange, node: Node): void;
-  isAssignable(
-    source: SemanticReference,
-    target: SemanticReference
-  ): Promise<boolean>;
-  resolveType(reference: SemanticReference): Promise<Type>;
-  getTypeText(reference: SemanticReference): Promise<string>;
-}
+type CollectionContext = Pick<
+  SnapshotSemantics,
+  'program' | 'checker' | 'project' | 'handles'
+>;
 
-export function createSemanticCollector(
-  options: SemanticCollectorOptions
-): SemanticCollector {
-  return new CheckerSemanticCollector(options);
-}
-
-/**
- * Collects class and member semantics backed by the TypeScript 7 checker.
- * Handle storage and on-demand type resolution live in dedicated collaborators;
- * this collector owns the collection pipeline and the public collector contract.
- */
-class CheckerSemanticCollector implements SemanticCollector {
-  private readonly program: Program<ProjectId>;
+export class ComponentCollector {
+  private readonly program: Program;
   private readonly checker: Checker;
   private readonly project: ProjectIdentity;
-  private readonly handles: SemanticHandleStore;
-  private readonly memberTypes: MemberTypeResolver;
-  private readonly nodesByRange = new Map<string, Map<string, Node>>();
-  private readonly fullyIndexedFiles = new Set<string>();
+  private readonly handles: Pick<SnapshotSemantics['handles'], 'storeHandle'>;
 
-  constructor(options: SemanticCollectorOptions) {
-    this.program = options.program;
-    this.checker = options.program.getProject().checker;
-    this.project = options.project;
-    this.handles = new SemanticHandleStore(options.project, options.snapshotId);
-    this.memberTypes = new MemberTypeResolver(
-      options.program,
-      this.checker,
-      this.handles
-    );
+  constructor(context: CollectionContext) {
+    this.program = context.program;
+    this.checker = context.checker;
+    this.project = context.project;
+    this.handles = context.handles;
   }
 
   async collectSourceFile(
@@ -173,172 +103,6 @@ class CheckerSemanticCollector implements SemanticCollector {
     }
     const symbol = await this.checker.getSymbolOfDeclaration(node);
     return this.collectClass(symbol, symbol, materializeTypes);
-  }
-
-  getMemberTypeQuery(
-    classEvidence: DeclarationEvidence,
-    memberName: string
-  ): Promise<MemberTypeQuery | undefined> {
-    return this.memberTypes.getMemberTypeQuery(classEvidence, memberName);
-  }
-
-  getMemberWriteTypeQuery(
-    classEvidence: DeclarationEvidence,
-    memberName: string
-  ): Promise<MemberTypeQuery | undefined> {
-    return this.memberTypes.getMemberWriteTypeQuery(classEvidence, memberName);
-  }
-
-  materializeRecordTypes(
-    record: WebComponentRecord
-  ): Promise<{memberName: string; reference: SemanticReference}[]> {
-    return this.memberTypes.materializeRecordTypes(record);
-  }
-
-  registerSuccessorRecord(record: WebComponentRecord): void {
-    let currentComponent: Promise<WebComponentRecord | undefined> | undefined;
-    const getCurrentComponent = () => {
-      currentComponent ??= this.collectSourceFile(
-        record.declarationEvidence.fileName
-      ).then((components) =>
-        components.find(
-          (component) =>
-            component.declarationEvidence.id === record.declarationEvidence.id
-        )
-      );
-      return currentComponent;
-    };
-    const getCurrentReference = async (
-      memberName: string,
-      kind: 'type' | 'writeType' | 'signature'
-    ): Promise<SemanticReference> => {
-      const component = await getCurrentComponent();
-      const member = component?.members.find(
-        (candidate) => candidate.memberName === memberName
-      );
-      const reference =
-        kind === 'signature'
-          ? member?.signature
-          : kind === 'writeType'
-            ? member?.writeType
-            : member?.type;
-      if (!reference) {
-        throw new Error(
-          `Cannot resolve successor ${kind} for ${record.declarationEvidence.id}.${memberName}`
-        );
-      }
-      return reference;
-    };
-
-    for (const member of record.members) {
-      if (member.type) {
-        const reference = member.type;
-        this.handles.registerSuccessor(reference, 'type', () =>
-          getCurrentReference(member.memberName, 'type')
-        );
-      }
-      if (member.writeType) {
-        const reference = member.writeType;
-        this.handles.registerSuccessor(reference, 'type', () =>
-          getCurrentReference(member.memberName, 'writeType')
-        );
-      }
-      if (member.signature) {
-        const reference = member.signature;
-        this.handles.registerSuccessor(reference, 'signature', () =>
-          getCurrentReference(member.memberName, 'signature')
-        );
-      }
-    }
-  }
-
-  registerSuccessorQuery(
-    reference: SemanticReference,
-    resolve: () => Promise<SemanticReference>
-  ): void {
-    this.handles.registerSuccessor(reference, 'type', resolve);
-  }
-
-  async getTypeAtPosition(
-    fileName: string,
-    position: number
-  ): Promise<SemanticReference | undefined> {
-    const sourceFile = await this.program.getSourceFile(fileName);
-    const node = sourceFile
-      ? findDeepestNodeAtPosition(sourceFile, position)
-      : undefined;
-    const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
-    return type && !type.isErrorType()
-      ? this.handles.storeSnapshotType(type)
-      : undefined;
-  }
-
-  async getTypeAtRange(
-    fileName: string,
-    range: SourceRange
-  ): Promise<SemanticReference | undefined> {
-    const sourceFile = await this.program.getSourceFile(fileName);
-    const node = sourceFile ? this.nodeAtRange(sourceFile, range) : undefined;
-    const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
-    return type && !type.isErrorType()
-      ? this.handles.storeSnapshotType(type)
-      : undefined;
-  }
-
-  registerNodeAtRange(fileName: string, range: SourceRange, node: Node): void {
-    let nodes = this.nodesByRange.get(fileName);
-    if (!nodes) {
-      nodes = new Map();
-      this.nodesByRange.set(fileName, nodes);
-    }
-    nodes.set(`${range.start}:${range.end}`, node);
-  }
-
-  private nodeAtRange(sourceFile: Node, range: SourceRange): Node | undefined {
-    const fileName = sourceFile.getSourceFile().fileName;
-    const key = `${range.start}:${range.end}`;
-    let nodes = this.nodesByRange.get(fileName);
-    const registered = nodes?.get(key);
-    if (registered) {
-      return registered;
-    }
-
-    if (!this.fullyIndexedFiles.has(fileName)) {
-      nodes ??= new Map();
-      function visit(node: Node): void {
-        // Child visits replace same-range parents so lookups retain the deepest node.
-        nodes!.set(`${node.getStart()}:${node.end}`, node);
-        node.forEachChild(visit);
-      }
-      visit(sourceFile);
-      this.nodesByRange.set(fileName, nodes);
-      this.fullyIndexedFiles.add(fileName);
-    }
-    return nodes?.get(key);
-  }
-
-  async isAssignable(
-    source: SemanticReference,
-    target: SemanticReference
-  ): Promise<boolean> {
-    const sourceType = await this.handles.resolveOperationHandle(
-      source,
-      'type'
-    );
-    const targetType = await this.handles.resolveOperationHandle(
-      target,
-      'type'
-    );
-    return this.checker.isTypeAssignableTo(sourceType, targetType);
-  }
-
-  async resolveType(reference: SemanticReference): Promise<Type> {
-    return this.handles.resolveOperationHandle(reference, 'type');
-  }
-
-  async getTypeText(reference: SemanticReference): Promise<string> {
-    const type = await this.handles.resolveOperationHandle(reference, 'type');
-    return this.checker.typeToString(type);
   }
 
   private async collectClass(
@@ -403,6 +167,7 @@ class CheckerSemanticCollector implements SemanticCollector {
     for (const memberSymbol of await instanceType.getProperties()) {
       const collected = await this.collectMember(
         memberSymbol,
+        declarationEvidence.id,
         className,
         materializeTypes
       );
@@ -450,6 +215,7 @@ class CheckerSemanticCollector implements SemanticCollector {
 
   private async collectMember(
     memberSymbol: Symbol,
+    ownerId: string,
     className: string,
     materializeTypes: boolean
   ): Promise<
@@ -489,7 +255,10 @@ class CheckerSemanticCollector implements SemanticCollector {
     );
     const typeReference =
       materializeTypes && issues.length === 0
-        ? this.handles.storeHandle('type', memberType)
+        ? this.handles.storeHandle(
+            memberOrigin(ownerId, memberSymbol.name, 'read'),
+            {kind: 'type', value: memberType}
+          )
         : undefined;
 
     if (isMethod(memberSymbol, declaration)) {
@@ -512,8 +281,8 @@ class CheckerSemanticCollector implements SemanticCollector {
       if (signature) {
         if (materializeTypes) {
           semantics.signature = this.handles.storeHandle(
-            'signature',
-            signature
+            memberOrigin(ownerId, memberSymbol.name, 'signature'),
+            {kind: 'signature', value: signature}
           );
         }
         member.parameters = await collectParameters(
@@ -587,7 +356,10 @@ class CheckerSemanticCollector implements SemanticCollector {
       write &&
       materializeTypes &&
       (sharesReadType ? typeReference !== undefined : writeIssues.length === 0)
-        ? this.handles.storeHandle('type', write.type)
+        ? this.handles.storeHandle(
+            memberOrigin(ownerId, memberSymbol.name, 'write'),
+            {kind: 'type', value: write.type}
+          )
         : undefined;
 
     return {
@@ -601,22 +373,4 @@ class CheckerSemanticCollector implements SemanticCollector {
       issues,
     };
   }
-}
-
-/**
- * Finds the complete expression instead of relying on TS7's token-level
- * getTypeAtPosition, which may return the leftmost token's type.
- * See https://github.com/microsoft/TypeScript/issues/65932.
- */
-function findDeepestNodeAtPosition(
-  node: Node,
-  position: number
-): Node | undefined {
-  if (position < node.getStart() || position >= node.end) return undefined;
-  let result = node;
-  node.forEachChild((child) => {
-    const nested = findDeepestNodeAtPosition(child, position);
-    if (nested) result = nested;
-  });
-  return result;
 }

@@ -11,10 +11,11 @@ import {
 } from 'typescript/async';
 import {createFileSystemLayer} from 'typescript/fs';
 
+import {createDiscoverySession} from '../dist/index.js';
 import type {DiscoveryResult, ProjectIdentity} from '../dist/contracts.js';
 import {createDiscoveryResult} from '../dist/discovery/index.js';
 import type {ModuleGraph} from '../dist/graph/index.js';
-import {createSemanticCollector} from '../dist/semantics/index.js';
+import {createSnapshotServices} from '../dist/semantics/index.js';
 
 const compilerOptions: RawCompilerOptions = {
   strict: true,
@@ -114,28 +115,17 @@ test('pre-filtered and unfiltered collection discover identical components', asy
       })),
       unresolvedModules: [],
     };
-    const semantics = createSemanticCollector({
+    const services = createSnapshotServices({
       program: analysisProject.program,
       project,
       snapshotId: 'snapshot-prefilter',
     });
-    const filtered = await createDiscoveryResult(
-      project,
-      'snapshot-prefilter',
-      1,
-      graph,
-      [],
-      semantics,
-      analysisProject
-    );
+    const filtered = await createDiscoveryResult(1, graph, [], services);
     const unfiltered = await createDiscoveryResult(
-      project,
-      'snapshot-prefilter',
       1,
       graph,
       [],
-      semantics,
-      analysisProject,
+      services,
       undefined,
       {filterCandidates: false}
     );
@@ -159,21 +149,24 @@ test('candidate filtering skips non-component exported classes', async () => {
   });
   try {
     const analysisProject = snapshot.operation.createdPrograms![0].getProject();
-    const semantics = createSemanticCollector({
+    const services = createSnapshotServices({
       program: analysisProject.program,
       project,
       snapshotId: 'snapshot-prefilter',
     });
-    const all = await semantics.collectSourceFile('/virtual/index.ts');
+    const all = await services.collector.collectSourceFile('/virtual/index.ts');
     assert.deepEqual(
       all.map((component) => component.declaration.name).sort(),
       ['HelperUtil', 'LitComponent', 'PlainService', 'VanillaElement']
     );
 
     const candidates = new Set(['/virtual/index.ts#LitComponent']);
-    const filtered = await semantics.collectSourceFile('/virtual/index.ts', {
-      candidates,
-    });
+    const filtered = await services.collector.collectSourceFile(
+      '/virtual/index.ts',
+      {
+        candidates,
+      }
+    );
     assert.deepEqual(
       filtered.map((component) => component.declaration.name),
       ['LitComponent']
@@ -182,4 +175,45 @@ test('candidate filtering skips non-component exported classes', async () => {
     await snapshot.dispose();
     await api.close();
   }
+});
+
+test('standalone discovery compares expressions with Lit and vanilla member targets', async () => {
+  const consumer = '/virtual/consumer.ts';
+  const text = 'const value: number = 1;';
+  const session = await createDiscoverySession({
+    mode: 'standalone',
+    currentDirectory: '/virtual',
+    rootFiles: [...rootFiles, consumer],
+    files: [
+      ...Object.entries(files).map(([fileName, text]) => ({fileName, text})),
+      {fileName: consumer, text},
+    ],
+  });
+
+  try {
+    const result = await session.collect();
+    const expression = await session.getTypeAtPosition(
+      consumer,
+      text.indexOf('value')
+    );
+    assert.ok(expression);
+    for (const [tag, name, expected] of [
+      ['x-lit', 'count', true],
+      ['x-vanilla', 'label', false],
+    ] as const) {
+      const component = result.components.find((record) =>
+        record.registrations.some(
+          (registration) => registration.tagName === tag
+        )
+      );
+      const target = component?.members.find(
+        (member) => member.memberName === name
+      )?.writeType;
+      assert.ok(target, tag);
+      assert.equal(await session.isAssignable(expression, target), expected);
+    }
+  } finally {
+    await session.dispose();
+  }
+  await assert.rejects(session.collect(), /disposed/);
 });

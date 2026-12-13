@@ -1,11 +1,11 @@
 import type {DeclarationEvidence, SemanticReference} from '../contracts.js';
-import type {SemanticCollector} from '../semantics/collector.js';
+import type {SnapshotServices} from '../semantics/index.js';
 
 interface LazyQuery {
   reference: SemanticReference;
   classEvidence: DeclarationEvidence;
   memberName: string;
-  access: 'read' | 'write';
+  access: 'read' | 'write' | 'signature';
 }
 
 /**
@@ -21,7 +21,7 @@ export class LazyQueryTracker {
     reference: SemanticReference,
     classEvidence: DeclarationEvidence,
     memberName: string,
-    access: 'read' | 'write' = 'read'
+    access: LazyQuery['access']
   ): void {
     this.queries.set(
       `${reference.projectId}:${reference.snapshotId}:${reference.id}`,
@@ -30,7 +30,10 @@ export class LazyQueryTracker {
   }
 
   registerSuccessors(
-    semantics: SemanticCollector,
+    {
+      semantics,
+      memberTypes,
+    }: Pick<SnapshotServices, 'semantics' | 'memberTypes'>,
     reusedComponentIds: ReadonlySet<string>
   ): void {
     for (const [key, query] of this.queries) {
@@ -38,16 +41,19 @@ export class LazyQueryTracker {
         this.queries.delete(key);
       } else {
         const {reference, classEvidence, memberName, access} = query;
-        semantics.registerSuccessorQuery(reference, async () => {
-          const resolved = await (access === 'write'
-            ? semantics.getMemberWriteTypeQuery(classEvidence, memberName)
-            : semantics.getMemberTypeQuery(classEvidence, memberName));
+        const kind = access === 'signature' ? 'signature' : 'type';
+        semantics.handles.registerSuccessor(reference, kind, async () => {
+          const resolved = await memberTypes.resolveReference(
+            classEvidence,
+            memberName,
+            access
+          );
           if (!resolved) {
             throw new Error(
-              `Cannot resolve successor type for ${classEvidence.id}.${memberName}`
+              `Cannot resolve successor ${access} for ${classEvidence.id}.${memberName}`
             );
           }
-          return resolved.reference;
+          return resolved;
         });
       }
     }

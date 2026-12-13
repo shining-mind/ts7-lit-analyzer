@@ -1,12 +1,19 @@
 import type {CustomElementDeclaration} from 'custom-elements-manifest';
 import type {TimingInfo} from 'typescript/async';
 
-export type DiscoveryTimingInfo = TimingInfo;
+import type {
+  SourceRange,
+  ProjectIdentity,
+  SemanticReference,
+} from './semantics/contracts.js';
 
-export interface SourceRange {
-  start: number;
-  end: number;
-}
+export type {
+  SourceRange,
+  ProjectIdentity,
+  SemanticReference,
+} from './semantics/contracts.js';
+
+export type DiscoveryTimingInfo = TimingInfo;
 
 export interface DocumentationEvidence {
   kind: 'jsdoc' | 'inline-event';
@@ -14,12 +21,6 @@ export interface DocumentationEvidence {
   fileName: string;
   range: SourceRange;
   memberName?: string;
-}
-
-export interface ProjectIdentity {
-  id: string;
-  currentDirectory: string;
-  configFileName?: string;
 }
 
 export interface PackageIdentity {
@@ -43,12 +44,6 @@ export interface RegistrationEvidence {
   scope: 'global' | 'custom';
   registryDeclarationId?: string;
   strategy: string;
-}
-
-export interface SemanticReference {
-  id: string;
-  projectId: string;
-  snapshotId: string;
 }
 
 export type FrameworkName = 'vanilla' | 'lit';

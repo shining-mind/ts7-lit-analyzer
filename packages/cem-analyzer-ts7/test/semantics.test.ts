@@ -5,7 +5,7 @@ import dedent from 'ts-dedent';
 import type {ClassField, ClassMethod} from 'custom-elements-manifest';
 
 import {AnalysisCapability} from '../dist/contracts.js';
-import {createSemanticCollector} from '../dist/semantics/index.js';
+import {createSnapshotServices} from '../dist/semantics/index.js';
 import {withSemanticTestProgram} from './semantic-test-program.js';
 
 const project = {id: 'semantic-test', currentDirectory: '/virtual'};
@@ -33,7 +33,11 @@ const candidate = "bad";
   await withSemanticTestProgram(
     {[fileName]: source},
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector, semantics} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const components = await collector.collectSourceFile(fileName);
       const component = components.find(
         ({declarationEvidence}) =>
@@ -120,13 +124,13 @@ const candidate = "bad";
           countSemantics.declaration.range.start
       );
 
-      const candidateType = await collector.getTypeAtPosition(
+      const candidateType = await semantics.getTypeAtPosition(
         fileName,
         source.indexOf('"bad"') + 1
       );
       assert.ok(candidateType);
       assert.equal(
-        await collector.isAssignable(candidateType, countSemantics.type),
+        await semantics.isAssignable(candidateType, countSemantics.type),
         false
       );
       assert.equal(candidateType.projectId, project.id);
@@ -155,7 +159,11 @@ export class CompletenessElement extends HTMLElement {
 `,
     },
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const [component] = await collector.collectSourceFile(fileName);
 
       assert.equal(
@@ -206,7 +214,11 @@ test('accepts an explicit any declaration as complete', async () => {
       }`,
     },
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const [component] = await collector.collectSourceFile(fileName);
       assert.equal(
         component.analysis.complete & AnalysisCapability.semantics,
@@ -226,7 +238,11 @@ test('collects a direct vanilla HTMLElement subclass', async () => {
       }`,
     },
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const [component] = await collector.collectSourceFile(fileName);
 
       assert.equal(component.declaration.name, 'VanillaElement');
@@ -265,7 +281,11 @@ export {RawElement as PublicRaw};
 `,
     },
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const [component] = await collector.collectSourceFile(fileName);
 
       assert.equal(component.declaration.name, 'RawElement');
@@ -305,20 +325,73 @@ test('interns expression references separately from member references', async ()
   await withSemanticTestProgram(
     {[fileName]: source},
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector, semantics} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const [component] = await collector.collectSourceFile(fileName);
       const member = component.members.find(
         (candidate) => candidate.memberName === 'count'
       );
       const start = source.indexOf('candidate: number');
       const range = {start, end: start + 'candidate'.length};
-      const first = await collector.getTypeAtRange(fileName, range);
-      const second = await collector.getTypeAtRange(fileName, range);
+      const first = await semantics.getTypeAtRange(fileName, range);
+      const second = await semantics.getTypeAtRange(fileName, range);
 
       assert.ok(first);
       assert.ok(member?.type);
       assert.equal(second?.id, first.id);
       assert.notEqual(first.id, member.type.id);
+    }
+  );
+});
+
+test('keeps member and parameter issues in source order with deferred types', async () => {
+  const fileName = '/virtual/order.ts';
+  const source = dedent`
+    export class Ordered extends HTMLElement {
+      first: Missing;
+      private hidden: Missing;
+      run(arg: Missing, flag?: Missing, ...rest: string[]): void {}
+      last: Missing;
+    }
+  `;
+
+  await withSemanticTestProgram(
+    {[fileName]: source},
+    async ({program, snapshotId}) => {
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
+      for (const materializeTypes of [true, false]) {
+        const [record] = await collector.collectSourceFile(fileName, {
+          materializeTypes,
+        });
+        assert.deepEqual(
+          record.members.map((m) => m.memberName),
+          ['first', 'run', 'last']
+        );
+        assert.deepEqual(
+          record.analysis.issues.map((issue) => issue.message),
+          ['first', 'arg', 'flag', 'last'].map(
+            (name) => `The checker could not resolve the type of ${name}.`
+          )
+        );
+        const method = record.declaration.members?.[1] as ClassMethod;
+        assert.deepEqual(
+          method.parameters?.map((p) => [p.name, p.optional, p.rest]),
+          [
+            ['arg', false, false],
+            ['flag', true, false],
+            ['rest', false, true],
+          ]
+        );
+        assert.equal(Boolean(method.parameters?.[2].type), materializeTypes);
+        assert.equal(Boolean(record.members[1].signature), materializeTypes);
+      }
     }
   );
 });

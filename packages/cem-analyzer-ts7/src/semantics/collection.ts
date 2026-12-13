@@ -172,3 +172,12 @@ function hasExplicitTypeAnnotation(declaration: Node): boolean {
     return /^\{\s*(?:any|\*)\s*\}/.test(value);
   });
 }
+
+/** Inherited members can share a declaration and a type across unrelated owners. */
+export function memberOrigin(
+  ownerId: string,
+  name: string,
+  role: 'read' | 'write' | 'signature'
+): string {
+  return JSON.stringify([ownerId, name, role]);
+}

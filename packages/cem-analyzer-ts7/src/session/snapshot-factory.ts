@@ -7,17 +7,16 @@ import {
   type ProjectSnapshot,
 } from '../graph/module-graph.js';
 import {
-  createSemanticCollector,
-  type SemanticCollector,
-} from '../semantics/collector.js';
+  createSnapshotServices,
+  type SnapshotServices,
+} from '../semantics/index.js';
 import type {SessionConfiguration} from './configuration.js';
 import {assertNotCancelled} from './operations.js';
 
-export interface DiscoverySnapshot extends ProjectSnapshot {
+export interface DiscoverySnapshot extends ProjectSnapshot, SnapshotServices {
   graph: ModuleGraph;
   indexGraph?: ModuleGraph | undefined;
   snapshotId: string;
-  semantics: SemanticCollector;
   sourceFiles: ReadonlySet<string>;
 }
 
@@ -194,7 +193,7 @@ export class SnapshotFactory {
         graph: built.graph,
         indexGraph,
         snapshotId,
-        semantics: createSemanticCollector({
+        ...createSnapshotServices({
           program: final.project.program,
           project: this.project,
           snapshotId,

@@ -1,5 +1,4 @@
 import type {SourceFile} from 'typescript/ast';
-import type {Project} from 'typescript/async';
 
 import type {
   AnalysisIssue,
@@ -7,7 +6,6 @@ import type {
   DeclarationEvidence,
   DiscoveryResult,
   PackageIdentity,
-  ProjectIdentity,
   WebComponentRecord,
 } from '../contracts.js';
 import {mergeComponentMetadata, type MetadataContext} from './metadata.js';
@@ -17,7 +15,9 @@ import {
   type ModuleGraph,
   type ModuleRecord,
 } from '../graph/module-graph.js';
-import type {SemanticCollector} from '../semantics/collector.js';
+import type {ComponentCollector} from '../semantics/collector.js';
+import type {SnapshotServices} from '../semantics/index.js';
+import {registerRecordSuccessors} from './successors.js';
 import {collectFrameworkMetadata} from '../strategies/index.js';
 
 export interface DiscoveryResultOptions {
@@ -26,13 +26,10 @@ export interface DiscoveryResultOptions {
 }
 
 export async function createDiscoveryResult(
-  project: ProjectIdentity,
-  snapshotId: string,
   generation: number,
   graph: ModuleGraph,
   overlayFiles: readonly string[],
-  semantics: SemanticCollector,
-  analysisProject: Project,
+  {collector, semantics}: Pick<SnapshotServices, 'collector' | 'semantics'>,
   previous?: {
     result: DiscoveryResult;
     affectedFiles: ReadonlySet<string>;
@@ -40,6 +37,7 @@ export async function createDiscoveryResult(
   },
   options?: DiscoveryResultOptions
 ): Promise<DiscoveryResult> {
+  const {program, checker, project, snapshotId} = semantics;
   const affectedFiles = previous?.affectedFiles ?? new Set<string>();
   const filesToCollect = new Set(affectedFiles);
   const reusableComponents = new Map<string, WebComponentRecord>();
@@ -63,15 +61,13 @@ export async function createDiscoveryResult(
     graph.modules.map((module) => [module.fileName, module])
   );
   for (const module of graph.modules) {
-    const sourceFile = await analysisProject.program.getSourceFile(
-      module.fileName
-    );
+    const sourceFile = await program.getSourceFile(module.fileName);
     if (sourceFile) sourceFiles.push(sourceFile);
   }
 
   const metadataContext: MetadataContext = {
-    program: analysisProject.program,
-    checker: analysisProject.checker,
+    program,
+    checker,
     sourceFiles,
     snapshotId,
     ...(options?.baseDocumentationCache
@@ -102,7 +98,7 @@ export async function createDiscoveryResult(
     ) {
       continue;
     }
-    for (const component of await semantics.collectSourceFile(
+    for (const component of await collector.collectSourceFile(
       module.fileName,
       candidates ? {candidates} : {}
     )) {
@@ -148,7 +144,7 @@ export async function createDiscoveryResult(
       !mergedIds.has(id) &&
       moduleFiles.has(component.declarationEvidence.fileName)
     ) {
-      semantics.registerSuccessorRecord(component);
+      registerRecordSuccessors(component, collector, semantics.handles);
       components.push(component);
     }
   }
@@ -293,12 +289,12 @@ export function addConsumerProvenance(
 export async function collectConsumerProvenance(
   component: WebComponentRecord,
   modules: readonly ModuleRecord[],
-  semantics: SemanticCollector
+  collector: ComponentCollector
 ): Promise<void> {
   const id = component.declarationEvidence.id;
   const candidates = new Set([id]);
   for (const module of modules) {
-    for (const collected of await semantics.collectSourceFile(module.fileName, {
+    for (const collected of await collector.collectSourceFile(module.fileName, {
       candidates,
       materializeTypes: false,
     })) {
