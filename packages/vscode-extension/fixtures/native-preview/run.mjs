@@ -17,6 +17,7 @@ import {
   runTests,
 } from '@vscode/test-electron';
 
+const providers = process.argv.includes('--providers');
 const archive = process.env.NATIVE_PREVIEW_VSIX;
 assert.ok(
   archive,
@@ -116,12 +117,16 @@ try {
     join(workspace, 'app.ts'),
     "import {html} from 'lit';\nimport type {Counter} from './counter.js';\ndeclare const counter: Counter;\nhtml`<x-counter .count=${'bad'}></x-counter>`;\ncounter.count = 'bad';\n"
   );
+  if (providers) {
+    const {createFixture} = await import('./provider-fixture.mjs');
+    await createFixture(workspace);
+  }
   execFileSync(
     resolveCliPathFromVSCodeExecutablePath(executable),
     [`--user-data-dir=${profile}`, extensionsFlag, '--install-extension', vsix],
     {stdio: 'inherit', timeout: 60000}
   );
-  for (const bundled of [true, false]) {
+  for (const bundled of providers ? [false] : [true, false]) {
     const userData = bundled ? join(root, 'bundled') : profile;
     await mkdir(join(userData, 'User'), {recursive: true});
     await writeFile(
@@ -129,19 +134,32 @@ try {
       JSON.stringify({
         'js/ts.experimental.useTsgo': true,
         ...(!bundled ? {'js/ts.tsdk.path': sdk} : {}),
-        'extensions.autoUpdate': false,
+        'extensions.autoUpdate': 'off',
         'extensions.autoCheckUpdates': false,
         'files.autoSave': 'off',
         'telemetry.telemetryLevel': 'off',
       })
     );
+    const settingsPath = join(userData, 'User', 'settings.json');
+    const before = await readFile(settingsPath, 'utf8');
     await runTests({
       vscodeExecutablePath: executable,
-      extensionDevelopmentPath: driver,
-      extensionTestsPath: join(import.meta.dirname, 'probe.mjs'),
+      extensionDevelopmentPath: providers
+        ? resolve(import.meta.dirname, '../..')
+        : driver,
+      extensionTestsPath: join(
+        import.meta.dirname,
+        providers ? 'providers.mjs' : 'probe.mjs'
+      ),
       extensionTestsEnv: {LIT_PROBE_BUNDLED: bundled ? '1' : '0'},
       launchArgs: [folders, `--user-data-dir=${userData}`, extensionsFlag],
     });
+    if (providers)
+      assert.equal(
+        await readFile(settingsPath, 'utf8'),
+        before,
+        'User settings changed'
+      );
   }
 } finally {
   await rm(root, {force: true, recursive: true, maxRetries: 3});

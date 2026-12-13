@@ -69,6 +69,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test:vscode": "pnpm run build:test && vscode-test",
     "package:vsix": "vsce package --no-dependencies --out dist/ts7-lit-extension-0.0.0.vsix",
+    "test:providers": "pnpm --filter @ts7-lit-analyzer/analyzer-cli... build && pnpm build && pnpm run build:test && node fixtures/native-preview/run.mjs --providers",
     "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run build:test && node fixtures/native-preview/run.mjs"
   },
   "exports": {
