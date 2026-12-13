@@ -316,3 +316,44 @@ test('timing access is opt-in and forwards reset', async () => {
     await enabled.dispose();
   }
 });
+
+test('late cancellation never hides a committed lazy overlay change', async () => {
+  for (const action of ['update', 'remove'] as const) {
+    for (const ticks of [0, 1, 2, 3, 6, 12]) {
+      const session = await createRegistrySession(options('lazy'));
+      const overlay = {fileName, text: source.replace('label', 'title')};
+      const controller = new AbortController();
+      const reason = new Error('cancel across commit');
+      const signal = controller.signal;
+
+      try {
+        if (action === 'remove') await session.update([overlay]);
+        const pending =
+          action === 'update'
+            ? session.update([overlay], {signal})
+            : session.removeOverlays([fileName], {signal});
+        for (let i = 0; i < ticks; i++) await Promise.resolve();
+        controller.abort(reason);
+
+        const committed = await pending.then(
+          (view) => {
+            assert.equal(session.current(), view);
+            return true;
+          },
+          (error: unknown) => {
+            assert.equal(error, reason);
+            return false;
+          }
+        );
+        const expected = action === 'update' ? committed : !committed;
+        assert.equal(
+          (await session.collect()).containsOverlays,
+          expected,
+          `${action} after ${ticks} ticks`
+        );
+      } finally {
+        await session.dispose();
+      }
+    }
+  }
+});

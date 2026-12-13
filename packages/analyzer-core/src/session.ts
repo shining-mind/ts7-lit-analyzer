@@ -217,7 +217,9 @@ class RegistrySessionImpl implements LazyRegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<RegistryView> {
     this.ensureActive();
-    return this.apply(await this.engine.update(overlays, options), options);
+    // The engine checks cancellation at commit. A later abort cannot undo
+    // the committed mutation while the previous snapshot is being released.
+    return this.apply(await this.engine.update(overlays, options));
   }
 
   async removeOverlays(
@@ -225,10 +227,7 @@ class RegistrySessionImpl implements LazyRegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<RegistryView> {
     this.ensureActive();
-    return this.apply(
-      await this.engine.removeOverlays(fileNames, options),
-      options
-    );
+    return this.apply(await this.engine.removeOverlays(fileNames, options));
   }
 
   async collectScope(
@@ -236,10 +235,7 @@ class RegistrySessionImpl implements LazyRegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<RegistryView> {
     this.ensureActive();
-    return this.apply(
-      await this.lazyEngine().collectScope(files, options),
-      options
-    );
+    return this.apply(await this.lazyEngine().collectScope(files, options));
   }
 
   async enrich(
