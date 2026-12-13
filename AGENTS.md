@@ -17,6 +17,12 @@ This is a public, English-language project developing type-aware Lit template di
 - Add meaningful tests for changed behavior when the relevant test workflow exists. Do not add tests to packages that have no test setup unless the task includes establishing one.
 - Run applicable build, typecheck, lint, format, and test checks. Editor features require a real Extension Development Host; unit or mocked tests do not establish VS Code integration.
 
+## Compatibility with accepted specifications
+
+- Before changing existing code, including fixes and refactors, identify the affected capabilities. Read their accepted requirements and scenarios in [openspec/specs](./openspec/specs/) and the relevant [change deltas](./openspec/changes/). Follow shared APIs across package boundaries and check callers outside the feature being changed.
+- Preserve accepted behavior unless the task explicitly changes it. Fix accidental deviations in the implementation. For an intentional contract change, list each affected capability in the proposal and prepare its delta, design decisions, tasks, and regression cases before changing behavior. Never weaken an accepted requirement to make an implementation pass.
+- Before reporting completion, compare the diff against the affected scenarios. Run the relevant tests and add regression coverage for changed behavior. Report the requirements checked, evidence, and any remaining gaps. For OpenSpec edits also run `pnpm exec openspec validate --all --strict`. Schema validation alone cannot establish behavioral compatibility.
+
 ## Routing
 
 Read only the documents relevant to the task:
@@ -25,7 +31,7 @@ Read only the documents relevant to the task:
 - [Monorepo layers and boundaries](./.agents/docs/architecture.md) — before starting a task when deciding where code should live and which package owns each responsibility
 - [Architecture proposal](./docs/architecture.md) — before changing semantic analysis, architecture, milestones, or compatibility assumptions
 - [Source development](./.agents/docs/develop.md) — before any `.ts` or `.scss` edit: style, TypeScript, Lit, SCSS, and comments
-- [OpenSpec changes](./openspec/changes/) and [verified specifications](./openspec/specs/) — before working on a feature or substantial behavior change; also read the linked GitHub issue
+- [OpenSpec changes](./openspec/changes/) and [verified specifications](./openspec/specs/) — before implementing a feature or modifying existing code, including fixes and refactors. Also read the linked GitHub issue.
 - [Code Factory](./.agents/docs/code-factory.md) — before planning, dispatching, reviewing, or reworking background OpenSpec implementations
 - [Code Factory agent prompt](./.agents/docs/code-factory-agent-prompt.md) — before dispatching or resuming a Code Factory implementation agent
 - [Tooling commands](./.agents/docs/tooling.md) — before running build, typecheck, lint, formatting, or test commands; also before changing tool configuration or versions
