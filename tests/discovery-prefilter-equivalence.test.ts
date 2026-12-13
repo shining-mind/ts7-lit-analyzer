@@ -22,7 +22,7 @@ import {
   buildModuleGraph,
   type ProjectSnapshot,
 } from '../packages/cem-analyzer-ts7/dist/graph/index.js';
-import {createSemanticCollector} from '../packages/cem-analyzer-ts7/dist/semantics/index.js';
+import {createSnapshotServices} from '../packages/cem-analyzer-ts7/dist/semantics/index.js';
 
 const fixtureDirectory = fileURLToPath(
   new URL('fixtures/webcomponents/', import.meta.url)
@@ -109,28 +109,17 @@ test('fixture pre-filtered and unfiltered component records are equivalent', asy
     reload: (roots, base) => createProgramSnapshot(roots, base),
   });
   try {
-    const semantics = createSemanticCollector({
+    const services = createSnapshotServices({
       program: built.project.program,
       project: identity,
       snapshotId: `snapshot-${built.snapshot.id}`,
     });
-    const filtered = await createDiscoveryResult(
-      identity,
-      `snapshot-${built.snapshot.id}`,
-      1,
-      built.graph,
-      [],
-      semantics,
-      built.project
-    );
+    const filtered = await createDiscoveryResult(1, built.graph, [], services);
     const unfiltered = await createDiscoveryResult(
-      identity,
-      `snapshot-${built.snapshot.id}`,
       1,
       built.graph,
       [],
-      semantics,
-      built.project,
+      services,
       undefined,
       {filterCandidates: false}
     );

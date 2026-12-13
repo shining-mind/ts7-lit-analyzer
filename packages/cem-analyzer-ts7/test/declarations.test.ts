@@ -5,7 +5,7 @@ import dedent from 'ts-dedent';
 import type {ClassField} from 'custom-elements-manifest';
 
 import {AnalysisCapability} from '../dist/contracts.js';
-import {createSemanticCollector} from '../dist/semantics/index.js';
+import {createSnapshotServices} from '../dist/semantics/index.js';
 import {withSemanticTestProgram} from './semantic-test-program.js';
 
 const project = {id: 'declaration-test', currentDirectory: '/virtual'};
@@ -31,7 +31,11 @@ test('collects declaration-only package exports without implementation files', a
       `,
     },
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const [component] = await collector.collectSourceFile(consumer);
 
       assert.equal(component.declaration.name, 'DeclaredElement');
@@ -86,7 +90,11 @@ test('uses declarations as sole authority for dual declaration and JavaScript pa
       `,
     },
     async ({program, snapshotId}) => {
-      const collector = createSemanticCollector({program, project, snapshotId});
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
       const components = await collector.collectSourceFile(consumer);
 
       assert.equal(components.length, 1);

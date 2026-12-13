@@ -21,9 +21,16 @@ import {findEvidenceNode} from '../discovery/metadata.js';
 import {
   collectParameters,
   getTypeIssues,
+  memberOrigin,
   selectDeclaration,
 } from './collection.js';
-import type {SemanticHandleStore} from './handles.js';
+import type {SnapshotSemantics} from './snapshot-semantics.js';
+
+export interface MaterializedReference {
+  memberName: string;
+  reference: SemanticReference;
+  access: 'read' | 'signature';
+}
 
 /**
  * Resolves member types on demand from the current snapshot and materializes
@@ -33,94 +40,100 @@ import type {SemanticHandleStore} from './handles.js';
 export class MemberTypeResolver {
   private readonly program: Program;
   private readonly checker: Checker;
-  private readonly handles: SemanticHandleStore;
+  private readonly handles: Pick<SnapshotSemantics['handles'], 'storeHandle'>;
   private readonly instanceTypes = new Map<string, Promise<Type | undefined>>();
 
-  constructor(
-    program: Program,
-    checker: Checker,
-    handles: SemanticHandleStore
-  ) {
+  constructor({
+    program,
+    checker,
+    handles,
+  }: Pick<SnapshotSemantics, 'program' | 'checker' | 'handles'>) {
     this.program = program;
     this.checker = checker;
     this.handles = handles;
   }
 
-  async getMemberTypeQuery(
-    classEvidence: DeclarationEvidence,
-    memberName: string
-  ): Promise<MemberTypeQuery | undefined> {
-    const instanceType = await this.instanceTypeFromEvidence(classEvidence);
-    if (!instanceType) {
-      return undefined;
-    }
-    const property = await instanceType.getProperty(memberName);
-    if (!property) {
-      return undefined;
-    }
+  private async resolveMember(
+    evidence: DeclarationEvidence,
+    name: string,
+    access: 'read' | 'write'
+  ) {
+    const instance = await this.instanceTypeFromEvidence(evidence);
+    const property = await instance?.getProperty(name);
+    if (!property) return undefined;
+
     const declaration = await selectDeclaration(property);
-    if (!declaration) {
-      return undefined;
-    }
+    if (!declaration) return undefined;
+
     const type = await this.checker.getTypeOfSymbolAtLocation(
       property,
       declaration
     );
+    const target =
+      access === 'write'
+        ? await resolveMemberWriteType(
+            this.checker,
+            property,
+            declaration,
+            type
+          )
+        : {type, declaration};
+
     if (
-      getTypeIssues(memberName, type, classEvidence, declaration).length > 0
+      !target ||
+      getTypeIssues(name, target.type, evidence, target.declaration).length > 0
     ) {
       return undefined;
     }
+
+    return target;
+  }
+
+  async getMemberTypeQuery(
+    evidence: DeclarationEvidence,
+    name: string,
+    access: 'read' | 'write'
+  ): Promise<MemberTypeQuery | undefined> {
+    const target = await this.resolveMember(evidence, name, access);
+    if (!target) return undefined;
+
     return {
-      text: await this.checker.typeToString(type, declaration),
-      reference: this.handles.storeHandle('type', type),
+      text: await this.checker.typeToString(target.type, target.declaration),
+      reference: this.handles.storeHandle(
+        memberOrigin(evidence.id, name, access),
+        {kind: 'type', value: target.type}
+      ),
     };
   }
 
-  async getMemberWriteTypeQuery(
-    classEvidence: DeclarationEvidence,
-    memberName: string
-  ): Promise<MemberTypeQuery | undefined> {
-    const instanceType = await this.instanceTypeFromEvidence(classEvidence);
-    if (!instanceType) {
-      return undefined;
-    }
-
-    const property = await instanceType.getProperty(memberName);
-    const declaration = property
-      ? await selectDeclaration(property)
-      : undefined;
-    if (!property || !declaration) {
-      return undefined;
-    }
-
-    const readType = await this.checker.getTypeOfSymbolAtLocation(
-      property,
-      declaration
+  /** Rebind only the requested handle without materializing display text. */
+  async resolveReference(
+    evidence: DeclarationEvidence,
+    name: string,
+    access: 'read' | 'write' | 'signature'
+  ): Promise<SemanticReference | undefined> {
+    const target = await this.resolveMember(
+      evidence,
+      name,
+      access === 'write' ? 'write' : 'read'
     );
-    const write = await resolveMemberWriteType(
-      this.checker,
-      property,
-      declaration,
-      readType
-    );
-    if (
-      !write ||
-      getTypeIssues(memberName, write.type, classEvidence, write.declaration)
-        .length > 0
-    ) {
-      return undefined;
+    if (!target) return undefined;
+
+    const origin = memberOrigin(evidence.id, name, access);
+    if (access === 'signature') {
+      const [signature] = await target.type.getCallSignatures();
+      return (
+        signature &&
+        this.handles.storeHandle(origin, {kind: 'signature', value: signature})
+      );
     }
 
-    return {
-      text: await this.checker.typeToString(write.type, write.declaration),
-      reference: this.handles.storeHandle('type', write.type),
-    };
+    return this.handles.storeHandle(origin, {kind: 'type', value: target.type});
   }
 
   async materializeRecordTypes(
     record: WebComponentRecord
-  ): Promise<{memberName: string; reference: SemanticReference}[]> {
+  ): Promise<MaterializedReference[]> {
     const instanceType = await this.instanceTypeFromEvidence(
       record.declarationEvidence
     );
@@ -130,7 +143,7 @@ export class MemberTypeResolver {
     const semanticsByName = new Map(
       record.members.map((member) => [member.memberName, member])
     );
-    const stored: {memberName: string; reference: SemanticReference}[] = [];
+    const stored: MaterializedReference[] = [];
     for (const member of record.declaration.members ?? []) {
       const property = await instanceType.getProperty(member.name);
       if (!property) {
@@ -144,20 +157,32 @@ export class MemberTypeResolver {
         property,
         declaration
       );
-      const reference = this.handles.storeHandle('type', type);
+      const reference = this.handles.storeHandle(
+        memberOrigin(record.declarationEvidence.id, member.name, 'read'),
+        {kind: 'type', value: type}
+      );
       const semantics = semanticsByName.get(member.name);
       if (semantics) {
         semantics.type = reference;
       }
-      stored.push({memberName: member.name, reference});
+      stored.push({memberName: member.name, reference, access: 'read'});
       if (member.kind === 'method') {
         const [signature] = await type.getCallSignatures();
         if (signature) {
           if (semantics) {
             semantics.signature = this.handles.storeHandle(
-              'signature',
-              signature
+              memberOrigin(
+                record.declarationEvidence.id,
+                member.name,
+                'signature'
+              ),
+              {kind: 'signature', value: signature}
             );
+            stored.push({
+              memberName: member.name,
+              reference: semantics.signature,
+              access: 'signature',
+            });
           }
           const returnType =
             await this.checker.getReturnTypeOfSignature(signature);

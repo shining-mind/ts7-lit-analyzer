@@ -28,6 +28,7 @@ import {
 } from '../discovery/discovery.js';
 import {BaseDocumentationCache} from '../discovery/base-documentation-cache.js';
 import {InitialProgramCache} from './initial-program.js';
+import type {MaterializedReference} from '../semantics/member-types.js';
 import {LazyQueryTracker} from './lazy-queries.js';
 import {OperationQueue} from './operation-queue.js';
 import {
@@ -244,20 +245,20 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     if (state.result) {
       return state.result;
     }
-    const result = await createDiscoveryResult(
-      this.project,
-      state.snapshotId,
-      this.generation,
-      state.graph,
-      [...this.overlays.keys()],
-      state.semantics,
-      state.project,
-      undefined,
-      {baseDocumentationCache: this.baseDocumentationCache}
-    );
-    assertNotCancelled(options);
-    state.result = result;
-    return result;
+    return this.retention.run(state.snapshot, async () => {
+      const result = await createDiscoveryResult(
+        this.generation,
+        state.graph,
+        [...this.overlays.keys()],
+        state,
+        undefined,
+        {baseDocumentationCache: this.baseDocumentationCache}
+      );
+
+      assertNotCancelled(options);
+      state.result = result;
+      return result;
+    });
   }
 
   async collectScope(
@@ -398,6 +399,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     if (hasNewModules) {
       this.registry.retainIndexed(next.index!.ids());
     }
+    this.lazyQueries.registerSuccessors(next, this.registry.enrichedIds());
     this.state = next;
     await this.retention.retain(previous.snapshot);
     return this.assembleLazyResult(next);
@@ -410,123 +412,124 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     this.ensureLazy();
     assertNotCancelled(options);
     const state = this.ensureActive();
-    const context = await createMetadataContext(
-      state.project.program,
-      this.configuration.roots,
-      state.indexGraph ?? state.graph,
-      {
-        snapshotId: state.snapshotId,
-        baseDocumentationCache: this.baseDocumentationCache,
-      }
-    );
-    assertNotCancelled(options);
-    const fullFragments =
-      state.fullFragments ?? (await collectFrameworkMetadata(context));
-    const records: WebComponentRecord[] = [];
-    for (const id of componentIds) {
+    return this.retention.run(state.snapshot, async () => {
+      const context = await createMetadataContext(
+        state.project.program,
+        this.configuration.roots,
+        state.indexGraph ?? state.graph,
+        {
+          snapshotId: state.snapshotId,
+          baseDocumentationCache: this.baseDocumentationCache,
+        }
+      );
       assertNotCancelled(options);
-      if (this.registry.getEnriched(id)) {
-        continue;
+      const fullFragments =
+        state.fullFragments ?? (await collectFrameworkMetadata(context));
+      const records: WebComponentRecord[] = [];
+      for (const id of componentIds) {
+        assertNotCancelled(options);
+        this.assertCurrent(state);
+        if (this.registry.getEnriched(id)) {
+          continue;
+        }
+        const entry = state.index?.get(id);
+        if (!entry) {
+          throw new Error(`Component is not indexed: ${id}`);
+        }
+        const record = await state.collector.collectClassSemantics(
+          entry.declaration,
+          false
+        );
+        if (!record) {
+          throw new Error(`Cannot collect semantics for component: ${id}`);
+        }
+        const module = (state.indexGraph ?? state.graph).modules.find(
+          (candidate) =>
+            candidate.fileName === record.declarationEvidence.fileName
+        );
+        const packageIdentity = module ? getPackageIdentity(module) : undefined;
+        if (packageIdentity) {
+          record.declarationEvidence.package = packageIdentity;
+        }
+        const [merged] = await mergeComponentMetadata(
+          [record],
+          context,
+          fullFragments
+        );
+        if (merged) {
+          applySuperclassProvenance(
+            merged,
+            (state.indexGraph ?? state.graph).modules
+          );
+          await collectConsumerProvenance(
+            merged,
+            state.graph.modules,
+            state.collector
+          );
+          records.push(merged);
+        }
       }
-      const entry = state.index?.get(id);
-      if (!entry) {
-        throw new Error(`Component is not indexed: ${id}`);
+      assertNotCancelled(options);
+      this.assertCurrent(state);
+      state.fullFragments = fullFragments;
+      for (const record of records) {
+        this.registry.setEnriched(record);
       }
-      const record = await state.semantics.collectClassSemantics(
-        entry.declaration,
-        false
-      );
+
+      return this.assembleLazyResult(state);
+    });
+  }
+
+  getMemberType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined> {
+    return this.queryMember(componentId, memberName, 'read', options);
+  }
+
+  getMemberWriteType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined> {
+    return this.queryMember(componentId, memberName, 'write', options);
+  }
+
+  private async queryMember(
+    componentId: string,
+    memberName: string,
+    access: 'read' | 'write',
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined> {
+    this.ensureLazy();
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    return this.retention.run(state.snapshot, async () => {
+      const record = this.registry.getEnriched(componentId);
       if (!record) {
-        throw new Error(`Cannot collect semantics for component: ${id}`);
+        return undefined;
       }
-      const module = (state.indexGraph ?? state.graph).modules.find(
-        (candidate) =>
-          candidate.fileName === record.declarationEvidence.fileName
-      );
-      const packageIdentity = module ? getPackageIdentity(module) : undefined;
-      if (packageIdentity) {
-        record.declarationEvidence.package = packageIdentity;
-      }
-      const [merged] = await mergeComponentMetadata(
-        [record],
-        context,
-        fullFragments
-      );
-      if (merged) {
-        applySuperclassProvenance(
-          merged,
-          (state.indexGraph ?? state.graph).modules
-        );
-        await collectConsumerProvenance(
-          merged,
-          state.graph.modules,
-          state.semantics
-        );
-        records.push(merged);
-      }
-    }
-    assertNotCancelled(options);
-    state.fullFragments = fullFragments;
-    for (const record of records) {
-      this.registry.setEnriched(record);
-    }
-    return this.assembleLazyResult(state);
-  }
 
-  async getMemberType(
-    componentId: string,
-    memberName: string,
-    options?: DiscoveryOperationOptions
-  ): Promise<MemberTypeQuery | undefined> {
-    this.ensureLazy();
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const record = this.registry.getEnriched(componentId);
-    if (!record) {
-      return undefined;
-    }
-    const query = await state.semantics.getMemberTypeQuery(
-      record.declarationEvidence,
-      memberName
-    );
-    assertNotCancelled(options);
-    if (query) {
-      this.lazyQueries.track(
-        query.reference,
-        record.declarationEvidence,
-        memberName
-      );
-    }
-    return query;
-  }
-
-  async getMemberWriteType(
-    componentId: string,
-    memberName: string,
-    options?: DiscoveryOperationOptions
-  ): Promise<MemberTypeQuery | undefined> {
-    this.ensureLazy();
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const record = this.registry.getEnriched(componentId);
-    if (!record) {
-      return undefined;
-    }
-
-    const query = await state.semantics.getMemberWriteTypeQuery(
-      record.declarationEvidence,
-      memberName
-    );
-    assertNotCancelled(options);
-    if (query) {
-      this.lazyQueries.track(
-        query.reference,
+      const query = await state.memberTypes.getMemberTypeQuery(
         record.declarationEvidence,
         memberName,
-        'write'
+        access
       );
-    }
-    return query;
+
+      assertNotCancelled(options);
+      this.assertCurrent(state);
+      if (query) {
+        this.lazyQueries.track(
+          query.reference,
+          record.declarationEvidence,
+          memberName,
+          access
+        );
+      }
+
+      return query;
+    });
   }
 
   async materializeTypes(
@@ -535,27 +538,34 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     this.ensureLazy();
     assertNotCancelled(options);
     const state = this.ensureActive();
-    const materialized: {
-      record: WebComponentRecord;
-      stored: {memberName: string; reference: SemanticReference}[];
-    }[] = [];
-    for (const current of this.registry.enrichedRecords()) {
-      const record = structuredClone(current);
-      const stored = await state.semantics.materializeRecordTypes(record);
-      assertNotCancelled(options);
-      materialized.push({record, stored});
-    }
-    for (const {record, stored} of materialized) {
-      this.registry.setEnriched(record);
-      for (const {memberName, reference} of stored) {
-        this.lazyQueries.track(
-          reference,
-          record.declarationEvidence,
-          memberName
-        );
+    return this.retention.run(state.snapshot, async () => {
+      const materialized: {
+        record: WebComponentRecord;
+        stored: MaterializedReference[];
+      }[] = [];
+      for (const current of this.registry.enrichedRecords()) {
+        const record = structuredClone(current);
+        const stored = await state.memberTypes.materializeRecordTypes(record);
+        assertNotCancelled(options);
+        this.assertCurrent(state);
+        materialized.push({record, stored});
       }
-    }
-    return this.assembleLazyResult(state);
+
+      this.assertCurrent(state);
+      for (const {record, stored} of materialized) {
+        this.registry.setEnriched(record);
+        for (const {memberName, reference, access} of stored) {
+          this.lazyQueries.track(
+            reference,
+            record.declarationEvidence,
+            memberName,
+            access
+          );
+        }
+      }
+
+      return this.assembleLazyResult(state);
+    });
   }
 
   async update(
@@ -573,26 +583,37 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     const names = fileNames.map((fileName) =>
       this.configuration.absolutePath(fileName)
     );
-    if (this.lazy && names.length > 0) {
-      return this.updateLazy([], names, options);
-    }
 
-    const removed = names.filter((fileName) => this.overlays.has(fileName));
-    if (removed.length === 0) {
-      return this.collect(options);
-    }
-    return this.changeOverlays([], removed, options);
+    return names.length > 0
+      ? this.changeOverlays([], names, options)
+      : this.collect(options);
   }
 
-  private async changeOverlays(
+  private changeOverlays(
     overlays: readonly SourceOverlay[],
     removedFileNames: readonly string[],
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
-    assertNotCancelled(options);
-    if (this.lazy) {
-      return this.updateLazy(overlays, removedFileNames, options);
-    }
+    return this.mutationQueue.run(() => {
+      this.ensureNotDisposed();
+      const removed = removedFileNames.filter((fileName) =>
+        this.overlays.has(fileName)
+      );
+      if (removedFileNames.length > 0 && removed.length === 0) {
+        return this.collect(options);
+      }
+
+      return this.lazy
+        ? this.updateLazy(overlays, removed, options)
+        : this.updateEager(overlays, removed, options);
+    }, options);
+  }
+
+  private async updateEager(
+    overlays: readonly SourceOverlay[],
+    removedFileNames: readonly string[],
+    options?: DiscoveryOperationOptions
+  ): Promise<DiscoveryResult> {
     const previous = this.ensureActive();
     const {changedFiles, originalOverlays} = this.applyOverlays(
       overlays,
@@ -608,13 +629,10 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         options
       );
       next.result = await createDiscoveryResult(
-        this.project,
-        next.snapshotId,
         this.generation + 1,
         next.graph,
         [...this.overlays.keys()],
-        next.semantics,
-        next.project,
+        next,
         previous.result
           ? {
               result: previous.result,
@@ -641,42 +659,30 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return next.result;
   }
 
-  async getTypeAtPosition(
+  getTypeAtPosition(
     fileName: string,
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined> {
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const canonicalFileName = this.configuration.absolutePath(fileName);
-    if (
-      (await state.project.program.getSourceFile(canonicalFileName)) ===
-      undefined
-    ) {
-      return undefined;
-    }
-    const result = await state.semantics.getTypeAtPosition(
-      canonicalFileName,
-      position
+    return this.readSnapshot(options, (state) =>
+      state.semantics.getTypeAtPosition(
+        this.configuration.absolutePath(fileName),
+        position
+      )
     );
-    assertNotCancelled(options);
-    return result;
   }
 
-  async getTypeAtRange(
+  getTypeAtRange(
     fileName: string,
     range: SourceRange,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined> {
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const canonicalFileName = this.configuration.absolutePath(fileName);
-    const result = await state.semantics.getTypeAtRange(
-      canonicalFileName,
-      range
+    return this.readSnapshot(options, (state) =>
+      state.semantics.getTypeAtRange(
+        this.configuration.absolutePath(fileName),
+        range
+      )
     );
-    assertNotCancelled(options);
-    return result;
   }
 
   isProjectSourceFile(fileName: string): boolean {
@@ -724,12 +730,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
 
     if (this.state) {
-      const valid = await this.includesProjectSource(
-        this.state,
-        canonicalFileName
+      return this.readSnapshot(options, (state) =>
+        this.includesProjectSource(state, canonicalFileName)
       );
-      assertNotCancelled(options);
-      return valid;
     }
 
     const lease = this.initialPrograms.acquire(() =>
@@ -758,29 +761,31 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   ): Promise<TaggedTemplateRecord[]> {
     assertNotCancelled(options);
     const canonicalFileName = this.configuration.absolutePath(fileName);
-    if (this.lazy && !this.state) {
+    const cold = this.lazy && !this.state;
+    if (cold) {
       await this.collectScope([canonicalFileName], {
         ...options,
         projectSourcesOnly: true,
       });
-    } else {
-      if (this.mutationQueue.pending) {
-        await this.mutationQueue.idle();
+    } else if (this.mutationQueue.pending) {
+      await this.mutationQueue.idle();
+    }
+
+    return this.readSnapshot(options, async (state) => {
+      if (!cold) {
+        await this.assertProjectSource(state, canonicalFileName);
         assertNotCancelled(options);
       }
-      await this.assertProjectSource(canonicalFileName);
-    }
-    const state = this.ensureActive();
-    const result = await extractRecords({
-      program: state.project.program,
-      project: this.project,
-      snapshotId: state.snapshotId,
-      fileName: canonicalFileName,
-      registerExpressionNode: (range, node) =>
-        state.semantics.registerNodeAtRange(canonicalFileName, range, node),
+
+      return extractRecords({
+        program: state.project.program,
+        project: this.project,
+        snapshotId: state.snapshotId,
+        fileName: canonicalFileName,
+        registerExpressionNode: (range, node) =>
+          state.semantics.registerNodeAtRange(canonicalFileName, range, node),
+      });
     });
-    assertNotCancelled(options);
-    return result;
   }
 
   getTemplateBindingSemantics(
@@ -795,76 +800,75 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       );
     }
     return {
-      classifyBindingValue: async (reference, options) => {
-        assertNotCancelled(options);
-        const state = this.ensureActive();
-        const type = await state.semantics.resolveType(reference);
-        const result = await templateSemantics.classifyBindingValue(
-          state.project.checker,
-          type
-        );
-        assertNotCancelled(options);
-        return result;
-      },
-      mayBeStaticValue: async (reference, options) => {
-        assertNotCancelled(options);
-        const state = this.ensureActive();
-        const type = await state.semantics.resolveType(reference);
-        const result = await templateSemantics.mayBeStaticValue(
-          state.project.checker,
-          type
-        );
-        assertNotCancelled(options);
-        return result;
-      },
-      checkBooleanBinding: async (source, target, options) => {
-        assertNotCancelled(options);
-        const state = this.ensureActive();
-        const [sourceType, targetType] = await Promise.all([
-          state.semantics.resolveType(source),
-          state.semantics.resolveType(target),
-        ]);
-        const result = await templateSemantics.checkBooleanBinding(
-          state.project.checker,
-          sourceType,
-          targetType
-        );
-        assertNotCancelled(options);
-        return result;
-      },
-      checkEventListener: async (reference, options) => {
-        assertNotCancelled(options);
-        const state = this.ensureActive();
-        const type = await state.semantics.resolveType(reference);
-        const result = await templateSemantics.checkEventListener(
-          state.project.checker,
-          type
-        );
-        assertNotCancelled(options);
-        return result;
-      },
+      classifyBindingValue: (reference, options) =>
+        this.readSnapshot(options, async ({semantics}) =>
+          templateSemantics.classifyBindingValue(
+            semantics.checker,
+            await semantics.resolveType(reference)
+          )
+        ),
+      mayBeStaticValue: (reference, options) =>
+        this.readSnapshot(options, async ({semantics}) =>
+          templateSemantics.mayBeStaticValue(
+            semantics.checker,
+            await semantics.resolveType(reference)
+          )
+        ),
+      checkBooleanBinding: (source, target, options) =>
+        this.readSnapshot(options, async ({semantics}) => {
+          // A failed lookup must not release the snapshot under its sibling.
+          const [sourceType, targetType] = await Promise.allSettled([
+            semantics.resolveType(source),
+            semantics.resolveType(target),
+          ]);
+
+          if (sourceType.status === 'rejected') throw sourceType.reason;
+          if (targetType.status === 'rejected') throw targetType.reason;
+          return templateSemantics.checkBooleanBinding(
+            semantics.checker,
+            sourceType.value,
+            targetType.value
+          );
+        }),
+      checkEventListener: (reference, options) =>
+        this.readSnapshot(options, async ({semantics}) =>
+          templateSemantics.checkEventListener(
+            semantics.checker,
+            await semantics.resolveType(reference)
+          )
+        ),
     };
   }
 
-  async getTypeText(
+  getTypeText(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions
   ): Promise<string> {
-    assertNotCancelled(options);
-    const state = this.ensureActive();
-    const result = await state.semantics.getTypeText(reference);
-    assertNotCancelled(options);
-    return result;
+    return this.readSnapshot(options, ({semantics}) =>
+      semantics.getTypeText(reference)
+    );
   }
 
-  async isAssignable(
+  isAssignable(
     source: SemanticReference,
     target: SemanticReference,
     options?: DiscoveryOperationOptions
   ): Promise<boolean> {
+    return this.readSnapshot(options, ({semantics}) =>
+      semantics.isAssignable(source, target)
+    );
+  }
+
+  private async readSnapshot<T>(
+    options: DiscoveryOperationOptions | undefined,
+    operation: (state: SessionState) => Promise<T>
+  ): Promise<T> {
     assertNotCancelled(options);
     const state = this.ensureActive();
-    const result = await state.semantics.isAssignable(source, target);
+    const result = await this.retention.run(state.snapshot, () =>
+      operation(state)
+    );
+
     assertNotCancelled(options);
     return result;
   }
@@ -887,29 +891,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
   private async updateLazy(
     overlays: readonly SourceOverlay[],
-    removedFileNames: readonly string[],
+    removed: readonly string[],
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
-    return this.mutationQueue.run(
-      () => this.updateLazyCurrent(overlays, removedFileNames, options),
-      options
-    );
-  }
-
-  private async updateLazyCurrent(
-    overlays: readonly SourceOverlay[],
-    removedFileNames: readonly string[],
-    options?: DiscoveryOperationOptions
-  ): Promise<DiscoveryResult> {
-    this.ensureNotDisposed();
-    assertNotCancelled(options);
-    const removed = removedFileNames.filter((fileName) =>
-      this.overlays.has(fileName)
-    );
-    if (removedFileNames.length > 0 && removed.length === 0) {
-      return this.collect(options);
-    }
-
     if (this.state === undefined) {
       const {changedFiles, nextOverlays} = this.prepareOverlays(
         overlays,
@@ -954,10 +938,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       this.registry.retainScope(new Set(next.graph.rootFiles));
       this.registry.invalidateAffected(affectedFiles);
       this.registry.retainIndexed(next.index.ids());
-      this.lazyQueries.registerSuccessors(
-        next.semantics,
-        this.registry.enrichedIds()
-      );
+      this.lazyQueries.registerSuccessors(next, this.registry.enrichedIds());
       this.state = next;
     } catch (error) {
       if (next) await next.snapshot.dispose();
@@ -1112,12 +1093,14 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     await this.api.close();
   }
 
-  private async assertProjectSource(fileName: string): Promise<void> {
+  private async assertProjectSource(
+    state: SessionState,
+    fileName: string
+  ): Promise<void> {
     if (this.isDependencySource(fileName)) {
       throw new Error('Dependency sources are not template-analysis inputs.');
     }
 
-    const state = this.ensureActive();
     if (!(await this.includesProjectSource(state, fileName))) {
       throw new Error('Template analysis requires a project source file.');
     }
@@ -1160,6 +1143,14 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   private ensureNotDisposed(): void {
     if (this.disposed) {
       throw new Error('Discovery session is disposed.');
+    }
+  }
+
+  /** Prevent a late lazy operation from publishing into a successor registry. */
+  private assertCurrent(state: SessionState): void {
+    this.ensureNotDisposed();
+    if (state !== this.state) {
+      throw new Error('The discovery snapshot is stale.');
     }
   }
 

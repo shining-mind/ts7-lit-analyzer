@@ -1,6 +1,6 @@
 import type {Signature, Type} from 'typescript/async';
 
-import type {ProjectIdentity, SemanticReference} from '../contracts.js';
+import type {ProjectIdentity, SemanticReference} from './contracts.js';
 
 type HandleKind = 'type' | 'signature';
 
@@ -9,8 +9,8 @@ type SemanticHandle =
 
 interface SuccessorHandle {
   kind: HandleKind;
-  resolve(): Promise<SemanticHandle>;
-  handle?: Promise<SemanticHandle>;
+  resolve(): Promise<SemanticReference>;
+  handle?: Promise<Type | Signature>;
 }
 
 /**
@@ -22,7 +22,7 @@ export class SemanticHandleStore {
   private readonly project: ProjectIdentity;
   private readonly snapshotId: string;
   private readonly handles = new Map<string, SemanticHandle>();
-  private readonly references = new Map<Type | Signature, SemanticReference>();
+  private readonly references = new Map<string, SemanticReference>();
   private readonly snapshotTypes = new Map<Type, SemanticReference>();
   private readonly successorHandles = new Map<string, SuccessorHandle>();
   private nextHandleId = 1;
@@ -32,22 +32,20 @@ export class SemanticHandleStore {
     this.snapshotId = snapshotId;
   }
 
-  storeHandle(kind: 'type', value: Type): SemanticReference;
-  storeHandle(kind: 'signature', value: Signature): SemanticReference;
-  storeHandle(kind: HandleKind, value: Type | Signature): SemanticReference {
-    const existing = this.references.get(value);
+  /** Only the caller knows which equal types can be invalidated separately. */
+  storeHandle(origin: string, handle: SemanticHandle): SemanticReference {
+    const existing = this.references.get(origin);
     if (existing) {
+      const current = this.handles.get(existing.id);
+      if (current?.kind !== handle.kind || current.value !== handle.value) {
+        throw new Error('Conflicting semantic handle for the same origin');
+      }
       return existing;
     }
 
     const reference = this.createReference();
-    this.references.set(value, reference);
-    this.handles.set(
-      reference.id,
-      kind === 'type'
-        ? {kind, value: value as Type}
-        : {kind, value: value as Signature}
-    );
+    this.references.set(origin, reference);
+    this.handles.set(reference.id, handle);
     return reference;
   }
 
@@ -77,15 +75,7 @@ export class SemanticHandleStore {
     kind: HandleKind,
     resolve: () => Promise<SemanticReference>
   ): void {
-    this.successorHandles.set(this.successorKey(reference), {
-      kind,
-      resolve: async () => {
-        const value = this.resolveHandle(await resolve(), kind);
-        return kind === 'type'
-          ? {kind, value: value as Type}
-          : {kind, value: value as Signature};
-      },
-    });
+    this.successorHandles.set(this.successorKey(reference), {kind, resolve});
   }
 
   resolveOperationHandle(
@@ -114,9 +104,10 @@ export class SemanticHandleStore {
         'Semantic reference belongs to a different project or snapshot'
       );
     }
-    successor.handle ??= successor.resolve();
-    const handle = await successor.handle;
-    return handle.value;
+    successor.handle ??= successor
+      .resolve()
+      .then((current) => this.resolveHandle(current, kind));
+    return successor.handle;
   }
 
   private successorKey(reference: SemanticReference): string {
