@@ -26,13 +26,13 @@ Keep one change open across three sequential PRs. Merge each before starting the
 
 ## 4. PR 2 — Synchronize documents and deliver editor results
 
-- [ ] 4.1 Switch production routing to the shared connection and reconcile canonical source text against the tracked inputs. Test a lagging component, rapid edits, clean version changes, close and reopen with reused versions, saved content, discarded edits, split tabs and background models. Verify bounded retries and failure reporting.
-- [ ] 4.2 Serialize enrichment and publication per project. Test rejected late results, stale empty sets, delayed failures, feature cancellation, the final generation across several consumers, both trigger modes and normal-mode instrumentation inactivity.
-- [ ] 4.3 Update extension setup and troubleshooting guidance for SDK selection, the minimum version, connection failure, restart and existing analysis settings. Verify no user setting is rewritten.
-- [ ] 4.4 Publish and clear owned diagnostics from shared core results. Compare the actual CLI and VS Code fixture by URI, range, rule, severity and message. Cover boolean and event errors, incomplete coverage, unsupported files, BOM, Unicode and CRLF.
-- [ ] 4.5 Register completion, hover and definition. Exercise the VS Code provider commands on a partial property, duplicate bindings, documentation, inherited and unopened targets, unrelated positions and unknown components. Verify edit ranges and canonical target positions.
-- [ ] 4.6 In the real host, change only the component's unsaved property type and assert the unchanged consumer's diagnostics and hover change and recover on revert. Restart during analysis and a feature request, then verify fresh providers and diagnostics without reopening files.
-- [ ] 4.7 Update supported-feature documentation and parity evidence with the verified commands, expected results and remaining limitations.
+- [x] 4.1 Switch production routing to the shared connection and reconcile canonical source text against the tracked inputs. Test a lagging component, rapid edits, clean version changes, close and reopen with reused versions, saved content, discarded edits, split tabs and background models. Verify bounded retries and failure reporting.
+- [x] 4.2 Serialize enrichment and publication per project. Test rejected late results, stale empty sets, delayed failures, feature cancellation, the final generation across several consumers, both trigger modes and normal-mode instrumentation inactivity.
+- [x] 4.3 Update extension setup and troubleshooting guidance for SDK selection, the minimum version, connection failure, restart and existing analysis settings. Verify no user setting is rewritten.
+- [x] 4.4 Publish and clear owned diagnostics from shared core results. Compare the actual CLI and VS Code fixture by URI, range, rule, severity and message. Cover boolean and event errors, incomplete coverage, unsupported files, BOM, Unicode and CRLF.
+- [x] 4.5 Register completion, hover and definition. Exercise the VS Code provider commands on a partial property, duplicate bindings, documentation, inherited and unopened targets, unrelated positions and unknown components. Verify edit ranges and canonical target positions.
+- [x] 4.6 In the real host, change only the component's unsaved property type and assert the unchanged consumer's diagnostics and hover change and recover on revert. Restart during analysis and a feature request, then verify fresh providers and diagnostics without reopening files.
+- [x] 4.7 Update supported-feature documentation and parity evidence with the verified commands, expected results and remaining limitations.
 
 **PR 2 exit criteria** — Use `Part of #25`. Require four working features on the shared server, fresh unsaved cross-document results and restart coverage in the real development host.
 

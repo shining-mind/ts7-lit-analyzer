@@ -16,6 +16,7 @@ Use the workspace scripts rather than invoking package-specific tool binaries di
 - `pnpm test:discovery` — install the isolated webcomponents fixture with its frozen lockfile, build and run the `cem-analyzer-ts7` package tests, then run the shared public-API discovery integration tests.
 - `pnpm test:packaging` — pack all packages, install their archives into an isolated offline consumer, execute the CLI, and verify the VSIX contents. Run `pnpm build` first when using this command independently.
 - `pnpm test:e2e` — run the Mocha smoke test in a real, isolated VS Code Extension Development Host through `test:vscode`. Run `pnpm build` first when using this command independently. The first run downloads the pinned VS Code version.
+- `pnpm --filter ts7-lit-extension probe:native-preview` and `pnpm --filter ts7-lit-extension test:providers` — verify the real API pipe and production providers in isolated development hosts. Follow the [archive and fixture setup](../../packages/vscode-extension/README.md#local-verification). Run both separately from `pnpm test:e2e` for editor changes.
 - `pnpm test:vscode` — run the extension-specific VS Code test command; prefer `test:e2e` for host-independent workflow selection.
 
 Run the checks applicable to the changed files and behavior. Before delivering a change, run the standard validation set when applicable: build, typecheck, lint, format check, and tests. Do not claim editor integration from these commands; VS Code behavior requires a real Extension Development Host.
