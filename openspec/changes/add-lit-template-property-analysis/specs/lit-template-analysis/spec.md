@@ -44,6 +44,21 @@ The host SHALL request template analysis only for currently open project-owned s
 - **WHEN** an open project template binds a property declared by a closed project source or third-party dependency
 - **THEN** the consumer template uses the current member semantics without analyzing the declaring file's render templates
 
+#### Scenario: Imported non-root project source
+
+- **WHEN** a host requests analysis for an open local source included in the project through an import but absent from the configured root-file list, including a source outside `currentDirectory` but inside the program's `rootDir`
+- **THEN** its membership is established through the current TypeScript program before lazy scope expansion, while excluded, nonexistent, dependency, and unrelated external files are rejected
+
+#### Scenario: Consistent full-project admission
+
+- **WHEN** membership is checked before or after another lazy scope is analyzed
+- **THEN** synchronous filtering, asynchronous validation, and direct extraction agree through the full current project, rejected requests leave scope unchanged, and the first lazy request reuses its validated snapshot
+
+#### Scenario: Program-complete source admission
+
+- **WHEN** membership is checked for an imported or triple-slash-referenced file before or after lazy initialization
+- **THEN** an initialized program provides the same complete source set to synchronous and asynchronous queries, an uninitialized synchronous query reports unknown rather than false exclusion, and cold validation and extraction reuse one initial program without publishing rejected scope
+
 ### Requirement: Canonical Lit template identity
 
 Lit HTML templates SHALL be recognized by resolving the tag symbol to the canonical `html` declaration from `lit-html` or its static wrapper from `lit-html/static.js`, including direct imports, renamed imports, namespace accesses, and re-export chains. A matching local name alone MUST NOT identify a Lit template. Static values MUST NOT be executed or expanded.
@@ -72,6 +87,11 @@ Lit HTML templates SHALL be recognized by resolving the tag symbol to the canoni
 
 - **WHEN** a static Lit template contains a `literal`, `unsafeStatic`, or another expression whose checker type may be `StaticValue`
 - **THEN** no static value is expanded, and affected semantic regions are marked incomplete rather than interpreted as ordinary dynamic markers
+
+#### Scenario: Static value changes dependent markup
+
+- **WHEN** an uncertain static expression can change comment, raw-text, or element boundaries around a supported binding
+- **THEN** semantic verdicts are suppressed throughout that template document, while independently extracted nested Lit templates remain analyzable
 
 ### Requirement: Virtual HTML and expression identity
 
@@ -103,8 +123,13 @@ Virtual-document and TypeScript source positions SHALL be related by explicit ma
 
 #### Scenario: Unicode source ranges
 
-- **WHEN** static text before a property binding contains non-BMP Unicode characters
+- **WHEN** static text before a property binding contains non-BMP Unicode characters or escaped UTF-16 surrogates
 - **THEN** the property name and expression ranges remain exact in UTF-16 source coordinates
+
+#### Scenario: Escaped property name
+
+- **WHEN** a cooked property name contains an escape such as `.\u0063ount`
+- **THEN** the binding retains the decoded name and an enclosing raw source range rather than silently losing semantic evidence
 
 #### Scenario: Position inside an interpolation
 
@@ -135,6 +160,26 @@ The analyzer SHALL identify elements and expression-only property, boolean-attri
 - **WHEN** a supported binding combines static text and expressions, or a template uses an ordinary attribute, child, or element binding
 - **THEN** its structure is retained where reliably known, but no unsupported assignability or callability diagnostic is produced for it
 
+#### Scenario: Unquoted expression before self-closing tag end
+
+- **WHEN** a template contains an expression-only binding such as `<input @input=${handler}/>`
+- **THEN** virtual marker preparation separates the expression from `/>` without shifting source ranges, and the binding remains expression-only
+
+#### Scenario: RCDATA and RAWTEXT closing tags
+
+- **WHEN** a template closes and then reopens markup after `textarea`, `title`, `style`, or `script`, including mixed casing, whitespace, expressions, or a false closing suffix
+- **THEN** lexical state leaves text mode only for an exact case-insensitive closing tag, resumes bindings and completion after it, and rejects false suffixes without rescanning the candidate
+
+#### Scenario: Nearest child owner
+
+- **WHEN** nested elements contain a child expression, including after a closed sibling or void element
+- **THEN** its structural record identifies the nearest containing element rather than an outer ancestor or a closed sibling
+
+#### Scenario: HTML lexical context
+
+- **WHEN** expressions or feature positions occur after quoted `>`, inside comments or declarations, in RCDATA/RAWTEXT, in ordinary text containing `<`, or in unfinished start tags with existing attributes
+- **THEN** marker preparation, fallback recovery, and completion use one-pass lexical state, complete comment/doctype delimiters, parse5 tag casing, and same-tag attribute evidence rather than treating those characters as tag boundaries or rescanning the whole prefix
+
 ### Requirement: Local checker-backed binding diagnostics
 
 Property and boolean bindings SHALL compare real expression and member types from the current project and snapshot. Event bindings SHALL inspect the real expression type for callability or a callable `handleEvent`. Fixed local checks SHALL use `no-incompatible-type-binding` and `no-noncallable-event-binding` without claiming a configurable rule system. Display text, documentation types, synthetic AST nodes, and approximate assignability MUST NOT replace checker semantics.
@@ -148,6 +193,31 @@ Property and boolean bindings SHALL compare real expression and member types fro
 
 - **WHEN** the same member is bound to an expression of type `number`
 - **THEN** no incompatible-type diagnostic is emitted
+
+#### Scenario: Asymmetric accessor write type
+
+- **WHEN** a property has different getter and setter types
+- **THEN** property assignability uses the setter parameter type from the current checker snapshot, while hover retains the getter read type
+
+#### Scenario: Generic or readonly write target is unavailable
+
+- **WHEN** a setter requires instance-generic substitution that the public TS7 API cannot provide, or a property is getter-only or `readonly`
+- **THEN** analysis reports an unavailable write target instead of approximate substitution or a successful assignment check
+
+#### Scenario: Unsupported Lit runtime value
+
+- **WHEN** a supported binding receives a canonical `DirectiveResult`, `noChange`, or `nothing`, including a union or type-parameter constraint containing one
+- **THEN** analysis records explicit unsupported or incomplete semantics and emits no fabricated assignability or callability diagnostic
+
+#### Scenario: Erroneous event member type
+
+- **WHEN** an event listener object has an erroneous `handleEvent` type
+- **THEN** analysis reports incomplete semantics rather than treating the error type as explicit `any`
+
+#### Scenario: Shared constraints are not cycles
+
+- **WHEN** sibling union or intersection branches share a type-parameter constraint
+- **THEN** each branch is classified independently without reporting a false cycle, while a genuine recursive constraint remains incomplete and a directive branch remains unsupported
 
 #### Scenario: Unsaved member type change
 
@@ -188,14 +258,34 @@ Unknown components or members, unavailable expression types, incomplete member s
 - **WHEN** the checker resolves an explicitly declared `any` source or target type
 - **THEN** its checker-provided assignability result is preserved rather than misclassified as an extraction failure
 
+#### Scenario: Unavailable eager member type
+
+- **WHEN** an eager registry record contains a member whose checker type is an error or otherwise unusable
+- **THEN** only bindings to that member report unavailable semantics, while valid sibling members remain checkable and hover does not display the erroneous type as verified
+
 ### Requirement: Host-neutral property feature DTOs
 
 The analyzer SHALL provide serializable property completion, hover, and definition DTOs from registry metadata and current checker semantics, with UTF-16 source ranges and canonical member declaration evidence. Core MUST NOT import VS Code or LSP APIs, register providers, or publish results to a host.
 
 #### Scenario: Property completion
 
-- **WHEN** completion is requested after a dot within a known component's start tag
-- **THEN** available component properties are returned with their names and documentation without duplicating an existing property binding
+- **WHEN** completion is requested after a dot within a known component's start tag, including an unfinished start tag
+- **THEN** available component properties are returned with their names and documentation without duplicating an existing property binding on that same element
+
+#### Scenario: Completion position and element isolation
+
+- **WHEN** another element or template has the same tag and an existing property, or the requested position is inside an ordinary attribute value rather than a property-name suffix
+- **THEN** the other element's binding does not hide candidates and no property completion is returned for the unrelated position
+
+#### Scenario: Completion excluded by static uncertainty
+
+- **WHEN** completion is requested in a document whose markup is uncertain because of a static substitution
+- **THEN** that document is skipped without hiding completion in independently extracted nested or ordinary templates
+
+#### Scenario: Feature on a diagnostic-ineligible property
+
+- **WHEN** lazy hover or definition targets a collected property name on a mixed binding
+- **THEN** the required component is enriched and the feature result uses current member semantics even though type diagnostics remain unsupported
 
 #### Scenario: Property hover
 
@@ -209,7 +299,7 @@ The analyzer SHALL provide serializable property completion, hover, and definiti
 
 #### Scenario: Unknown property feature target
 
-- **WHEN** a feature is requested where no component member can be resolved
+- **WHEN** a feature is requested where no component member can be resolved, or its binding belongs to a markup region made unknown by static uncertainty
 - **THEN** the corresponding result is absent rather than a fabricated target or type
 
 #### Scenario: Host delivery remains separate
@@ -230,6 +320,21 @@ Template operations SHALL accept cancellation and use semantic references from o
 
 - **WHEN** an operation receives a semantic reference from another project or snapshot
 - **THEN** the reference is rejected instead of being combined with current template or member data
+
+#### Scenario: Expression handle cannot follow a member successor
+
+- **WHEN** an expression and a collected member shared a checker type in an earlier snapshot and that member receives a successor transition
+- **THEN** the old expression reference remains snapshot-bound and is rejected rather than acquiring the member's successor semantics
+
+#### Scenario: Repeated expression queries retain bounded references
+
+- **WHEN** the same expression type is queried repeatedly within one snapshot
+- **THEN** expression references are interned separately from member references instead of growing the handle store on every query
+
+#### Scenario: Superseded or cancelled feature result
+
+- **WHEN** completion, hover, or definition is cancelled, its document changes while lazy enrichment is awaited, or its analysis result is already cached
+- **THEN** the operation rejects instead of returning a stale DTO or a successful empty result
 
 #### Scenario: Compatible template reuse
 

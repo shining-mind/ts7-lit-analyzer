@@ -126,3 +126,45 @@ A single run on 2026-12-09 with Node.js v26.12.1 on macOS arm64 recorded:
 | Hover after repeated analysis             |   0.150 ms |            0 |              0 |
 
 Cold eager analysis includes initial registry collection and therefore is not a warm-template measurement. The repeated analysis reuses the immutable document but rechecks current semantics; the following hover reuses the current analysis without re-extraction. The normal-mode control produced the expected diagnostic with zero `getTimingInfo` retrievals. These values are one small-fixture record, not representative-project evidence or new budgets; they establish no performance gate.
+
+### Review-remediation microbenchmarks
+
+Independent review reproductions were rerun on 2026-12-13 with Node.js v26.12.1 on macOS arm64. The before column is the reviewed `b7cd441` implementation; the after column is the remediated implementation. Wall times are medians of the same synthetic harness, not representative-project budgets.
+
+| Scenario                                                    |       Before |      After |
+| ----------------------------------------------------------- | -----------: | ---------: |
+| 120 adjacent interpolations, document construction          |    72.586 ms |   0.197 ms |
+| 800 repeated child elements, document construction          |    92.030 ms |   1.809 ms |
+| 1,600 property elements, document construction              |    31.746 ms |   6.336 ms |
+| 200 templates sharing `html`, warm extraction               | 401 requests | 3 requests |
+| Same eager input, repeated analysis                         | 403 requests | 6 requests |
+| Same lazy input, repeated analysis                          | 406 requests | 8 requests |
+| First exact-range query among 10,000 unrelated declarations |     9.729 ms |   0.469 ms |
+| Node heap delta for that exact-range query                  |    3.278 MiB |  0.003 MiB |
+
+The parser changes bound fallback recovery to the current start tag and use ordered mapping/owner lookups. Extraction caches tag-resolution promises and registers already discovered expression nodes for exact-range queries. `packages/cem-analyzer-ts7/test/template-session.test.ts` pins the constant three-request repeated-tag case. Memory deltas describe the whole Node process after forced garbage collection and do not prove exact ownership or leak absence.
+
+### Follow-up lexical-scanner and handle-store checks
+
+The 2026-12-13 follow-up review exposed prefix recovery and repeated-handle cases not covered by the first remediation table. The same runtime and measurement conventions apply. Prefix values are medians of five runs after warmup; the before values are from the follow-up report and the after values are from the lexical-scanner implementation.
+
+| 120 adjacent interpolations     |    Before |    After |
+| ------------------------------- | --------: | -------: |
+| Plain text                      |  0.235 ms | 0.175 ms |
+| Inside `<!-- … -->`             | 74.217 ms | 0.195 ms |
+| After an unfinished `<div `     | 76.216 ms | 0.307 ms |
+| After ordinary text `<p>1 < 2 ` | 74.457 ms | 0.206 ms |
+
+Repeated analysis of 200 identical event bindings with `retentionBound: 0` now keeps the expression-handle map constant: 83 entries in eager and 1 in lazy after 1, 100, and 200 analyses. Before interning, eager grew from 282 to 40,082 entries and lazy from 200 to 40,000. These are implementation-specific synthetic counts, not memory budgets or leak proof; they do not measure retention after session disposal.
+
+### Third-review first-lazy and readonly checks
+
+The third review measured a cold lazy analysis on the Material Web 2.5.0 fixture with one synthetic event binding. After membership validation and initial scope construction were combined, five fresh sessions produced a median cold analysis of about **290 ms and 1,364 RPC**, compared with **432 ms and 1,797 RPC** before the change. The measured `collectScope` stage accounted for 1,355 RPC; there was no separate validation snapshot. Warm analysis remained about 1 ms with 6 RPC in that probe. These values are fixture-specific observations, not latency or request budgets.
+
+Computing the readonly flag once per collected member reduced cold eager collection on the same fixture from **6,944 to 6,619 RPC** in all three runs, matching the review's reuse experiment. A small regression in `packages/cem-analyzer-ts7/test/template-session.test.ts` pins one `isReadonlySymbol` request for one collected field rather than relying on wall time.
+
+### Fourth-review closing-tag and cold-admission checks
+
+Incremental RCDATA/RAWTEXT closing-tag matching also removed quadratic behavior on a long false closing candidate. The isolated scanner's median for 32,000 candidate characters fell from **43.635 ms to 0.195 ms**, while restoring `counter-element` as the following lexical tag. This is a synthetic scanner measurement, not an end-to-end latency budget.
+
+Cold lazy admission now retains the initial configuration-root program for the first validation or scoped request. In the small import probe, validation fell from **73 RPC to 4 RPC** before the first extraction; the working scope is built from that retained program rather than from a second initial snapshot. Synchronous admission after initialization uses the complete program source-file set, including triple-slash references, without adding a module-graph scan.

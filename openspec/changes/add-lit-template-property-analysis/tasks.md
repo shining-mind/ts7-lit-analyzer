@@ -34,6 +34,36 @@
 - [x] 5.2 Add `verification.md` mapping every delta scenario to named engine, core, integration, or probe evidence; verify all 11 requirements and every scenario are mapped and `openspec validate add-lit-template-property-analysis --strict` passes.
 - [x] 5.3 Run `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, and the full `pnpm test`; verify all existing suites plus the new template tests pass, then inspect `git status` and remove only generated artifacts not required by the change.
 
+## 6. Independent review remediation
+
+- [x] 6.1 Use checker-derived setter parameter types for property writes, keep read types for hover, align eager/lazy member-type availability, and classify canonical Lit directives and sentinel values as explicitly unsupported; add asymmetric-accessor, erroneous-member, directive, `noChange`, `nothing`, and union regression tests.
+- [x] 6.2 Enforce cancellation and snapshot/generation validity across cached and enriched feature operations, make expression handles snapshot-bound while preserving member successor transitions, and admit checker-known local project imports without admitting dependencies; add deterministic race, stale-handle, cancellation, and project-boundary tests.
+- [x] 6.3 Propagate static-markup uncertainty to dependent document bindings, correct escaped-surrogate and enclosing-name mappings, match Lit's unquoted `/>` separator, and retain the nearest child owner; add static comment/raw-text, Unicode, escaped-name, self-closing, and nested-owner tests.
+- [x] 6.4 Scope completion to a property-name suffix in the current open start tag and a concrete element, support unfinished tags, and enrich lazy components needed by mixed-binding hover/definition; add repeated-tag, cross-template, ordinary-attribute, unfinished-tag, and lazy-feature tests.
+- [x] 6.5 Bound fallback parsing to the current start tag, use ordered mapping/owner lookup, cache tag-resolution promises, and seed exact-range expression nodes during extraction; rerun the review benchmarks and add request-count/performance regression evidence without establishing representative-project budgets.
+- [x] 6.6 Update `verification.md` and affected package/parity documentation for the remediated behavior, validate OpenSpec strictly, rerun all review reproductions, and run the standard build, typecheck, lint, format, and full test set.
+
+## 7. Follow-up review remediation
+
+- [x] 7.1 Make generic accessor write targets explicitly unavailable without approximate substitution, reject getter-only/readonly write targets, classify Lit values through type-parameter constraints with cycle protection, and check error types before explicit `any`; add two-heir, readonly, generic-sentinel, and erroneous-`handleEvent` regressions.
+- [x] 7.2 Intern expression handles separately within each snapshot and validate project-source membership through the current TypeScript program before lazy scope expansion; add stable-store, sibling-import, excluded-file, nonexistent-file, and dependency tests.
+- [x] 7.3 Replace prefix regular expressions with a single-pass HTML lexical scanner shared by marker preparation and fallback recovery, covering comments, quotes, text `<`, unfinished tags, and quoted `>`; rerun the prefix benchmarks without introducing timing gates.
+- [x] 7.4 Use lexical state for completion and self-closing separators, pop non-containing owners after closed/void elements, and suppress hover/definition in unknown static regions; add quoted-value, comment, unfinished-tag, sibling/void-owner, and static-feature tests.
+- [x] 7.5 Update the delta verification, design, package/parity guidance, and dated performance evidence; run strict OpenSpec validation, all new reproductions, and the standard full validation set.
+
+## 8. Third review remediation
+
+- [x] 8.1 Keep type-constraint cycle detection local to each recursion path and compute each collected member's readonly flag once; add shared-union/intersection-constraint, genuine-cycle, directive-branch, and request-count regressions.
+- [x] 8.2 Make synchronous membership, asynchronous validation, and direct extraction use the full current project, validate new lazy files before scope publication, and reuse the initial lazy snapshot; add before/after-scope, import-removal, rejected-scope, and first-request RPC regressions.
+- [x] 8.3 Handle complete comment/doctype delimiters and RCDATA/RAWTEXT in the HTML scanner; suppress completion for static-uncertain documents, use parse5 casing, and retain attributes from incomplete start tags; add comment-arrow, doctype, textarea/style, static, uppercase, and duplicate-attribute tests.
+- [x] 8.4 Update OpenSpec evidence, design, package/parity guidance, and performance notes for the third review; rerun every third-review reproduction and the standard full validation set.
+
+## 9. Fourth review remediation
+
+- [x] 9.1 Match RCDATA/RAWTEXT closing tags incrementally without consuming the expected slash or lowercasing a growing candidate, preserving state across template segments and rejecting false suffixes immediately; add all-tag, casing, whitespace, false-close, inside/outside, and scanner-performance regressions.
+- [x] 9.2 Use the current program's complete source-file set for synchronous admission, distinguish uninitialized lazy membership from exclusion, cover triple-slash references, and reuse one initial program across cold validation and extraction without publishing rejected scope.
+- [x] 9.3 Update OpenSpec evidence, design, package/parity guidance, and performance notes for the fourth review; rerun all fourth-review reproductions and the standard full validation set.
+
 ## Workflow follow-up
 
 - Review the proposal, design, delta spec, and implementation evidence with issue #23 before acceptance.

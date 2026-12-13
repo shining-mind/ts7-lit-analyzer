@@ -14,7 +14,7 @@ A registry session is **single-project** — one TypeScript configuration, one e
 
 - **`WebComponentRecord`** — the engine's adopted record: a CEM `CustomElementDeclaration` (members, attributes, events, slots, CSS metadata) composed with separate identity, registration evidence, provenance, semantic references, and per-capability completeness. The registry re-exports these contracts rather than defining a parallel model; engine records are the registry records.
 - **`RegistryView`** — an immutable index bound to one project, snapshot, and generation. Applying a successor discovery result yields a new view; unaffected records are structurally reused and the previous view keeps its data.
-- **`SemanticReference`** — an opaque, snapshot-scoped key to a checker type. The real `Type`/`Signature` handles stay engine-private; contracts carry only the key plus project/snapshot identity, never live TypeScript objects.
+- **`SemanticReference`** — an opaque, snapshot-scoped key to a checker type. The real `Type`/`Signature` handles stay engine-private; contracts carry only the key plus project/snapshot identity, never live TypeScript objects. Expression references are interned separately by checker type within each snapshot and never follow member successor transitions; explicitly tracked member references may resolve through structurally reused records in a successor snapshot.
 - **`ConsumerProvenance`** — a consumer-facing import path (export alias, module, package) that reaches a declaration. A component imported directly and through renamed re-exports retains every path.
 
 ## Invariants
