@@ -116,3 +116,89 @@ Checks run against the reworked implementation:
 - `git diff --check` — passed.
 
 The separate native-preview probe was not rerun in this review session because `NATIVE_PREVIEW_VSIX` remained unavailable; the implementation follow-up records another successful run after this rework. No performance comparison was repeated, and task 6.1 remains the final performance gate. No implementation files were changed during review.
+
+# VS Code vertical slice: PR 2 implementation review
+
+Date: 2026-12-14
+
+## Scope and verdict
+
+Reviewed tasks 4.1–4.7 against the working tree based on `6f21ce5`: production native-preview routing, canonical source reconciliation, result publication, diagnostics, property completion/hover/definition, and the new provider fixture. Runtime-complete VSIX packaging and the final performance comparison belong to PR 3 and were not treated as omissions here.
+
+**Request changes:** three P2 issues remain. The main feature path and the ordinary validation suite are in place, but transport-failure recovery and stale-view retention do not meet the accepted orchestration contract, and the named real-server suite does not establish all the synchronization and cancellation evidence claimed by the checked tasks.
+
+## Findings
+
+### [P2] Analysis-path pipe failures leave the broken connection active
+
+Only `NativeProjectRouter.associate` reports a failed native request through `owner.disconnected()` (`packages/vscode-extension/src/host/native-project-router.ts:33-38`). Failures from `openProject`, canonical `sourceText` reads, or template operations follow a different path: `ProjectRunExecutor` sends analysis errors to `RunAcceptance.handleFailure`, while `EditorAnalysisCoordinator.feature` logs feature errors (`packages/vscode-extension/src/host/project-run-executor.ts:45-77`, `packages/vscode-extension/src/host/coordinator.ts:457-471`). Neither path invalidates the active `NativeConnection` or requests reconnection.
+
+Consequently, a pipe failure after successful routing leaves `NativeConnection.current()` returning the same connection and `ServerHost.current()` true. Analysis remains failed until an unrelated initialization or routing error happens; a pending feature on a dead pipe has no local recovery trigger. This does not implement design section 5's requirement to invalidate and retry on pipe failure, independently of a server-initialization event.
+
+Propagate positively identified transport failures from analysis and feature operations to the active connection owner, without misclassifying ordinary analyzer errors as disconnects. Add regressions for a failed `openProject`/canonical read and a pending feature request, then prove bounded same-SDK recovery, rejection of the old result, and disposal of the old client.
+
+### [P2] A failed current server run erases the last known good view
+
+Every server-backed run starts with `await runtime.release()` (`packages/vscode-extension/src/host/server-analysis.ts:173-179`). For a runtime with an accepted server project, `release()` clears `view`, `serverProject`, and `acceptedRun` before the replacement has synchronized or analyzed (`packages/vscode-extension/src/host/project-runtime.ts:45-51`). If synchronization or analysis then fails, `RunAcceptance.handleFailure` records only the error (`packages/vscode-extension/src/host/run-acceptance.ts:109-123`); the previous view is no longer available even as explicitly stale internal state.
+
+This regresses the accepted `Generation and document-version staleness` scenario: a current operation failure must report the failure while retaining the last known good view as stale. The existing regression at `packages/vscode-extension/src/test/coordinator-races.test.ts:312-350` covers only the spawned path, so it does not detect this difference. Preserve the old immutable view for status until a successor is accepted, while continuing to clear user-visible stale diagnostics and reject features. Add the equivalent server-backed delayed-failure regression.
+
+### [P2] The named native suite does not verify the required lag, cancellation, and stale-response scenarios
+
+The `package-testing` delta explicitly requires the named editor suite with the pinned native-preview combination to exercise synchronization lag, cancellation, and stale responses; spawned sessions, mock providers, or a disabled native-preview extension cannot satisfy those checks. The new `test:providers` suite exercises real diagnostics and providers, rapid edits, and restart, but it does not induce canonical-source lag or explicitly cancel a request.
+
+In particular, the restart case wraps a pending hover in `Promise.allSettled` and awaits it without inspecting its value (`packages/vscode-extension/fixtures/native-preview/providers.mjs:228-247`). An obsolete hover returned by the old server would therefore pass as long as a later hover succeeds. The controlled cases in `src/test/server-analysis.test.ts` and the disabled-extension host suite are useful unit/integration evidence, but cannot substitute for the real-server scenarios required by the delta.
+
+Assert that the restart-era hover contributes no result, and add real native-preview coverage for a lagging component and cancellation/stale response. Keep tasks 4.1, 4.2, and 4.6 open until the named suite supplies that evidence or the accepted requirement is intentionally revised through the proposal.
+
+## Verified behavior
+
+The reviewed implementation otherwise covers the principal PR 2 path:
+
+- Production activation uses `NativeProjectRouter`; the nearest-config router remains only in isolated spawned-session tests.
+- Canonical reads include tracked consumers, discovered contributors across project references, and restored disk content after close. Mismatched candidates are disposed, retries are bounded and cancellation-aware, and complete document lifetime/version/text checks guard publication.
+- Analysis and feature enrichment share the scheduler queue. Multi-file results are rechecked on the final generation rather than relabelled, and cancelled or superseded feature results are rejected by the implementation.
+- One owned diagnostic collection preserves URI, UTF-16 ranges, rule IDs, messages, and the core's error severity. The provider suite compares actual CLI output and covers boolean/event errors, BOM, Unicode, CRLF, incomplete coverage, unsupported files, duplicate bindings, inherited documentation, and unopened definition targets.
+- The recorded real-host run covers unsaved referenced-project edits, onSave behavior, revert/reopen, restart with fresh associations, close cleanup, and preservation of the temporary user settings.
+
+Checks run during this review:
+
+- `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — passed.
+- Full `pnpm test` — passed, including packaging, standalone discovery/registry coverage, and 39 Extension Development Host tests. The three established legacy tests remained skipped.
+- `pnpm exec openspec validate --all --strict` — 8 items passed.
+- `git diff --check` — passed.
+
+## Verification limits
+
+`NATIVE_PREVIEW_VSIX` was not available in this review environment, so neither `probe:native-preview` nor `test:providers` was independently rerun. Their executable scenarios and the implementer's recorded successful provider run were reviewed; this section does not independently certify that run. No performance comparison was repeated because the before/after comparison remains task 6.1 in PR 3.
+
+No implementation files were changed during this review; only this report was appended.
+
+## Reviewer verification after PR 2 fixes — 2026-12-14
+
+**Pass. All three PR 2 findings are resolved; no new or remaining PR 2 review findings.**
+
+- **Transport recovery:** `openPipe` now exposes an abort signal tied to the actual socket created for the handshake. `NativeConnection` listens for that signal, invalidates the old epoch immediately, reconnects on the same SDK without waiting for a new initialization event, and bounds repeated losses. `ServerAnalysis.request` and the router classify socket/JSON-RPC transport failures separately from analyzer errors and notify only the still-active owner. Regressions cover open, canonical-read, analysis, and feature failures, repeated disconnects, delayed cleanup, and client disposal.
+- **Stale-view retention:** `ProjectRuntime.releaseSession()` disposes the live session without erasing the immutable status view; full `release()` still clears it for eviction and teardown. The delayed server-analysis failure regression verifies the previous view remains available as stale, diagnostics stay cleared, features are rejected, and the failed replacement is disposed.
+- **Real race coverage:** `provider-races.ts` is built and executed by `test:providers`. It holds a genuine pre-edit project lease to induce component lag, checks its disposal and retry, uses a real VS Code cancellation token after the checker has produced a hover, and rejects a delayed hover after another edit. `interruptRequest` now inspects both pending responses after an explicit pipe close and a real restart, then verifies a new project identity and fresh results. These are production-provider scenarios with real native snapshots and checker results, not substitute DTOs or mock provider responses.
+
+Checks rerun against the fixes:
+
+- `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — passed.
+- Full `pnpm test` — passed, including packaging, discovery/registry suites, and 46 Extension Development Host tests; the three established legacy tests remained skipped.
+- `pnpm exec openspec validate --all --strict` — 8 items passed.
+- `git diff --check` — passed.
+
+`NATIVE_PREVIEW_VSIX` remained unavailable, so the reviewer did not independently rerun `probe:native-preview` or the expanded `test:providers`. Resolution of the real-race coverage finding is based on the executable scenarios and the implementer's updated research record; the standard host suite does not execute those native-preview scenarios. No performance comparison was repeated; task 6.1 remains the PR 3 gate. No implementation files were changed during this follow-up.
+
+## PR 2 implementation follow-up — 2026-12-14
+
+The implementation addresses the three findings above. Independent re-review remains open.
+
+1. **Connection loss.** The [pipe adapter](../../../packages/analyzer-core/src/server/pipe.ts) observes the Node socket created in the TS7 handshake's async context. Its close signal reaches the owner even when an outstanding request never settles. The [server analysis path](../../../packages/vscode-extension/src/host/server-analysis.ts) and native router also forward recognized socket and JSON-RPC failures. Ordinary analyzer errors leave the connection active. Only the current connection can trigger recovery. Three automatic reconnects within a minute are allowed before another loss requires a new SDK initialization.
+2. **Last successful view.** The runtime releases its native session during replacement and keeps the immutable view for stale status. The [delayed-failure test](../../../packages/vscode-extension/src/test/server-analysis.test.ts) checks that the old view survives, the error is reported, neither project remains live, and stale diagnostics and features stay unavailable. Eviction or shutdown drops the view.
+3. **Native integration.** The [TypeScript race scenarios](../../../packages/vscode-extension/src/test/provider-races.ts) run in `test:providers`. They delay a genuine earlier snapshot from the same API pipe, verify that the host releases it and retries, cancel an already computed hover through a VS Code token and deliver another late hover after a referenced component edit. The driver inspects the pending command's results both when closing the API pipe alone and when restarting TypeScript. It verifies recovery on fresh associations and checks that pipe-only recovery needs no SDK event. Only `ExtensionMode.Test` exposes the handles needed to control ordering.
+
+Three consecutive `test:providers` runs passed with VS Code 1.140.0, native-preview 1.0.2 and TypeScript 7.1.0-beta on macOS arm64. Both `probe:native-preview` and `test:providers` passed again in the final checks. See [commands and evidence](../../../docs/research/2026-12-13-native-preview.md). These are development-host results. Installed VSIX verification remains in PR 3.
+
+The full `pnpm test` run passed 555 tests including 46 Extension Development Host tests. Three existing legacy tests were skipped. Build, type checking, lint, formatting, strict OpenSpec validation and `git diff --check` passed. Tasks 4.1, 4.2 and 4.6 were checked again after the native scenarios passed.

@@ -12,7 +12,7 @@ pnpm --dir tests/fixtures/legacy install --frozen-lockfile
 pnpm --filter ts7-lit-extension probe:native-preview
 ```
 
-The [launcher](../../packages/vscode-extension/fixtures/native-preview/run.mjs) verifies the archive before installation, uses the pinned VS Code 1.140.0 test download and creates temporary extension, profile and fixture directories. Its user settings enable `js/ts.experimental.useTsgo` and point `js/ts.tsdk.path` at the repository's TypeScript package directory. The regular user profile is untouched. The test driver runs independently of the product extension and its existing spawned coordinator.
+The [launcher](../../packages/vscode-extension/fixtures/native-preview/run.mjs) verifies the archive before installation, uses the pinned VS Code 1.140.0 test download and creates temporary extension, profile and fixture directories. Its user settings enable `js/ts.experimental.useTsgo` and point `js/ts.tsdk.path` at the repository's TypeScript package directory. The regular user profile is untouched. The test driver runs independently of the product extension.
 
 ## Observations
 
@@ -39,4 +39,27 @@ The same beta run opens a temporary two-folder workspace. The probe checks the f
 - With one resident slot, the host association registry switches from the first consumer to the second and back. Both evicted views become unavailable and the recreated session reports the original binding error.
 - Adding `loose.ts` to the first configuration changes its inferred association to the configured project on the same connection. The old association is rejected when opening a project.
 
-The driver calls the router and registry directly. Production scheduling and automatic reassociation of already tracked tabs are part of the next stage.
+The probe calls the router and registry directly.
+
+## Development extension verification
+
+Updated 14 December 2026.
+
+From the same checkout and shell with `NATIVE_PREVIEW_VSIX` set as above, run `pnpm --filter ts7-lit-extension test:providers`. The [provider driver](../../packages/vscode-extension/fixtures/native-preview/providers.mjs) launches the product from its development directory. The [fixture](../../packages/vscode-extension/fixtures/native-preview/provider-fixture.mjs) also runs the built CLI on the same saved input.
+
+Verified on the PR 2 branch based on `6f21ce5` with VS Code 1.140.0, Native Preview 1.0.2 and TypeScript 7.1.0-beta. The selected SDK package path and version matched before and after restart.
+
+- The CLI and Problems agreed on one `no-incompatible-type-binding` error on `count` at zero-based (5, 3)–(5, 8), including the file, severity and message.
+- The BOM and CRLF fixture with an astral character reported exactly three errors on `count`, `active` and `bad`. Completion replaced `co`, preserved the dot and excluded the already bound property. Hover showed the inherited type and documentation. Definition targeted the unopened base file.
+- The consumer and component had distinct project keys and an explicit TypeScript project reference. With `onType`, changing only the unsaved component from number to string moved the error from the string to the numeric binding in the unchanged consumer. Hover followed the new type. A restart during analysis with a requested hover produced a fresh project association and restored the current result. Reverting restored the old type.
+- With `onSave`, typing removed stale findings and withheld hover. Saving published the new result. Closing tabs removed the extension's findings.
+
+One repeated restart exposed a pending hover after the old server had shut down. The new server had initialized, but the extension was waiting for the old connection to drain. The extension now starts the replacement independently, releases cancelled provider calls and closes the disconnected API client to reject pending reads. A healthy connection still drains before closing. Regression tests cover the interrupted read and delayed cleanup. The launcher also compares the temporary user settings before and after the provider run.
+
+The [race scenarios](../../packages/vscode-extension/src/test/provider-races.ts) run in `test:providers`. They use the registered hover provider and live connection exposed only under `ExtensionMode.Test`. The driver holds back the delivery of real results to make each ordering reproducible.
+
+- The first consumer lease after a component edit uses a genuine earlier snapshot. The consumer text still matches. The test verifies disposal of that lease and absence of stale findings before allowing the retry to read the updated program.
+- An explicit VS Code cancellation token cancels a hover after the checker has computed the answer. A separate command receives a delayed response after a component change. Neither returns the old property.
+- The driver closes the extension's API connection with a project and hover pending, then verifies a new project key and correct results without another SDK initialization. It repeats the scenario with an actual server restart. Both pending hover responses are inspected.
+
+The separate `pnpm build && pnpm test:e2e` suite controls synchronization lag, cancellation and out-of-order work. These checks cover development activation. Installed product VSIX verification is still pending.

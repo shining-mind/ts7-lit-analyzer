@@ -1,0 +1,302 @@
+import {
+  verifyRaces,
+  interruptRequest,
+} from '../../.test-dist/test/provider-races.js';
+import assert from 'node:assert/strict';
+import {readFile, realpath} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
+import * as vscode from 'vscode';
+
+const execute = vscode.commands.executeCommand;
+const root = () => vscode.workspace.workspaceFolders[0].uri;
+const uri = (name) => vscode.Uri.joinPath(root(), name);
+const findings = (document) =>
+  vscode.languages
+    .getDiagnostics(document.uri)
+    .filter((d) => d.source === 'ts7-lit-analyzer');
+let host;
+async function until(label, read) {
+  const deadline = Date.now() + 14000;
+  do {
+    const value = await read();
+    if (value) return value;
+    await delay(80);
+  } while (Date.now() < deadline);
+  console.log('Host state', JSON.stringify(host?.orchestration.snapshot()));
+  throw new Error('Timed out waiting for ' + label);
+}
+async function open(name, viewColumn = vscode.ViewColumn.One) {
+  const document = await vscode.workspace.openTextDocument(uri(name));
+  await vscode.window.showTextDocument(document, {preview: false, viewColumn});
+  return document;
+}
+async function hover(document, type) {
+  const position = document.positionAt(
+    document.getText().indexOf('.count') + 2
+  );
+  return until('hover ' + type, async () => {
+    const hovers = await execute(
+      'vscode.executeHoverProvider',
+      document.uri,
+      position
+    );
+    return hovers.find((item) =>
+      item.contents.some((value) => value.value?.includes('count: ' + type))
+    );
+  });
+}
+async function change(document, before, after) {
+  const index = document.getText().indexOf(before);
+  assert.ok(index >= 0);
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(
+    document.uri,
+    new vscode.Range(
+      document.positionAt(index),
+      document.positionAt(index + before.length)
+    ),
+    after
+  );
+  assert.ok(await vscode.workspace.applyEdit(edit));
+}
+
+export async function run() {
+  assert.equal(vscode.version, '1.140.0');
+  const native = vscode.extensions.getExtension(
+    'TypeScriptTeam.native-preview'
+  );
+  assert.equal(native?.packageJSON.version, '1.0.2');
+  const api = await native.activate();
+  const events = [];
+  const subscription = api.onLanguageServerInitialized((sdk) =>
+    events.push(sdk)
+  );
+  try {
+    const watchdog = new AbortController();
+    try {
+      await Promise.race([
+        verifyProviders(events),
+        delay(60000, undefined, {signal: watchdog.signal}).then(() => {
+          throw new Error(
+            'Provider test timed out: ' +
+              JSON.stringify(host?.orchestration.snapshot())
+          );
+        }),
+      ]);
+    } finally {
+      watchdog.abort();
+    }
+  } finally {
+    subscription.dispose();
+  }
+}
+
+async function verifySdk(events, after) {
+  const sdk = await until(
+    'active SDK',
+    () => events.length > after && events.at(-1)
+  );
+  assert.equal(sdk.version, '7.1.0-beta');
+  assert.equal(sdk.isCurrent(), true);
+  assert.equal(
+    await realpath(sdk.packageJsonPath),
+    await realpath(new URL(import.meta.resolve('typescript/package.json')))
+  );
+  console.log('Verified selected SDK', sdk.version);
+}
+
+async function verifyProviders(events) {
+  const extension = vscode.extensions.getExtension(
+    'ts7-lit-analyzer.ts7-lit-extension'
+  );
+  const legacy = await open('src/incompatible-type-binding.ts');
+  host = await extension.activate();
+  await until('legacy diagnostics', () => findings(legacy).length === 1);
+  await verifySdk(events, 0);
+  const [diagnostic] = findings(legacy);
+  assert.equal(diagnostic.code, 'no-incompatible-type-binding');
+  const {start, end} = diagnostic.range;
+  assert.deepEqual(
+    [start.line, start.character, end.line, end.character],
+    [5, 3, 5, 8]
+  );
+  assert.equal(diagnostic.severity, vscode.DiagnosticSeverity.Error);
+  const file = 'src/incompatible-type-binding.ts';
+  assert.equal(legacy.uri.fsPath, uri(file).fsPath);
+  const cli = await readFile(uri('cli.txt').fsPath, 'utf8');
+  assert.equal(
+    cli.split('\n')[0],
+    `${file}:${start.line + 1}:${start.character + 1}–${end.line + 1}:${end.character + 1}  error  ${diagnostic.message}  (${diagnostic.code})`
+  );
+  console.log('CLI and Problems match');
+  const mixed = await open('mixed.ts');
+  await until('mixed diagnostics', () => findings(mixed).length === 3);
+  assert.deepEqual(
+    findings(mixed)
+      .map((item) => mixed.getText(item.range))
+      .sort(),
+    ['active', 'bad', 'count']
+  );
+  assert.ok(
+    findings(mixed).some((item) => item.code === 'no-noncallable-event-binding')
+  );
+  assert.equal(findings(legacy).length, 1);
+  const info = await hover(mixed, 'number');
+  assert.equal(mixed.getText(info.range), 'count');
+  assert.ok(
+    info.contents.some((value) =>
+      value.value?.replaceAll('&nbsp;', ' ').includes('Value from base')
+    )
+  );
+  const target = uri('base.ts');
+  assert.ok(
+    !vscode.window.visibleTextEditors.some(
+      (editor) => editor.document.uri.fsPath === target.fsPath
+    )
+  );
+  const links = await execute(
+    'vscode.executeDefinitionProvider',
+    mixed.uri,
+    info.range.start
+  );
+  const link = links.find((item) => item.targetUri?.fsPath === target.fsPath);
+  assert.ok(link, JSON.stringify(links));
+  assert.equal(link.targetRange.start.line, 2);
+  console.log(
+    'Mixed diagnostics, documentation and inherited definition passed'
+  );
+  const partial = await open('partial.ts');
+  const cursor = partial.positionAt(partial.getText().lastIndexOf('.co') + 3);
+  const list = await until('completion', async () => {
+    const result = await execute(
+      'vscode.executeCompletionItemProvider',
+      partial.uri,
+      cursor
+    );
+    return result.items.some((item) => item.label === 'count') && result.items;
+  });
+  const item = list.find((entry) => entry.label === 'count');
+  assert.equal(partial.getText(item.range.replacing ?? item.range), 'co');
+  assert.ok(!list.some((entry) => entry.label === 'active'));
+  console.log('Completion passed');
+  const unknown = await open('unknown.ts');
+  await host.orchestration.idle();
+  for (const [doc, pos] of [
+    [unknown, unknown.positionAt(unknown.getText().indexOf('.count') + 2)],
+    [legacy, new vscode.Position(0, 0)],
+  ]) {
+    const hovers = await execute('vscode.executeHoverProvider', doc.uri, pos);
+    assert.ok(
+      !hovers.some((h) =>
+        h.contents.some((v) => v.value?.includes('count: number'))
+      )
+    );
+    const links = await execute(
+      'vscode.executeDefinitionProvider',
+      doc.uri,
+      pos
+    );
+    assert.ok(!links.some((link) => link.targetUri?.fsPath === target.fsPath));
+  }
+  const plain = await open('plain.txt');
+  assert.equal(findings(plain).length, 0);
+  assert.ok(
+    !host.orchestration
+      .snapshot()
+      .documents.some((doc) => doc.uri === plain.uri.toString(true))
+  );
+  const app = await open('app.ts');
+  const component = await open('lib/element.ts', vscode.ViewColumn.Two);
+  const errorOn = (line) =>
+    findings(app).length === 1 && findings(app)[0].range.start.line === line;
+  await until('consumer error', () => errorOn(2));
+  await hover(app, 'number');
+  const changeType = (from, to) =>
+    change(component, 'count: ' + from, 'count: ' + to);
+  await verifyRaces(
+    host,
+    app,
+    component,
+    changeType,
+    (type) => hover(app, type),
+    () => !findings(app).length
+  );
+  assert.ok(errorOn(3));
+  const projectKey = () =>
+    host.orchestration
+      .snapshot()
+      .documents.find((doc) => doc.uri === app.uri.toString(true))?.projectKey;
+  const previous = projectKey();
+  assert.ok(previous);
+  const componentKey = host.orchestration
+    .snapshot()
+    .documents.find(
+      (doc) => doc.uri === component.uri.toString(true)
+    )?.projectKey;
+  assert.ok(componentKey && componentKey !== previous);
+  const trigger = async () => {
+    await changeType('string', 'boolean');
+    await changeType('boolean', 'string');
+  };
+  const initializations = events.length;
+  await interruptRequest(host, app, trigger, false);
+  await until(
+    'replacement pipe',
+    () => projectKey() && projectKey() !== previous
+  );
+  await hover(app, 'string');
+  assert.equal(events.length, initializations);
+  assert.ok(errorOn(3));
+  console.log(
+    'Pending hover rejected and recovered on the same SDK without a restart'
+  );
+  const beforeRestart = projectKey();
+  await interruptRequest(host, app, trigger, true);
+  await verifySdk(events, initializations);
+  await until(
+    'new server association',
+    () => projectKey() && projectKey() !== beforeRestart
+  );
+  await hover(app, 'string');
+  assert.ok(errorOn(3));
+  await execute('workbench.action.revertAndCloseActiveEditor');
+  await until('restored consumer', () => errorOn(2));
+  await hover(app, 'number');
+  const reopened = await open('lib/element.ts', vscode.ViewColumn.Two);
+  const configuration = vscode.workspace.getConfiguration('ts7LitAnalyzer');
+  await configuration.update(
+    'analysis.trigger',
+    'onSave',
+    vscode.ConfigurationTarget.Workspace
+  );
+  await until('initial onSave results', () => errorOn(2));
+  await change(reopened, 'count: number', 'count: string');
+  await until('stale findings cleared', () => !findings(app).length);
+  await delay(300);
+  const deferred = await execute(
+    'vscode.executeHoverProvider',
+    app.uri,
+    app.positionAt(app.getText().indexOf('.count') + 2)
+  );
+  assert.ok(
+    !deferred.some((h) => h.contents.some((v) => v.value?.includes('count: ')))
+  );
+  assert.ok(
+    host.orchestration
+      .snapshot()
+      .runtimes.every((runtime) => runtime.stale && !runtime.pending)
+  );
+  await reopened.save();
+  await hover(app, 'string');
+  assert.ok(errorOn(3));
+  await change(reopened, 'count: string', 'count: number');
+  await reopened.save();
+  await until('saved consumer', () => errorOn(2));
+  await hover(app, 'number');
+  console.log('Save-triggered analysis and stale result suppression passed');
+  await execute('workbench.action.closeAllEditors');
+  await until('close cleanup', () =>
+    [app, legacy, mixed].every((doc) => !findings(doc).length)
+  );
+  console.log('Providers passed across edits, restart and close');
+}

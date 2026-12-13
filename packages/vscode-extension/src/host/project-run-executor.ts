@@ -1,3 +1,4 @@
+import type {ServerAnalysis} from './server-analysis.js';
 import type {LazyRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
 
 import type {
@@ -10,7 +11,10 @@ import {RunAcceptance, type AnalysisRun} from './run-acceptance.js';
 export class ProjectRunExecutor {
   private readonly acceptance: RunAcceptance;
 
-  constructor(acceptance: RunAcceptance) {
+  private readonly server: ServerAnalysis | undefined;
+
+  constructor(acceptance: RunAcceptance, server?: ServerAnalysis) {
+    this.server = server;
     this.acceptance = acceptance;
   }
 
@@ -39,6 +43,10 @@ export class ProjectRunExecutor {
     });
 
     try {
+      if (this.server) {
+        await this.server.execute(run);
+        return;
+      }
       const session = await this.ensureSession(run, context);
       if (!session) {
         return;
