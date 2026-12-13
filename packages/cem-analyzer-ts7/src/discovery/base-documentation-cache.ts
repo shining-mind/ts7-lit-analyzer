@@ -1,5 +1,6 @@
 import type {Checker, Program} from 'typescript/async';
 import {
+  SyntaxKind,
   isClassDeclaration,
   isClassExpression,
   type ClassDeclaration,
@@ -169,7 +170,15 @@ async function resolveBaseClass(
   const instanceType = await getInstanceType(checker, declaration);
   const [baseType] = (await instanceType?.getBaseTypes()) ?? [];
   const baseSymbol = baseType ? await baseType.getSymbol() : undefined;
-  if (!baseSymbol) return undefined;
+  if (
+    !baseSymbol ||
+    ![baseSymbol.valueDeclaration, ...baseSymbol.declarations].some(
+      (handle) =>
+        handle?.kind === SyntaxKind.ClassDeclaration ||
+        handle?.kind === SyntaxKind.ClassExpression
+    )
+  )
+    return undefined;
   const baseDeclaration = await selectDeclaration(baseSymbol);
   if (
     !baseDeclaration ||

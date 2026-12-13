@@ -1,6 +1,7 @@
 import type {ProjectContext} from './project-context.js';
 import type {API} from 'typescript/async';
 
+import {mapInBatches} from '../batches.js';
 import type {DiscoveryOperationOptions, ProjectIdentity} from '../contracts.js';
 import {
   buildModuleGraph,
@@ -151,13 +152,23 @@ export class SnapshotFactory {
       assertNotCancelled(options.operation);
       let final = built;
       let indexGraph: ModuleGraph | undefined;
-      if (options.indexGraphRoots) {
+      // If the active roots already match the project in order, the closure,
+      // provenance and resolution failures are identical.
+      if (
+        options.indexGraphRoots &&
+        (options.indexGraphRoots.length !== built.graph.rootFiles.length ||
+          options.indexGraphRoots.some(
+            (root, index) => root !== built.graph.rootFiles[index]
+          ))
+      ) {
         // The index needs the project-wide resolution closure, including
         // dependencies reached only from out-of-scope roots. This graph carries
         // edges and provenance only; member collection stays scoped.
-        const indexPrevious = options.previous?.snapshot.indexGraph
+        const indexPrevious = options.previous
           ? {
-              graph: options.previous.snapshot.indexGraph,
+              graph:
+                options.previous.snapshot.indexGraph ??
+                options.previous.snapshot.graph,
               changedFiles: options.previous.changedFiles,
             }
           : {graph: built.graph, changedFiles: [] as readonly string[]};
@@ -215,26 +226,22 @@ export class SnapshotFactory {
   }
 
   async sourceFiles(snapshot: ProjectSnapshot): Promise<ReadonlySet<string>> {
-    const sourceFiles = new Set<string>();
-    const names = await snapshot.project.program.getSourceFileNames();
-    await Promise.all(
-      names.map(async (fileName) => {
-        if (fileName.replaceAll('\\', '/').includes('/node_modules/')) {
-          return;
-        }
-
-        const metadata =
-          await snapshot.project.program.getSourceFileMetadata(fileName);
-        if (
-          metadata &&
-          !metadata.isDefaultLibrary &&
-          !metadata.isFromExternalLibrary
-        ) {
-          sourceFiles.add(fileName);
-        }
-      })
+    const {program} = snapshot.project;
+    const names = await program.getSourceFileNames();
+    const candidates = names.filter(
+      (name) => !name.replaceAll('\\', '/').includes('/node_modules/')
     );
-    return sourceFiles;
+
+    const included = await mapInBatches(candidates, 256, async (name) => {
+      const metadata = await program.getSourceFileMetadata(name);
+      return (
+        metadata &&
+        !metadata.isDefaultLibrary &&
+        !metadata.isFromExternalLibrary
+      );
+    });
+
+    return new Set(candidates.filter((_, index) => included[index]));
   }
 
   private async createProgramSnapshot(
