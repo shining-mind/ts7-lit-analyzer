@@ -2,11 +2,11 @@
 
 This guide explains the registry's design: its role, the entities it deals in, the invariants it guarantees, and the boundaries it deliberately keeps. It is not an API reference. The callable surface is defined by the exported types in `packages/analyzer-core/src` and the engine contracts it adopts; read those for signatures. This document covers what signatures cannot convey — why the registry exists, what it guarantees, and where it intentionally differs from the Custom Elements Manifest analyzer.
 
-Status: implemented and tested in `analyzer-core` (issue #21). Template analysis, binding diagnostics, host integration, and the optional manifest adapter are separate follow-up work.
+The registry provides component evidence for template analysis and other consumers. Host delivery and the optional manifest adapter are separate work.
 
 ## Role
 
-The registry is the host-independent index over the discovery engine's component records, shared by the CLI and editor hosts. It does not collect components or touch the TypeScript AST: the `cem-analyzer-ts7` engine owns discovery and checker semantics, and the core consumes its public session API. There is no separate TypeScript 7 adapter package.
+The registry indexes public component records from `cem-analyzer-ts7`. It resolves attribute aliases and exposes member read and write references. The core project session owns the TS7 client shared by discovery and template analysis. The template analyzer uses that checker directly for Lit policy. Registry consumers need no framework selection.
 
 A registry session is **single-project** — one TypeScript configuration, one engine program, snapshots and generations within it. Multi-project coordination and host policies (open-file tracking and scheduling) belong to the hosts; see [architecture](architecture.md). Package-specific session controls are documented in the [analyzer-core package guide](../packages/analyzer-core/README.md).
 
@@ -14,7 +14,7 @@ A registry session is **single-project** — one TypeScript configuration, one e
 
 - **`WebComponentRecord`** — the engine's adopted record: a CEM `CustomElementDeclaration` (members, attributes, events, slots, CSS metadata) composed with separate identity, registration evidence, provenance, semantic references, and per-capability completeness. The registry re-exports these contracts rather than defining a parallel model; engine records are the registry records.
 - **`RegistryView`** — an immutable index bound to one project, snapshot, and generation. Applying a successor discovery result yields a new view; unaffected records are structurally reused and the previous view keeps its data.
-- **`SemanticReference`** — an opaque, snapshot-scoped key to a checker type. The real `Type`/`Signature` handles stay engine-private; contracts carry only the key plus project/snapshot identity, never live TypeScript objects. Expression references are interned separately by checker type within each snapshot and never follow member successor transitions; explicitly tracked member references may resolve through structurally reused records in a successor snapshot.
+- **`SemanticReference`** — an opaque, snapshot-scoped key to a checker type. The snapshot handle store owns native types and signatures. Contracts carry the key and project and snapshot identities. The embedded owner can resolve a checked type during a read lease. Expression references are interned separately by checker type within each snapshot and never follow member successor transitions; explicitly tracked member references may resolve through structurally reused records in a successor snapshot.
 - **`ConsumerProvenance`** — a consumer-facing import path (export alias, module, package) that reaches a declaration. A component imported directly and through renamed re-exports retains every path.
 
 ## Invariants

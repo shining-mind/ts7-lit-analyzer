@@ -1,6 +1,6 @@
 # analyzer-core
 
-This package provides the host-independent component registry shared by the CLI and editor hosts. It consumes `cem-analyzer-ts7` through its public session API, indexes the engine's component records, and delegates TypeScript semantics to the engine. It does not collect components independently or access the TypeScript AST.
+This package provides a host-independent component registry and Lit template analysis. It owns one TS7 client per project session. It embeds `cem-analyzer-ts7` for public API discovery and uses the same final program and checker to validate template usage.
 
 The registry's identity, completeness, and semantic invariants are described in the [component registry design guide](../../docs/component-registry.md); package boundaries are described in the [architecture guide](../../docs/architecture.md).
 
@@ -18,6 +18,34 @@ The package entry point exports:
 
 The exported TypeScript declarations are the API reference. This guide does not duplicate individual method signatures. Core returns data only: CLI formatting, VS Code provider registration, LSP messages, and native-preview transport belong to their host integrations. The current binding diagnostics are fixed local checks, not a configurable rule registry or general rule-parity claim.
 
+## Migrating binding consumers
+
+The discovery and registry sessions no longer expose `getTemplateBindingSemantics`. Use the existing `createTemplateAnalysisSession(registry)` factory with a session created by `createRegistrySession`. The core still exports `BooleanBindingCompatibility` and `EventListenerCompatibility` as types. The binding policy and native checker remain internal.
+
+```ts
+import {
+  createRegistrySession,
+  createTemplateAnalysisSession,
+} from '@ts7-lit-analyzer/analyzer-core';
+
+const registry = await createRegistrySession({
+  mode: 'consumer',
+  configFileName: 'tsconfig.json',
+  eagerness: 'lazy',
+});
+try {
+  const templates = createTemplateAnalysisSession(registry);
+  const result = await templates.analyzeFile('src/main.ts');
+  console.log(result.diagnostics);
+} finally {
+  await registry.dispose();
+}
+```
+
+Keep the registry open while using the template session. Each analysis holds a read lease through its last checker request. Enrichment can advance the generation on the same snapshot. A result reports the generation used for checking. A competing refresh or replacement prevents publication. Retry against the current view. Disposal rejects new operations and waits for pending readers.
+
+For standalone component discovery, keep using `createDiscoverySession(options)` from the engine root. An owner that already manages a TS7 client can import `ProjectContext` and `createEmbeddedDiscovery(options, context)` from `@ts7-lit-analyzer/cem-analyzer-ts7/embedded`. Detaching discovery leaves cleanup to `context.dispose()`. Input mode and eagerness are independent of ownership.
+
 ## Template documents and source mapping
 
 Lit template analysis uses cooked static segments and collision-resistant expression markers to build virtual HTML. Parse5 supplies tolerant HTML structure and virtual source locations; the analyzer retains original property casing and exact or explicitly enclosing raw binding-name ranges separately from HTML's normalized attribute names. `LitElementRecord` ranges use virtual-HTML UTF-16 offsets, while binding name and expression ranges use original TypeScript-source offsets. Hosts use `mapSourcePosition` and `mapVirtualPosition` when converting between these coordinate spaces. Incomplete markup and unavailable cooked text produce explicit issues rather than semantic success.
@@ -32,6 +60,8 @@ The segmented map uses UTF-16 offsets and distinguishes four mapping kinds:
 Parsed template documents are immutable. A successor snapshot may reuse a document only when its complete extraction record and absolute source ranges are unchanged; changed or shifted records are rebuilt. Semantic checks never reuse old checker handles or results through this document cache. History is bounded by `TemplateAnalysisOptions.retentionBound` (one previous snapshot by default). Reused entries are stamped with the latest published snapshot, and entries unused within the retention window are evicted after publication.
 
 Static Lit HTML tags are recognized without evaluating or expanding `literal` or `unsafeStatic`. A possible static substitution suppresses semantic verdicts throughout the affected document because comment, raw-text, and element boundaries may depend on it; completion, hover, and definition are suppressed there as well, while nested Lit templates remain independently analyzable. Ordinary attribute conversion and mixed/directive bindings remain outside the current slice.
+
+Boolean bindings retain the stricter local policy. The source must be boolean-compatible or nullish. All union branches must qualify and one intersection branch suffices. The mapped target must have a boolean-compatible branch. Explicit `any` passes, an unconstrained source is incomplete and an unconstrained target fails. This check is stricter than Lit’s runtime truthiness conversion. Listener checks accept callables, callable `handleEvent` members and nullish values. They do not validate event payloads.
 
 Property checks use setter-aware write types while hover retains read types. Generic accessor write targets are explicitly unavailable because the public TS7 API does not provide instance-aware substitution; getter-only and `readonly` members are also unavailable targets. Canonical `DirectiveResult`, `noChange`, and `nothing` values, including type-parameter constraints, produce explicit unsupported/incomplete issues instead of assignability or callability guesses. Constraint cycles are tracked per recursion path so sibling branches can share a constraint. Erroneous member and `handleEvent` types affect only their own bindings, and collection queries each member's readonly flag once.
 

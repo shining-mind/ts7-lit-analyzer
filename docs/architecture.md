@@ -12,7 +12,7 @@ The initial target is Lit in TypeScript projects, including their source, declar
 
 ```text
 CLI host ───────────┐
-                    ├─ shared analyzer-core ─ cem-analyzer-ts7 engine ─ TS7 project/session
+                    ├─ shared analyzer-core ─ TS7 project/session + embedded cem-analyzer-ts7
 VS Code host ───────┘       │
                     templates, registry, rules, language services
 ```
@@ -29,7 +29,9 @@ fixtures/            # self-contained parity and packaging fixtures
  docs/               # design, compatibility and development documentation
 ```
 
-The core consumes the public session API of `cem-analyzer-ts7`. The engine owns project references, module resolution, discovery scope, native snapshot retention, overlays, cancellation and timing. It runs independently of the other workspace packages. The editor host owns open files, scheduling, routing and session residency.
+The core creates a TS7 client for each registry session and supplies a `ProjectContext` to `createEmbeddedDiscovery` through the engine's `./embedded` export. The engine requests program roots during module and index expansion. The owner coordinates overlays, mutation ordering, publication, timing, snapshot retention and shutdown. It commits the final context and discovery result together before asynchronous retirement. The registry indexes that evidence synchronously on first access, including during retirement. Only the owner closes the client.
+
+The engine's root entry point `createDiscoverySession` creates and disposes its own context. Either owner can use explicit roots or a consumer project and can collect eagerly or lazily. The editor host owns open files, scheduling, routing and residency.
 
 ### Component collection and snapshot queries
 
@@ -43,7 +45,13 @@ The session captures the active snapshot for each query. `SnapshotRetention` cou
 
 The origin of a transferable reference is the owning component, member name and role. Distinct origins can share a native type and still have different invalidation histories. Expression references expire with their snapshot. Discovery decides which records survive an update and registers callbacks for eligible references. In the successor, eager callbacks share one deferred class collection per component. Lazy callbacks share the current instance-type lookup and resolve only the requested members. Old native handles never enter the new checker.
 
-The core checks template usage and produces diagnostics and property features. For now, the engine's existing framework adapter still classifies Lit values and checks boolean and event bindings. Its policy stays outside collection and snapshot semantics. Sharing a TS7 context across packages and moving the adapter into the core are separate follow-ups.
+### Template usage in the core
+
+Discovery extracts public API evidence from registrations, declarations, framework metadata and documentation. A requested tagged-template extraction supplies neutral source spans and tag provenance. A `part` in markup or a consumer’s `::part()` selector contributes no public API evidence in this release.
+
+The template session in `analyzer-core` selects the Lit documents and targets. `BindingContext` resolves complete expressions by source range, caches lookups for one analysis and asks the captured checker to compare them with verified member types. The internal Lit rules recognize directives, sentinels and possible static values and check boolean and listener shapes. Only serializable results reach the hosts.
+
+A snapshot identifies the program. A generation identifies the evidence used on it. Lazy analysis and completion may adopt the current view returned by their own enrichment on the same snapshot. They must reject a replacement or a later competing refresh before publishing results. Keep the lease until all concurrent operands settle, even when one fails.
 
 Both operands of `isTypeAssignableTo(source, target)` must belong to the same project and snapshot. Preserve incomplete results when checker evidence is unavailable. Never approximate assignability using display text. Scope caches to their snapshot, reject stale results and honor logical cancellation.
 
