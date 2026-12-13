@@ -8,6 +8,7 @@ import {
   ModuleKind,
   ModuleResolutionKind,
   type CreateProgramOptions,
+  type Project,
   type RawCompilerOptions,
 } from 'typescript/async';
 
@@ -47,7 +48,15 @@ export class SessionConfiguration {
     return this.projectReferences;
   }
 
-  async read(api: API): Promise<void> {
+  async read(api: API<boolean>, supplied?: Project): Promise<void> {
+    if (supplied) {
+      this.rootFiles = supplied.parsedCommandLine.fileNames.map((name) =>
+        this.absolutePath(name)
+      );
+      this.compilerOptions = supplied.parsedCommandLine
+        .options as RawCompilerOptions;
+      return;
+    }
     if (this.options.mode === 'standalone') {
       this.rootFiles = this.options.rootFiles.map((fileName) =>
         this.absolutePath(fileName)
@@ -94,7 +103,7 @@ export class SessionConfiguration {
   }
 
   private async readConsumerConfiguration(
-    api: API,
+    api: API<boolean>,
     configFileName: string
   ): Promise<void> {
     const canonicalConfig = this.absolutePath(configFileName);

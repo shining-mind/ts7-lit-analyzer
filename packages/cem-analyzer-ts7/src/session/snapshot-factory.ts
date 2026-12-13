@@ -44,13 +44,13 @@ export interface SnapshotBuildOptions {
  */
 export class SnapshotFactory {
   private readonly context: ProjectContext;
-  private readonly api: API;
+  private readonly api: API<boolean>;
   private readonly configuration: SessionConfiguration;
   private readonly project: ProjectIdentity;
   private readonly collectModuleResolutionFallbackCount: boolean;
 
   constructor(
-    api: API,
+    api: API<boolean>,
     context: ProjectContext,
     configuration: SessionConfiguration,
     project: ProjectIdentity,
@@ -123,8 +123,12 @@ export class SnapshotFactory {
         graphRoots = graphRoots.filter((fileName) => included.has(fileName));
       }
 
+      const programFiles = this.context.supplied
+        ? new Set<string>(await initial.project.program.getSourceFileNames())
+        : undefined;
       const built = await buildModuleGraph({
         api: this.api,
+        programFiles,
         retire: (snapshot) => this.context.retireTemporary(snapshot),
         initial,
         rootFiles: graphRoots,
@@ -179,6 +183,7 @@ export class SnapshotFactory {
 
         const projectBuilt = await buildModuleGraph({
           api: this.api,
+          programFiles,
           retire: (snapshot) => this.context.retireTemporary(snapshot),
           initial: {snapshot: built.snapshot, project: built.project},
           rootFiles: options.indexGraphRoots,
