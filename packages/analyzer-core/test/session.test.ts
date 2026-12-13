@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {contextFor} from '../dist/project-context.js';
 
 import {
   AnalysisCapability,
@@ -148,18 +149,14 @@ test('forwards template extraction and expression semantics with validation', as
       expression.range.start
     );
     assert.ok(reference);
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(reference),
-      false
-    );
-    await assert.rejects(
-      session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue({...reference, id: 'forged'}),
-      /reference|snapshot/i
-    );
+    const view = await session.collect();
+    await contextFor(session).read(view, async (access) => {
+      assert.ok(await access.resolveType(reference));
+      await assert.rejects(
+        access.resolveType({...reference, id: 'forged'}),
+        /reference|snapshot/i
+      );
+    });
 
     const controller = new AbortController();
     controller.abort();
@@ -361,12 +358,15 @@ for (const [action, initialized] of [
         if (action === 'removeOverlays') await session.update([overlay]);
         const before = await session.collect();
         const abort = () => {
-          assert.equal(session.current(), before);
+          if (phase === 'before commit') {
+            assert.equal(session.current(), before);
+          } else {
+            assert.ok(session.current()!.generation > before.generation);
+          }
           controller.abort(reason);
         };
 
-        // Abort after index preparation or cold invalidation, or after the engine
-        // returns but before the registry publishes its view.
+        // Observe both sides of the synchronous context and view commit.
         const {engine} = session as unknown as {
           engine: LazyDiscoverySession & {
             refreshIndex(state: unknown): Promise<void>;
@@ -459,3 +459,65 @@ test('read-only collection rejects cancellation after the engine returns', async
     await session.dispose();
   }
 });
+
+for (const retentionBound of [0, 1]) {
+  test(`core reads share TS7 timing and survive eviction at bound ${retentionBound}`, async (t) => {
+    const session = await createRegistrySession({
+      ...options(),
+      collectTiming: true,
+      retentionBound,
+    });
+    const release = Promise.withResolvers<void>();
+    try {
+      const view = await session.collect();
+      const context = contextFor(session);
+      const ref = memberReference(view, 'x-count', 'count');
+      const engine = (
+        session as unknown as {
+          engine: {state: {snapshot: {dispose(): Promise<void>}}};
+        }
+      ).engine;
+      const dispose = t.mock.method(engine.state.snapshot, 'dispose');
+      await session.resetTimingInfo();
+      const start = await session.getTimingInfo();
+      await context.read(view, async (access) => {
+        const type = await access.resolveType(ref);
+        assert.equal(await access.checker.typeToString(type), 'number');
+      });
+      const end = await session.getTimingInfo();
+      assert.equal(end.totals.requestCount - start.totals.requestCount, 1);
+
+      const pending = context.read(view, async (access) => {
+        await release.promise;
+        const text = await access.checker.typeToString(
+          await access.resolveType(ref)
+        );
+        assert.throws(() => access.assertCurrent(), /superseded/);
+        return text;
+      });
+
+      for (let index = 0; index <= retentionBound; index++) {
+        const successor = await session.update([
+          {fileName, text: source.replace('= 0', `= ${index + 1}`)},
+        ]);
+        assert.equal(session.current(), successor);
+        await context.read(successor, async (access) => access.assertCurrent());
+      }
+
+      await assert.rejects(
+        context.read(view, async () => {}),
+        /superseded/
+      );
+      const closing = session.dispose();
+      assert.equal(session.dispose(), closing);
+      assert.equal(dispose.mock.callCount(), 0);
+      release.resolve();
+      assert.equal(await pending, 'number');
+      await closing;
+      assert.equal(dispose.mock.callCount(), 1);
+    } finally {
+      release.resolve();
+      await session.dispose();
+    }
+  });
+}

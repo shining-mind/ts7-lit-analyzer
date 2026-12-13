@@ -1,22 +1,11 @@
 import {TypeFlags, type Checker, type Type} from 'typescript/async';
-
+import {selectDeclaration} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {
   BooleanBindingCompatibility,
   EventListenerCompatibility,
-} from '../contracts.js';
-import {selectDeclaration} from '../semantics/collection.js';
-import type {FrameworkTemplateSemantics} from './abstract.js';
+} from './compatibility.js';
 
-export const litTemplateSemantics: FrameworkTemplateSemantics = {
-  classifyBindingValue: classifyLitBindingValue,
-  mayBeStaticValue: mayBeLitStaticValue,
-  checkBooleanBinding: (_checker, source, target) =>
-    booleanBindingCompatibility(source, target),
-  checkEventListener: eventListenerCompatibility,
-};
-
-async function classifyLitBindingValue(
-  checker: Checker,
+export async function classifyLitBindingValue(
   type: Type,
   seen = new Set<number>()
 ): Promise<'ordinary' | 'unsupported' | 'incomplete'> {
@@ -31,14 +20,14 @@ async function classifyLitBindingValue(
 
     const constraint = await type.getConstraint();
     return constraint
-      ? classifyLitBindingValue(checker, constraint, new Set(seen).add(type.id))
+      ? classifyLitBindingValue(constraint, new Set(seen).add(type.id))
       : 'incomplete';
   }
 
   if (type.isUnionType() || type.isIntersectionType()) {
     let incomplete = false;
     for (const constituent of await type.getTypes()) {
-      const result = await classifyLitBindingValue(checker, constituent, seen);
+      const result = await classifyLitBindingValue(constituent, seen);
       if (result === 'unsupported') {
         return result;
       }
@@ -63,7 +52,7 @@ async function classifyLitBindingValue(
   return isDirective || isSentinel ? 'unsupported' : 'ordinary';
 }
 
-async function mayBeLitStaticValue(
+export async function mayBeLitStaticValue(
   checker: Checker,
   type: Type,
   seen = new Set<string>()
@@ -127,7 +116,7 @@ async function mayBeLitStaticValue(
   return false;
 }
 
-async function booleanBindingCompatibility(
+export async function booleanBindingCompatibility(
   source: Type,
   target: Type
 ): Promise<BooleanBindingCompatibility> {
@@ -142,6 +131,10 @@ async function booleanBindingCompatibility(
 async function classifyBooleanSource(
   type: Type
 ): Promise<'compatible' | 'incompatible-source' | 'incomplete'> {
+  if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
+    return 'incomplete';
+  }
+
   if (
     type.flags &
     (TypeFlags.Any |
@@ -153,10 +146,6 @@ async function classifyBooleanSource(
   ) {
     return 'compatible';
   }
-  if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
-    return 'incomplete';
-  }
-
   if (type.isUnionType()) {
     for (const constituent of await type.getTypes()) {
       const result = await classifyBooleanSource(constituent);
@@ -219,7 +208,7 @@ async function acceptsBoolean(type: Type): Promise<boolean> {
   return Boolean(type.flags & (TypeFlags.Boolean | TypeFlags.BooleanLiteral));
 }
 
-async function eventListenerCompatibility(
+export async function eventListenerCompatibility(
   checker: Checker,
   type: Type
 ): Promise<EventListenerCompatibility> {

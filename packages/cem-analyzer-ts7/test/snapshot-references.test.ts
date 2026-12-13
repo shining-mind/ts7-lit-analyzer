@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {setImmediate} from 'node:timers/promises';
 
 import {
   createDiscoverySession,
@@ -427,51 +426,6 @@ test('shutdown waits for eager collection during an overlay update', async (t) =
     assert.ok(component(result, changed));
     assert.equal(previous.mock.callCount(), 1);
     assert.equal(released, 1);
-  } finally {
-    release.resolve();
-    await session.dispose();
-  }
-});
-
-test('a failed boolean binding waits for the other lookup before releasing the checker', async (t) => {
-  const session = await createDiscoverySession(options);
-  const release = Promise.withResolvers<void>();
-  try {
-    const [template] = await session.extractTaggedTemplates(consumer);
-    const value = await session.getTypeAtRange(
-      consumer,
-      template.expressions[0].range
-    );
-    assert.ok(value);
-    const {snapshot, semantics} = snapshotState(session);
-    const dispose = t.mock.method(snapshot, 'dispose');
-    const resolve = semantics.resolveType.bind(semantics);
-    let siblingFinished = false;
-    semantics.resolveType = async (reference) => {
-      if (reference === value) {
-        await release.promise;
-        await semantics.getTypeText(reference);
-        siblingFinished = true;
-      }
-
-      return resolve(reference);
-    };
-
-    const binding = session.getTemplateBindingSemantics('lit');
-    const failed = assert.rejects(
-      binding.checkBooleanBinding({...value, projectId: 'foreign'}, value),
-      /different project or snapshot/
-    );
-
-    const closing = session.dispose();
-    await setImmediate();
-    assert.equal(dispose.mock.callCount(), 0);
-
-    release.resolve();
-    await failed;
-    assert.ok(siblingFinished);
-    await closing;
-    assert.equal(dispose.mock.callCount(), 1);
   } finally {
     release.resolve();
     await session.dispose();

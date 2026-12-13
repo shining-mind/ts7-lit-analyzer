@@ -25,7 +25,6 @@ export type {
   FrameworkName,
   FrameworkStrategy,
   FrameworkStrategyContext,
-  FrameworkTemplateSemantics,
 } from './abstract.js';
 
 export const builtInFrameworkStrategies: readonly FrameworkStrategy[] = [

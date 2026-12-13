@@ -1,19 +1,23 @@
+import {projectContext} from './project-context.js';
+import {resolve} from 'node:path';
+import {API} from 'typescript/async';
 import {
-  createDiscoverySession,
+  ProjectContext,
+  createEmbeddedDiscovery,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {
   type DiscoveryOperationOptions,
   type DiscoveryOptions,
   type DiscoveryResult,
   type DiscoveryScopeOptions,
   type DiscoverySession,
   type DiscoveryTimingInfo,
-  type FrameworkName,
   type LazyDiscoverySession,
   type MemberTypeQuery,
   type SemanticReference,
   type SourceOverlay,
   type SourceRange,
   type TaggedTemplateRecord,
-  type TemplateBindingSemantics,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 import {
@@ -25,9 +29,8 @@ import {RegistrySemantics, type SemanticProvider} from './semantics.js';
 import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 /**
- * A single-project registry session composing the discovery engine. It applies
- * collected results to an immutable registry view and delegates semantic
- * operations to the engine; it owns no parallel TypeScript semantics.
+ * A single-project registry session owns the TS7 context shared with embedded
+ * discovery. Its immutable views expose only public records and references.
  */
 export interface RegistrySession {
   readonly eagerness: 'eager' | 'lazy';
@@ -102,11 +105,6 @@ export interface RegistrySession {
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TaggedTemplateRecord[]>;
-
-  /** Returns template-binding semantics for a registered framework strategy. */
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics;
 
   /** Materializes checker-provided display text for a semantic reference. */
   getTypeText(
@@ -183,8 +181,25 @@ export async function createRegistrySession(
 export async function createRegistrySession(
   options: DiscoveryOptions
 ): Promise<RegistrySession> {
-  const engine = await createDiscoverySession(options);
-  return new RegistrySessionImpl(engine, options.eagerness === 'lazy');
+  const client = new API({
+    cwd: resolve(options.currentDirectory ?? process.cwd()),
+    runExternalCode: false,
+    collectTiming: options.collectTiming ?? false,
+  });
+  let context: ProjectContext | undefined;
+  try {
+    context = new ProjectContext(client, options.retentionBound);
+    const engine = await createEmbeddedDiscovery(options, context);
+    return new RegistrySessionImpl(
+      engine,
+      options.eagerness === 'lazy',
+      context
+    );
+  } catch (error) {
+    if (context) await context.dispose();
+    else await client.close();
+    throw error;
+  }
 }
 
 class RegistrySessionImpl implements LazyRegistrySession {
@@ -192,10 +207,31 @@ class RegistrySessionImpl implements LazyRegistrySession {
   private readonly engine: DiscoverySession;
   private readonly lazy: boolean;
   private readonly semantics: RegistrySemantics;
-  private view: RegistryView | undefined;
+  readonly [projectContext]: ProjectContext;
+  private latest: RegistryView | undefined;
+
+  // Commit context and evidence together. Derive the index on first access,
+  // even when an update is still waiting for its predecessor to retire.
+  private get view(): RegistryView | undefined {
+    const result = this[projectContext].committedResult;
+    if (
+      result &&
+      (!this.latest || result.generation > this.latest.generation)
+    ) {
+      this.latest = createRegistryView(result);
+    }
+
+    return this.latest;
+  }
+
   private disposed = false;
 
-  constructor(engine: DiscoverySession, lazy: boolean) {
+  constructor(
+    engine: DiscoverySession,
+    lazy: boolean,
+    context: ProjectContext
+  ) {
+    this[projectContext] = context;
     this.engine = engine;
     this.lazy = lazy;
     this.eagerness = lazy ? 'lazy' : 'eager';
@@ -337,13 +373,6 @@ class RegistrySessionImpl implements LazyRegistrySession {
     return this.engine.extractTaggedTemplates(fileName, options);
   }
 
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics {
-    this.ensureActive();
-    return this.engine.getTemplateBindingSemantics(framework);
-  }
-
   async getTypeText(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions
@@ -387,12 +416,12 @@ class RegistrySessionImpl implements LazyRegistrySession {
   }
 
   current(): RegistryView | undefined {
-    return this.view;
+    return this.disposed ? undefined : this.view;
   }
 
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
     this.disposed = true;
-    await this.engine.dispose();
+    return this[projectContext].dispose();
   }
 
   private apply(
@@ -400,8 +429,14 @@ class RegistrySessionImpl implements LazyRegistrySession {
     options?: DiscoveryOperationOptions
   ): RegistryView {
     options?.signal?.throwIfAborted();
-    this.view = createRegistryView(result);
-    return this.view;
+    const current = this.view;
+    if (current && current.generation === result.generation) return current;
+
+    // An earlier committed mutation may finish cleanup after a later refresh.
+    // Return its own evidence without rolling back the active view.
+    const view = createRegistryView(result);
+    if (!current || result.generation > current.generation) this.latest = view;
+    return view;
   }
 
   private lazyEngine(): LazyDiscoverySession {

@@ -11,7 +11,6 @@ export type {
 export {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 export type {
   AnalysisIssue,
-  BooleanBindingCompatibility,
   ComponentAnalysis,
   ConsumerDiscoveryOptions,
   ConsumerProvenance,
@@ -22,7 +21,6 @@ export type {
   DiscoveryScopeOptions,
   DiscoverySession,
   DiscoveryTimingInfo,
-  EventListenerCompatibility,
   DocumentationEvidence,
   LazyDiscoverySession,
   MemberSemantics,
@@ -96,3 +94,8 @@ export {
   type VirtualPositionMapping,
   type VirtualTemplate,
 } from './template/source-map.js';
+
+export type {
+  BooleanBindingCompatibility,
+  EventListenerCompatibility,
+} from './template/compatibility.js';

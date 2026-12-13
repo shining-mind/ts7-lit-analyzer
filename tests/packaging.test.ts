@@ -129,6 +129,32 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   );
   assert.equal(coreManifest.dependencies['custom-elements-manifest'], '2.1.0');
   assert.equal(coreManifest.dependencies.parse5, '8.0.1');
+  const probe = join(consumerDirectory, 'embedded.mjs');
+  await writeFile(
+    probe,
+    "export * from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';"
+  );
+  const embedded = await import(pathToFileURL(probe).href);
+  assert.equal(typeof embedded.createEmbeddedDiscovery, 'function');
+  assert.equal(typeof embedded.ProjectContext, 'function');
+  const engineManifest = JSON.parse(
+    await readFile(
+      join(
+        consumerDirectory,
+        'node_modules/@ts7-lit-analyzer/cem-analyzer-ts7/package.json'
+      ),
+      'utf8'
+    )
+  );
+  assert.equal(
+    coreManifest.dependencies.typescript,
+    engineManifest.dependencies.typescript
+  );
+  assert.ok(coreManifest.dependencies.typescript);
+  assert.equal(
+    engineManifest.dependencies['@ts7-lit-analyzer/analyzer-core'],
+    undefined
+  );
 
   for (const packageName of packageNames) {
     const installedName =
@@ -150,6 +176,8 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
     ).href
   );
   assert.equal(discoveryPackage.cemAnalyzerTs7PackageVersion, '0.0.0');
+  assert.ok(!('ProjectContext' in discoveryPackage));
+  assert.ok(!('createEmbeddedDiscovery' in discoveryPackage));
   const discoverySession = await discoveryPackage.createDiscoverySession({
     mode: 'standalone',
     currentDirectory: '/virtual',
@@ -163,6 +191,7 @@ customElements.define('packed-element', PackedElement);`,
     ],
   });
   try {
+    assert.ok(!('getTemplateBindingSemantics' in discoverySession));
     const discoveryResult = await discoverySession.collect();
     assert.equal(
       discoveryResult.components[0].declaration.members[0].type.text,
@@ -198,7 +227,41 @@ customElements.define('packed-element', PackedElement);`,
     ],
   });
   try {
+    assert.ok(!('getTemplateBindingSemantics' in registrySession));
+    assert.ok(!('contextFor' in corePackage));
     const view = await registrySession.collect();
+    const analysis = corePackage.createTemplateAnalysisSession(registrySession);
+    assert.deepEqual(
+      (await analysis.analyzeFile('/virtual/index.ts')).diagnostics,
+      []
+    );
+    const declarations = async (path: string) =>
+      readFile(
+        join(
+          consumerDirectory,
+          'node_modules/@ts7-lit-analyzer',
+          path + '.d.ts'
+        ),
+        'utf8'
+      );
+    const coreExports = await declarations('analyzer-core/dist/index');
+    assert.match(coreExports, /BooleanBindingCompatibility/);
+    assert.match(coreExports, /EventListenerCompatibility/);
+    for (const path of [
+      'analyzer-core/dist/index',
+      'analyzer-core/dist/session',
+      'analyzer-core/dist/template/analysis',
+      'cem-analyzer-ts7/dist/index',
+    ]) {
+      assert.doesNotMatch(
+        await declarations(path),
+        /TemplateBindingSemantics|SnapshotAccess|ProjectContext|typescript\/async|typescript\/ast/
+      );
+    }
+    assert.doesNotMatch(
+      await declarations('cem-analyzer-ts7/dist/index'),
+      /BindingCompatibility|EventListenerCompatibility|BindingValueClassification/
+    );
     const packed = view.byTagName('packed-element');
     assert.equal(packed?.declaration.name, 'PackedElement');
     assert.equal(

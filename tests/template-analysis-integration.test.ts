@@ -3,6 +3,9 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
+import {setImmediate} from 'node:timers/promises';
+import {contextFor} from '../packages/analyzer-core/dist/project-context.js';
+import {BindingContext} from '../packages/analyzer-core/dist/template/binding-context.js';
 
 import {
   AnalysisCapability,
@@ -483,7 +486,7 @@ customElements.define('counter-element', CounterElement);
   }
 });
 
-test('superseded checker work rejects without publishing a current result', async () => {
+test('superseded checker work rejects without publishing a current result', async (t) => {
   const fileName = '/virtual/index.ts';
   const componentFile = '/virtual/counter.ts';
   const source = `
@@ -510,32 +513,25 @@ customElements.define('counter-element', CounterElement);
 
   try {
     const initial = await initialSession.analyzeFile(fileName);
-    let supersede = false;
-    const proxy = new Proxy(registry, {
-      get(target, property, receiver) {
-        const value = Reflect.get(target, property, receiver);
-        if (property === 'getTypeText') {
-          return async (...args: unknown[]) => {
-            const result = await value.apply(target, args);
-            if (!supersede) {
-              supersede = true;
-              await target.update([
-                {
-                  fileName: componentFile,
-                  text: componentSource.replace(
-                    'count: number',
-                    'count: string'
-                  ),
-                },
-              ]);
-            }
-            return result;
-          };
-        }
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    }) as RegistrySession;
-    const session = createTemplateAnalysisSession(proxy);
+    const describe = BindingContext.prototype.describe;
+    t.mock.method(
+      BindingContext.prototype,
+      'describe',
+      async function (
+        this: BindingContext,
+        ...args: Parameters<typeof describe>
+      ) {
+        const text = await describe.apply(this, args);
+        await registry.update([
+          {
+            fileName: componentFile,
+            text: componentSource.replace('count: number', 'count: string'),
+          },
+        ]);
+        return text;
+      }
+    );
+    const session = createTemplateAnalysisSession(registry);
 
     await assert.rejects(session.analyzeFile(fileName), /superseded/i);
     assert.equal(session.current(), undefined);
@@ -742,7 +738,7 @@ customElements.define('counter-element', CounterElement);
   }
 });
 
-test('position features reuse the current analysis instead of re-extracting', async () => {
+test('position features reuse the current analysis instead of re-extracting', async (t) => {
   const fileName = '/virtual/index.ts';
   const componentFile = '/virtual/counter.ts';
   const source = `
@@ -773,31 +769,19 @@ customElements.define('counter-element', CounterElement);
   });
 
   try {
-    let extractionCalls = 0;
-    let expressionTypeCalls = 0;
-    const proxy = new Proxy(registry, {
-      get(target, property, receiver) {
-        const value = Reflect.get(target, property, receiver);
-        if (property === 'extractTaggedTemplates') {
-          extractionCalls++;
-        }
-        if (property === 'getTypeAtRange') {
-          expressionTypeCalls++;
-        }
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    }) as RegistrySession;
-    const session = createTemplateAnalysisSession(proxy);
+    const extract = t.mock.method(registry, 'extractTaggedTemplates');
+    const lookup = t.mock.method(BindingContext.prototype, 'expression');
+    const session = createTemplateAnalysisSession(registry);
     await session.analyzeFile(fileName);
-    assert.equal(extractionCalls, 1);
-    assert.equal(expressionTypeCalls, 1);
+    assert.equal(extract.mock.callCount(), 1);
+    assert.equal(lookup.mock.callCount(), 1);
 
     const position = source.indexOf('.count') + 2;
     await session.hoverProperty(fileName, position);
     await session.definitionProperty(fileName, position);
     await session.completeProperties(fileName, position);
-    assert.equal(extractionCalls, 1);
-    assert.equal(expressionTypeCalls, 1);
+    assert.equal(extract.mock.callCount(), 1);
+    assert.equal(lookup.mock.callCount(), 1);
   } finally {
     await registry.dispose();
   }
@@ -1042,9 +1026,9 @@ test('expression handles stay snapshot-bound when member types have successors',
         /project|snapshot/i
       );
       await assert.rejects(
-        registry
-          .getTemplateBindingSemantics('lit')
-          .checkEventListener(expression),
+        contextFor(registry).read(registry.current()!, (access) =>
+          access.resolveType(expression)
+        ),
         /project|snapshot/i
       );
       assert.equal(await registry.getTypeText(member.reference), 'number');
@@ -1556,6 +1540,10 @@ test('shared constraints are classified independently per recursion path', async
     'function intersections<T extends string>(value: (T & {a: 1}) | (T & {b: 2})) {',
     '  html`<counter-element .count=${value}></counter-element>`;',
     '}',
+    'function uncertain<T, D extends DirectiveResult>(a: T | D, b: D | T) {',
+    '  html`<counter-element .count=${a}></counter-element>`;',
+    '  html`<counter-element .count=${b}></counter-element>`;',
+    '}',
     'function cycles<T extends U, U extends T, D extends DirectiveResult, E extends D, F extends string>(loop: T, directive: E, ordinary: F) {',
     '  html`<counter-element .count=${loop}></counter-element>`;',
     '  html`<counter-element .count=${directive}></counter-element>`;',
@@ -1587,7 +1575,7 @@ test('shared constraints are classified independently per recursion path', async
         result.issues.filter(
           (issue) => issue.code === 'unsupported-lit-binding-value'
         ).length,
-        1
+        3
       );
     } finally {
       await registry.dispose();
@@ -2245,5 +2233,457 @@ test('standalone discovery accepts explicit package roots without admitting thei
   } finally {
     await lazy.dispose();
     await eager.dispose();
+  }
+});
+
+function bindingFixture(markup: string, member = 'active = false;') {
+  const fileName = '/virtual/main.ts';
+  const text = [
+    "import {html} from 'lit';",
+    'export class Example extends HTMLElement { ' + member + ' }',
+    "customElements.define('x-example', Example);",
+    'html`' + markup + '`;',
+  ].join('\n');
+
+  return {
+    fileName,
+    text,
+    options: {
+      mode: 'standalone' as const,
+      currentDirectory: '/virtual',
+      rootFiles: [fileName],
+      files: [{fileName, text}, ...litPackageFiles()],
+      compilerOptions,
+    },
+  };
+}
+
+function activeSnapshot(registry: RegistrySession) {
+  return (
+    registry as unknown as {
+      engine: {state: {snapshot: {dispose(): Promise<void>}}};
+    }
+  ).engine.state.snapshot;
+}
+
+test('a failed boolean operand waits for the pending checker request during shutdown', async (t) => {
+  const {fileName, options} = bindingFixture(
+    '<x-example ?active=${1}></x-example>'
+  );
+  const registry = await createRegistrySession(options);
+  const session = createTemplateAnalysisSession(registry);
+  const release = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  let finished = false;
+  try {
+    const view = await registry.collect();
+    const dispose = t.mock.method(activeSnapshot(registry), 'dispose');
+    await contextFor(registry).read(view, async ({checker}) => {
+      const display = checker.typeToString.bind(checker);
+      let first = true;
+      checker.typeToString = async (...args) => {
+        if (first) {
+          first = false;
+          throw new Error('failed operand');
+        }
+        entered.resolve();
+        await release.promise;
+        const text = await display(...args);
+        finished = true;
+        return text;
+      };
+    });
+    const pending = session.analyzeFile(fileName);
+    await Promise.race([
+      entered.promise,
+      pending.then(() => assert.fail('expected a boolean diagnostic')),
+    ]);
+    const failed = assert.rejects(pending, /failed operand/);
+    const closing = registry.dispose();
+    await assert.rejects(registry.collect(), /disposed/);
+    await setImmediate();
+    assert.equal(dispose.mock.callCount(), 0);
+    release.resolve();
+    await failed;
+    assert.ok(finished);
+    await closing;
+    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(session.current(), undefined);
+  } finally {
+    release.resolve();
+    await registry.dispose();
+  }
+});
+
+for (const retentionBound of [0, 1]) {
+  test(`template check holds the evicted snapshot at bound ${retentionBound}`, async (t) => {
+    const {fileName, text, options} = bindingFixture(
+      '<x-example .active=${1}></x-example>'
+    );
+    const registry = await createRegistrySession({...options, retentionBound});
+    const session = createTemplateAnalysisSession(registry);
+    const release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    try {
+      const initial = await session.analyzeFile(fileName);
+      assert.equal(initial.diagnostics.length, 1);
+      const dispose = t.mock.method(activeSnapshot(registry), 'dispose');
+      await contextFor(registry).read(
+        registry.current()!,
+        async ({checker}) => {
+          const compare = checker.isTypeAssignableTo.bind(checker);
+          checker.isTypeAssignableTo = async (...args) => {
+            entered.resolve();
+            await release.promise;
+            return compare(...args);
+          };
+        }
+      );
+      const pending = session.analyzeFile(fileName);
+      await Promise.race([
+        entered.promise,
+        pending.then(() => assert.fail('expected a comparison')),
+      ]);
+      for (let index = 0; index <= retentionBound; index++) {
+        await registry.update([
+          {fileName, text: text.replace('false', String(index))},
+        ]);
+      }
+      assert.equal(dispose.mock.callCount(), 0);
+      release.resolve();
+      await assert.rejects(pending, /superseded/);
+      assert.equal(dispose.mock.callCount(), 1);
+      assert.equal(session.current(), initial);
+      const corrected = await session.analyzeFile(fileName);
+      assert.deepEqual(corrected.diagnostics, []);
+      await registry.removeOverlays([fileName]);
+      const restored = await session.analyzeFile(fileName);
+      assert.notEqual(restored.snapshotId, initial.snapshotId);
+      assert.deepEqual(restored.diagnostics, initial.diagnostics);
+    } finally {
+      release.resolve();
+      await registry.dispose();
+    }
+  });
+}
+
+test('template cancellation skips dispatch or discards late answers and allows retry', async () => {
+  const {fileName, options} = bindingFixture(
+    '<x-example .active=${1}></x-example>'
+  );
+  const registry = await createRegistrySession(options);
+  const session = createTemplateAnalysisSession(registry);
+  try {
+    const previous = await session.analyzeFile(fileName);
+    const controller = new AbortController();
+    let calls = 0;
+    await contextFor(registry).read(registry.current()!, async ({checker}) => {
+      const compare = checker.isTypeAssignableTo.bind(checker);
+      checker.isTypeAssignableTo = async (...args) => {
+        calls++;
+        const pending = compare(...args);
+        controller.abort();
+        return pending;
+      };
+    });
+    await assert.rejects(
+      session.analyzeFile(fileName, {signal: AbortSignal.abort()}),
+      /abort/i
+    );
+    assert.equal(calls, 0);
+    await assert.rejects(
+      session.analyzeFile(fileName, {signal: controller.signal}),
+      /abort/i
+    );
+    assert.equal(calls, 1);
+    assert.equal(session.current(), previous);
+    assert.deepEqual(
+      (await session.analyzeFile(fileName)).diagnostics,
+      previous.diagnostics
+    );
+    assert.equal(calls, 2);
+  } finally {
+    await registry.dispose();
+  }
+});
+
+for (const race of ['none', 'before adoption', 'before publication'] as const) {
+  test(`lazy analysis adopts only its own current generation, refresh ${race}`, async () => {
+    const {fileName, options} = bindingFixture(
+      '<x-example .active=${1}></x-example>'
+    );
+    const registry = await createRegistrySession({
+      ...options,
+      eagerness: 'lazy',
+    });
+    const session = createTemplateAnalysisSession(registry);
+    try {
+      const enrich = registry.enrich.bind(registry);
+      let adopted = 0;
+      registry.enrich = async (...args) => {
+        const before = registry.current()!;
+        const refreshed = await enrich(...args);
+        assert.equal(refreshed.snapshotId, before.snapshotId);
+        assert.ok(refreshed.generation > before.generation);
+        adopted = refreshed.generation;
+        if (race === 'before adoption') await enrich([]);
+        return refreshed;
+      };
+      if (race === 'before publication') {
+        const member = registry.memberWriteType.bind(registry);
+        registry.memberWriteType = async (...args) => {
+          const target = await member(...args);
+          await enrich([]);
+          return target;
+        };
+      }
+      const pending = session.analyzeFile(fileName);
+      if (race === 'none') {
+        const result = await pending;
+        assert.equal(result.generation, adopted);
+        assert.equal(result.generation, registry.current()!.generation);
+        assert.equal(result.diagnostics.length, 1);
+      } else {
+        await assert.rejects(pending, /superseded/);
+        assert.equal(session.current(), undefined);
+        assert.ok(registry.current()!.generation > adopted);
+      }
+      assert.ok(adopted > 0);
+    } finally {
+      await registry.dispose();
+    }
+  });
+}
+
+for (const empty of [false, true]) {
+  test(`completion checks the enriched generation for ${empty ? 'empty' : 'nonempty'} results`, async (t) => {
+    const {fileName, text, options} = bindingFixture(
+      '<x-example . ></x-example>',
+      empty ? 'readonly active=false;' : 'active=false;'
+    );
+    const registry = await createRegistrySession({
+      ...options,
+      eagerness: 'lazy',
+    });
+    const session = createTemplateAnalysisSession(registry);
+    try {
+      const extract = t.mock.method(registry, 'extractTaggedTemplates');
+      const original = await session.analyzeFile(fileName);
+      const generation = original.generation;
+      const position = text.indexOf(' .') + 2;
+      if (empty) {
+        const enrich = registry.enrich.bind(registry);
+        registry.enrich = async (...args) => {
+          const result = await enrich(...args);
+          await enrich([]);
+          return result;
+        };
+        await assert.rejects(
+          session.completeProperties(fileName, position),
+          /superseded/
+        );
+      } else {
+        const items = await session.completeProperties(fileName, position);
+        assert.deepEqual(
+          items.map((item) => item.name),
+          ['active']
+        );
+      }
+      assert.equal(registry.current()!.snapshotId, original.snapshotId);
+      assert.ok(registry.current()!.generation > generation);
+      assert.equal(session.current(), original);
+      assert.equal(original.generation, generation);
+      assert.equal(extract.mock.callCount(), 1);
+      await session.hoverProperty(fileName, position);
+      assert.equal(extract.mock.callCount(), 2);
+    } finally {
+      await registry.dispose();
+    }
+  });
+}
+
+test('static HTML shares one full expression lookup across lazy enrichment', async (t) => {
+  const {fileName, text, options} = bindingFixture(
+    '<x-example .active=${getNumber()}></x-example>'
+  );
+  const source = text.replace(
+    "from 'lit';",
+    "from 'lit/static-html.js';\ndeclare function getNumber(): number;"
+  );
+  const registry = await createRegistrySession({
+    ...options,
+    eagerness: 'lazy',
+    files: [{fileName, text: source}, ...litPackageFiles()],
+  });
+  try {
+    const lookup = t.mock.method(BindingContext.prototype, 'expression');
+    const enrich = registry.enrich.bind(registry);
+    registry.enrich = async (...args) => {
+      assert.equal(lookup.mock.callCount(), 1);
+      const before = activeSnapshot(registry);
+      const refreshed = await enrich(...args);
+      assert.equal(activeSnapshot(registry), before);
+      return refreshed;
+    };
+    const result =
+      await createTemplateAnalysisSession(registry).analyzeFile(fileName);
+    assert.equal(result.diagnostics[0]?.sourceTypeText, 'number');
+    assert.equal(lookup.mock.callCount(), 2);
+    assert.equal(lookup.mock.calls[0].result, lookup.mock.calls[1].result);
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('local Lit names, listener unions and incomplete values use declaration and checker evidence', async () => {
+  const {fileName, text, options} = bindingFixture(
+    [
+      '<x-example .active=${nothing} ?active=${noChange} @good=${listener} @bad=${mixed}></x-example>',
+      '<x-example ?active=${unknownValue} @missing=${missing}></x-example>',
+      '<x-example ?active=${broad} @nil=${undefined} @never=${bottom}></x-example>',
+      '<x-example .active=${local}></x-example>',
+    ].join('')
+  );
+  const source = text.replace(
+    'html`',
+    [
+      'type DirectiveResult = boolean;',
+      'type StaticValue = boolean;',
+      'declare const nothing: DirectiveResult;',
+      'declare const noChange: StaticValue;',
+      'declare const local: DirectiveResult;',
+      'declare const listener: (()=>void) | {handleEvent():void} | null;',
+      'declare const mixed: typeof listener | number;',
+      'declare const unknownValue: unknown, broad:any, bottom:never;',
+      'html`',
+    ].join('\n')
+  );
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      ...options,
+      eagerness,
+      files: [{fileName, text: source}, ...litPackageFiles()],
+    });
+    try {
+      const result =
+        await createTemplateAnalysisSession(registry).analyzeFile(fileName);
+      assert.deepEqual(
+        result.diagnostics.map(({source: code, range}) => [
+          code,
+          source.slice(range.start, range.end),
+        ]),
+        [['no-noncallable-event-binding', 'bad']]
+      );
+      assert.deepEqual(
+        result.issues.map((issue) => issue.code),
+        ['binding-type-unavailable', 'binding-type-unavailable']
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('a JS dependency added during expansion provides the final checker setter', async () => {
+  const fileName = '/virtual/main.ts';
+  const text = [
+    "import {html} from 'lit';",
+    "import 'example-widget';",
+    'html`<x-example .count=${"ok"}></x-example>`;',
+    'html`<x-example .count=${42}></x-example>`;',
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: '/virtual',
+      rootFiles: [fileName],
+      compilerOptions: {
+        ...compilerOptions,
+        allowJs: true,
+        maxNodeModuleJsDepth: 0,
+      },
+      files: [
+        {fileName, text},
+        ...litPackageFiles(),
+        {
+          fileName: '/virtual/node_modules/example-widget/package.json',
+          text: JSON.stringify({
+            name: 'example-widget',
+            type: 'module',
+            exports: './index.js',
+          }),
+        },
+        {
+          fileName: '/virtual/node_modules/example-widget/index.js',
+          text: `
+          export class Example extends HTMLElement {
+            /** @returns {number} */
+            get count() { return 1; }
+            /** @param {string} value */
+            set count(value) {}
+          }
+          customElements.define('x-example',Example);
+        `,
+        },
+      ],
+    });
+    try {
+      const session = createTemplateAnalysisSession(registry);
+      const result = await session.analyzeFile(fileName);
+      assert.deepEqual(result.issues, []);
+      assert.deepEqual(
+        result.diagnostics.map((d) => [d.range.start, d.targetTypeText]),
+        [[text.lastIndexOf('.count') + 1, 'string']]
+      );
+      assert.equal(
+        (await session.hoverProperty(fileName, text.indexOf('.count') + 2))
+          ?.typeText,
+        'number'
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('boolean bindings resolve Lit aliases before checking sources and targets', async () => {
+  const fileName = join(legacyDirectory, 'src/boolean-alias.ts');
+  const text = [
+    "import {html,LitElement} from 'lit';",
+    'export class Toggle extends LitElement {',
+    '  static properties = { active: {attribute:"is-active"}, label:{attribute:"aria-label"} };',
+    '  active=false;',
+    '  label="";',
+    '}',
+    'customElements.define("x-toggle",Toggle);',
+    'declare const flag: boolean|null;',
+    'html`<x-toggle ?is-active=${flag}></x-toggle>`;',
+    'html`<x-toggle ?is-active=${"bad"} ?aria-label=${true}></x-toggle>`;',
+  ].join('\n');
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName],
+      files: [{fileName, text}],
+      compilerOptions,
+    });
+    try {
+      const result =
+        await createTemplateAnalysisSession(registry).analyzeFile(fileName);
+      assert.deepEqual(result.issues, []);
+      assert.deepEqual(
+        result.diagnostics.map((d) => [d.range.start, d.targetTypeText]),
+        [
+          [text.lastIndexOf('?is-active') + 1, 'boolean'],
+          [text.lastIndexOf('?aria-label') + 1, 'string'],
+        ]
+      );
+    } finally {
+      await registry.dispose();
+    }
   }
 });

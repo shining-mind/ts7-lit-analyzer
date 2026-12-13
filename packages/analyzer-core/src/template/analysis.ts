@@ -1,11 +1,18 @@
+import type {Type} from 'typescript/async';
+import {contextFor} from '../project-context.js';
+import {BindingContext, settleAll} from './binding-context.js';
+import {
+  classifyLitBindingValue,
+  mayBeLitStaticValue,
+  booleanBindingCompatibility,
+  eventListenerCompatibility,
+} from './lit-binding.js';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {
   AnalysisIssue,
   DeclarationEvidence,
   DiscoveryOperationOptions,
-  SemanticReference,
   TaggedTemplateRecord,
-  TemplateBindingSemantics,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 import type {AnalyzerDiagnostic, SourceRange} from '../contracts.js';
@@ -25,11 +32,6 @@ import {
   type LitTemplateDocument,
 } from './lit-document.js';
 import {mapSourcePosition} from './source-map.js';
-
-type ExpressionReferenceCache = Map<
-  string,
-  Promise<SemanticReference | undefined>
->;
 
 export interface TemplateAnalysisResult {
   projectId: string;
@@ -100,7 +102,6 @@ interface DocumentHistoryEntry {
 
 class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   private readonly registry: RegistrySession;
-  private readonly litSemantics: TemplateBindingSemantics;
   private readonly retentionBound: number;
   private readonly documentHistory = new Map<string, DocumentHistoryEntry>();
   private retainedSnapshotIds: string[] = [];
@@ -112,7 +113,6 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       throw new Error('retentionBound must be a non-negative integer.');
     }
     this.registry = registry;
-    this.litSemantics = registry.getTemplateBindingSemantics('lit');
     this.retentionBound = retentionBound;
   }
 
@@ -140,12 +140,31 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     } else {
       view = await this.registry.collect(options);
     }
-    const extractionView = view;
+    throwIfCancelled(options);
+    assertCurrentView(this.registry, view);
+    return contextFor(this.registry).read(view, (access) => {
+      const checks = new BindingContext(
+        access,
+        view.project.currentDirectory,
+        fileName,
+        options
+      );
+      return this.analyzeSnapshot(fileName, view, checks, options);
+    });
+  }
+
+  private async analyzeSnapshot(
+    fileName: string,
+    view: RegistryView,
+    checks: BindingContext,
+    options?: DiscoveryOperationOptions
+  ): Promise<TemplateAnalysisResult> {
     const records = await this.registry.extractTaggedTemplates(
       fileName,
       options
     );
-    const expressionReferences: ExpressionReferenceCache = new Map();
+    checks.assertCurrent();
+    assertCurrentView(this.registry, view);
     const documents: LitTemplateDocument[] = [];
     const pendingDocuments = new Map<string, LitTemplateDocument>();
 
@@ -155,18 +174,10 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       const uncertainExpressionIndexes: number[] = [];
 
       if (kind === 'static-html') {
-        await Promise.all(
+        await settleAll(
           record.expressions.map(async (expression, index) => {
-            const reference = await this.expressionReference(
-              fileName,
-              expression.range,
-              expressionReferences,
-              options
-            );
-            if (
-              !reference ||
-              (await this.litSemantics.mayBeStaticValue(reference, options))
-            ) {
+            const type = await checks.expression(expression.range);
+            if (!type || (await mayBeLitStaticValue(checks.checker, type))) {
               uncertainExpressionIndexes.push(index);
             }
           })
@@ -177,6 +188,8 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       );
     }
 
+    checks.assertCurrent();
+    assertCurrentView(this.registry, view);
     const requiredComponents = requiredComponentIds(view, documents);
     if (this.registry.eagerness === 'lazy' && requiredComponents.length > 0) {
       view = await (this.registry as LazyRegistrySession).enrich(
@@ -184,17 +197,13 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         options
       );
     }
-    if (view.snapshotId !== extractionView.snapshotId) {
-      throw new Error(
-        'Template analysis was superseded by a newer registry view.'
-      );
-    }
-    throwIfCancelled(options);
+    checks.assertCurrent();
+    assertCurrentView(this.registry, view);
 
     const diagnostics: AnalyzerDiagnostic[] = [];
     const issues = documents.flatMap((document) => [...document.issues]);
     addUnsupportedBindingIssues(fileName, documents, issues);
-    await Promise.all(
+    await settleAll(
       documents.flatMap((document) =>
         document.bindings.map(async (binding) => {
           if (binding.kind === 'property') {
@@ -204,7 +213,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
               binding,
               diagnostics,
               issues,
-              expressionReferences,
+              checks,
               options
             );
           } else if (binding.kind === 'boolean-attribute') {
@@ -214,7 +223,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
               binding,
               diagnostics,
               issues,
-              expressionReferences,
+              checks,
               options
             );
           } else if (binding.kind === 'event-listener') {
@@ -223,15 +232,14 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
               binding,
               diagnostics,
               issues,
-              expressionReferences,
-              options
+              checks
             );
           }
         })
       )
     );
 
-    throwIfCancelled(options);
+    checks.assertCurrent();
     assertCurrentView(this.registry, view);
     this.publishDocuments(view.snapshotId, pendingDocuments);
     diagnostics.sort(
@@ -307,7 +315,8 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     const view = this.registry.current();
     if (
       current?.fileName === fileName &&
-      view?.snapshotId === current.snapshotId &&
+      view?.project.id === current.projectId &&
+      view.snapshotId === current.snapshotId &&
       view.generation === current.generation
     ) {
       return Promise.resolve(current);
@@ -335,11 +344,16 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         [component.declarationEvidence.id],
         options
       );
-      if (enrichedView.snapshotId !== view.snapshotId) {
+      throwIfCancelled(options);
+      if (
+        enrichedView.project.id !== view.project.id ||
+        enrichedView.snapshotId !== view.snapshotId
+      ) {
         throw new Error(
           'Template analysis was superseded by a newer registry view.'
         );
       }
+      assertCurrentView(this.registry, enrichedView);
       view = enrichedView;
     }
 
@@ -367,7 +381,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         !member.readonly &&
         !existing.has(member.name)
     );
-    const items = await Promise.all(
+    const items = await settleAll(
       members.map(async (member): Promise<PropertyCompletionItem> => {
         const type = await this.registry.memberType(
           enriched.declarationEvidence.id,
@@ -450,7 +464,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     binding: LitBindingRecord,
     diagnostics: AnalyzerDiagnostic[],
     issues: AnalysisIssue[],
-    references: ExpressionReferenceCache,
+    checks: BindingContext,
     options?: DiscoveryOperationOptions
   ): Promise<void> {
     if (
@@ -493,12 +507,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       binding.name,
       options
     );
-    const source = await this.expressionReference(
-      fileName,
-      binding.expressionRanges[0],
-      references,
-      options
-    );
+    const source = await checks.expression(binding.expressionRanges[0]);
     if (!target || !source) {
       issues.push(
         issue(
@@ -517,22 +526,19 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         binding,
         source,
         issues,
-        options
+        checks
       ))
     ) {
       return;
     }
 
-    const assignable = await this.registry.isAssignable(
-      source,
-      target.reference,
-      options
-    );
+    const write = await checks.member(target.reference);
+    const assignable = await checks.checker.isTypeAssignableTo(source, write);
     if (!assignable) {
-      const [sourceTypeText, targetTypeText] = await Promise.all([
-        this.registry.getTypeText(source, options),
-        this.registry.getTypeText(target.reference, options),
-      ]);
+      const [sourceTypeText, targetTypeText] = await checks.describe(
+        source,
+        write
+      );
       diagnostics.push({
         source: 'no-incompatible-type-binding',
         message: `Type '${sourceTypeText}' is not assignable to '${targetTypeText}'.`,
@@ -551,7 +557,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     binding: LitBindingRecord,
     diagnostics: AnalyzerDiagnostic[],
     issues: AnalysisIssue[],
-    references: ExpressionReferenceCache,
+    checks: BindingContext,
     options?: DiscoveryOperationOptions
   ): Promise<void> {
     if (
@@ -588,12 +594,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       memberName,
       options
     );
-    const source = await this.expressionReference(
-      fileName,
-      binding.expressionRanges[0],
-      references,
-      options
-    );
+    const source = await checks.expression(binding.expressionRanges[0]);
     if (!target || !source) {
       issues.push(
         issue(
@@ -612,17 +613,14 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         binding,
         source,
         issues,
-        options
+        checks
       ))
     ) {
       return;
     }
 
-    const compatibility = await this.litSemantics.checkBooleanBinding(
-      source,
-      target.reference,
-      options
-    );
+    const read = await checks.member(target.reference);
+    const compatibility = await booleanBindingCompatibility(source, read);
     if (compatibility === 'incomplete') {
       issues.push(
         issue(
@@ -635,10 +633,10 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
     if (compatibility !== 'compatible') {
-      const [sourceTypeText, targetTypeText] = await Promise.all([
-        this.registry.getTypeText(source, options),
-        this.registry.getTypeText(target.reference, options),
-      ]);
+      const [sourceTypeText, targetTypeText] = await checks.describe(
+        source,
+        read
+      );
       diagnostics.push({
         source: 'no-incompatible-type-binding',
         message:
@@ -659,8 +657,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     binding: LitBindingRecord,
     diagnostics: AnalyzerDiagnostic[],
     issues: AnalysisIssue[],
-    references: ExpressionReferenceCache,
-    options?: DiscoveryOperationOptions
+    checks: BindingContext
   ): Promise<void> {
     if (
       binding.shape !== 'expression-only' ||
@@ -671,12 +668,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
 
-    const source = await this.expressionReference(
-      fileName,
-      binding.expressionRanges[0],
-      references,
-      options
-    );
+    const source = await checks.expression(binding.expressionRanges[0]);
     if (!source) {
       issues.push(
         issue(
@@ -695,15 +687,15 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         binding,
         source,
         issues,
-        options
+        checks
       ))
     ) {
       return;
     }
 
-    const compatibility = await this.litSemantics.checkEventListener(
-      source,
-      options
+    const compatibility = await eventListenerCompatibility(
+      checks.checker,
+      source
     );
     if (compatibility === 'incomplete') {
       issues.push(
@@ -717,7 +709,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
     if (compatibility === 'incompatible') {
-      const sourceTypeText = await this.registry.getTypeText(source, options);
+      const sourceTypeText = await checks.checker.typeToString(source);
       diagnostics.push({
         source: 'no-noncallable-event-binding',
         message: `Event listener type '${sourceTypeText}' is not callable and has no callable handleEvent.`,
@@ -732,14 +724,12 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   private async isOrdinaryBindingValue(
     fileName: string,
     binding: LitBindingRecord,
-    source: SemanticReference,
+    source: Type,
     issues: AnalysisIssue[],
-    options?: DiscoveryOperationOptions
+    checks: BindingContext
   ): Promise<boolean> {
-    const classification = await this.litSemantics.classifyBindingValue(
-      source,
-      options
-    );
+    checks.assertCurrent();
+    const classification = await classifyLitBindingValue(source);
     if (classification === 'ordinary') {
       return true;
     }
@@ -757,20 +747,6 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       )
     );
     return false;
-  }
-
-  private async expressionReference(
-    fileName: string,
-    range: SourceRange,
-    references: ExpressionReferenceCache,
-    options?: DiscoveryOperationOptions
-  ): Promise<SemanticReference | undefined> {
-    const key = `${range.start}:${range.end}`;
-    const cached = references.get(key);
-    if (cached) return cached;
-    const reference = this.registry.getTypeAtRange(fileName, range, options);
-    references.set(key, reference);
-    return reference;
   }
 }
 
@@ -944,6 +920,7 @@ function assertAnalysisView(
   const current = registry.current();
   if (
     !current ||
+    current.project.id !== result.projectId ||
     current.snapshotId !== result.snapshotId ||
     current.generation !== result.generation
   ) {
@@ -961,6 +938,7 @@ function assertCurrentView(
   const current = registry.current();
   if (
     !current ||
+    current.project.id !== captured.project.id ||
     current.snapshotId !== captured.snapshotId ||
     current.generation !== captured.generation
   ) {

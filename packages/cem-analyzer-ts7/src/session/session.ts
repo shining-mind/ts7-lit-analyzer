@@ -10,14 +10,12 @@ import type {
   DiscoveryResult,
   DiscoveryScopeOptions,
   DiscoveryTimingInfo,
-  FrameworkName,
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
   SourceOverlay,
   SourceRange,
   TaggedTemplateRecord,
-  TemplateBindingSemantics,
   WebComponentRecord,
 } from '../contracts.js';
 import {
@@ -42,11 +40,11 @@ import {
 import {RegistrationIndex} from '../registry/registration-index.js';
 import {SessionConfiguration} from './configuration.js';
 import {SnapshotFactory, type DiscoverySnapshot} from './snapshot-factory.js';
+import {ProjectContext} from './project-context.js';
 import {SnapshotRetention} from './snapshot-retention.js';
 import {assertNotCancelled} from './operations.js';
 import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
 import {
-  builtInFrameworkStrategies,
   collectFrameworkMetadata,
   type ComponentFrameworkFragment,
 } from '../strategies/index.js';
@@ -89,9 +87,6 @@ export interface DiscoverySession {
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TaggedTemplateRecord[]>;
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics;
   getTypeText(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions
@@ -145,19 +140,52 @@ export async function createDiscoverySession(
 export async function createDiscoverySession(
   options: DiscoveryOptions
 ): Promise<DiscoverySession> {
-  if (
-    options.retentionBound !== undefined &&
-    (!Number.isInteger(options.retentionBound) || options.retentionBound < 0)
-  ) {
-    throw new Error('retentionBound must be a non-negative integer.');
-  }
+  validateOptions(options);
   const currentDirectory = resolve(options.currentDirectory ?? process.cwd());
   const api = new API({
     cwd: currentDirectory,
     runExternalCode: false,
     collectTiming: options.collectTiming ?? false,
   });
-  const session = new DiscoverySessionImpl(api, options, currentDirectory);
+  return openSession(
+    options,
+    new ProjectContext(api, options.retentionBound),
+    true
+  );
+}
+
+/** Attach discovery to a caller-owned context. Disposal only detaches discovery. */
+export function createEmbeddedDiscovery(
+  options: DiscoveryOptions & {eagerness: 'lazy'},
+  context: ProjectContext
+): Promise<LazyDiscoverySession>;
+export function createEmbeddedDiscovery(
+  options: DiscoveryOptions,
+  context: ProjectContext
+): Promise<DiscoverySession>;
+export async function createEmbeddedDiscovery(
+  options: DiscoveryOptions,
+  context: ProjectContext
+): Promise<DiscoverySession> {
+  validateOptions(options);
+  return openSession(options, context, false);
+}
+
+function validateOptions(options: DiscoveryOptions): void {
+  if (
+    options.retentionBound !== undefined &&
+    (!Number.isInteger(options.retentionBound) || options.retentionBound < 0)
+  ) {
+    throw new Error('retentionBound must be a non-negative integer.');
+  }
+}
+
+async function openSession(
+  options: DiscoveryOptions,
+  context: ProjectContext,
+  ownsContext: boolean
+): Promise<DiscoverySession> {
+  const session = new DiscoverySessionImpl(context, options, ownsContext);
   try {
     await session.initialize();
     return session;
@@ -167,13 +195,10 @@ export async function createDiscoverySession(
   }
 }
 
-/**
- * The single session facade and lifecycle owner. Configuration reading,
- * snapshot construction, retention, and lazy query tracking live in dedicated
- * collaborators; eager mode keeps the verified one-shot pipeline, while lazy
- * mode defers construction to the first scoped request.
- */
+/** Coordinates discovery work on a self-managed or borrowed project context. */
 class DiscoverySessionImpl implements LazyDiscoverySession {
+  private readonly context: ProjectContext;
+  private readonly ownsContext: boolean;
   private readonly api: API;
   private readonly project: ProjectIdentity;
   private readonly lazy: boolean;
@@ -184,10 +209,10 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   private readonly retention: SnapshotRetention;
   private readonly lazyQueries = new LazyQueryTracker();
   private readonly baseDocumentationCache = new BaseDocumentationCache();
-  private readonly overlays = new Map<string, string>();
-  private readonly initialPrograms = new InitialProgramCache();
+  private readonly overlays: Map<string, string>;
+  private readonly initialPrograms: InitialProgramCache;
   private readonly initialScopeQueue = new OperationQueue();
-  private readonly mutationQueue = new OperationQueue();
+  private readonly mutationQueue: OperationQueue;
   // Membership belongs to the committed overlay, even if its native program
   // was retired while preparing a change that was subsequently cancelled.
   private validatedSourceFiles: ReadonlySet<string> | undefined;
@@ -196,8 +221,20 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   private disposed = false;
   private disposePromise: Promise<void> | undefined;
 
-  constructor(api: API, options: DiscoveryOptions, currentDirectory: string) {
-    this.api = api;
+  constructor(
+    context: ProjectContext,
+    options: DiscoveryOptions,
+    ownsContext: boolean
+  ) {
+    const currentDirectory = resolve(options.currentDirectory ?? process.cwd());
+    this.context = context;
+    this.initialPrograms = new InitialProgramCache((snapshot) =>
+      context.retireTemporary(snapshot)
+    );
+    this.ownsContext = ownsContext;
+    this.api = context.attach(() => this.dispose());
+    this.mutationQueue = context.mutations;
+    this.overlays = context.overlays;
     this.lazy = options.eagerness === 'lazy';
     this.collectTiming = options.collectTiming ?? false;
     this.project = {
@@ -209,13 +246,14 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     };
     this.configuration = new SessionConfiguration(options, currentDirectory);
     this.snapshots = new SnapshotFactory(
-      api,
+      this.api,
+      context,
       this.configuration,
       this.project,
       this.collectTiming
     );
     this.registry = new ComponentRegistry(this.project);
-    this.retention = new SnapshotRetention(options.retentionBound);
+    this.retention = context.retention;
     for (const overlay of options.overlays ?? []) {
       this.overlays.set(
         this.configuration.absolutePath(overlay.fileName),
@@ -224,11 +262,23 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
   }
 
-  async initialize(): Promise<void> {
-    await this.configuration.read(this.api);
-    if (!this.lazy) {
-      this.state = await this.buildSnapshot();
-    }
+  initialize(): Promise<void> {
+    // Register before the first await so owner shutdown also drains cold opens.
+    return this.mutationQueue.run(async () => {
+      this.ensureNotDisposed();
+      await this.configuration.read(this.api);
+      this.ensureNotDisposed();
+      if (this.lazy) return;
+
+      const candidate = await this.buildSnapshot();
+      if (this.disposed) {
+        await this.context.retireTemporary(candidate.snapshot);
+        throw new Error('Discovery session is disposed.');
+      }
+
+      this.state = candidate;
+      this.context.commit(candidate);
+    });
   }
 
   async collect(options?: DiscoveryOperationOptions): Promise<DiscoveryResult> {
@@ -331,14 +381,12 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       try {
         const initial = await lease.promise;
         reuseInitial = lease.users === 1;
-        state = await this.buildSnapshot(
-          undefined,
-          [],
-          [...scope],
+        state = await this.buildSnapshot({
+          scope: [...scope],
           options,
-          projectFiles,
-          reuseInitial ? initial : undefined
-        );
+          validateSourceFiles: projectFiles,
+          initial: reuseInitial ? initial : undefined,
+        });
         state.index = new RegistrationIndex();
         await this.refreshIndex(state);
         assertNotCancelled(options);
@@ -375,7 +423,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     let next: SessionState | undefined;
     let hasNewModules = false;
     try {
-      next = await this.buildSnapshot(previous, [], [...scope], options);
+      next = await this.buildSnapshot({previous, scope: [...scope], options});
       const previousFiles = new Set(
         (previous.indexGraph ?? previous.graph).modules.map(
           (module) => module.fileName
@@ -401,8 +449,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
     this.lazyQueries.registerSuccessors(next, this.registry.enrichedIds());
     this.state = next;
+    const result = this.assembleLazyResult(next);
     await this.retention.retain(previous.snapshot);
-    return this.assembleLazyResult(next);
+    return result;
   }
 
   async enrich(
@@ -615,23 +664,23 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
     const previous = this.ensureActive();
-    const {changedFiles, originalOverlays} = this.applyOverlays(
+    const {changedFiles, nextOverlays} = this.prepareOverlays(
       overlays,
       removedFileNames
     );
     this.baseDocumentationCache.invalidate(changedFiles);
     let next: SessionState | undefined;
     try {
-      next = await this.buildSnapshot(
-        removedFileNames.length > 0 ? undefined : previous,
+      next = await this.buildSnapshot({
+        previous: removedFileNames.length > 0 ? undefined : previous,
         changedFiles,
-        undefined,
-        options
-      );
+        options,
+        overlays: nextOverlays,
+      });
       next.result = await createDiscoveryResult(
         this.generation + 1,
         next.graph,
-        [...this.overlays.keys()],
+        [...nextOverlays.keys()],
         next,
         previous.result
           ? {
@@ -648,11 +697,12 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         {baseDocumentationCache: this.baseDocumentationCache}
       );
       assertNotCancelled(options);
+      this.replaceOverlays(nextOverlays);
       this.state = next;
       this.generation += 1;
+      this.context.commit(next, next.result);
     } catch (error) {
       if (next) await next.snapshot.dispose();
-      this.restoreOverlays(originalOverlays);
       throw error;
     }
     await this.retention.retain(previous.snapshot);
@@ -788,58 +838,6 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     });
   }
 
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics {
-    const templateSemantics = builtInFrameworkStrategies.find(
-      (strategy) => strategy.name === framework
-    )?.templateSemantics;
-    if (!templateSemantics) {
-      throw new Error(
-        `Template binding semantics are unavailable for framework '${framework}'.`
-      );
-    }
-    return {
-      classifyBindingValue: (reference, options) =>
-        this.readSnapshot(options, async ({semantics}) =>
-          templateSemantics.classifyBindingValue(
-            semantics.checker,
-            await semantics.resolveType(reference)
-          )
-        ),
-      mayBeStaticValue: (reference, options) =>
-        this.readSnapshot(options, async ({semantics}) =>
-          templateSemantics.mayBeStaticValue(
-            semantics.checker,
-            await semantics.resolveType(reference)
-          )
-        ),
-      checkBooleanBinding: (source, target, options) =>
-        this.readSnapshot(options, async ({semantics}) => {
-          // A failed lookup must not release the snapshot under its sibling.
-          const [sourceType, targetType] = await Promise.allSettled([
-            semantics.resolveType(source),
-            semantics.resolveType(target),
-          ]);
-
-          if (sourceType.status === 'rejected') throw sourceType.reason;
-          if (targetType.status === 'rejected') throw targetType.reason;
-          return templateSemantics.checkBooleanBinding(
-            semantics.checker,
-            sourceType.value,
-            targetType.value
-          );
-        }),
-      checkEventListener: (reference, options) =>
-        this.readSnapshot(options, async ({semantics}) =>
-          templateSemantics.checkEventListener(
-            semantics.checker,
-            await semantics.resolveType(reference)
-          )
-        ),
-    };
-  }
-
   getTypeText(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions
@@ -909,24 +907,26 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         this.replaceOverlays(nextOverlays);
         this.baseDocumentationCache.invalidate(changedFiles);
         this.generation += 1;
-        return this.emptyResult();
+        const result = this.emptyResult();
+        this.context.commit(undefined, result);
+        return result;
       }
     }
 
     const previous = this.ensureActive();
-    const {changedFiles, originalOverlays} = this.applyOverlays(
+    const {changedFiles, nextOverlays} = this.prepareOverlays(
       overlays,
       removed
     );
     this.baseDocumentationCache.invalidate(changedFiles);
     let next: SessionState | undefined;
     try {
-      next = await this.buildSnapshot(
-        removed.length > 0 ? undefined : previous,
+      next = await this.buildSnapshot({
+        previous: removed.length > 0 ? undefined : previous,
         changedFiles,
-        undefined,
-        options
-      );
+        options,
+        overlays: nextOverlays,
+      });
       next.index = new RegistrationIndex();
       await this.refreshIndex(next);
       const affectedFiles = getAffectedModuleFiles(
@@ -939,14 +939,15 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       this.registry.invalidateAffected(affectedFiles);
       this.registry.retainIndexed(next.index.ids());
       this.lazyQueries.registerSuccessors(next, this.registry.enrichedIds());
+      this.replaceOverlays(nextOverlays);
       this.state = next;
     } catch (error) {
       if (next) await next.snapshot.dispose();
-      this.restoreOverlays(originalOverlays);
       throw error;
     }
+    const result = this.assembleLazyResult(next);
     await this.retention.retain(previous.snapshot);
-    return this.assembleLazyResult(next);
+    return result;
   }
 
   private prepareOverlays(
@@ -968,31 +969,11 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return {changedFiles, nextOverlays};
   }
 
-  private applyOverlays(
-    overlays: readonly SourceOverlay[],
-    removedFileNames: readonly string[] = []
-  ): {
-    changedFiles: string[];
-    originalOverlays: Map<string, string>;
-  } {
-    const {changedFiles, nextOverlays} = this.prepareOverlays(
-      overlays,
-      removedFileNames
-    );
-    const originalOverlays = new Map(this.overlays);
-    this.replaceOverlays(nextOverlays);
-    return {changedFiles, originalOverlays};
-  }
-
   private replaceOverlays(overlays: ReadonlyMap<string, string>): void {
     this.overlays.clear();
     for (const [fileName, text] of overlays) {
       this.overlays.set(fileName, text);
     }
-  }
-
-  private restoreOverlays(originalOverlays: ReadonlyMap<string, string>): void {
-    this.replaceOverlays(originalOverlays);
   }
 
   private assembleLazyResult(state: SessionState): DiscoveryResult {
@@ -1018,6 +999,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       })),
     });
     state.result = result;
+    this.context.commit(state, result);
     return result;
   }
 
@@ -1044,14 +1026,23 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     await state.index!.refresh(context);
   }
 
-  private buildSnapshot(
-    previous?: SessionState,
-    changedFiles: readonly string[] = [],
-    scope?: readonly string[],
-    options?: DiscoveryOperationOptions,
-    validateSourceFiles?: readonly string[],
-    initial?: ProjectSnapshot
-  ): Promise<SessionState> {
+  private buildSnapshot({
+    previous,
+    changedFiles = [],
+    scope,
+    options,
+    validateSourceFiles,
+    initial,
+    overlays = this.overlays,
+  }: {
+    previous?: SessionState | undefined;
+    changedFiles?: readonly string[];
+    scope?: readonly string[];
+    options?: DiscoveryOperationOptions | undefined;
+    validateSourceFiles?: readonly string[];
+    initial?: ProjectSnapshot | undefined;
+    overlays?: ReadonlyMap<string, string>;
+  } = {}): Promise<SessionState> {
     const graphRoots = this.lazy
       ? [...(scope ?? this.registry.activeScope)]
       : this.configuration.roots;
@@ -1066,7 +1057,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       reconcileScope,
       ...(initial ? {initial} : {}),
       ...(validateSourceFiles ? {validateSourceFiles} : {}),
-      overlays: this.overlays,
+      overlays,
       ...(options ? {operation: options} : {}),
       ...(this.lazy
         ? {
@@ -1085,12 +1076,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     ]);
     await this.initialPrograms.disposeAll();
     this.validatedSourceFiles = undefined;
-    if (this.state !== undefined) {
-      await this.retention.retain(this.state.snapshot);
-      this.state = undefined;
-    }
-    await this.retention.disposeAll();
-    await this.api.close();
+    this.state = undefined;
+    this.context.detached();
+    if (this.ownsContext) await this.context.dispose();
   }
 
   private async assertProjectSource(
