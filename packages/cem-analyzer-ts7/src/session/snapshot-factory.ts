@@ -23,6 +23,7 @@ export interface DiscoverySnapshot extends ProjectSnapshot {
 
 export interface SnapshotBuildOptions {
   graphRoots: readonly string[];
+  reconcileScope?: boolean;
   initial?: ProjectSnapshot;
   validateSourceFiles?: readonly string[];
   indexGraphRoots?: readonly string[];
@@ -67,16 +68,19 @@ export class SnapshotFactory {
 
   async build(options: SnapshotBuildOptions): Promise<DiscoverySnapshot> {
     assertNotCancelled(options.operation);
-    const initialProgramRoots = options.previous
-      ? [
-          ...new Set([
-            ...this.configuration.roots,
-            ...options.previous.snapshot.graph.modules.map(
-              (module) => module.fileName
-            ),
-          ]),
-        ]
-      : this.configuration.roots;
+    // Reuse dependency resolutions, but never promote a previously scoped
+    // import to a root before checking its current reachability.
+    const initialProgramRoots =
+      options.previous && !options.reconcileScope
+        ? [
+            ...new Set([
+              ...this.configuration.roots,
+              ...options.previous.snapshot.graph.modules.map(
+                (module) => module.fileName
+              ),
+            ]),
+          ]
+        : this.configuration.roots;
     const initial =
       options.initial ??
       (await this.createProgramSnapshot(
@@ -107,10 +111,18 @@ export class SnapshotFactory {
         }
       }
       assertNotCancelled(options.operation);
+      let graphRoots = options.graphRoots;
+      if (options.reconcileScope) {
+        const included = new Set<string>(
+          await initial.project.program.getSourceFileNames()
+        );
+        graphRoots = graphRoots.filter((fileName) => included.has(fileName));
+      }
+
       const built = await buildModuleGraph({
         api: this.api,
         initial,
-        rootFiles: options.graphRoots,
+        rootFiles: graphRoots,
         initialProgramRoots,
         ...(options.retainProgramRoots
           ? {retainProgramRoots: options.retainProgramRoots}

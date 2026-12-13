@@ -2084,3 +2084,57 @@ test('concurrent cold registry extraction remains usable', async () => {
     await registry.dispose();
   }
 });
+
+test('cold admission and template analysis see an import added by a pending edit', async () => {
+  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: legacyDirectory,
+    rootFiles: [rootFile],
+    files: [
+      {fileName: rootFile, text: 'export {};'},
+      {
+        fileName: localFile,
+        text: "import {html} from 'lit';\nhtml`<button @click=${42}></button>`;",
+      },
+    ],
+  });
+  const session = createTemplateAnalysisSession(registry);
+
+  try {
+    const pending = registry.update([
+      {fileName: rootFile, text: "import './probe-local.js';"},
+    ]);
+    await Promise.resolve();
+    const [, valid] = await Promise.all([
+      pending,
+      registry.validateProjectSourceFile(localFile),
+    ]);
+
+    assert.equal(valid, true);
+    assert.equal(registry.isProjectSourceFile(localFile), true);
+    assert.equal(await registry.validateProjectSourceFile(localFile), true);
+    const result = await session.analyzeFile(localFile);
+    assert.deepEqual(
+      result.diagnostics.map((item) => item.source),
+      ['no-noncallable-event-binding']
+    );
+
+    await registry.removeOverlays([rootFile]);
+    assert.equal(await registry.validateProjectSourceFile(localFile), false);
+    await assert.rejects(session.analyzeFile(localFile), /project source/i);
+
+    await registry.update([
+      {fileName: rootFile, text: "import './probe-local.js';"},
+    ]);
+    assert.equal((await session.analyzeFile(localFile)).diagnostics.length, 1);
+    await registry.update([{fileName: rootFile, text: 'export {};'}]);
+    assert.equal(registry.isProjectSourceFile(localFile), false);
+    await assert.rejects(session.analyzeFile(localFile), /project source/i);
+    assert.equal((await session.analyzeFile(rootFile)).diagnostics.length, 0);
+  } finally {
+    await registry.dispose();
+  }
+});

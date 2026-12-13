@@ -3,7 +3,6 @@ import type {ProjectSnapshot} from '../graph/module-graph.js';
 export interface InitialProgramLease {
   readonly version: number;
   readonly promise: Promise<ProjectSnapshot>;
-  sourceFiles: ReadonlySet<string> | undefined;
   users: number;
   retired: boolean;
   transferred: boolean;
@@ -17,10 +16,6 @@ export class InitialProgramCache {
   private readonly entries = new Set<InitialProgramLease>();
   private current: InitialProgramLease | undefined;
   private version = 0;
-
-  get sourceFiles(): ReadonlySet<string> | undefined {
-    return this.current?.sourceFiles;
-  }
 
   acquire(create: () => Promise<ProjectSnapshot>): InitialProgramLease {
     this.current ??= this.create(create);
@@ -39,19 +34,6 @@ export class InitialProgramCache {
     this.version += 1;
     if (this.current) {
       await this.retire(this.current);
-    }
-  }
-
-  publishSourceFiles(
-    lease: InitialProgramLease,
-    sourceFiles: ReadonlySet<string>
-  ): void {
-    if (
-      this.current === lease &&
-      lease.version === this.version &&
-      !lease.retired
-    ) {
-      lease.sourceFiles = sourceFiles;
     }
   }
 
@@ -118,7 +100,6 @@ export class InitialProgramCache {
     const lease: InitialProgramLease = {
       version: this.version,
       promise: create(),
-      sourceFiles: undefined,
       users: 0,
       retired: false,
       transferred: false,

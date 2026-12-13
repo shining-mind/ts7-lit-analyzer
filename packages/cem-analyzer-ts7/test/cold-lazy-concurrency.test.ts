@@ -257,3 +257,156 @@ test('cancelled validation does not publish project source files', async () => {
     await session.dispose();
   }
 });
+
+for (const action of ['update', 'remove'] as const) {
+  for (const read of ['extract', 'scope', 'validate'] as const) {
+    test(`cold ${read} observes an earlier pending overlay ${action}`, async () => {
+      const session = await createDiscoverySession({
+        ...options(),
+        overlays: action === 'remove' ? [{fileName, text: updated}] : [],
+      });
+      const expected = action === 'remove' ? '<p>old</p>' : '<p>new</p>';
+
+      try {
+        const change =
+          action === 'remove'
+            ? session.removeOverlays([fileName])
+            : session.update([{fileName, text: updated}]);
+        if (read === 'validate') await Promise.resolve();
+        const request =
+          read === 'validate'
+            ? session.validateProjectSourceFile(fileName)
+            : read === 'scope'
+              ? session.collectScope([fileName])
+              : templateText(session);
+        const [, result] = await Promise.all([change, request]);
+
+        if (read === 'extract') assert.equal(result, expected);
+        if (read === 'validate') assert.equal(result, true);
+        assert.equal(
+          (await session.collect()).containsOverlays,
+          action === 'update'
+        );
+        assert.equal(await templateText(session), expected);
+        assert.equal(await templateText(session), expected);
+
+        await session.update([{fileName, text: edited}]);
+        assert.equal(await templateText(session), '<p>edited</p>');
+      } finally {
+        await session.dispose();
+      }
+    });
+  }
+}
+
+test('removal checks active overlays after earlier queued writes', async () => {
+  for (const stage of ['cold', 'validated', 'warm']) {
+    const session = await createDiscoverySession(options());
+    try {
+      if (stage === 'validated')
+        await session.validateProjectSourceFile(fileName);
+      if (stage === 'warm') await templateText(session);
+
+      const [added, removed] = await Promise.all([
+        session.update([{fileName, text: updated}]),
+        session.removeOverlays([fileName]),
+      ]);
+
+      assert.ok(added.containsOverlays);
+      assert.equal(removed.containsOverlays, false);
+      assert.equal((await session.collect()).containsOverlays, false, stage);
+      assert.equal(await templateText(session), '<p>old</p>', stage);
+    } finally {
+      await session.dispose();
+    }
+  }
+});
+
+test('abort after queue admission preserves validated imports and overlay content', async () => {
+  for (const remove of [false, true]) {
+    const imported = "import './local.js';\n" + updated;
+    const session = await createDiscoverySession({
+      ...options(!remove),
+      overlays: remove ? [{fileName, text: imported}] : [],
+    });
+    const controller = new AbortController();
+    const reason = new Error('cancel admitted change');
+
+    try {
+      assert.equal(await session.validateProjectSourceFile(localFile), true);
+      const pending = remove
+        ? session.removeOverlays([fileName], {signal: controller.signal})
+        : session.update([{fileName, text: edited}], {
+            signal: controller.signal,
+          });
+      await Promise.resolve();
+      controller.abort(reason);
+      await assert.rejects(pending, (error) => error === reason);
+
+      assert.equal(session.isProjectSourceFile(localFile), true);
+      assert.equal((await session.collect()).containsOverlays, remove);
+      assert.equal(
+        await templateText(session),
+        remove ? '<p>new</p>' : '<p>old</p>'
+      );
+      await session.update([{fileName, text: edited}]);
+      assert.equal(await templateText(session), '<p>edited</p>');
+    } finally {
+      await session.dispose();
+    }
+  }
+});
+
+test('a stale cold builder releases its initial snapshot exactly once', async () => {
+  for (const withImport of [false, true]) {
+    const session = await createDiscoverySession(options(withImport));
+    const disposals = trackInitialDisposals(session);
+    const internals = session as unknown as {
+      refreshIndex(state: unknown): Promise<void>;
+    };
+    const refreshIndex = internals.refreshIndex.bind(internals);
+    internals.refreshIndex = async (state) => {
+      internals.refreshIndex = refreshIndex;
+      await refreshIndex(state);
+      await session.update([{fileName, text: edited}]);
+    };
+
+    try {
+      await assert.rejects(session.collectScope([fileName]), /stale/i);
+      assert.equal(await templateText(session), '<p>edited</p>');
+    } finally {
+      await session.dispose();
+    }
+    assertDisposedOnce(disposals);
+  }
+});
+
+test('active scope expansion and import removal commit in request order', async () => {
+  for (const editFirst of [true, false]) {
+    const session = await createDiscoverySession(options(true));
+    try {
+      await session.collectScope([fileName]);
+      const edit = () => session.update([{fileName, text: edited}]);
+      const expand = () => session.collectScope([localFile]);
+      if (editFirst) {
+        const [, valid] = await Promise.all([
+          edit(),
+          session.validateProjectSourceFile(localFile),
+          assert.rejects(expand(), /project source/i),
+          assert.rejects(
+            session.extractTaggedTemplates(localFile),
+            /project source/i
+          ),
+        ]);
+        assert.equal(valid, false);
+      } else {
+        await Promise.all([expand(), edit()]);
+      }
+      assert.equal(session.isProjectSourceFile(localFile), false);
+      assert.equal(await session.validateProjectSourceFile(localFile), false);
+      assert.equal(await templateText(session), '<p>edited</p>');
+    } finally {
+      await session.dispose();
+    }
+  }
+});
