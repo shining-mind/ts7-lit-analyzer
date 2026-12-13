@@ -1767,6 +1767,21 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
           `<${tag}>text</${tag}><input @input=\${42}/>`,
           ['no-noncallable-event-binding'],
         ],
+        [
+          `${tag} empty closing prefix`,
+          `<${tag}>text</</${tag}><counter-element .| ></counter-element>`,
+          ['count'],
+        ],
+        [
+          `${tag} interrupted closing prefix`,
+          `<${tag}>text</${tag.slice(0, 2)}</${tag}><counter-element .| ></counter-element>`,
+          ['count'],
+        ],
+        [
+          `${tag} interrupted closing name`,
+          `<${tag}>text</${tag}</${tag}><input @input=\${42}/>`,
+          ['no-noncallable-event-binding'],
+        ],
       ]
     ),
     [
@@ -1787,6 +1802,31 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
     [
       'after expression',
       '<textarea>${"hi"}</textarea><counter-element .| ></counter-element>',
+      ['count'],
+    ],
+    [
+      'slash closing delimiter',
+      '<textarea>text</textarea/><counter-element .| ></counter-element>',
+      ['count'],
+    ],
+    [
+      'non-HTML closing whitespace',
+      '<textarea>text</textarea\u00a0><counter-element .| ></counter-element>',
+      [],
+    ],
+    [
+      'slash starts an unquoted value inside raw text',
+      '<textarea name=/foo><counter-element .| ></counter-element></textarea>',
+      [],
+    ],
+    [
+      'slash starts an unquoted value before raw text ends',
+      '<textarea name=/foo>text</textarea><counter-element .| ></counter-element>',
+      ['count'],
+    ],
+    [
+      'slash starts an ordinary unquoted URL',
+      '<a href=/page><counter-element .| ></counter-element></a>',
       ['count'],
     ],
   ];
@@ -1899,5 +1939,148 @@ test('cold membership uses the complete program and one initial snapshot', async
     } finally {
       await registry.dispose();
     }
+  }
+});
+
+test('cold lazy extraction follows overlay updates and removal', async () => {
+  const configFile = join(legacyDirectory, 'tsconfig.cold.json');
+  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const initial = [
+    'declare const html: (strings: TemplateStringsArray) => unknown;',
+    'html`<p>old</p>`;',
+  ].join('\n');
+  const edited = initial.replace('old', 'edited');
+
+  for (const mode of ['standalone', 'consumer'] as const) {
+    for (const action of ['update', 'remove'] as const) {
+      const options: DiscoveryOptions & {eagerness: 'lazy'} = {
+        eagerness: 'lazy',
+        currentDirectory: legacyDirectory,
+        ...(mode === 'standalone'
+          ? {mode: 'standalone' as const, rootFiles: [rootFile]}
+          : {mode: 'consumer' as const, configFileName: configFile}),
+        files: [
+          {fileName: rootFile, text: initial},
+          {
+            fileName: configFile,
+            text: JSON.stringify({files: ['src/probe-root.ts']}),
+          },
+        ],
+        ...(action === 'remove'
+          ? {overlays: [{fileName: rootFile, text: edited}]}
+          : {}),
+      };
+      const registry = await createRegistrySession(options);
+
+      try {
+        assert.equal(await registry.validateProjectSourceFile(rootFile), true);
+        if (action === 'update') {
+          await registry.update([{fileName: rootFile, text: edited}]);
+        } else {
+          await registry.removeOverlays([rootFile]);
+        }
+
+        const [record] = await registry.extractTaggedTemplates(rootFile);
+        assert.ok(record);
+        assert.equal(
+          record.staticSegments[0]?.cookedText,
+          action === 'update' ? '<p>edited</p>' : '<p>old</p>'
+        );
+      } finally {
+        await registry.dispose();
+      }
+    }
+  }
+});
+
+test('cold lazy membership follows import edits', async () => {
+  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const localSource = [
+    "import {html} from 'lit';",
+    'html`<button @click=${42}></button>`;',
+  ].join('\n');
+  const rootWithImport = "import './probe-local.js';\nexport {};";
+
+  for (const action of ['add', 'drop'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness: 'lazy',
+      currentDirectory: legacyDirectory,
+      rootFiles: [rootFile],
+      files: [
+        {
+          fileName: rootFile,
+          text: action === 'add' ? 'export {};' : rootWithImport,
+        },
+        {fileName: localFile, text: localSource},
+      ],
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      assert.equal(
+        await registry.validateProjectSourceFile(localFile),
+        action === 'drop'
+      );
+      await registry.update([
+        {
+          fileName: rootFile,
+          text: action === 'add' ? rootWithImport : 'export {};',
+        },
+      ]);
+
+      const included = action === 'add';
+      assert.equal(
+        await registry.validateProjectSourceFile(localFile),
+        included
+      );
+      assert.equal(registry.isProjectSourceFile(localFile), included);
+      if (included) {
+        const result = await session.analyzeFile(localFile);
+        assert.deepEqual(
+          result.diagnostics.map((diagnostic) => diagnostic.source),
+          ['no-noncallable-event-binding']
+        );
+      } else {
+        await assert.rejects(session.analyzeFile(localFile), /project source/i);
+      }
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('concurrent cold registry extraction remains usable', async () => {
+  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const initial =
+    'declare const html: (strings: TemplateStringsArray) => unknown;\n' +
+    'html`<p>old</p>`;';
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: legacyDirectory,
+    rootFiles: [rootFile],
+    files: [{fileName: rootFile, text: initial}],
+  });
+
+  try {
+    const extract = async () => {
+      const [record] = await registry.extractTaggedTemplates(rootFile);
+      assert.ok(record);
+      return record.staticSegments[0]?.cookedText;
+    };
+    assert.deepEqual(await Promise.all([extract(), extract()]), [
+      '<p>old</p>',
+      '<p>old</p>',
+    ]);
+    assert.equal(await extract(), '<p>old</p>');
+
+    await registry.update([
+      {fileName: rootFile, text: initial.replace('old', 'new')},
+    ]);
+    assert.equal(await extract(), '<p>new</p>');
+  } finally {
+    await registry.dispose();
   }
 });
