@@ -3,6 +3,7 @@ import {resolve} from 'node:path';
 
 import {API} from 'typescript/async';
 
+import {mapInBatches} from '../batches.js';
 import {ComponentRegistry} from '../registry/component-registry.js';
 import type {
   DiscoveryOperationOptions,
@@ -128,6 +129,7 @@ export interface LazyDiscoverySession extends DiscoverySession {
 interface SessionState extends DiscoverySnapshot {
   index?: RegistrationIndex | undefined;
   fullFragments?: ComponentFrameworkFragment[] | undefined;
+  templates?: Map<string, Promise<TaggedTemplateRecord[]>>;
   result?: DiscoveryResult;
 }
 
@@ -462,6 +464,13 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     assertNotCancelled(options);
     const state = this.ensureActive();
     return this.retention.run(state.snapshot, async () => {
+      const requested = [...new Set(componentIds)].filter(
+        (id) => !this.registry.getEnriched(id)
+      );
+      if (!requested.length) {
+        return this.assembleLazyResult(state);
+      }
+
       const context = await createMetadataContext(
         state.project.program,
         this.configuration.roots,
@@ -474,50 +483,43 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       assertNotCancelled(options);
       const fullFragments =
         state.fullFragments ?? (await collectFrameworkMetadata(context));
-      const records: WebComponentRecord[] = [];
-      for (const id of componentIds) {
+      const modules = (state.indexGraph ?? state.graph).modules;
+      const collected = await mapInBatches(requested, 8, async (id) => {
         assertNotCancelled(options);
         this.assertCurrent(state);
-        if (this.registry.getEnriched(id)) {
-          continue;
-        }
         const entry = state.index?.get(id);
-        if (!entry) {
-          throw new Error(`Component is not indexed: ${id}`);
-        }
+        if (!entry) throw new Error(`Component is not indexed: ${id}`);
         const record = await state.collector.collectClassSemantics(
           entry.declaration,
           false
         );
-        if (!record) {
+        if (!record)
           throw new Error(`Cannot collect semantics for component: ${id}`);
-        }
-        const module = (state.indexGraph ?? state.graph).modules.find(
+
+        const module = modules.find(
           (candidate) =>
             candidate.fileName === record.declarationEvidence.fileName
         );
-        const packageIdentity = module ? getPackageIdentity(module) : undefined;
-        if (packageIdentity) {
+        const packageIdentity = module && getPackageIdentity(module);
+        if (packageIdentity)
           record.declarationEvidence.package = packageIdentity;
-        }
-        const [merged] = await mergeComponentMetadata(
-          [record],
-          context,
-          fullFragments
-        );
-        if (merged) {
-          applySuperclassProvenance(
-            merged,
-            (state.indexGraph ?? state.graph).modules
-          );
-          await collectConsumerProvenance(
-            merged,
-            state.graph.modules,
-            state.collector
-          );
-          records.push(merged);
-        }
-      }
+        return record;
+      });
+
+      assertNotCancelled(options);
+      this.assertCurrent(state);
+      const records = await mergeComponentMetadata(
+        collected,
+        context,
+        fullFragments
+      );
+      for (const record of records) applySuperclassProvenance(record, modules);
+      await collectConsumerProvenance(
+        records,
+        state.graph.modules,
+        state.collector
+      );
+
       assertNotCancelled(options);
       this.assertCurrent(state);
       state.fullFragments = fullFragments;
@@ -827,14 +829,23 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         assertNotCancelled(options);
       }
 
-      return extractRecords({
-        program: state.project.program,
-        project: this.project,
-        snapshotId: state.snapshotId,
-        fileName: canonicalFileName,
-        registerExpressionNode: (range, node) =>
-          state.semantics.registerNodeAtRange(canonicalFileName, range, node),
-      });
+      const templates = (state.templates ??= new Map());
+      let pending = templates.get(canonicalFileName);
+      if (!pending) {
+        pending = extractRecords({
+          program: state.project.program,
+          project: this.project,
+          snapshotId: state.snapshotId,
+          fileName: canonicalFileName,
+          registerExpressionNode: (range, node) =>
+            state.semantics.registerNodeAtRange(canonicalFileName, range, node),
+        });
+        templates.set(canonicalFileName, pending);
+        pending.catch(() => templates.delete(canonicalFileName));
+      }
+
+      // Public extraction records are mutable. Keep the snapshot copy private.
+      return structuredClone(await pending);
     });
   }
 
@@ -928,7 +939,11 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         overlays: nextOverlays,
       });
       next.index = new RegistrationIndex();
-      await this.refreshIndex(next);
+      await this.refreshIndex(
+        next,
+        removed.length ? undefined : previous,
+        changedFiles
+      );
       const affectedFiles = getAffectedModuleFiles(
         previous.indexGraph ?? previous.graph,
         changedFiles
@@ -1017,7 +1032,27 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     };
   }
 
-  private async refreshIndex(state: SessionState): Promise<void> {
+  private async refreshIndex(
+    state: SessionState,
+    previous?: SessionState,
+    changedFiles: readonly string[] = []
+  ): Promise<void> {
+    if (
+      previous?.index &&
+      (await state.index!.refreshRenames(
+        previous.index,
+        {
+          program: previous.project.program,
+          graph: previous.indexGraph ?? previous.graph,
+        },
+        {
+          program: state.project.program,
+          graph: state.indexGraph ?? state.graph,
+        },
+        changedFiles
+      ))
+    )
+      return;
     const context = await createMetadataContext(
       state.project.program,
       this.configuration.roots,

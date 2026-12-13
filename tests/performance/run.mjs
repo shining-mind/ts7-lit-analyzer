@@ -12,9 +12,11 @@ const scenarios = [
   'template',
   'edit',
   'eager',
+  'checker',
   'lazy',
   'large',
   'large-edit',
+  'large-member',
   'parser',
 ];
 const selected = positionals.length ? [...new Set(positionals)] : scenarios;
@@ -24,7 +26,9 @@ const repeats = 20;
 const largeEditRepeats = 4;
 
 function trial(scenario, collectTiming, index = 0) {
-  const count = scenario === 'large-edit' ? largeEditRepeats : repeats;
+  const count = ['large-edit', 'large-member'].includes(scenario)
+    ? largeEditRepeats
+    : repeats;
   return JSON.parse(
     execFileSync(
       process.execPath,

@@ -215,6 +215,96 @@ async function largeEdit() {
   }
 }
 
+async function largeMember() {
+  const {fileName, options} = largeProject();
+  const card = options.files[componentCount - 1];
+  const tag = 'perf-card-' + (componentCount - 1);
+  const edits = [
+    {...card, text: card.text.replace('count = 0;', "count = 'updated';")},
+    card,
+  ];
+  const registry = await createRegistrySession({
+    ...options,
+    retentionBound: 1,
+    collectTiming,
+  });
+  try {
+    let view = await registry.collectScope([fileName]);
+    const id = view.byTagName(tag).declarationEvidence.id;
+    view = await registry.enrich([id]);
+    assert.equal((await registry.memberType(id, 'count'))?.text, 'number');
+    if (!collectTiming) output.updateAndQuery = [];
+    for (let i = 0; i < repeats; i++) {
+      const previous = view;
+      const result = await measure(registry, 'updateAndQuery', async () => {
+        await registry.update([edits[i % 2]]);
+        view = await registry.enrich([id]);
+        return registry.memberType(id, 'count');
+      });
+      assert.notEqual(view.snapshotId, previous.snapshotId);
+      assert.ok(view.generation > previous.generation);
+      assert.equal(view.byTagName(tag)?.declarationEvidence.id, id);
+      assert.ok(view.byTagName('md-dialog'));
+      assert.equal(result?.text, i % 2 ? 'number' : 'string');
+      assert.equal(result?.reference.snapshotId, view.snapshotId);
+    }
+  } finally {
+    await registry.dispose();
+  }
+}
+
+async function checker() {
+  const fileName = '/virtual/wide.ts';
+  const fields = Array.from({length: 1000}, (_, index) => 'field' + index);
+  const text = [
+    'export class Wide extends HTMLElement {',
+    ...fields.map((name) => name + ' = 0;'),
+    '}',
+    "customElements.define('wide-element', Wide);",
+  ].join('\n');
+  const start = performance.now();
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    currentDirectory: '/virtual',
+    rootFiles: [fileName],
+    files: [{fileName, text}],
+    collectTiming,
+  });
+
+  try {
+    record('create', performance.now() - start);
+    const view = await measure(registry, 'firstCollect', () =>
+      registry.collect()
+    );
+    record('coldTotal', performance.now() - start);
+    const component = view.byTagName('wide-element');
+    assert.ok(component);
+    assert.deepEqual(
+      component.declaration.members.map((member) => member.name),
+      fields
+    );
+    assert.ok(
+      component.declaration.members.every(
+        (member) => member.type?.text === 'number'
+      )
+    );
+    assert.equal(
+      new Set(component.members.map((member) => member.type?.id)).size,
+      fields.length
+    );
+    assert.deepEqual(component.analysis.issues, []);
+    await repeat(
+      registry,
+      'cachedCollect',
+      () => registry.collect(),
+      (cached) => assert.equal(cached, view)
+    );
+    if (collectTiming) assert.equal(output.cachedCollect.requestCount, 0);
+  } finally {
+    await registry.dispose();
+  }
+}
+
 async function discovery() {
   const currentDirectory = resolve('tests/fixtures/webcomponents');
   const configFileName = resolve(currentDirectory, 'tsconfig.json');
@@ -319,6 +409,8 @@ async function parser() {
 }
 
 if (scenario === 'parser') await parser();
+else if (scenario === 'large-member') await largeMember();
+else if (scenario === 'checker') await checker();
 else if (scenario === 'large-edit') await largeEdit();
 else if (scenario === 'lazy' || scenario === 'eager') await discovery();
 else await templates();

@@ -64,6 +64,25 @@ export function projectEagerResult(result: DiscoveryResult) {
   return projection;
 }
 
+// TS7 allocates unique symbol IDs in query order. Compare a bijective renaming
+// across both CEM names and evidence, preserving distinct symbols and aliases.
+function canonicalSymbols(value: unknown) {
+  const ids = new Map<string, number>();
+  return JSON.parse(
+    JSON.stringify(value, (key, item) => {
+      if (
+        typeof item !== 'string' ||
+        !['name', 'memberName', 'id'].includes(key)
+      )
+        return item;
+      return item.replace(/(__@[^@]+@)(\d+)$/, (_, prefix, id) => {
+        if (!ids.has(id)) ids.set(id, ids.size);
+        return prefix + ids.get(id);
+      });
+    })
+  );
+}
+
 test('default eager session matches the recorded fixture contract', async (t) => {
   const session = await createDiscoverySession({
     mode: 'consumer',
@@ -84,5 +103,5 @@ test('default eager session matches the recorded fixture contract', async (t) =>
     return;
   }
   const baseline = JSON.parse(await readFile(baselineFile, 'utf8'));
-  assert.deepEqual(projection, baseline);
+  assert.deepEqual(canonicalSymbols(projection), canonicalSymbols(baseline));
 });

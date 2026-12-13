@@ -16,6 +16,10 @@ import {
   isClassDeclaration,
   isClassExpression,
   isIdentifier,
+  isVariableDeclaration,
+  isInterfaceDeclaration,
+  type VariableDeclaration,
+  type InterfaceDeclaration,
   SyntaxKind,
   type CallExpression,
   type ClassDeclaration,
@@ -94,15 +98,8 @@ export async function resolveClassExpression(
   if (!isIdentifier(expression)) {
     return undefined;
   }
-  const symbol = await checker.getSymbolAtLocation(expression);
-  if (!symbol) {
-    return undefined;
-  }
-  const aliased =
-    (symbol.flags & SymbolFlags.Alias) !== 0
-      ? await checker.getAliasedSymbol(symbol)
-      : symbol;
-  return classFromSymbol(aliased);
+  const target = await referencedSymbol(checker, expression);
+  return target ? classFromSymbol(target) : undefined;
 }
 
 export async function classFromSymbol(
@@ -117,11 +114,59 @@ export async function classFromSymbol(
   return undefined;
 }
 
+// Index and full scans share work only inside a single checker. A source
+// node alone is not a cache key: TS7 can reuse syntax across snapshots.
+function perChecker<Key extends object, Value>(
+  read: (checker: Checker, key: Key) => Promise<Value>
+) {
+  const snapshots = new WeakMap<Checker, WeakMap<Key, Promise<Value>>>();
+  return (checker: Checker, key: Key): Promise<Value> => {
+    let cache = snapshots.get(checker);
+    if (!cache) {
+      cache = new WeakMap();
+      snapshots.set(checker, cache);
+    }
+    const cached = cache.get(key);
+    if (cached) return cached;
+    const pending = read(checker, key);
+    cache.set(key, pending);
+    pending.catch(() => cache.delete(key));
+    return pending;
+  };
+}
+
+export const referencedSymbol = perChecker(async (checker, node: Node) => {
+  const symbol = await checker.getSymbolAtLocation(node);
+  return symbol && (symbol.flags & SymbolFlags.Alias) !== 0
+    ? checker.getAliasedSymbol(symbol)
+    : symbol;
+});
+
+export const frameworkClassSymbol = perChecker(
+  (checker, declaration: ClassLikeDeclaration) =>
+    checker.getSymbolOfDeclaration(declaration)
+);
+
+export const frameworkInstanceType = perChecker(
+  async (checker, declaration: ClassLikeDeclaration) =>
+    instanceOfSymbol(checker, await frameworkClassSymbol(checker, declaration))
+);
+
+// Explicit base-documentation invalidation requires a fresh lookup.
 export async function getInstanceType(
   checker: Checker,
   declaration: ClassLikeDeclaration
 ): Promise<Type | undefined> {
-  const symbol = await checker.getSymbolOfDeclaration(declaration);
+  return instanceOfSymbol(
+    checker,
+    await checker.getSymbolOfDeclaration(declaration)
+  );
+}
+
+async function instanceOfSymbol(
+  checker: Checker,
+  symbol: Symbol
+): Promise<Type | undefined> {
   const classType = await checker.getTypeOfSymbol(symbol);
   const signature = (await classType.getConstructSignatures())[0];
   return signature ? checker.getReturnTypeOfSignature(signature) : undefined;
@@ -138,7 +183,7 @@ export async function inheritsFrom(
       return false;
     }
     visited.add(current.id);
-    for (const base of await getCheckerBaseTypes(checker, current)) {
+    for (const base of await frameworkBases(checker, current)) {
       const symbol = await base.getSymbol();
       if (symbol && predicate(symbol)) {
         return true;
@@ -151,6 +196,8 @@ export async function inheritsFrom(
   }
   return visit(type);
 }
+
+const frameworkBases = perChecker(getCheckerBaseTypes);
 
 async function getCheckerBaseTypes(
   checker: Checker,
@@ -169,6 +216,11 @@ async function getCheckerBaseTypes(
   }
   const bases: Type[] = [];
   for (const handle of symbol.declarations) {
+    if (
+      handle.kind !== SyntaxKind.ClassDeclaration &&
+      handle.kind !== SyntaxKind.ClassExpression
+    )
+      continue;
     const declaration = await handle.resolve();
     if (
       !declaration ||
@@ -207,20 +259,38 @@ async function getCheckerBaseTypes(
   return bases;
 }
 
-export function collectClasses(
-  sourceFiles: readonly SourceFile[]
-): ClassLikeDeclaration[] {
-  const declarations: ClassLikeDeclaration[] = [];
-  for (const sourceFile of sourceFiles) {
-    function visit(node: Node): void {
-      if (isClassDeclaration(node) || isClassExpression(node)) {
-        declarations.push(node);
-      }
-      node.forEachChild(visit);
-    }
-    visit(sourceFile);
+interface FrameworkNodes {
+  classes: ClassLikeDeclaration[];
+  calls: CallExpression[];
+  variables: VariableDeclaration[];
+  interfaces: InterfaceDeclaration[];
+}
+
+// Native source objects are immutable. Never cache resolved symbols here.
+const syntax = new WeakMap<SourceFile, FrameworkNodes>();
+
+export function frameworkNodes(file: SourceFile): FrameworkNodes {
+  const cached = syntax.get(file);
+  if (cached) return cached;
+  const nodes: FrameworkNodes = {
+    classes: [],
+    calls: [],
+    variables: [],
+    interfaces: [],
+  };
+
+  function visit(node: Node): void {
+    if (isClassDeclaration(node) || isClassExpression(node))
+      nodes.classes.push(node);
+    else if (isCallExpression(node)) nodes.calls.push(node);
+    else if (isVariableDeclaration(node)) nodes.variables.push(node);
+    else if (isInterfaceDeclaration(node)) nodes.interfaces.push(node);
+    node.forEachChild(visit);
   }
-  return declarations;
+
+  visit(file);
+  syntax.set(file, nodes);
+  return nodes;
 }
 
 export function getOrCreateFragment(
@@ -232,7 +302,13 @@ export function getOrCreateFragment(
   if (existing) {
     return existing;
   }
-  const fragment: MutableFragment = {
+  const fragment = createFragment(evidence);
+  fragments.set(evidence.id, fragment);
+  return fragment;
+}
+
+export function createFragment(evidence: DeclarationEvidence): MutableFragment {
+  return {
     declaration: evidence,
     frameworks: [],
     registrations: [],
@@ -242,8 +318,6 @@ export function getOrCreateFragment(
     evidence: [],
     issues: [],
   };
-  fragments.set(evidence.id, fragment);
-  return fragment;
 }
 
 export function declarationEvidence(
@@ -298,12 +372,29 @@ export function isStatic(
   );
 }
 
-export async function visitAsync(
-  node: Node,
-  visitor: (node: Node) => Promise<void>
-): Promise<void> {
-  await visitor(node);
-  for (const child of node.childrenIter()) {
-    await visitAsync(child, visitor);
+export function mergeFragment(
+  target: ComponentFrameworkFragment,
+  source: ComponentFrameworkFragment
+): void {
+  for (const framework of source.frameworks) {
+    addUnique(target.frameworks, framework);
+  }
+  for (const registration of source.registrations) {
+    addUnique(target.registrations, registration);
+  }
+  for (const attribute of source.attributes) {
+    addUnique(target.attributes, attribute);
+  }
+  for (const member of source.members) {
+    addUnique(target.members, member);
+  }
+  for (const event of source.events) {
+    addUnique(target.events, event);
+  }
+  for (const evidence of source.evidence) {
+    addUnique(target.evidence, evidence);
+  }
+  for (const issue of source.issues) {
+    addUnique(target.issues, issue);
   }
 }

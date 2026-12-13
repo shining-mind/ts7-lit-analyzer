@@ -1,5 +1,4 @@
 import type {CustomElementField} from 'custom-elements-manifest';
-import {SymbolFlags} from 'typescript/async';
 import type {Checker} from 'typescript/async';
 import {
   isArrayLiteralExpression,
@@ -26,18 +25,21 @@ import {
   type SourceFile,
 } from 'typescript/ast';
 
+import {mapInBatches} from '../batches.js';
 import {
   addFramework,
+  createFragment,
   addUnique,
-  collectClasses,
+  frameworkNodes,
+  mergeFragment,
   declarationEvidence,
-  getInstanceType,
+  frameworkInstanceType,
   getOrCreateFragment,
   inheritsFrom,
   isStatic,
+  referencedSymbol,
   resolveClassExpression,
   sourceRange,
-  visitAsync,
   type ClassLikeDeclaration,
   type ComponentFrameworkFragment,
   type FrameworkEvidenceKind,
@@ -81,8 +83,10 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
     const decorators = await collectDecoratorIdentities(checker, sourceFiles);
     const fragments = new Map<string, MutableFragment>();
 
-    for (const declaration of collectClasses(sourceFiles)) {
-      const instanceType = await getInstanceType(checker, declaration);
+    const nodes = sourceFiles.map(frameworkNodes);
+    const classes = nodes.flatMap((node) => node.classes);
+    const groups = await mapInBatches(classes, 128, async (declaration) => {
+      const instanceType = await frameworkInstanceType(checker, declaration);
       const isLit =
         instanceType !== undefined &&
         (await inheritsFrom(checker, instanceType, (symbol) =>
@@ -92,9 +96,9 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
         !isLit &&
         !(await hasReactiveConfiguration(checker, declaration, decorators))
       ) {
-        continue;
+        return undefined;
       }
-      const fragment = await getOrCreateFragment(fragments, declaration);
+      const fragment = createFragment(declarationEvidence(declaration));
       if (isLit) {
         addFramework(fragment, 'lit', declaration);
       }
@@ -127,21 +131,30 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
           collectStaticProperties(fragment, member);
         }
       }
+      return fragment;
+    });
+
+    for (const fragment of groups) {
+      if (fragment) append(fragment);
     }
 
-    for (const sourceFile of sourceFiles) {
-      await visitAsync(sourceFile, async (node) => {
-        if (!isCompiledDecorateCall(node)) {
-          return;
-        }
-        await collectCompiledDecorator(
-          checker,
-          fragments,
-          node,
-          decorators,
-          depth
-        );
-      });
+    const compiled = nodes.flatMap((node) =>
+      node.calls.filter(isCompiledDecorateCall)
+    );
+    const compiledGroups = await mapInBatches(compiled, 64, async (node) => {
+      const local = new Map<string, MutableFragment>();
+      await collectCompiledDecorator(checker, local, node, decorators, depth);
+      return local;
+    });
+
+    for (const group of compiledGroups) {
+      for (const fragment of group.values()) append(fragment);
+    }
+
+    function append(fragment: MutableFragment): void {
+      const current = fragments.get(fragment.declaration.id);
+      if (current) mergeFragment(current, fragment);
+      else fragments.set(fragment.declaration.id, fragment);
     }
 
     return [...fragments.values()];
@@ -156,7 +169,7 @@ async function collectLitClassIdentities(
   sourceFiles: readonly SourceFile[]
 ): Promise<Set<number>> {
   const identities = new Set<number>();
-  for (const sourceFile of sourceFiles) {
+  await mapInBatches(sourceFiles, 128, async (sourceFile) => {
     for (const statement of sourceFile.statements) {
       if (
         !isImportDeclaration(statement) ||
@@ -167,7 +180,8 @@ async function collectLitClassIdentities(
       }
       await addImportedIdentity(checker, statement, 'LitElement', identities);
     }
-  }
+  });
+
   return identities;
 }
 
@@ -187,7 +201,7 @@ async function collectDecoratorIdentities(
     'lit-element/decorators',
     'lit-element/decorators.js',
   ]);
-  for (const sourceFile of sourceFiles) {
+  await mapInBatches(sourceFiles, 128, async (sourceFile) => {
     for (const statement of sourceFile.statements) {
       if (
         !isImportDeclaration(statement) ||
@@ -200,7 +214,8 @@ async function collectDecoratorIdentities(
         await addImportedIdentity(checker, statement, name, identity[name]);
       }
     }
-  }
+  });
+
   return identity;
 }
 
@@ -219,14 +234,8 @@ async function addImportedIdentity(
     if (imported.text !== importedName) {
       continue;
     }
-    const symbol = await checker.getSymbolAtLocation(element.name);
-    if (!symbol) {
-      continue;
-    }
-    const aliased =
-      (symbol.flags & SymbolFlags.Alias) !== 0
-        ? await checker.getAliasedSymbol(symbol)
-        : symbol;
+    const aliased = await referencedSymbol(checker, element.name);
+    if (!aliased) continue;
     target.add(aliased.id);
   }
 }
@@ -380,7 +389,7 @@ async function collectCompiledDecorator(
       if (!tagName || !isStringLiteralLikeNode(tagName) || !declaration) {
         continue;
       }
-      const fragment = await getOrCreateFragment(fragments, declaration);
+      const fragment = getOrCreateFragment(fragments, declaration);
       addLitRegistration(fragment, declaration, tagName.text, entry);
       addUnique(fragment.evidence, {
         kind: 'compiled-decorator',
@@ -402,7 +411,7 @@ async function collectCompiledDecorator(
       if (!declaration) {
         continue;
       }
-      const fragment = await getOrCreateFragment(fragments, declaration);
+      const fragment = getOrCreateFragment(fragments, declaration);
       const options: ReactiveOptions =
         kind === 'property'
           ? parseReactiveOptions(entry.arguments[0])
@@ -522,14 +531,8 @@ async function decoratorKind(
   if (!isIdentifier(call.expression)) {
     return undefined;
   }
-  const symbol = await checker.getSymbolAtLocation(call.expression);
-  if (!symbol) {
-    return undefined;
-  }
-  const aliased =
-    (symbol.flags & SymbolFlags.Alias) !== 0
-      ? await checker.getAliasedSymbol(symbol)
-      : symbol;
+  const aliased = await referencedSymbol(checker, call.expression);
+  if (!aliased) return undefined;
   for (const kind of ['customElement', 'property', 'state'] as const) {
     if (decorators[kind].has(aliased.id)) {
       return kind;

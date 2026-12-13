@@ -3,9 +3,9 @@ import type {Checker, Type} from 'typescript/async';
 import {
   isArrayLiteralExpression,
   isCallExpression,
+  isExpressionStatement,
   isGetAccessorDeclaration,
   isIdentifier,
-  isInterfaceDeclaration,
   isNewExpression,
   isPropertyAccessExpression,
   isPropertyDeclaration,
@@ -13,7 +13,6 @@ import {
   isReturnStatement,
   isSetAccessorDeclaration,
   isStringLiteralLikeNode,
-  isVariableDeclaration,
   SyntaxKind,
   type ArrayLiteralExpression,
   type CallExpression,
@@ -24,21 +23,21 @@ import {
   type VariableDeclaration,
 } from 'typescript/ast';
 
+import {mapInBatches} from '../batches.js';
 import type {RegistrationEvidence} from '../contracts.js';
 import {collectClassDocumentation} from '../discovery/jsdoc.js';
 import {
   addFramework,
   addUnique,
   classFromSymbol,
-  collectClasses,
+  frameworkNodes,
   declarationId,
-  getInstanceType,
+  frameworkInstanceType,
   getOrCreateFragment,
   inheritsFrom,
   isStatic,
   resolveClassExpression,
   sourceRange,
-  visitAsync,
   type ClassLikeDeclaration,
   type ComponentFrameworkFragment,
   type FrameworkStrategy,
@@ -72,7 +71,8 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
   ): Promise<ComponentFrameworkFragment[]> {
     const {checker, sourceFiles} = context;
     const fragments = new Map<string, MutableFragment>();
-    const classes = collectClasses(sourceFiles);
+    const nodes = sourceFiles.map(frameworkNodes);
+    const classes = nodes.flatMap((node) => node.classes);
     const htmlElement = await checker.resolveName(
       'HTMLElement',
       SymbolFlags.Interface
@@ -81,8 +81,8 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
       return [];
     }
 
-    for (const declaration of classes) {
-      const instanceType = await getInstanceType(checker, declaration);
+    const matches = await mapInBatches(classes, 128, async (declaration) => {
+      const instanceType = await frameworkInstanceType(checker, declaration);
       if (
         !instanceType ||
         !(await inheritsFrom(
@@ -90,10 +90,15 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
           instanceType,
           (symbol) => symbol.id === htmlElement.id
         ))
-      ) {
-        continue;
-      }
-      const fragment = await getOrCreateFragment(fragments, declaration);
+      )
+        return undefined;
+      return {declaration, instanceType};
+    });
+
+    for (const match of matches) {
+      if (!match) continue;
+      const {declaration, instanceType} = match;
+      const fragment = getOrCreateFragment(fragments, declaration);
       addFramework(fragment, 'vanilla', declaration);
       if (depth === 'full') {
         await collectObservedAttributes(fragment, declaration, instanceType);
@@ -118,74 +123,71 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
       }
     }
 
-    const registries = await collectRegistryBindings(checker, sourceFiles);
-    for (const sourceFile of sourceFiles) {
-      await visitAsync(sourceFile, async (node) => {
-        if (!isCallExpression(node)) {
-          return;
-        }
-        const registration = await recognizeDefinition(
-          checker,
-          node,
-          registries
-        );
-        if (!registration) {
-          return;
-        }
-        const fragment = getOrCreateFragment(
-          fragments,
-          registration.declaration
-        );
-        addUnique(fragment.registrations, registration.evidence);
-        addUnique(fragment.evidence, {
-          kind: 'registration',
-          strategy: 'vanilla',
-          fileName: registration.evidence.fileName,
-          range: registration.evidence.range,
-        });
+    const registries = await collectRegistryBindings(
+      checker,
+      nodes.flatMap((node) => node.variables)
+    );
+    const calls = nodes.flatMap((node) =>
+      node.calls.filter(
+        (call) =>
+          isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === 'define'
+      )
+    );
+    const registrations = await mapInBatches(calls, 128, (call) =>
+      recognizeDefinition(checker, call, registries)
+    );
+
+    for (const registration of registrations) {
+      if (!registration) continue;
+      const fragment = getOrCreateFragment(fragments, registration.declaration);
+      addUnique(fragment.registrations, registration.evidence);
+      addUnique(fragment.evidence, {
+        kind: 'registration',
+        strategy: 'vanilla',
+        fileName: registration.evidence.fileName,
+        range: registration.evidence.range,
       });
     }
 
-    for (const sourceFile of sourceFiles) {
-      await visitAsync(sourceFile, async (node) => {
-        if (
-          !isInterfaceDeclaration(node) ||
-          node.name.text !== 'HTMLElementTagNameMap'
-        ) {
-          return;
-        }
-        for (const member of node.members) {
-          if (
-            !isPropertySignatureDeclaration(member) ||
-            !isStringLiteralLikeNode(member.name) ||
-            !member.type
-          ) {
-            continue;
-          }
-          const type = await checker.getTypeAtLocation(member.type);
-          const symbol = await type.getSymbol();
-          const declaration = symbol
-            ? await classFromSymbol(symbol)
-            : undefined;
-          if (!declaration) {
-            continue;
-          }
-          const fragment = await getOrCreateFragment(fragments, declaration);
-          const range = sourceRange(member);
-          addUnique(fragment.registrations, {
-            tagName: member.name.text,
-            fileName: sourceFile.fileName,
-            range,
-            scope: 'global',
-            strategy: 'vanilla',
-          });
-          addUnique(fragment.evidence, {
-            kind: 'tag-name-map',
-            strategy: 'vanilla',
-            fileName: sourceFile.fileName,
-            range,
-          });
-        }
+    const mappings = nodes.flatMap((node) =>
+      node.interfaces
+        .filter((item) => item.name.text === 'HTMLElementTagNameMap')
+        .flatMap((item) => [...item.members])
+    );
+    const targets = await mapInBatches(mappings, 128, async (member) => {
+      if (
+        !isPropertySignatureDeclaration(member) ||
+        !isStringLiteralLikeNode(member.name) ||
+        !member.type
+      )
+        return undefined;
+      const type = await checker.getTypeAtLocation(member.type);
+      const symbol = await type.getSymbol();
+      const declaration = symbol ? await classFromSymbol(symbol) : undefined;
+      return declaration
+        ? {declaration, member, tagName: member.name.text}
+        : undefined;
+    });
+
+    for (const target of targets) {
+      if (!target) continue;
+      const {declaration, member, tagName} = target;
+      const fragment = getOrCreateFragment(fragments, declaration);
+      const {fileName} = member.getSourceFile();
+      const range = sourceRange(member);
+      addUnique(fragment.registrations, {
+        tagName,
+        fileName,
+        range,
+        scope: 'global',
+        strategy: 'vanilla',
+      });
+      addUnique(fragment.evidence, {
+        kind: 'tag-name-map',
+        strategy: 'vanilla',
+        fileName,
+        range,
       });
     }
 
@@ -290,24 +292,94 @@ async function findObservedAttributeMember(
 
 async function collectRegistryBindings(
   checker: Checker,
-  sourceFiles: readonly SourceFile[]
+  variables: readonly VariableDeclaration[]
 ): Promise<Map<number, RegistryBinding>> {
+  const candidates = variables.filter(
+    (node) =>
+      node.initializer &&
+      isNewExpression(node.initializer) &&
+      isIdentifier(node.initializer.expression) &&
+      node.initializer.expression.text === 'CustomElementRegistry'
+  );
+  const symbols = await mapInBatches(candidates, 128, (node) =>
+    checker.getSymbolOfDeclaration(node)
+  );
   const bindings = new Map<number, RegistryBinding>();
-  for (const sourceFile of sourceFiles) {
-    await visitAsync(sourceFile, async (node) => {
-      if (
-        isVariableDeclaration(node) &&
-        node.initializer &&
-        isNewExpression(node.initializer) &&
-        isIdentifier(node.initializer.expression) &&
-        node.initializer.expression.text === 'CustomElementRegistry'
-      ) {
-        const symbol = await checker.getSymbolOfDeclaration(node);
-        bindings.set(symbol.id, {symbolId: symbol.id, declaration: node});
-      }
+  for (const [index, symbol] of symbols.entries()) {
+    bindings.set(symbol.id, {
+      symbolId: symbol.id,
+      declaration: candidates[index],
     });
   }
+
   return bindings;
+}
+
+/**
+ * A trailing block of standalone define calls contains no declarations.
+ * Changing just their tag literals leaves all other indexed ranges intact.
+ */
+function trailingDefinitions(file: SourceFile) {
+  const calls = [];
+  for (let i = file.statements.length - 1; i >= 0; i--) {
+    const statement = file.statements[i];
+    if (!isExpressionStatement(statement)) break;
+    const call = statement.expression;
+    if (
+      !isCallExpression(call) ||
+      !isPropertyAccessExpression(call.expression) ||
+      !isIdentifier(call.expression.expression) ||
+      call.expression.expression.text !== 'customElements' ||
+      call.expression.name.text !== 'define' ||
+      call.arguments.length !== 2 ||
+      !isIdentifier(call.arguments[1])
+    )
+      break;
+    const tag = call.arguments[0];
+    if (!isStringLiteralLikeNode(tag) || tag.kind !== SyntaxKind.StringLiteral)
+      break;
+    const raw = tag.getText(file);
+    if (raw.length < 2 || raw.at(-1) !== raw[0]) break;
+    calls.push({tag, range: sourceRange(call)});
+  }
+  return calls.reverse();
+}
+
+export type RegistrationRenames = ReadonlyMap<
+  number,
+  Pick<RegistrationEvidence, 'tagName' | 'range'>
+>;
+
+export function registrationRenames(
+  before: SourceFile,
+  after: SourceFile
+): RegistrationRenames | undefined {
+  const oldCalls = trailingDefinitions(before);
+  const newCalls = trailingDefinitions(after);
+  if (!oldCalls.length || oldCalls.length !== newCalls.length) return undefined;
+  let left = 0;
+  let right = 0;
+  const edits = new Map<
+    number,
+    Pick<RegistrationEvidence, 'tagName' | 'range'>
+  >();
+  for (const [i, old] of oldCalls.entries()) {
+    const current = newCalls[i];
+    if (
+      before.text.slice(left, old.tag.getStart(before)) !==
+      after.text.slice(right, current.tag.getStart(after))
+    )
+      return undefined;
+    left = old.tag.end;
+    right = current.tag.end;
+    edits.set(old.range.start, {
+      tagName: current.tag.text,
+      range: current.range,
+    });
+  }
+  return before.text.slice(left) === after.text.slice(right)
+    ? edits
+    : undefined;
 }
 
 async function recognizeDefinition(

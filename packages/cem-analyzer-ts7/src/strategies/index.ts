@@ -1,12 +1,14 @@
 import {
   isClassDeclaration,
-  isClassExpression,
   type ClassDeclaration,
-  type Node,
+  type SourceFile,
 } from 'typescript/ast';
 
+import {mapInBatches} from '../batches.js';
 import {
-  addUnique,
+  frameworkNodes,
+  frameworkClassSymbol,
+  mergeFragment,
   declarationEvidence,
   type ClassLikeDeclaration,
   type ComponentFrameworkFragment,
@@ -17,7 +19,12 @@ import {litFrameworkStrategy} from './lit.js';
 import {vanillaFrameworkStrategy} from './vanilla.js';
 
 export {litFrameworkStrategy, LitFrameworkStrategy} from './lit.js';
-export {vanillaFrameworkStrategy, VanillaFrameworkStrategy} from './vanilla.js';
+export {
+  vanillaFrameworkStrategy,
+  VanillaFrameworkStrategy,
+  registrationRenames,
+  type RegistrationRenames,
+} from './vanilla.js';
 export type {
   ComponentFrameworkFragment,
   FrameworkEvidence,
@@ -53,8 +60,16 @@ export async function collectFrameworkMetadata(
     }
   }
   const canonicalFragments = new Map<string, ComponentFrameworkFragment>();
-  for (const fragment of fragments.values()) {
-    const declaration = await canonicalClassDeclaration(context, fragment);
+  const files = new Map(
+    context.sourceFiles.map((file) => [file.fileName, file])
+  );
+  const ordered = [...fragments.values()];
+  const declarations = await mapInBatches(ordered, 128, (fragment) =>
+    canonicalClassDeclaration(context, fragment, files)
+  );
+
+  for (const [index, fragment] of ordered.entries()) {
+    const declaration = declarations[index];
     if (declaration) {
       fragment.declaration = declarationEvidence(declaration);
     }
@@ -70,33 +85,20 @@ export async function collectFrameworkMetadata(
 
 async function canonicalClassDeclaration(
   context: FrameworkStrategyContext,
-  fragment: ComponentFrameworkFragment
+  fragment: ComponentFrameworkFragment,
+  files: ReadonlyMap<string, SourceFile>
 ): Promise<ClassLikeDeclaration | undefined> {
-  const sourceFile = context.sourceFiles.find(
-    (candidate) => candidate.fileName === fragment.declaration.fileName
-  );
-  if (!sourceFile) {
-    return undefined;
-  }
-  let declaration: ClassLikeDeclaration | undefined;
-  function visit(node: Node): void {
-    if (
-      (isClassDeclaration(node) || isClassExpression(node)) &&
+  const sourceFile = files.get(fragment.declaration.fileName);
+  if (!sourceFile) return undefined;
+  const declaration = frameworkNodes(sourceFile).classes.find(
+    (node) =>
       node.getStart(sourceFile) === fragment.declaration.range.start &&
       node.end === fragment.declaration.range.end
-    ) {
-      declaration = node;
-      return;
-    }
-    if (!declaration) {
-      node.forEachChild(visit);
-    }
-  }
-  visit(sourceFile);
+  );
   if (!declaration) {
     return undefined;
   }
-  const symbol = await context.checker.getSymbolOfDeclaration(declaration);
+  const symbol = await frameworkClassSymbol(context.checker, declaration);
   for (const handle of symbol.declarations) {
     const candidate = await handle.resolve();
     if (
@@ -113,39 +115,10 @@ async function canonicalClassDeclaration(
     (_extension, kind: string) =>
       ({js: '.d.ts', mjs: '.d.mts', cjs: '.d.cts'})[kind]!
   );
-  const declarationSource = context.sourceFiles.find(
-    (candidate) => candidate.fileName === declarationFileName
-  );
+  const declarationSource = files.get(declarationFileName);
   const className = fragment.declaration.id.split('#').at(-1);
   return declarationSource?.statements.find(
     (statement): statement is ClassDeclaration =>
       isClassDeclaration(statement) && statement.name?.text === className
   );
-}
-
-function mergeFragment(
-  target: ComponentFrameworkFragment,
-  source: ComponentFrameworkFragment
-): void {
-  for (const framework of source.frameworks) {
-    addUnique(target.frameworks, framework);
-  }
-  for (const registration of source.registrations) {
-    addUnique(target.registrations, registration);
-  }
-  for (const attribute of source.attributes) {
-    addUnique(target.attributes, attribute);
-  }
-  for (const member of source.members) {
-    addUnique(target.members, member);
-  }
-  for (const event of source.events) {
-    addUnique(target.events, event);
-  }
-  for (const evidence of source.evidence) {
-    addUnique(target.evidence, evidence);
-  }
-  for (const issue of source.issues) {
-    addUnique(target.issues, issue);
-  }
 }

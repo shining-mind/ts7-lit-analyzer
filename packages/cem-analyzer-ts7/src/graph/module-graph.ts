@@ -26,6 +26,8 @@ import {
   type Snapshot,
 } from 'typescript/async';
 
+import {mapInBatches} from '../batches.js';
+
 export interface ModuleProvenance {
   moduleSpecifier?: string;
   importerFileName?: string;
@@ -105,6 +107,15 @@ interface PackageHint {
 export async function buildModuleGraph(
   options: ModuleGraphOptions
 ): Promise<ProjectSnapshot & {graph: ModuleGraph}> {
+  const existence = new Map<string, boolean>();
+  function fileExists(file: string): boolean {
+    const cached = existence.get(file);
+    if (cached !== undefined) return cached;
+    const exists = options.fileExists(file);
+    existence.set(file, exists);
+    return exists;
+  }
+
   const resolver = options.createResolver
     ? await options.createResolver()
     : await options.api.createModuleResolver(options.compilerOptions);
@@ -126,63 +137,72 @@ export async function buildModuleGraph(
     );
     const modules = new Map<string, ModuleRecord>();
     const packageHints = new Map<string, PackageHint>();
-    const processed = new Set<string>();
+    let programRootCount = includedRoots.size;
     const queued = new Set(rootFiles);
     let moduleResolutionFallbackCount = 0;
     let pending = [...rootFiles];
 
     while (pending.length > 0) {
       const nextPending: string[] = [];
-      for (const fileName of pending) {
-        if (processed.has(fileName)) {
-          continue;
-        }
-
-        processed.add(fileName);
+      const fresh = pending.filter((fileName) => {
         const previous = previousModules.get(fileName);
+        return !previous || !canReuseModuleResolutions(previous, changedFiles);
+      });
 
-        if (previous && canReuseModuleResolutions(previous, changedFiles)) {
-          modules.set(fileName, {...previous, provenance: []});
+      // Replaying known edges requires no native work. Expand only before
+      // reading new sources, or once at the end for the final program.
+      if (fresh.length && includedRoots.size !== programRootCount) {
+        const next = await options.reload([...includedRoots], current);
+        await retire(current.snapshot);
+        current = next;
+        programRootCount = includedRoots.size;
+      }
 
-          for (const dependency of previous.dependencies) {
-            for (const dependencyFile of dependencyFiles(dependency)) {
-              queueModule(dependencyFile, dependency);
-            }
-          }
-
-          continue;
-        }
-
+      const sources = await mapInBatches(fresh, 64, async (fileName) => {
         const sourceFile =
           await current.project.program.getSourceFile(fileName);
-        if (sourceFile === undefined) {
+        if (!sourceFile)
           throw new Error(`Semantic root was not included: ${fileName}`);
-        }
-        const packageHint = packageHints.get(fileName) ?? previous;
-        const dependencies: ModuleDependency[] = [];
-        modules.set(fileName, {
-          fileName: sourceFile.fileName,
-          ...(packageHint?.packageName
-            ? {packageName: packageHint.packageName}
-            : {}),
-          ...(packageHint?.packageVersion
-            ? {packageVersion: packageHint.packageVersion}
-            : {}),
-          provenance: [],
-          dependencies,
-        });
+        return {sourceFile, dependencies: [] as ModuleDependency[]};
+      });
 
-        for (const specifier of getModuleSpecifiers(sourceFile)) {
-          const result = await resolver.resolveModuleName(
+      const lookups = sources.flatMap((source) =>
+        getModuleSpecifiers(source.sourceFile).map((specifier) => ({
+          source,
+          specifier,
+        }))
+      );
+      // The resolver is directory-based. Only coalesce identical inputs
+      // within this native snapshot. Checker fallbacks remain file-specific.
+      const resolutions = new Map<
+        string,
+        ReturnType<ModuleResolver['resolveModuleName']>
+      >();
+      const dependencies = await mapInBatches(
+        lookups,
+        128,
+        async ({source, specifier}) => {
+          const directory = dirname(source.sourceFile.fileName);
+          const key = JSON.stringify([
+            directory,
             specifier.text,
-            dirname(sourceFile.fileName),
             specifier.resolutionMode,
-            {snapshot: current.snapshot}
-          );
+          ]);
+          let resolution = resolutions.get(key);
+          if (!resolution) {
+            resolution = resolver.resolveModuleName(
+              specifier.text,
+              directory,
+              specifier.resolutionMode,
+              {snapshot: current.snapshot}
+            );
+            resolutions.set(key, resolution);
+          }
+          const result = await resolution;
           const resolved =
             result.resolvedModule ??
             (await current.project.program.getResolvedModule(
-              sourceFile.fileName,
+              source.sourceFile.fileName,
               specifier.text,
               specifier.resolutionMode ?? ModuleKind.None
             ));
@@ -190,65 +210,72 @@ export async function buildModuleGraph(
             moduleSpecifier: specifier.text,
             resolutionMode: specifier.resolutionMode,
           };
-          dependencies.push(dependency);
-
           let resolvedFileName = resolved
             ? normalizeFileName(resolved.resolvedFileName)
             : undefined;
-          if (
-            resolvedFileName === undefined ||
-            !options.fileExists(resolvedFileName)
-          ) {
-            if (options.collectModuleResolutionFallbackCount) {
-              moduleResolutionFallbackCount += 1;
-            }
+          if (!resolvedFileName || !fileExists(resolvedFileName)) {
+            if (options.collectModuleResolutionFallbackCount)
+              moduleResolutionFallbackCount++;
             resolvedFileName = await resolveModuleSourceFileName(
               current.project,
               specifier
             );
           }
-          if (resolvedFileName === undefined) {
-            continue;
-          }
 
+          if (!resolvedFileName) return dependency;
           dependency.resolvedFileName = resolvedFileName;
           dependency.consumerFileName =
             resolved?.originalPath ?? resolvedFileName;
-          if (resolved?.packageId !== undefined) {
+          if (resolved?.packageId) {
             dependency.packageName = resolved.packageId.name;
             dependency.packageVersion = resolved.packageId.version;
           }
-          if (
-            resolved?.packageId !== undefined ||
-            resolved?.isExternalLibraryImport
-          ) {
-            const resolutionInputs = findPackageManifests(
-              [resolvedFileName, dependency.consumerFileName],
-              options.fileExists
-            );
-            if (resolutionInputs.length > 0) {
-              dependency.resolutionInputs = resolutionInputs;
-            }
-          }
-          queueModule(resolvedFileName, dependency);
 
-          const implementationFileName =
-            getImplementationFileName(resolvedFileName);
-          if (
-            implementationFileName &&
-            options.fileExists(implementationFileName)
-          ) {
-            dependency.implementationFileName = implementationFileName;
-            queueModule(implementationFileName, dependency);
+          if (resolved?.packageId || resolved?.isExternalLibraryImport) {
+            const inputs = findPackageManifests(
+              [resolvedFileName, dependency.consumerFileName],
+              fileExists
+            );
+            if (inputs.length) dependency.resolutionInputs = inputs;
           }
+
+          const implementation = getImplementationFileName(resolvedFileName);
+          if (implementation && fileExists(implementation))
+            dependency.implementationFileName = implementation;
+          return dependency;
+        }
+      );
+
+      for (const [index, dependency] of dependencies.entries()) {
+        lookups[index].source.dependencies.push(dependency);
+      }
+
+      // Publish hints and edges in breadth-first order, independent of RPC completion.
+      let cursor = 0;
+      for (const fileName of pending) {
+        const previous = previousModules.get(fileName);
+        if (fresh[cursor] === fileName) {
+          const {sourceFile, dependencies} = sources[cursor++];
+          const hint = packageHints.get(fileName) ?? previous;
+          modules.set(fileName, {
+            fileName: sourceFile.fileName,
+            ...(hint?.packageName ? {packageName: hint.packageName} : {}),
+            ...(hint?.packageVersion
+              ? {packageVersion: hint.packageVersion}
+              : {}),
+            provenance: [],
+            dependencies,
+          });
+        } else {
+          modules.set(fileName, {...previous!, provenance: []});
+        }
+
+        for (const dependency of modules.get(fileName)!.dependencies) {
+          for (const dependencyFile of dependencyFiles(dependency))
+            queueModule(dependencyFile, dependency);
         }
       }
 
-      if (nextPending.length > 0) {
-        const next = await options.reload([...includedRoots], current);
-        await retire(current.snapshot);
-        current = next;
-      }
       pending = nextPending;
 
       function queueModule(
@@ -267,10 +294,7 @@ export async function buildModuleGraph(
           });
         }
         includedRoots.add(canonicalFileName);
-        if (
-          !processed.has(canonicalFileName) &&
-          !queued.has(canonicalFileName)
-        ) {
+        if (!queued.has(canonicalFileName)) {
           queued.add(canonicalFileName);
           nextPending.push(canonicalFileName);
         }
@@ -278,11 +302,12 @@ export async function buildModuleGraph(
     }
 
     addProvenance(rootFiles, modules);
-    if ([...includedRoots].some((fileName) => !modules.has(fileName))) {
+    const prune = [...includedRoots].some((fileName) => !modules.has(fileName));
+    if (prune || programRootCount !== includedRoots.size) {
       const next = await options.reload(
         [
           ...new Set([
-            ...(options.retainProgramRoots ?? []),
+            ...(prune ? (options.retainProgramRoots ?? []) : includedRoots),
             ...modules.keys(),
           ]),
         ],

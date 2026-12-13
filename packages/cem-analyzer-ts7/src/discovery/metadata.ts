@@ -14,6 +14,7 @@ import {
   type SourceFile,
 } from 'typescript/ast';
 
+import {mapInBatches} from '../batches.js';
 import {
   AnalysisCapability,
   markAnalysisComplete,
@@ -58,19 +59,36 @@ export async function createMetadataContext(
     ...rootFiles,
     ...graph.modules.map((module) => module.fileName),
   ]);
-  const sourceFiles = [];
-  for (const fileName of fileNames) {
-    const sourceFile = await program.getSourceFile(fileName);
-    if (sourceFile) {
-      sourceFiles.push(sourceFile);
-    }
-  }
+  const files = await mapInBatches([...fileNames], 64, (name) =>
+    program.getSourceFile(name)
+  );
+  const sourceFiles = files.filter((file) => file !== undefined);
+
   return {
     program,
     checker: program.getProject().checker,
     sourceFiles,
     ...options,
   };
+}
+
+// Apply the same publication gate before eager member collection and
+// during merge. Unregistered bases still contribute inherited metadata.
+export async function componentMetadata(
+  program: Program,
+  evidence: DeclarationEvidence,
+  fragment: ComponentFrameworkFragment
+) {
+  const classDeclaration = await findClassDeclaration(program, evidence);
+  const documentation = classDeclaration
+    ? collectClassDocumentation(classDeclaration)
+    : undefined;
+  if (
+    documentation?.ignored ||
+    (!fragment.registrations.length && !documentation?.tagName)
+  )
+    return undefined;
+  return {classDeclaration, documentation};
 }
 
 export async function mergeComponentMetadata(
@@ -83,23 +101,18 @@ export async function mergeComponentMetadata(
   const fragmentsByDeclaration = new Map(
     fragments.map((fragment) => [fragment.declaration.id, fragment])
   );
-  const result: WebComponentRecord[] = [];
-
-  for (const component of components) {
+  const result = await mapInBatches(components, 32, async (component) => {
     const fragment = fragmentsByDeclaration.get(
       component.declarationEvidence.id
     );
-    if (!fragment) continue;
-    const classDeclaration = await findClassDeclaration(
+    if (!fragment) return undefined;
+    const candidate = await componentMetadata(
       context.program,
-      component.declarationEvidence
+      component.declarationEvidence,
+      fragment
     );
-    const documentation = classDeclaration
-      ? collectClassDocumentation(classDeclaration)
-      : undefined;
-    if (documentation?.ignored) continue;
-    if (fragment.registrations.length === 0 && !documentation?.tagName)
-      continue;
+    if (!candidate) return undefined;
+    const {classDeclaration, documentation} = candidate;
     const baseDocumentation = classDeclaration
       ? await collectBaseDocumentation(
           classDeclaration,
@@ -107,18 +120,17 @@ export async function mergeComponentMetadata(
           context
         )
       : [];
-    result.push(
-      await mergeComponent(
-        component,
-        fragment,
-        documentation,
-        baseDocumentation,
-        context,
-        fragmentsByDeclaration
-      )
+    return mergeComponent(
+      component,
+      fragment,
+      documentation,
+      baseDocumentation,
+      context,
+      fragmentsByDeclaration
     );
-  }
-  return result;
+  });
+
+  return result.filter((record) => record !== undefined);
 }
 
 async function mergeComponent(
@@ -168,8 +180,9 @@ async function mergeComponent(
       ) ?? [])
     );
   }
+  const evidence = await memberNodes(context.program, component.members);
   for (const semantics of component.members) {
-    const node = await findEvidenceNode(context.program, semantics.declaration);
+    const node = evidence.get(semantics.declaration);
     const documentationHost =
       node?.parent && isExpressionStatement(node.parent) ? node.parent : node;
     if (!documentationHost) continue;
@@ -413,6 +426,45 @@ async function resolveBaseClass(
     return undefined;
   }
   return {declaration: baseDeclaration, name: baseSymbol.name};
+}
+
+// Match all member ranges of a source in one walk, keeping the first
+// matching node just like findEvidenceNode. Avoid rescanning a wide class.
+async function memberNodes(
+  program: Program,
+  members: WebComponentRecord['members']
+): Promise<Map<DeclarationEvidence, Node>> {
+  const byFile = Map.groupBy(members, (member) => member.declaration.fileName);
+  const result = new Map<DeclarationEvidence, Node>();
+  for (const [fileName, group] of byFile) {
+    const file = await program.getSourceFile(fileName);
+    if (!file) continue;
+    const pending = Map.groupBy(
+      group,
+      (member) => member.declaration.range.start
+    );
+
+    function visit(node: Node): void {
+      if (!pending.size) return;
+      if (node.kind !== SyntaxKind.SourceFile) {
+        const start = node.getStart(file);
+        const matches = pending.get(start);
+        if (matches) {
+          for (const {declaration} of matches) {
+            if (node.end === declaration.range.end && !result.has(declaration))
+              result.set(declaration, node);
+          }
+          if (matches.every((member) => result.has(member.declaration)))
+            pending.delete(start);
+        }
+      }
+      node.forEachChild(visit);
+    }
+
+    visit(file);
+  }
+
+  return result;
 }
 
 async function findClassDeclaration(

@@ -1,20 +1,18 @@
-import type {SourceFile} from 'typescript/ast';
-
+import {mapInBatches} from '../batches.js';
 import type {
   AnalysisIssue,
   ConsumerProvenance,
-  DeclarationEvidence,
   DiscoveryResult,
   PackageIdentity,
   WebComponentRecord,
 } from '../contracts.js';
-import {mergeComponentMetadata, type MetadataContext} from './metadata.js';
-import type {BaseDocumentationCache} from './base-documentation-cache.js';
 import {
-  getImplementationFileName,
-  type ModuleGraph,
-  type ModuleRecord,
-} from '../graph/module-graph.js';
+  componentMetadata,
+  mergeComponentMetadata,
+  type MetadataContext,
+} from './metadata.js';
+import type {BaseDocumentationCache} from './base-documentation-cache.js';
+import type {ModuleGraph, ModuleRecord} from '../graph/module-graph.js';
 import type {ComponentCollector} from '../semantics/collector.js';
 import type {SnapshotServices} from '../semantics/index.js';
 import {registerRecordSuccessors} from './successors.js';
@@ -53,17 +51,13 @@ export async function createDiscoveryResult(
     message: `Cannot resolve '${module.moduleSpecifier}' from '${module.fileName}'.`,
     fileName: module.fileName,
   }));
-  const collected: WebComponentRecord[] = [];
-  const componentIds = new Set<string>();
-  const collectedById = new Map<string, WebComponentRecord>();
-  const sourceFiles: SourceFile[] = [];
   const modulesByFile = new Map(
     graph.modules.map((module) => [module.fileName, module])
   );
-  for (const module of graph.modules) {
-    const sourceFile = await program.getSourceFile(module.fileName);
-    if (sourceFile) sourceFiles.push(sourceFile);
-  }
+  const files = await mapInBatches(graph.modules, 64, (module) =>
+    program.getSourceFile(module.fileName)
+  );
+  const sourceFiles = files.filter((file) => file !== undefined);
 
   const metadataContext: MetadataContext = {
     program,
@@ -75,10 +69,11 @@ export async function createDiscoveryResult(
       : {}),
   };
   const fragments = await collectFrameworkMetadata(metadataContext);
+  const byId = new Map(
+    fragments.map((fragment) => [fragment.declaration.id, fragment])
+  );
   const candidates =
-    (options?.filterCandidates ?? true)
-      ? buildCandidateIds(fragments)
-      : undefined;
+    (options?.filterCandidates ?? true) ? new Set(byId.keys()) : undefined;
   for (const fragment of fragments) {
     if (
       fragment.registrations.some((registration) =>
@@ -90,43 +85,59 @@ export async function createDiscoveryResult(
     }
   }
 
-  for (const module of graph.modules) {
-    if (
-      previous &&
-      previous.moduleFiles.has(module.fileName) &&
-      !filesToCollect.has(module.fileName)
-    ) {
-      continue;
-    }
-    for (const component of await collector.collectSourceFile(
-      module.fileName,
-      candidates ? {candidates} : {}
-    )) {
-      const id = component.declarationEvidence.id;
-      const provenance = consumerProvenanceEntry(
-        module,
-        component.declarationEvidence.exportName ?? component.declaration.name
-      );
-      const existing = collectedById.get(id);
-      if (!existing) {
-        componentIds.add(id);
-        const declarationModule = modulesByFile.get(
-          component.declarationEvidence.fileName
-        );
-        const packageIdentity = declarationModule
-          ? getPackageIdentity(declarationModule)
-          : undefined;
-        if (packageIdentity) {
-          component.declarationEvidence.package = packageIdentity;
-        }
-        component.consumerProvenance = [provenance];
-        collectedById.set(id, component);
-        collected.push(component);
-      } else {
-        addConsumerProvenance(existing, provenance);
-      }
-    }
+  const inputs = graph.modules.filter(
+    (module) =>
+      !previous?.moduleFiles.has(module.fileName) ||
+      filesToCollect.has(module.fileName)
+  );
+  const targets = await collector.exportedClasses(
+    inputs.map((module) => module.fileName),
+    candidates
+  );
+  const seen = new Set<string>();
+  const unique = targets.filter(({declarationEvidence: {id}}) => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const eligible = candidates
+    ? await mapInBatches(unique, 32, ({declarationEvidence}) =>
+        componentMetadata(
+          program,
+          declarationEvidence,
+          byId.get(declarationEvidence.id)!
+        )
+      )
+    : undefined;
+  const collected = await mapInBatches(
+    unique.filter((_, i) => !eligible || eligible[i]),
+    8,
+    (target) => collector.collectClass(target, true)
+  );
+  const collectedById = new Map(
+    collected.map((record) => [record.declarationEvidence.id, record])
+  );
+
+  for (const component of collected) {
+    const declarationModule = modulesByFile.get(
+      component.declarationEvidence.fileName
+    );
+    const identity = declarationModule && getPackageIdentity(declarationModule);
+    if (identity) component.declarationEvidence.package = identity;
   }
+
+  for (const {fileName, declarationEvidence} of targets) {
+    const component = collectedById.get(declarationEvidence.id);
+    if (!component) continue;
+    addConsumerProvenance(
+      component,
+      consumerProvenanceEntry(
+        modulesByFile.get(fileName)!,
+        declarationEvidence.exportName ?? component.declaration.name
+      )
+    );
+  }
+
   const components = await mergeComponentMetadata(
     collected,
     metadataContext,
@@ -160,23 +171,6 @@ export async function createDiscoveryResult(
       ? {moduleResolutionFallbackCount: graph.moduleResolutionFallbackCount}
       : {}),
   };
-}
-
-function buildCandidateIds(
-  fragments: readonly {declaration: DeclarationEvidence}[]
-): ReadonlySet<string> {
-  const candidates = new Set<string>();
-  for (const fragment of fragments) {
-    candidates.add(fragment.declaration.id);
-    const implementationFileName = getImplementationFileName(
-      fragment.declaration.fileName
-    );
-    if (implementationFileName) {
-      const className = fragment.declaration.id.split('#').at(-1);
-      candidates.add(`${implementationFileName}#${className}`);
-    }
-  }
-  return candidates;
 }
 
 export function isUnaffected(
@@ -282,32 +276,32 @@ export function addConsumerProvenance(
 }
 
 /**
- * Accumulates consumer-facing export/module provenance for an enriched record by
- * scanning the given modules for exports that resolve to its declaration. Used
- * by lazy enrichment, where collection is per-component rather than per-module.
+ * Resolve all requested aliases in one scan. Member semantics were already
+ * collected for each declaration and are independent of its export names.
  */
 export async function collectConsumerProvenance(
-  component: WebComponentRecord,
+  components: readonly WebComponentRecord[],
   modules: readonly ModuleRecord[],
   collector: ComponentCollector
 ): Promise<void> {
-  const id = component.declarationEvidence.id;
-  const candidates = new Set([id]);
-  for (const module of modules) {
-    for (const collected of await collector.collectSourceFile(module.fileName, {
-      candidates,
-      materializeTypes: false,
-    })) {
-      if (collected.declarationEvidence.id === id) {
-        addConsumerProvenance(
-          component,
-          consumerProvenanceEntry(
-            module,
-            collected.declarationEvidence.exportName ??
-              component.declaration.name
-          )
-        );
-      }
-    }
+  if (!components.length) return;
+  const byId = new Map(
+    components.map((record) => [record.declarationEvidence.id, record])
+  );
+  const byFile = new Map(modules.map((module) => [module.fileName, module]));
+  const targets = await collector.exportedClasses(
+    [...byFile.keys()],
+    new Set(byId.keys())
+  );
+
+  for (const {fileName, declarationEvidence} of targets) {
+    const component = byId.get(declarationEvidence.id)!;
+    addConsumerProvenance(
+      component,
+      consumerProvenanceEntry(
+        byFile.get(fileName)!,
+        declarationEvidence.exportName ?? component.declaration.name
+      )
+    );
   }
 }
