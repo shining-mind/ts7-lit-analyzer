@@ -1,0 +1,118 @@
+# VS Code vertical slice: PR 1 implementation review
+
+Date: 2026-12-13
+
+## Scope and verdict
+
+Reviewed tasks 1.1–3.3: the native-preview compatibility probe, core-owned editor connection, server-program adoption, connection lifecycle, and native project routing. Editor feature delivery and runtime-complete VSIX packaging belong to later PRs and were not treated as omissions here.
+
+**Request changes:** two P2 issues remain. The main implementation follows the proposed ownership boundaries, and the standard validation set passes, but connection readiness is weaker than the compatibility contract and task 3.3 does not yet exercise its required native-routing scenarios.
+
+## Findings
+
+### [P2] A successful handshake does not establish default-project access
+
+`packages/analyzer-core/src/editor.ts:37-41` considers the connection compatible after acquiring and releasing a canonical snapshot. It never calls or validates `snapshot.getDefaultProjectForFile`. `packages/vscode-extension/src/host/native-connection.ts:119-131` then publishes `ready` immediately after this handshake.
+
+Consequently, a sufficiently new SDK whose snapshot transport works but whose project lookup is missing or incompatible is reported as ready. Routing fails only later, contrary to `design.md`'s requirement that runtime compatibility include “a canonical snapshot with project access” and task 3.1's sufficient-version/incompatible-API case.
+
+A minimal runtime reproduction with `API.fromLSPConnection` returning a snapshot that supports only `dispose()` produced:
+
+```text
+Connection accepted without default-project API: yes
+```
+
+A subsequent `connection.defaultProject('/app.ts')` rejected because the method was absent; cleanup still closed the client once.
+
+The existing incompatible-protocol tests cover a failing snapshot handshake and a failing `connectEditor`, but not this partial API. Extend the readiness boundary to prove project lookup for a host-supplied file, or defer `ready` until the first real association succeeds. Add missing and throwing default-project regressions and verify that no incompatible connection becomes active or leaks its client. Reopen task 3.1 until this case is covered.
+
+### [P2] The checked native-routing task omits required scenarios
+
+Task 3.3 explicitly requires inferred, multiply included, referenced, and multi-root documents, reassociation, and LRU recovery through the server default-project boundary. The current evidence does not cover that combination:
+
+- `packages/vscode-extension/fixtures/native-preview/probe.mjs:64-90` exercises `NativeProjectRouter` only for one configured document in one workspace.
+- `packages/vscode-extension/src/test/native-connection.test.ts:184-219` uses a mocked connection. Its workspace check supplies two labels for the same fake project, and its stale-route check replaces the entire connection rather than changing the server's selected project within one connection.
+- `packages/analyzer-core/test/editor.test.ts` provides useful configured, inferred, multiply included, referenced, and changed-graph coverage, but substitutes canonical snapshot acquisition with synthetic `createSnapshot` calls. It does not exercise the native-preview router or host LRU boundary.
+- Existing real-host multi-project and LRU tests instantiate `SpawnedProjectRouter`, so they preserve the old orchestration contract but cannot establish the new native routing behavior required by the PR 1 exit criteria.
+
+Add native-path coverage for the missing scenarios, including actual workspace identity, a changed default association without relying on a new connection epoch, and eviction/recreation behind the existing `ProjectRouter` boundary. The production router can remain unchanged during PR 1 as designed. Reopen task 3.3 until the listed scenarios have explicit evidence.
+
+## Verified behavior
+
+The implementation otherwise matches the reviewed first-stage requirements:
+
+- The pinned probe records VS Code 1.140.0, native-preview 1.0.2, TypeScript 7.1.0-beta, archive integrity, isolated profiles, an old-SDK negative control, unsaved cross-document updates, and a real same-SDK restart.
+- SemVer precedence, rejection before pipe creation for old SDKs, bounded retries, late-connection disposal, repeated shutdown, and stale disconnect handling are implemented and tested.
+- Connection epochs isolate repeated native IDs. Project disposal is independent, pending work and readers are drained, and the shared client closes once after project cleanup.
+- Supplied programs use their existing project membership, references, resolved modules, and checker. Scope/overlay mutation and replacement-program creation are rejected on that path; unavailable graph evidence does not silently create a substitute program.
+- The spawned CLI, registry, standalone discovery, and existing production editor orchestration remain operational.
+
+Checks run during this review:
+
+- `pnpm build` — passed.
+- `pnpm typecheck` — passed.
+- `pnpm lint` — passed with zero warnings and errors.
+- `pnpm format:check` — passed.
+- `node --test packages/analyzer-core/test/editor.test.ts` — 7/7 passed.
+- Full `pnpm test` — passed, including packaging, standalone discovery/registry coverage, and 28 real Extension Development Host tests. The three established legacy skips remained skipped.
+- `pnpm exec openspec validate --all --strict` — 9 items passed.
+- `git diff --check` — passed.
+
+## Verification limits
+
+The separate `probe:native-preview` command was not rerun because `NATIVE_PREVIEW_VSIX` was not available in the review environment. Its recorded results and executable fixture were reviewed; the ordinary `pnpm test` host suite does not execute that probe.
+
+No new performance comparison was run. Task 1.1 intentionally keeps timings out of version control, so its baseline measurements were not available as review evidence; the final comparison remains task 6.1.
+
+No implementation files were changed during review.
+
+## Implementation follow-up — 2026-12-13
+
+Reopened tasks 3.1 and 3.3 for the two findings. Both were checked again after the following changes. This section records the implementer's verification and leaves the original review intact.
+
+- **3.1 — Project access before readiness.** The host supplies an open source path on each connection attempt. Core performs an actual default-project lookup and checks its identity before returning a connection. Missing, throwing, empty and malformed lookups reject the handshake. The [core tests](../../../packages/analyzer-core/test/server.test.ts) verify single release of both the snapshot and client. The host test checks the forwarded path, bounded retries and absence of a `ready` event after failed handshakes.
+- **3.3 — Native project routing.** The [isolated probe](../../../packages/vscode-extension/fixtures/native-preview/probe.mjs) uses a real two-folder workspace. It compares a multiply included file's route to an independent server query, checks a referenced component's configuration and consumer visibility, and exercises the host association registry with one resident slot. A config edit changes an inferred file's default project without replacing the connection. The old association fails and the new one opens successfully.
+
+`node --test packages/analyzer-core/test/editor.test.ts` passed all 11 tests. The independent project-association probe and two consecutive multi-root `probe:native-preview` runs passed, including the bundled SDK rejection, unsaved binding change and same-SDK restart. See [reproduction and scope](../../../docs/research/2026-12-13-native-preview.md). Production integration remains part of PR 2.
+
+The full `pnpm test` run passed 536 tests, including 28 Extension Development Host tests. Three existing legacy tests were skipped.
+
+## Reviewer verification after fixes — 2026-12-13
+
+**Both findings are resolved. No remaining PR 1 review findings.**
+
+- **Project access before readiness:** `connectEditor` now requires an open editor filename and performs `defaultProject` before returning. `ServerConnection.association` rejects empty or non-string project IDs and invalid current directories. Missing, throwing, empty, and malformed lookups all have regressions that verify snapshot disposal and one client close. `NativeConnection` forwards the filename on every attempt, and the incompatible-protocol test verifies that no `ready` state is published.
+- **Native routing coverage:** the executable probe now creates a real two-folder workspace with same-named root configurations, a multiply included file, and a referenced project. It checks the selected route against an independent canonical query, exercises inferred-to-configured reassociation on the same connection, rejects the old association, and uses `ProjectAssociationRegistry` with one resident slot to verify eviction and native-session recovery. The production spawned router remains unchanged as required for this stage.
+
+Independent checks after the fixes:
+
+- `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — passed.
+- `node --test packages/analyzer-core/test/editor.test.ts` — 11/11 passed.
+- Full `pnpm test` — passed, including 28 real Extension Development Host tests; the three established legacy skips remained skipped.
+- `pnpm exec openspec validate --all --strict` — 9 items passed.
+- `git diff --check` — passed.
+
+The separate native-preview probe was still not rerun in this review session because `NATIVE_PREVIEW_VSIX` was unavailable. Resolution of the real-host coverage finding relies on the new executable scenarios and the implementer's recorded two successful probe runs above. No performance comparison was repeated; task 6.1 remains the final performance gate.
+
+## Implementation follow-up after the boundary change
+
+The earlier review refers to the previous `editor.ts` entry point. The [server API](../../../packages/analyzer-core/src/server/connection.ts) now attaches without an open file. The [extension](../../../packages/vscode-extension/src/host/native-connection.ts) performs the open-file lookup before publishing `ready` and closes failed or superseded candidates. The current core regression command is `node --test packages/analyzer-core/test/server.test.ts`. The native-preview probe passed again after this change.
+
+## Reviewer verification of the server-boundary rework — 2026-12-13
+
+**Pass. No new or remaining PR 1 review findings.** This section supersedes the entry-point names and focused-test commands in the earlier sections; the original findings remain as history.
+
+- Core now exposes `connectToServer(pipe)` through `@ts7-lit-analyzer/analyzer-core/server`. Attaching requires neither an editor file nor VS Code state. `ServerConnectionImpl` retains connection epochs, canonical default-project lookup, association revalidation, independent project leases, pending-work draining, and single client shutdown.
+- The extension owns file-specific readiness. `NativeConnection.tryConnect` requires a successful open-file lookup, disposes every failed candidate, and rechecks cancellation and SDK currency before publishing the connection. New regressions cover three failed lookups, disposal of all three candidates, and a project lookup that finishes after a same-SDK restart.
+- The package export exposes only `connectToServer` at runtime plus its TypeScript contracts. Packaging verification imports the new subpath from the isolated consumer and explicitly rejects the removed `./editor` export and a VS Code dependency in core.
+- The proposal design, architecture guides, registry guide, extension guide, and research now describe the revised ownership split consistently. The existing native-routing and supplied-program coverage remains intact.
+
+Checks run against the reworked implementation:
+
+- `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — passed.
+- `node --test packages/analyzer-core/test/server.test.ts` — 11/11 passed.
+- Full `pnpm test` — passed, including the isolated package consumer and 30 real Extension Development Host tests; the three established legacy skips remained skipped.
+- `pnpm exec openspec validate --all --strict` — 9 items passed.
+- `git diff --check` — passed.
+
+The separate native-preview probe was not rerun in this review session because `NATIVE_PREVIEW_VSIX` remained unavailable; the implementation follow-up records another successful run after this rework. No performance comparison was repeated, and task 6.1 remains the final performance gate. No implementation files were changed during review.

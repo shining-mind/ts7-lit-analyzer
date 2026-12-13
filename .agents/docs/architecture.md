@@ -9,7 +9,7 @@ Read this document before deciding where code should live or which package owns 
 - `packages/analyzer-cli/` owns command-line configuration, project and file selection, output, and exit codes. It consumes the shared core rather than implementing analysis independently.
 - `packages/vscode-extension/` owns editor activation, providers, transport, grammars, settings, and Extension Host integration. It consumes shared analysis results and must not duplicate analyzer semantics.
 
-The engine has no workspace dependency. The core owns one TS7 client per registry session and embeds discovery on the same project context. Keep the native integration contract in `cem-analyzer-ts7/embedded`. Keep native objects out of the root session interfaces, CEM records, registry views and host results.
+The engine has no workspace dependency. The core owns one TS7 client per spawned registry session or per shared `analyzer-core/server` connection. Server-backed project sessions use independent leases. Keep the server entry point usable from Node.js without editor state. The extension checks readiness for open files. Core embeds discovery on the same project context. Keep the native integration contract in `cem-analyzer-ts7/embedded`. Keep native objects out of the root session interfaces, CEM records, registry views and host results.
 
 ## Snapshot ownership
 
