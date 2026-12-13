@@ -12,14 +12,12 @@ import {
   type DiscoveryScopeOptions,
   type DiscoverySession,
   type DiscoveryTimingInfo,
-  type FrameworkName,
   type LazyDiscoverySession,
   type MemberTypeQuery,
   type SemanticReference,
   type SourceOverlay,
   type SourceRange,
   type TaggedTemplateRecord,
-  type TemplateBindingSemantics,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 import {
@@ -107,11 +105,6 @@ export interface RegistrySession {
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TaggedTemplateRecord[]>;
-
-  /** Returns template-binding semantics for a registered framework strategy. */
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics;
 
   /** Materializes checker-provided display text for a semantic reference. */
   getTypeText(
@@ -378,13 +371,6 @@ class RegistrySessionImpl implements LazyRegistrySession {
   ): Promise<TaggedTemplateRecord[]> {
     this.ensureActive();
     return this.engine.extractTaggedTemplates(fileName, options);
-  }
-
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics {
-    this.ensureActive();
-    return this.engine.getTemplateBindingSemantics(framework);
   }
 
   async getTypeText(

@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {
-  createDiscoverySession,
-  type DiscoverySession,
-  type SemanticReference,
-} from '../dist/index.js';
+import {createDiscoverySession} from '../dist/index.js';
 import type {SnapshotFactory} from '../dist/session/snapshot-factory.js';
 
 const fileName = '/virtual/index.ts';
@@ -60,18 +56,6 @@ function options(text: string) {
       })),
     ],
   };
-}
-
-async function referenceAt(
-  session: DiscoverySession,
-  source: string,
-  needle: string
-): Promise<SemanticReference> {
-  const position = source.indexOf(needle);
-  assert.notEqual(position, -1);
-  const reference = await session.getTypeAtPosition(fileName, position + 1);
-  assert.ok(reference);
-  return reference;
 }
 
 test('session resolves canonical ordinary and static Lit tag identities', async () => {
@@ -141,159 +125,6 @@ html\`<p></p>\`;
     assert.equal(records[0]?.tag.declaration?.package?.name, 'lit-html');
     assert.equal(records[5]?.tag.declaration?.package?.name, 'lit-html');
     assert.equal(records[6]?.tag.declaration?.package, undefined);
-  } finally {
-    await session.dispose();
-  }
-});
-
-test('session detects possible static values from real checker types', async () => {
-  const source = `
-import {html} from 'lit';
-import {html as staticHtml, literal, unsafeStatic} from 'lit/static-html.js';
-import type {StaticValue} from 'lit-html/static.js';
-type StaticAlias = StaticValue;
-interface ExtendedStatic extends StaticValue {}
-declare const aliasValue: StaticAlias;
-declare const extendedValue: ExtendedStatic;
-declare const intersectionValue: StaticValue & {readonly extra?: string};
-function acceptStatic<T extends StaticValue>(staticParameter: T) {
-  staticParameter;
-}
-function acceptString<T extends string>(ordinaryParameter: T) {
-  ordinaryParameter;
-}
-function acceptUnknown<T>(unconstrainedParameter: T) {
-  unconstrainedParameter;
-}
-function acceptConditionalStatic<T extends StaticValue>(
-  conditionalStaticParameter: T extends StaticValue ? T : string
-) {
-  conditionalStaticParameter;
-}
-function acceptConditionalString<T extends string>(
-  conditionalStringParameter: T extends string ? T : number
-) {
-  conditionalStringParameter;
-}
-const ordinary = 'value';
-const staticLiteral = literal\`div\`;
-const staticUnsafe = unsafeStatic('div');
-aliasValue;
-extendedValue;
-intersectionValue;
-html\`<p>\${ordinary}</p>\`;
-staticHtml\`<\${staticLiteral}></\${staticLiteral}>\`;
-staticHtml\`<p>\${staticUnsafe}</p>\`;
-`;
-  const session = await createDiscoverySession(options(source));
-
-  try {
-    const ordinary = await referenceAt(session, source, 'ordinary}</p>');
-    const staticLiteral = await referenceAt(session, source, 'staticLiteral}>');
-    const staticUnsafe = await referenceAt(
-      session,
-      source,
-      'staticUnsafe}</p>'
-    );
-    const aliasValue = await referenceAt(session, source, 'aliasValue;');
-    const extendedValue = await referenceAt(session, source, 'extendedValue;');
-    const intersectionValue = await referenceAt(
-      session,
-      source,
-      'intersectionValue;'
-    );
-    const staticParameter = await referenceAt(
-      session,
-      source,
-      'staticParameter;'
-    );
-    const ordinaryParameter = await referenceAt(
-      session,
-      source,
-      'ordinaryParameter;'
-    );
-    const unconstrainedParameter = await referenceAt(
-      session,
-      source,
-      'unconstrainedParameter;'
-    );
-    const conditionalStaticParameter = await referenceAt(
-      session,
-      source,
-      'conditionalStaticParameter;'
-    );
-    const conditionalStringParameter = await referenceAt(
-      session,
-      source,
-      'conditionalStringParameter;'
-    );
-
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(ordinary),
-      false
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(staticLiteral),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(staticUnsafe),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(aliasValue),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(extendedValue),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(intersectionValue),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(staticParameter),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(ordinaryParameter),
-      false
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(unconstrainedParameter),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(conditionalStaticParameter),
-      true
-    );
-    assert.equal(
-      await session
-        .getTemplateBindingSemantics('lit')
-        .mayBeStaticValue(conditionalStringParameter),
-      false
-    );
   } finally {
     await session.dispose();
   }

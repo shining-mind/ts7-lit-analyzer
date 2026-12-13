@@ -137,35 +137,6 @@ export interface MemberTypeQuery {
   reference: SemanticReference;
 }
 
-export type BooleanBindingCompatibility =
-  'compatible' | 'incompatible-source' | 'incompatible-target' | 'incomplete';
-
-export type EventListenerCompatibility =
-  'compatible' | 'incompatible' | 'incomplete';
-
-export type BindingValueClassification =
-  'ordinary' | 'unsupported' | 'incomplete';
-
-export interface TemplateBindingSemantics {
-  classifyBindingValue(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<BindingValueClassification>;
-  mayBeStaticValue(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<boolean>;
-  checkBooleanBinding(
-    source: SemanticReference,
-    target: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<BooleanBindingCompatibility>;
-  checkEventListener(
-    reference: SemanticReference,
-    options?: DiscoveryOperationOptions
-  ): Promise<EventListenerCompatibility>;
-}
-
 export interface VirtualSourceFile {
   fileName: string;
   text: string;

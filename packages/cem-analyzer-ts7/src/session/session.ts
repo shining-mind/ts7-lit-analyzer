@@ -10,14 +10,12 @@ import type {
   DiscoveryResult,
   DiscoveryScopeOptions,
   DiscoveryTimingInfo,
-  FrameworkName,
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
   SourceOverlay,
   SourceRange,
   TaggedTemplateRecord,
-  TemplateBindingSemantics,
   WebComponentRecord,
 } from '../contracts.js';
 import {
@@ -47,7 +45,6 @@ import {SnapshotRetention} from './snapshot-retention.js';
 import {assertNotCancelled} from './operations.js';
 import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
 import {
-  builtInFrameworkStrategies,
   collectFrameworkMetadata,
   type ComponentFrameworkFragment,
 } from '../strategies/index.js';
@@ -90,9 +87,6 @@ export interface DiscoverySession {
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TaggedTemplateRecord[]>;
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics;
   getTypeText(
     reference: SemanticReference,
     options?: DiscoveryOperationOptions
@@ -842,58 +836,6 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
           state.semantics.registerNodeAtRange(canonicalFileName, range, node),
       });
     });
-  }
-
-  getTemplateBindingSemantics(
-    framework: FrameworkName
-  ): TemplateBindingSemantics {
-    const templateSemantics = builtInFrameworkStrategies.find(
-      (strategy) => strategy.name === framework
-    )?.templateSemantics;
-    if (!templateSemantics) {
-      throw new Error(
-        `Template binding semantics are unavailable for framework '${framework}'.`
-      );
-    }
-    return {
-      classifyBindingValue: (reference, options) =>
-        this.readSnapshot(options, async ({semantics}) =>
-          templateSemantics.classifyBindingValue(
-            semantics.checker,
-            await semantics.resolveType(reference)
-          )
-        ),
-      mayBeStaticValue: (reference, options) =>
-        this.readSnapshot(options, async ({semantics}) =>
-          templateSemantics.mayBeStaticValue(
-            semantics.checker,
-            await semantics.resolveType(reference)
-          )
-        ),
-      checkBooleanBinding: (source, target, options) =>
-        this.readSnapshot(options, async ({semantics}) => {
-          // A failed lookup must not release the snapshot under its sibling.
-          const [sourceType, targetType] = await Promise.allSettled([
-            semantics.resolveType(source),
-            semantics.resolveType(target),
-          ]);
-
-          if (sourceType.status === 'rejected') throw sourceType.reason;
-          if (targetType.status === 'rejected') throw targetType.reason;
-          return templateSemantics.checkBooleanBinding(
-            semantics.checker,
-            sourceType.value,
-            targetType.value
-          );
-        }),
-      checkEventListener: (reference, options) =>
-        this.readSnapshot(options, async ({semantics}) =>
-          templateSemantics.checkEventListener(
-            semantics.checker,
-            await semantics.resolveType(reference)
-          )
-        ),
-    };
   }
 
   getTypeText(
