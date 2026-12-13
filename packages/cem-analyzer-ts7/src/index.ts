@@ -10,6 +10,7 @@ export type {
   ConsumerProvenance,
   DeclarationEvidence,
   DiscoveryResult,
+  DiscoveryScopeOptions,
   DocumentationEvidence,
   EventListenerCompatibility,
   FrameworkName,

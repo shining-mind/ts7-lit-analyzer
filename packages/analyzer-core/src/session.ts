@@ -3,6 +3,7 @@ import {
   type DiscoveryOperationOptions,
   type DiscoveryOptions,
   type DiscoveryResult,
+  type DiscoveryScopeOptions,
   type DiscoverySession,
   type DiscoveryTimingInfo,
   type FrameworkName,
@@ -156,7 +157,7 @@ export interface LazyRegistrySession extends RegistrySession {
    */
   collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<RegistryView>;
 
   /**
@@ -232,7 +233,7 @@ class RegistrySessionImpl implements LazyRegistrySession {
 
   async collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<RegistryView> {
     this.ensureActive();
     return this.apply(await this.lazyEngine().collectScope(files, options));

@@ -135,7 +135,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     if (this.registry.eagerness === 'lazy') {
       view = await (this.registry as LazyRegistrySession).collectScope(
         [fileName],
-        options
+        {...options, projectSourcesOnly: true}
       );
     } else {
       view = await this.registry.collect(options);

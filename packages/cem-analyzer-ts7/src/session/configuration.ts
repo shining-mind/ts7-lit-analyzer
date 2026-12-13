@@ -69,6 +69,10 @@ export class SessionConfiguration {
     return this.roots.includes(canonical);
   }
 
+  isStandaloneRoot(fileName: string): boolean {
+    return this.options.mode === 'standalone' && this.includesRoot(fileName);
+  }
+
   fileExists(fileName: string, overlays: ReadonlyMap<string, string>): boolean {
     const absolute = this.absolutePath(fileName);
     return (

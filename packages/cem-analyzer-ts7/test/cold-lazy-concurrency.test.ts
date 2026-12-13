@@ -5,7 +5,7 @@ import type {DiscoveryResult} from '../dist/contracts.js';
 import type {InitialProgramCache} from '../dist/session/initial-program.js';
 import {
   createDiscoverySession,
-  type DiscoveryOptions,
+  type StandaloneDiscoveryOptions,
   type LazyDiscoverySession,
 } from '../dist/session/index.js';
 import type {SnapshotFactory} from '../dist/session/snapshot-factory.js';
@@ -16,7 +16,9 @@ const plain = 'declare const html: any; html`<p>old</p>`;';
 const edited = plain.replace('old', 'edited');
 const updated = plain.replace('old', 'new');
 
-function options(withImport = false): DiscoveryOptions & {eagerness: 'lazy'} {
+function options(
+  withImport = false
+): StandaloneDiscoveryOptions & {eagerness: 'lazy'} {
   return {
     mode: 'standalone',
     eagerness: 'lazy',
@@ -334,13 +336,19 @@ test('abort after queue admission preserves validated imports and overlay conten
 
     try {
       assert.equal(await session.validateProjectSourceFile(localFile), true);
+      const {initialPrograms} = session as unknown as {
+        initialPrograms: InitialProgramCache;
+      };
+      const invalidate = initialPrograms.invalidate.bind(initialPrograms);
+      initialPrograms.invalidate = async () => {
+        await invalidate();
+        controller.abort(reason);
+      };
       const pending = remove
         ? session.removeOverlays([fileName], {signal: controller.signal})
         : session.update([{fileName, text: edited}], {
             signal: controller.signal,
           });
-      await Promise.resolve();
-      controller.abort(reason);
       await assert.rejects(pending, (error) => error === reason);
 
       assert.equal(session.isProjectSourceFile(localFile), true);
@@ -408,5 +416,39 @@ test('active scope expansion and import removal commit in request order', async 
     } finally {
       await session.dispose();
     }
+  }
+});
+
+test('queued removal drops only the import lost from a multi-root project', async () => {
+  const otherRoot = '/virtual/other.ts';
+  const shared = '/virtual/shared.ts';
+  const editedRoot = "import './shared.js'; import './local.js';\n" + edited;
+  const setup = options();
+  const session = await createDiscoverySession({
+    ...setup,
+    rootFiles: [fileName, otherRoot],
+    files: [
+      ...setup.files!,
+      {fileName: otherRoot, text: "import './shared.js';"},
+      {fileName: shared, text: 'export const shared = 1;'},
+    ],
+    overlays: [{fileName, text: editedRoot}],
+  });
+
+  try {
+    await session.collectScope([fileName, otherRoot, shared, localFile]);
+    assert.equal(await templateText(session), '<p>edited</p>');
+    const [removed, retained] = await Promise.all([
+      session.removeOverlays([fileName]),
+      session.collectScope([fileName, otherRoot, shared]),
+    ]);
+    assert.equal(removed.containsOverlays, false);
+    assert.equal(retained.snapshotId, removed.snapshotId);
+    assert.equal(session.isProjectSourceFile(localFile), false);
+    assert.equal(session.isProjectSourceFile(shared), true);
+    await assert.rejects(session.collectScope([localFile]), /project source/i);
+    assert.equal(await templateText(session), '<p>old</p>');
+  } finally {
+    await session.dispose();
   }
 });

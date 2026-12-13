@@ -8,6 +8,7 @@ import type {
   DiscoveryOperationOptions,
   DiscoveryOptions,
   DiscoveryResult,
+  DiscoveryScopeOptions,
   DiscoveryTimingInfo,
   FrameworkName,
   MemberTypeQuery,
@@ -107,7 +108,7 @@ export interface DiscoverySession {
 export interface LazyDiscoverySession extends DiscoverySession {
   collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<DiscoveryResult>;
   enrich(
     componentIds: readonly string[],
@@ -261,7 +262,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
   async collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<DiscoveryResult> {
     this.ensureLazy();
     const collect = () => {
@@ -285,29 +286,31 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
   private async collectScopeCurrent(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<DiscoveryResult> {
     assertNotCancelled(options);
-    const requestedFiles = files.map((fileName) =>
-      this.configuration.absolutePath(fileName)
-    );
-    for (const fileName of requestedFiles) {
-      if (this.isDependencySource(fileName)) {
-        throw new Error('Dependency sources are not template-analysis inputs.');
-      }
-      if (
-        this.state &&
-        !(await this.includesProjectSource(this.state, fileName))
-      ) {
-        throw new Error('Template analysis requires a project source file.');
-      }
-      assertNotCancelled(options);
-    }
-
     const scope = new Set(this.registry.activeScope);
-    for (const fileName of requestedFiles) {
+    const projectFiles: string[] = [];
+    for (const file of files) {
+      const fileName = this.configuration.absolutePath(file);
+      if (this.isDependencySource(fileName)) {
+        if (
+          options?.projectSourcesOnly ||
+          !this.configuration.isStandaloneRoot(fileName)
+        ) {
+          throw new Error('Dependency sources are not project scope inputs.');
+        }
+      } else if (this.state) {
+        if (!(await this.includesProjectSource(this.state, fileName))) {
+          throw new Error('The requested file must be a project source file.');
+        }
+        assertNotCancelled(options);
+      } else {
+        projectFiles.push(fileName);
+      }
       scope.add(fileName);
     }
+
     if (scope.size === 0) {
       return this.emptyResult();
     }
@@ -332,7 +335,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
           [],
           [...scope],
           options,
-          requestedFiles,
+          projectFiles,
           reuseInitial ? initial : undefined
         );
         state.index = new RegistrationIndex();
@@ -756,7 +759,10 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     assertNotCancelled(options);
     const canonicalFileName = this.configuration.absolutePath(fileName);
     if (this.lazy && !this.state) {
-      await this.collectScope([canonicalFileName], options);
+      await this.collectScope([canonicalFileName], {
+        ...options,
+        projectSourcesOnly: true,
+      });
     } else {
       if (this.mutationQueue.pending) {
         await this.mutationQueue.idle();
@@ -944,7 +950,8 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         changedFiles
       );
       assertNotCancelled(options);
-      this.registry.retainScope(next.sourceFiles);
+      // Template source membership excludes explicit package roots.
+      this.registry.retainScope(new Set(next.graph.rootFiles));
       this.registry.invalidateAffected(affectedFiles);
       this.registry.retainIndexed(next.index.ids());
       this.lazyQueries.registerSuccessors(

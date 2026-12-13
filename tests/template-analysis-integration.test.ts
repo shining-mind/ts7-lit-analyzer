@@ -2138,3 +2138,112 @@ test('cold admission and template analysis see an import added by a pending edit
     await registry.dispose();
   }
 });
+
+test('standalone discovery accepts explicit package roots without admitting their templates', async () => {
+  const pkg = '/virtual/node_modules/explicit/index.ts';
+  const unrelated = '/virtual/node_modules/unrelated/index.ts';
+  const root = '/virtual/app.ts';
+  const local = '/virtual/local.ts';
+  const source = [
+    "import {html} from 'lit';",
+    'export class PackageCard extends HTMLElement {',
+    '  count = 0;',
+    '  render() { return html`<button @click=${42}></button>`; }',
+    '}',
+    "customElements.define('package-card', PackageCard);",
+  ].join('\n');
+  const options = {
+    mode: 'standalone' as const,
+    currentDirectory: '/virtual',
+    rootFiles: [root, pkg],
+    files: [
+      ...litPackageFiles(),
+      {fileName: pkg, text: source},
+      {
+        fileName: unrelated,
+        text: source.replace('package-card', 'unused-card'),
+      },
+      {fileName: root, text: "import './local.js';"},
+      {fileName: local, text: 'export {};'},
+    ],
+  };
+
+  const eager = await createRegistrySession(options);
+  const lazy = await createRegistrySession({...options, eagerness: 'lazy'});
+  try {
+    const expected = await eager.collect();
+    const card = expected.byTagName('package-card');
+    assert.ok(card);
+    assert.equal(expected.byTagName('unused-card'), undefined);
+    const analysis = createTemplateAnalysisSession(lazy);
+    const rejectTemplates = async () => {
+      const before = lazy.current();
+      assert.equal(lazy.isProjectSourceFile(pkg), false);
+      assert.equal(await lazy.validateProjectSourceFile(pkg), false);
+      await assert.rejects(lazy.extractTaggedTemplates(pkg), /dependency/i);
+      await assert.rejects(
+        analysis.analyzeFile(pkg),
+        /dependency|project source/i
+      );
+      assert.equal(lazy.current(), before);
+    };
+
+    await assert.rejects(eager.extractTaggedTemplates(pkg), /dependency/i);
+    await assert.rejects(
+      createTemplateAnalysisSession(eager).analyzeFile(pkg),
+      /project source/i
+    );
+    assert.equal(eager.current(), expected);
+    await rejectTemplates();
+    await assert.rejects(lazy.collectScope([unrelated]), /dependency/i);
+    assert.equal((await lazy.collect()).snapshotId, '');
+    const first = await lazy.collectScope([pkg]);
+    assert.equal(
+      first.byTagName('package-card')?.declaration.name,
+      card.declaration.name
+    );
+    assert.equal(first.byTagName('unused-card'), undefined);
+    const id = first.byTagName('package-card')!.declarationEvidence.id;
+    await lazy.enrich([id]);
+    await rejectTemplates();
+    assert.equal((await lazy.memberType(id, 'count'))?.text, 'number');
+
+    const extension = await createRegistrySession({
+      ...options,
+      eagerness: 'lazy',
+    });
+    try {
+      await extension.collectScope([root]);
+      const expanded = await extension.collectScope([pkg]);
+      assert.ok(expanded.byTagName('package-card'));
+      assert.equal(expanded.byTagName('unused-card'), undefined);
+    } finally {
+      await extension.dispose();
+    }
+
+    await lazy.collectScope([root, local]);
+    const changed = await lazy.update([{fileName: root, text: 'export {};'}]);
+    assert.equal(lazy.isProjectSourceFile(local), false);
+    assert.equal(
+      (await lazy.collectScope([pkg, root])).snapshotId,
+      changed.snapshotId
+    );
+    assert.ok(changed.byTagName('package-card'));
+    await assert.rejects(lazy.collectScope([unrelated]), /dependency/i);
+    await rejectTemplates();
+
+    const restored = await lazy.removeOverlays([root]);
+    assert.equal(lazy.isProjectSourceFile(local), true);
+    assert.equal(
+      (await lazy.collectScope([pkg, root])).snapshotId,
+      restored.snapshotId
+    );
+    assert.equal(restored.containsOverlays, false);
+    assert.ok(restored.byTagName('package-card'));
+    assert.equal(restored.byTagName('unused-card'), undefined);
+    await rejectTemplates();
+  } finally {
+    await lazy.dispose();
+    await eager.dispose();
+  }
+});

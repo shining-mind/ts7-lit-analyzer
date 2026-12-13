@@ -19,6 +19,7 @@ export type {
   DiscoveryOperationOptions,
   DiscoveryOptions,
   DiscoveryResult,
+  DiscoveryScopeOptions,
   DiscoverySession,
   DiscoveryTimingInfo,
   EventListenerCompatibility,

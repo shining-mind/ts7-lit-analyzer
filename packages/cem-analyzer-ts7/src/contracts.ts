@@ -212,6 +212,11 @@ export interface DiscoveryOperationOptions {
   signal?: AbortSignal;
 }
 
+export interface DiscoveryScopeOptions extends DiscoveryOperationOptions {
+  /** Require project-owned inputs even for explicitly configured package roots. */
+  projectSourcesOnly?: boolean;
+}
+
 export interface VirtualSymlink {
   target: string;
 }
