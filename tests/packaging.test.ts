@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -58,24 +58,24 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   const parse5Require = createRequire(
     join(dirname(dirname(coreRequire.resolve('parse5'))), 'package.json')
   );
-  const productionDependencies = [
-    'custom-elements-manifest',
-    'parse5',
-    'entities',
-    'typescript',
-    `@typescript/typescript-${process.platform}-${process.arch}`,
-  ];
+  const cliRequire = createRequire(
+    join(workspaceRoot, 'packages/analyzer-cli/package.json')
+  );
   const typeScriptRequire = createRequire(
     discoveryRequire.resolve('typescript/package.json')
   );
-  for (const dependencyName of productionDependencies) {
-    const dependencyRequire = dependencyName.startsWith('@typescript/')
-      ? typeScriptRequire
-      : dependencyName === 'entities'
-        ? parse5Require
-        : dependencyName === 'parse5'
-          ? coreRequire
-          : discoveryRequire;
+  const productionDependencies = {
+    commander: cliRequire,
+    'custom-elements-manifest': discoveryRequire,
+    parse5: coreRequire,
+    entities: parse5Require,
+    typescript: discoveryRequire,
+    [`@typescript/typescript-${process.platform}-${process.arch}`]:
+      typeScriptRequire,
+  };
+  for (const [dependencyName, dependencyRequire] of Object.entries(
+    productionDependencies
+  )) {
     const dependencyManifest = dependencyName.startsWith('@typescript/')
       ? dependencyRequire.resolve(`${dependencyName}/package.json`)
       : findPackageManifest(dependencyRequire.resolve(dependencyName));
@@ -112,6 +112,17 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   assert.equal(
     cliManifest.dependencies['@ts7-lit-analyzer/analyzer-core'],
     '0.0.0'
+  );
+
+  assert.equal(cliManifest.dependencies.commander, '14.0.3');
+  assert.equal(
+    cliManifest.dependencies['@commander-js/extra-typings'],
+    undefined
+  );
+  assert.ok(
+    !existsSync(
+      join(consumerDirectory, 'node_modules/@commander-js/extra-typings')
+    )
   );
 
   const coreManifest = JSON.parse(
@@ -311,12 +322,65 @@ customElements.define('packed-element', PackedElement);`,
     await lazySession.dispose();
   }
 
-  const output = execFileSync(
-    process.execPath,
-    [join(consumerDirectory, 'node_modules/.bin/ts7-lit-analyzer')],
-    {encoding: 'utf8'}
+  const bin = join(consumerDirectory, 'node_modules/.bin/ts7-lit-analyzer');
+  function runCli(...args: string[]) {
+    const result = spawnSync(process.execPath, [bin, ...args], {
+      cwd: consumerDirectory,
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.stderr, '');
+    return result;
+  }
+
+  const version = runCli('--version');
+  assert.equal(version.status, 0);
+  assert.equal(version.stdout, 'ts7-lit-analyzer 0.0.0\n');
+
+  const lit = join(consumerDirectory, 'node_modules/lit-html');
+  await mkdir(lit);
+  await writeFile(
+    join(lit, 'package.json'),
+    '{"name":"lit-html","types":"./index.d.ts"}'
   );
-  assert.equal(output.trim(), 'ts7-lit-analyzer 0.0.0');
+  await writeFile(
+    join(lit, 'index.d.ts'),
+    'export declare function html(parts: TemplateStringsArray, ...values: unknown[]): unknown;'
+  );
+  await writeFile(
+    join(consumerDirectory, 'tsconfig.json'),
+    '{"include":["*.ts"]}'
+  );
+  await writeFile(
+    join(consumerDirectory, 'counter.ts'),
+    "export class Counter extends HTMLElement { count = 0; }\ncustomElements.define('ui-counter', Counter);"
+  );
+  const prelude = "import {html} from 'lit-html';\nimport './counter.js';";
+
+  for (const [name, expression] of [
+    ['valid', '1'],
+    ['invalid', "'bad'"],
+  ] as const) {
+    await writeFile(
+      join(consumerDirectory, name + '.ts'),
+      prelude +
+        '\nhtml`<ui-counter .count=${' +
+        expression +
+        '}></ui-counter>`;'
+    );
+  }
+
+  const valid = runCli('valid.ts');
+  assert.equal(valid.status, 0);
+  assert.match(valid.stdout, /Checked 1 file\. 0 errors/);
+  const invalid = runCli('invalid.ts', '--no-color');
+  assert.equal(invalid.status, 1, invalid.stdout);
+  assert.match(
+    invalid.stdout,
+    /invalid\.ts:3:19–3:24.*no-incompatible-type-binding/
+  );
+  assert.match(invalid.stdout, /Checked 1 file\. 1 error/);
 
   const extensionBundle = await readFile(
     join(workspaceRoot, 'packages/vscode-extension/dist/index.js'),
