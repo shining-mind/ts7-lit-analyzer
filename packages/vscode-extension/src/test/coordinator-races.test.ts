@@ -109,11 +109,17 @@ function controlledSession(fileName: string): ControlledSession {
     isProjectSourceFile() {
       return true;
     },
+    async validateProjectSourceFile() {
+      return true;
+    },
     async extractTaggedTemplates() {
       return [];
     },
     getTemplateBindingSemantics() {
       return {
+        async classifyBindingValue() {
+          return 'ordinary';
+        },
         async mayBeStaticValue() {
           return false;
         },
@@ -168,6 +174,9 @@ function controlledSession(fileName: string): ControlledSession {
       return scope(options);
     },
     async memberType() {
+      return undefined;
+    },
+    async memberWriteType() {
       return undefined;
     },
     async isAssignable() {

@@ -7,6 +7,10 @@ import type {
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import {deepFreeze} from './deep-freeze.js';
 import {
+  scanHtmlAttributeValues,
+  type HtmlAttributeValueContext,
+} from './html-scanner.js';
+import {
   buildVirtualTemplate,
   mapVirtualPosition,
   type SourceMapping,
@@ -24,6 +28,7 @@ export type LitBindingShape =
   'expression-only' | 'mixed' | 'static' | 'unknown';
 
 export interface LitElementRecord {
+  elementId: string;
   tagName: string;
   /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
   range: SourceRange;
@@ -36,6 +41,7 @@ export interface LitElementRecord {
 export interface LitBindingRecord {
   kind: LitBindingKind;
   shape: LitBindingShape;
+  elementId?: string;
   elementTagName?: string;
   name?: string;
   /** UTF-16 offsets in the original TypeScript source. */
@@ -53,6 +59,7 @@ export interface LitTemplateDocument {
   elements: readonly LitElementRecord[];
   bindings: readonly LitBindingRecord[];
   issues: readonly AnalysisIssue[];
+  hasStaticValueUncertainty: boolean;
 }
 
 export interface LitDocumentOptions {
@@ -109,11 +116,17 @@ export function parseLitTemplate(
   });
   const elements: LitElementRecord[] = [];
   const bindings: LitBindingRecord[] = [];
+  const interpolationMappings = virtual.mappings.filter(
+    (mapping) => mapping.kind === 'interpolation'
+  );
+  const attributeValueContexts = scanHtmlAttributeValues(virtual.text, markers);
   visitElements(fragment, (element) => {
     const location = element.sourceCodeLocation;
     if (!location?.startTag) return;
 
+    const elementId = `element-${elements.length}`;
     elements.push({
+      elementId,
       tagName: element.tagName,
       range: {start: location.startOffset, end: location.endOffset},
       startTagRange: {
@@ -137,8 +150,10 @@ export function parseLitTemplate(
           createAttributeBinding(
             virtual.text,
             virtual.mappings,
+            interpolationMappings,
             markers,
             element.tagName,
+            elementId,
             attribute.name,
             attribute.value,
             {
@@ -156,11 +171,27 @@ export function parseLitTemplate(
     record,
     virtual.text,
     virtual.mappings,
+    interpolationMappings,
+    attributeValueContexts,
     bindings,
     elements,
     uncertain
   );
-  addChildBindings(record, virtual.mappings, bindings, elements, uncertain);
+  addChildBindings(
+    record,
+    interpolationMappings,
+    bindings,
+    elements,
+    uncertain
+  );
+  if (uncertain.size > 0) {
+    for (const binding of bindings) {
+      if (binding.expressionIndexes.length > 0) {
+        binding.shape = 'unknown';
+      }
+    }
+  }
+
   return deepFreeze({
     fileName: record.fileName,
     templateRange: record.range,
@@ -169,6 +200,7 @@ export function parseLitTemplate(
     elements,
     bindings,
     issues,
+    hasStaticValueUncertainty: uncertain.size > 0,
   });
 }
 
@@ -188,18 +220,18 @@ function visitElements(
 function createAttributeBinding(
   virtualText: string,
   mappings: readonly SourceMapping[],
+  interpolationMappings: readonly SourceMapping[],
   markers: readonly string[],
   elementTagName: string,
+  elementId: string,
   parserName: string,
   value: string,
   location: SourceRange,
   uncertain: ReadonlySet<number>
 ): LitBindingRecord {
-  const expressionMappings = mappings.filter(
-    (mapping) =>
-      mapping.kind === 'interpolation' &&
-      mapping.virtualRange.start >= location.start &&
-      mapping.virtualRange.end <= location.end
+  const expressionMappings = interpolationMappingsInRange(
+    interpolationMappings,
+    location
   );
   const expressionIndexes = expressionMappings.map(
     (mapping) => mapping.expressionIndex!
@@ -222,7 +254,7 @@ function createAttributeBinding(
   const nameStart = location.start + (hasModifier ? 1 : 0);
   const nameEnd = attributeNameEnd(virtualText, nameStart);
   const name = virtualText.slice(nameStart, nameEnd);
-  const nameRange = exactSourceRange(mappings, nameStart, nameEnd);
+  const nameRange = sourceRangeForVirtualRange(mappings, nameStart, nameEnd);
   const shape: LitBindingShape = uncertainExpression(
     expressionIndexes,
     uncertain
@@ -240,12 +272,38 @@ function createAttributeBinding(
   return {
     kind,
     shape,
+    elementId,
     elementTagName,
     ...(name ? {name} : {name: parserName}),
     ...(nameRange ? {nameRange} : {}),
     expressionIndexes,
     expressionRanges,
   };
+}
+
+function interpolationMappingsInRange(
+  mappings: readonly SourceMapping[],
+  range: SourceRange
+): readonly SourceMapping[] {
+  let low = 0;
+  let high = mappings.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (mappings[middle]!.virtualRange.start < range.start) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+
+  let end = low;
+  while (
+    end < mappings.length &&
+    mappings[end]!.virtualRange.end <= range.end
+  ) {
+    end++;
+  }
+  return mappings.slice(low, end);
 }
 
 function attributeNameEnd(virtualText: string, start: number): number {
@@ -256,23 +314,32 @@ function attributeNameEnd(virtualText: string, start: number): number {
   return end;
 }
 
-function exactSourceRange(
+function sourceRangeForVirtualRange(
   mappings: readonly SourceMapping[],
   start: number,
   end: number
 ): SourceRange | undefined {
   if (end <= start) return undefined;
+
   const first = mapVirtualPosition(mappings, start);
   const last = mapVirtualPosition(mappings, end - 1);
   if (
-    first?.mapping.kind !== 'exact' ||
-    last?.mapping.kind !== 'exact' ||
-    first.sourcePosition === undefined ||
-    last.sourcePosition === undefined
+    !first ||
+    !last ||
+    !['exact', 'enclosing'].includes(first.mapping.kind) ||
+    !['exact', 'enclosing'].includes(last.mapping.kind)
   ) {
     return undefined;
   }
-  return {start: first.sourcePosition, end: last.sourcePosition + 1};
+
+  const sourceStart = first.sourcePosition ?? first.mapping.sourceRange.start;
+  const sourceEnd =
+    last.sourcePosition === undefined
+      ? last.mapping.sourceRange.end
+      : last.sourcePosition + 1;
+  return sourceEnd > sourceStart
+    ? {start: sourceStart, end: sourceEnd}
+    : undefined;
 }
 
 function uncertainExpression(
@@ -286,6 +353,8 @@ function addFallbackAttributeBindings(
   record: TaggedTemplateRecord,
   virtualText: string,
   mappings: readonly SourceMapping[],
+  interpolationMappings: readonly SourceMapping[],
+  attributeValueContexts: readonly (HtmlAttributeValueContext | undefined)[],
   bindings: LitBindingRecord[],
   elements: readonly LitElementRecord[],
   uncertain: ReadonlySet<number>
@@ -293,37 +362,25 @@ function addFallbackAttributeBindings(
   const collected = new Set(
     bindings.flatMap((binding) => binding.expressionIndexes)
   );
+  const elementsByStartTag = new Map(
+    elements.map((element) => [element.startTagRange.start, element])
+  );
 
-  for (const mapping of mappings) {
+  for (const mapping of interpolationMappings) {
     const expressionIndex = mapping.expressionIndex;
-    if (
-      mapping.kind !== 'interpolation' ||
-      expressionIndex === undefined ||
-      collected.has(expressionIndex)
-    ) {
+    if (expressionIndex === undefined || collected.has(expressionIndex)) {
       continue;
     }
 
-    const before = virtualText.slice(0, mapping.virtualRange.start);
-    const match = /([.?@]?)([^\s=<>/]+)\s*=\s*(["']?)$/.exec(before);
-    if (!match) continue;
-    const quote = match[3]!;
-    const after = virtualText.slice(mapping.virtualRange.end);
-    if (
-      (quote && !after.startsWith(quote)) ||
-      (!quote && !/^(?:[\s/>]|$)/.test(after))
-    ) {
-      continue;
-    }
+    const context = attributeValueContexts[expressionIndex];
+    if (!context) continue;
 
-    const modifier = match[1]!;
-    const nameStart = match.index + (modifier ? 1 : 0);
-    const name = match[2]!;
-    const owner = elements.find(
-      (element) =>
-        element.startTagRange.start < nameStart &&
-        nameStart < element.startTagRange.end
-    );
+    const modifier = ['.', '?', '@'].includes(context.name[0]!)
+      ? context.name[0]!
+      : '';
+    const nameStart = context.nameStart + (modifier ? 1 : 0);
+    const name = modifier ? context.name.slice(1) : context.name;
+    const owner = elementsByStartTag.get(context.startTagStart);
     const kind: LitBindingKind =
       modifier === '.'
         ? 'property'
@@ -332,19 +389,29 @@ function addFallbackAttributeBindings(
           : modifier === '@'
             ? 'event-listener'
             : 'attribute';
-    const nameRange = exactSourceRange(
+    const nameRange = sourceRangeForVirtualRange(
       mappings,
       nameStart,
       nameStart + name.length
     );
+    const after = virtualText.slice(mapping.virtualRange.end);
+    const valueEndsHere = context.quote
+      ? after.startsWith(context.quote)
+      : /^(?:[\s/>]|$)/.test(after);
+    const expressionOnly =
+      context.valueStart === mapping.virtualRange.start && valueEndsHere;
 
     bindings.push({
       kind,
       shape:
         uncertain.has(expressionIndex) || !owner
           ? 'unknown'
-          : 'expression-only',
-      ...(owner ? {elementTagName: owner.tagName} : {}),
+          : expressionOnly
+            ? 'expression-only'
+            : 'mixed',
+      ...(owner
+        ? {elementId: owner.elementId, elementTagName: owner.tagName}
+        : {}),
       name,
       ...(nameRange ? {nameRange} : {}),
       expressionIndexes: [expressionIndex],
@@ -356,7 +423,7 @@ function addFallbackAttributeBindings(
 
 function addChildBindings(
   record: TaggedTemplateRecord,
-  mappings: readonly SourceMapping[],
+  interpolationMappings: readonly SourceMapping[],
   bindings: LitBindingRecord[],
   elements: readonly LitElementRecord[],
   uncertain: ReadonlySet<number>
@@ -365,25 +432,52 @@ function addChildBindings(
     bindings.flatMap((binding) => binding.expressionIndexes)
   );
 
-  for (const mapping of mappings) {
+  let elementIndex = 0;
+  const ownerStack: LitElementRecord[] = [];
+  for (const mapping of interpolationMappings) {
     const expressionIndex = mapping.expressionIndex;
     if (
-      mapping.kind !== 'interpolation' ||
       expressionIndex === undefined ||
       attributeExpressionIndexes.has(expressionIndex)
     ) {
       continue;
     }
+
+    while (
+      ownerStack.at(-1) &&
+      ownerStack.at(-1)!.range.end < mapping.virtualRange.start
+    ) {
+      ownerStack.pop();
+    }
+    while (
+      elementIndex < elements.length &&
+      elements[elementIndex]!.startTagRange.end <= mapping.virtualRange.start
+    ) {
+      const element = elements[elementIndex++]!;
+      while (
+        ownerStack.at(-1) &&
+        ownerStack.at(-1)!.range.end < element.range.start
+      ) {
+        ownerStack.pop();
+      }
+      ownerStack.push(element);
+    }
+
+    while (
+      ownerStack.at(-1) &&
+      (ownerStack.at(-1)!.startTagRange.end > mapping.virtualRange.start ||
+        ownerStack.at(-1)!.range.end < mapping.virtualRange.end)
+    ) {
+      ownerStack.pop();
+    }
+    const owner = ownerStack.at(-1);
     const expression = record.expressions[expressionIndex]!;
-    const owner = elements.find(
-      (element) =>
-        element.startTagRange.end <= mapping.virtualRange.start &&
-        element.range.end >= mapping.virtualRange.end
-    );
     bindings.push({
       kind: 'child',
       shape: uncertain.has(expressionIndex) ? 'unknown' : 'expression-only',
-      ...(owner ? {elementTagName: owner.tagName} : {}),
+      ...(owner
+        ? {elementId: owner.elementId, elementTagName: owner.tagName}
+        : {}),
       expressionIndexes: [expressionIndex],
       expressionRanges: [expression.range],
     });

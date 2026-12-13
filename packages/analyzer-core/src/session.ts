@@ -62,6 +62,13 @@ export interface RegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<MemberTypeQuery | undefined>;
 
+  /** Returns a member's setter-aware write type for property assignment. */
+  memberWriteType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined>;
+
   /** Returns the expression type reference at a source position. */
   getTypeAtPosition(
     fileName: string,
@@ -76,8 +83,18 @@ export interface RegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined>;
 
-  /** Returns whether a file belongs to the configured project source set. */
+  /**
+   * Returns whether a file belongs to the current program's source set. Before
+   * lazy initialization, non-root membership is unknown and throws; use
+   * validateProjectSourceFile for an authoritative cold answer.
+   */
   isProjectSourceFile(fileName: string): boolean;
+
+  /** Validates program membership before a lazy scope is expanded. */
+  validateProjectSourceFile(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean>;
 
   /** Extracts serializable tagged templates from a project source file. */
   extractTaggedTemplates(
@@ -256,6 +273,34 @@ class RegistrySessionImpl implements LazyRegistrySession {
     return this.semantics.memberType(componentId, memberName, options);
   }
 
+  async memberWriteType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined> {
+    this.ensureActive();
+    options?.signal?.throwIfAborted();
+    if (this.lazy) {
+      return this.lazyEngine().getMemberWriteType(
+        componentId,
+        memberName,
+        options
+      );
+    }
+
+    const record = this.view?.byDeclarationId(componentId);
+    const reference = record?.members.find(
+      (member) => member.memberName === memberName
+    )?.writeType;
+    const field = record ? findProperty(record, memberName) : undefined;
+    if (!reference || !field) {
+      return undefined;
+    }
+
+    const text = await this.engine.getTypeText(reference, options);
+    return {text, reference};
+  }
+
   async getTypeAtPosition(
     fileName: string,
     position: number,
@@ -277,6 +322,14 @@ class RegistrySessionImpl implements LazyRegistrySession {
   isProjectSourceFile(fileName: string): boolean {
     this.ensureActive();
     return this.engine.isProjectSourceFile(fileName);
+  }
+
+  async validateProjectSourceFile(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean> {
+    this.ensureActive();
+    return this.engine.validateProjectSourceFile(fileName, options);
   }
 
   async extractTaggedTemplates(

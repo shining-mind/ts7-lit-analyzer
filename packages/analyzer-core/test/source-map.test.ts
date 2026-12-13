@@ -230,3 +230,19 @@ test('reports unavailable cooked text without treating raw text as cooked', asyn
     },
   ]);
 });
+
+test('maps escaped UTF-16 surrogates as one cooked code unit each', async () => {
+  const {record} = await extractTemplate('html`\\uD83D\\uDE00.count`;');
+  const start = record.staticSegments[0]!.rawRange.start;
+  const document = buildVirtualTemplate(record, []);
+
+  assert.equal(document.text, '😀.count');
+  assert.deepEqual(mapVirtualPosition(document.mappings, 3), {
+    mapping: document.mappings.at(-1)!,
+    sourcePosition: start + 13,
+  });
+  assert.deepEqual(mapSourcePosition(document.mappings, start + 13), {
+    mapping: document.mappings.at(-1)!,
+    virtualPosition: 3,
+  });
+});

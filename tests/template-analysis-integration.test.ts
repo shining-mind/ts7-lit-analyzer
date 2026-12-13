@@ -10,6 +10,7 @@ import {
   createRegistrySession,
   createTemplateAnalysisSession,
   type DiscoveryOptions,
+  type LazyRegistrySession,
   type RegistrySession,
 } from '../packages/analyzer-core/dist/index.js';
 
@@ -882,5 +883,1021 @@ test('facade rejects non-project paths before lazy scope collection', async () =
     assert.equal(registry.current(), undefined);
   } finally {
     await registry.dispose();
+  }
+});
+
+test('property checks use setter types and reject unavailable member semantics', async () => {
+  const fileName = join(legacyDirectory, 'src/review-accessors.ts');
+  const componentFile = join(legacyDirectory, 'src/review-accessor-element.ts');
+  const source = [
+    "import {html} from 'lit';",
+    "import './review-accessor-element.js';",
+    'html`<accessor-element .count=${"7"} .size=${"7"} .broken=${"bad"} .explicit=${"bad"}></accessor-element>`;',
+  ].join('\n');
+  const componentSource = [
+    'export class AccessorElement extends HTMLElement {',
+    '  get count(): number { return 1; }',
+    '  set count(value: number | string) { void value; }',
+    '  get size(): string | number { return 1; }',
+    '  set size(value: number) { void value; }',
+    '  broken: MissingType;',
+    '  explicit: any;',
+    '}',
+    "customElements.define('accessor-element', AccessorElement);",
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [
+        {fileName, text: source},
+        {fileName: componentFile, text: componentSource},
+      ],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      const result = await session.analyzeFile(fileName);
+      assert.deepEqual(
+        result.diagnostics.map((diagnostic) => ({
+          name: source.slice(diagnostic.range.start, diagnostic.range.end),
+          targetType: diagnostic.targetTypeText,
+        })),
+        [{name: 'size', targetType: 'number'}]
+      );
+      assert.deepEqual(
+        result.issues.map((issue) => issue.code),
+        ['binding-type-unavailable']
+      );
+      assert.equal(
+        (await session.hoverProperty(fileName, source.indexOf('.count') + 2))
+          ?.typeText,
+        'number'
+      );
+      assert.equal(
+        await session.hoverProperty(fileName, source.indexOf('.broken') + 2),
+        undefined
+      );
+
+      const component = registry.current()?.byTagName('accessor-element');
+      assert.ok(component);
+      assert.equal(
+        (await registry.memberType(component.declarationEvidence.id, 'count'))
+          ?.text,
+        'number'
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('canonical Lit directives and sentinel values are explicitly unsupported', async () => {
+  const fileName = join(legacyDirectory, 'src/review-lit-values.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const source = [
+    "import {html, noChange, nothing} from 'lit';",
+    "import {live} from 'lit/directives/live.js';",
+    "import {guard} from 'lit/directives/guard.js';",
+    "import './counter-element.js';",
+    'const maybeDirective = Math.random() > 0.5 ? live(1) : 1;',
+    'html`<counter-element .count=${live(1)}></counter-element>`;',
+    'html`<counter-element .count=${noChange}></counter-element>`;',
+    'html`<counter-element .count=${maybeDirective}></counter-element>`;',
+    'html`<button @click=${guard([], () => () => {})}></button>`;',
+    'html`<button @click=${nothing}></button>`;',
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [{fileName, text: source}],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      const result = await session.analyzeFile(fileName);
+      assert.deepEqual(result.diagnostics, []);
+      assert.deepEqual(
+        result.issues.map((issue) => issue.code),
+        Array(5).fill('unsupported-lit-binding-value')
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('expression handles stay snapshot-bound when member types have successors', async () => {
+  const fileName = join(legacyDirectory, 'src/review-handle-boundary.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const source = [
+    "import {html} from 'lit';",
+    "import './counter-element.js';",
+    'let value = 1;',
+    'html`<counter-element .count=${value}></counter-element>`;',
+  ].join('\n');
+  const position = source.lastIndexOf('value');
+  const range = {start: position, end: position + 'value'.length};
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [{fileName, text: source}],
+      retentionBound: 0,
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      await session.analyzeFile(fileName);
+      const expression = await registry.getTypeAtRange(fileName, range);
+      const component = registry.current()?.byTagName('counter-element');
+      assert.ok(expression);
+      assert.ok(component);
+      const member = await registry.memberType(
+        component.declarationEvidence.id,
+        'count'
+      );
+      assert.ok(member);
+      assert.equal(await registry.getTypeText(expression), 'number');
+
+      await registry.update([
+        {fileName, text: source.replace('value = 1', "value = 'bad'")},
+      ]);
+      await session.analyzeFile(fileName);
+      await assert.rejects(
+        registry.getTypeText(expression),
+        /project|snapshot/i
+      );
+      await assert.rejects(
+        registry
+          .getTemplateBindingSemantics('lit')
+          .checkEventListener(expression),
+        /project|snapshot/i
+      );
+      assert.equal(await registry.getTypeText(member.reference), 'number');
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('position features reject cancellation and snapshot changes during enrichment', async () => {
+  const fileName = join(legacyDirectory, 'src/review-feature-race.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const source = [
+    "import {html} from 'lit';",
+    "import './counter-element.js';",
+    'html`<counter-element . ></counter-element>`;',
+  ].join('\n');
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: legacyDirectory,
+    rootFiles: [fileName, componentFile],
+    files: [{fileName, text: source}],
+    compilerOptions,
+  });
+
+  try {
+    const session = createTemplateAnalysisSession(registry);
+    await session.analyzeFile(fileName);
+    const position = source.indexOf(' .') + 2;
+    for (const operation of [
+      'completeProperties',
+      'hoverProperty',
+      'definitionProperty',
+    ] as const) {
+      await assert.rejects(
+        session[operation](fileName, position, {
+          signal: AbortSignal.abort(),
+        }),
+        /aborted/i
+      );
+    }
+
+    let interrupted = false;
+    const proxy = new Proxy(registry, {
+      get(target, property, receiver) {
+        if (property === 'enrich') {
+          return async (...args: Parameters<typeof target.enrich>) => {
+            if (!interrupted) {
+              interrupted = true;
+              await target.update([
+                {
+                  fileName,
+                  text: "import {html} from 'lit';\nhtml`<div></div>`;\n",
+                },
+              ]);
+            }
+            return target.enrich(...args);
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as RegistrySession;
+    const racedSession = createTemplateAnalysisSession(proxy);
+    await racedSession.analyzeFile(fileName);
+    await assert.rejects(
+      racedSession.completeProperties(fileName, position),
+      /superseded/i
+    );
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('consumer analysis accepts a local imported source outside root files', async () => {
+  const fileName = join(legacyDirectory, 'src/review-imported-source.ts');
+  const entryFile = join(legacyDirectory, 'src/review-import-entry.ts');
+  const configFile = join(legacyDirectory, 'tsconfig.review-import.json');
+  const source = [
+    "import {html} from 'lit';",
+    "import './counter-element.js';",
+    'html`<counter-element .count=${1}></counter-element>`;',
+  ].join('\n');
+  const registry = await createRegistrySession({
+    mode: 'consumer',
+    currentDirectory: legacyDirectory,
+    configFileName: configFile,
+    files: [
+      {
+        fileName: configFile,
+        text: JSON.stringify({
+          compilerOptions: {module: 'nodenext', target: 'esnext', strict: true},
+          files: ['./src/review-import-entry.ts'],
+        }),
+      },
+      {fileName: entryFile, text: "import './review-imported-source.js';\n"},
+      {fileName, text: source},
+    ],
+  });
+  const session = createTemplateAnalysisSession(registry);
+
+  try {
+    assert.equal(registry.isProjectSourceFile(entryFile), true);
+    assert.equal(registry.isProjectSourceFile(fileName), true);
+    const result = await session.analyzeFile(fileName);
+    assert.equal(result.documents.length, 1);
+    assert.deepEqual(result.diagnostics, []);
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('static markup uncertainty suppresses dependent semantic verdicts', async () => {
+  const fileName = join(legacyDirectory, 'src/review-static-markup.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const source = [
+    "import {html as staticHtml, unsafeStatic} from 'lit/static-html.js';",
+    "import './counter-element.js';",
+    'staticHtml`${unsafeStatic("<!--")}<counter-element .count=${"bad"}></counter-element>-->`;',
+    'staticHtml`${unsafeStatic("<textarea>")}<counter-element .count=${"bad"}></counter-element></textarea>`;',
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [{fileName, text: source}],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      const result = await session.analyzeFile(fileName);
+      assert.deepEqual(result.diagnostics, []);
+      assert.equal(
+        result.issues.filter(
+          (issue) => issue.code === 'static-value-uncertainty'
+        ).length,
+        2
+      );
+      assert.equal(
+        result.documents.every((document) =>
+          document.bindings.every(
+            (binding) =>
+              binding.expressionIndexes.length === 0 ||
+              binding.shape === 'unknown'
+          )
+        ),
+        true
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('completion isolates elements and lazy features enrich mixed properties', async () => {
+  const fileName = join(legacyDirectory, 'src/review-completion-target.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const header = "import {html} from 'lit';\nimport './counter-element.js';\n";
+  const duplicate =
+    header +
+    'html`<counter-element .count=${1}></counter-element><counter-element . ></counter-element>`;';
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: legacyDirectory,
+    rootFiles: [fileName, componentFile],
+    files: [{fileName, text: duplicate}],
+    compilerOptions,
+  });
+  const session = createTemplateAnalysisSession(registry);
+
+  try {
+    for (const [label, source] of [
+      ['duplicate', duplicate],
+      [
+        'separate',
+        header +
+          'html`<counter-element .count=${1}></counter-element>`;\nhtml`<counter-element . ></counter-element>`;',
+      ],
+      ['unfinished', header + 'html`<counter-element .`'],
+      [
+        'ordinary attribute',
+        header + 'html`<counter-element title="hello"></counter-element>`;',
+      ],
+    ] as const) {
+      await registry.update([{fileName, text: source}]);
+      const position =
+        label === 'ordinary attribute'
+          ? source.indexOf('hello') + 1
+          : source.lastIndexOf(' .') + 2;
+      assert.deepEqual(
+        (await session.completeProperties(fileName, position)).map(
+          (item) => item.name
+        ),
+        label === 'ordinary attribute' ? [] : ['count'],
+        label
+      );
+    }
+
+    const mixed =
+      header + 'html`<counter-element .count="text${1}"></counter-element>`;';
+    await registry.update([{fileName, text: mixed}]);
+    const position = mixed.indexOf('.count') + 2;
+    const analysis = await session.analyzeFile(fileName);
+    assert.deepEqual(
+      analysis.issues.map((issue) => issue.code),
+      ['unsupported-mixed-binding']
+    );
+    assert.equal(
+      (await session.hoverProperty(fileName, position))?.typeText,
+      'number'
+    );
+    assert.equal(
+      await session.definitionProperty(fileName, position).then(Boolean),
+      true
+    );
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('generic and readonly write targets are explicitly unavailable', async () => {
+  const fileName = join(legacyDirectory, 'src/review-generic-writes.ts');
+  const componentFile = join(legacyDirectory, 'src/review-generic-elements.ts');
+  const componentSource = [
+    'class Base<T> extends HTMLElement {',
+    '  get item(): T { throw new Error(); }',
+    '  set item(value: T | null) { void value; }',
+    '  get prop(): T { throw new Error(); }',
+    '  set prop(value: T) { void value; }',
+    '}',
+    'export class NumberElement extends Base<number> {',
+    '  count = 0;',
+    '  get only(): number { return 1; }',
+    '  readonly key = 1;',
+    '  get valid(): number { return 2; }',
+    '  set valid(value: number | null) { void value; }',
+    '}',
+    'export class StringElement extends Base<string> {}',
+    "customElements.define('number-element', NumberElement);",
+    "customElements.define('string-element', StringElement);",
+  ].join('\n');
+  const source = [
+    "import {html} from 'lit';",
+    "import './review-generic-elements.js';",
+    'html`<number-element .item=${42}></number-element>`;',
+    'html`<number-element .item=${"no"}></number-element>`;',
+    'html`<number-element .prop=${42}></number-element>`;',
+    'html`<string-element .item=${42}></string-element>`;',
+    'html`<string-element .item=${"ok"}></string-element>`;',
+    'html`<number-element .only=${1} .key=${1}></number-element>`;',
+    'html`<number-element .valid=${42} .count=${"bad"}></number-element>`;',
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [
+        {fileName, text: source},
+        {fileName: componentFile, text: componentSource},
+      ],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      const result = await session.analyzeFile(fileName);
+      assert.deepEqual(
+        result.diagnostics.map((diagnostic) =>
+          source.slice(diagnostic.range.start, diagnostic.range.end)
+        ),
+        ['count']
+      );
+      assert.equal(
+        result.issues.filter(
+          (issue) => issue.code === 'binding-type-unavailable'
+        ).length,
+        7
+      );
+
+      const component = registry.current()?.byTagName('number-element');
+      assert.ok(component);
+      for (const name of ['item', 'prop', 'only', 'key']) {
+        assert.equal(
+          await registry.memberWriteType(
+            component.declarationEvidence.id,
+            name
+          ),
+          undefined
+        );
+      }
+      assert.equal(
+        (
+          await registry.memberWriteType(
+            component.declarationEvidence.id,
+            'valid'
+          )
+        )?.text,
+        'number | null'
+      );
+      assert.equal(
+        (await session.hoverProperty(fileName, source.indexOf('.only') + 2))
+          ?.typeText,
+        'number'
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('generic Lit values and erroneous event members are incomplete', async () => {
+  const fileName = join(legacyDirectory, 'src/review-generic-lit-values.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const source = [
+    "import {html, nothing} from 'lit';",
+    "import {type DirectiveResult} from 'lit/directive.js';",
+    "import {live} from 'lit/directives/live.js';",
+    "import './counter-element.js';",
+    'declare const bad: {handleEvent: DoesNotExist};',
+    'declare const other: {handleEvent: unknown};',
+    'declare const explicit: {handleEvent: any};',
+    'function show<D extends DirectiveResult, N extends typeof nothing>(directive: D, sentinel: N) {',
+    '  html`<counter-element .count=${directive}></counter-element>`;',
+    '  html`<button @click=${sentinel}></button>`;',
+    '}',
+    'show(live(1), nothing);',
+    'html`<button @click=${bad}></button>`;',
+    'html`<button @click=${other}></button>`;',
+    'html`<button @click=${explicit}></button>`;',
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [{fileName, text: source}],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      const result = await session.analyzeFile(fileName);
+      assert.deepEqual(result.diagnostics, []);
+      assert.equal(
+        result.issues.filter(
+          (issue) => issue.code === 'unsupported-lit-binding-value'
+        ).length,
+        2
+      );
+      assert.equal(
+        result.issues.filter(
+          (issue) => issue.code === 'binding-type-unavailable'
+        ).length,
+        2
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('project admission follows the TypeScript program before lazy scope expansion', async () => {
+  const currentDirectory = join(legacyDirectory, 'app');
+  const configFile = join(currentDirectory, 'tsconfig.json');
+  const entryFile = join(currentDirectory, 'entry.ts');
+  const localFile = join(currentDirectory, 'import.ts');
+  const siblingFile = join(legacyDirectory, 'common/helper.ts');
+  const excludedFile = join(currentDirectory, 'excluded.ts');
+  const missingFile = join(currentDirectory, 'nonexistent.ts');
+  const dependencyFile = join(
+    currentDirectory,
+    'node_modules/example/index.ts'
+  );
+  const source = [
+    "import {html} from 'lit';",
+    'let value = 1;',
+    'html`<button @click=${value}></button>`;',
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'consumer',
+      eagerness,
+      currentDirectory,
+      configFileName: configFile,
+      files: [
+        {
+          fileName: configFile,
+          text: JSON.stringify({
+            compilerOptions: {
+              target: 'esnext',
+              rootDir: '..',
+              module: 'nodenext',
+              strict: true,
+            },
+            files: ['entry.ts'],
+          }),
+        },
+        {
+          fileName: entryFile,
+          text: "import './import.js'; import '../common/helper.js';",
+        },
+        {fileName: localFile, text: source},
+        {fileName: siblingFile, text: source},
+        {fileName: excludedFile, text: source},
+      ],
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      if (eagerness === 'lazy') {
+        await (registry as LazyRegistrySession).collectScope([entryFile]);
+      }
+      for (const fileName of [localFile, siblingFile]) {
+        assert.equal(registry.isProjectSourceFile(fileName), true);
+        assert.equal(await registry.validateProjectSourceFile(fileName), true);
+        const result = await session.analyzeFile(fileName);
+        assert.equal(result.documents.length, 1);
+        assert.equal(result.diagnostics.length, 1);
+      }
+      for (const fileName of [excludedFile, missingFile, dependencyFile]) {
+        assert.equal(registry.isProjectSourceFile(fileName), false);
+        assert.equal(await registry.validateProjectSourceFile(fileName), false);
+        await assert.rejects(
+          session.analyzeFile(fileName),
+          /project source|dependency/i
+        );
+      }
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('completion and static features respect HTML lexical context', async () => {
+  const fileName = join(legacyDirectory, 'src/review-lexical-features.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const header = "import {html} from 'lit';\nimport './counter-element.js';\n";
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: legacyDirectory,
+    rootFiles: [fileName, componentFile],
+    files: [{fileName, text: header}],
+    compilerOptions,
+  });
+  const session = createTemplateAnalysisSession(registry);
+
+  try {
+    for (const [template, needle, expected] of [
+      ['<counter-element title="v1.2"></counter-element>', '1.2', []],
+      [
+        '<counter-element title="a > b" . ></counter-element>',
+        ' . ',
+        ['count'],
+      ],
+      ['<!-- <counter-element . > -->', ' . ', []],
+    ] as const) {
+      const source = `html\`${template}\`;`;
+      await registry.update([{fileName, text: header + source}]);
+      const position =
+        header.length + source.indexOf(needle) + (expected.length > 0 ? 2 : 1);
+      assert.deepEqual(
+        (await session.completeProperties(fileName, position)).map(
+          (item) => item.name
+        ),
+        expected
+      );
+    }
+
+    const staticSource = [
+      "import {html as staticHtml, unsafeStatic} from 'lit/static-html.js';",
+      'staticHtml`${unsafeStatic("<!--")}<counter-element .count=${"bad"}></counter-element>-->`;',
+    ].join('\n');
+    await registry.update([{fileName, text: header + staticSource}]);
+    const position = header.length + staticSource.lastIndexOf('.count') + 2;
+    assert.equal(await session.hoverProperty(fileName, position), undefined);
+    assert.equal(
+      await session.definitionProperty(fileName, position),
+      undefined
+    );
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('shared constraints are classified independently per recursion path', async () => {
+  const fileName = join(legacyDirectory, 'src/review-shared-constraints.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const source = [
+    "import {html} from 'lit';",
+    "import {type DirectiveResult} from 'lit/directive.js';",
+    "import './counter-element.js';",
+    'function shared<T extends string, U extends T, V extends T>(pair: U | V, single: U) {',
+    '  html`<counter-element .count=${pair}></counter-element>`;',
+    '  html`<counter-element .count=${single}></counter-element>`;',
+    '}',
+    'function intersections<T extends string>(value: (T & {a: 1}) | (T & {b: 2})) {',
+    '  html`<counter-element .count=${value}></counter-element>`;',
+    '}',
+    'function cycles<T extends U, U extends T, D extends DirectiveResult, E extends D, F extends string>(loop: T, directive: E, ordinary: F) {',
+    '  html`<counter-element .count=${loop}></counter-element>`;',
+    '  html`<counter-element .count=${directive}></counter-element>`;',
+    '  html`<counter-element .count=${ordinary}></counter-element>`;',
+    '}',
+  ].join('\n');
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [{fileName, text: source}],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      const result = await session.analyzeFile(fileName);
+      assert.equal(result.diagnostics.length, 4);
+      assert.equal(
+        result.issues.filter(
+          (issue) => issue.code === 'binding-type-unavailable'
+        ).length,
+        1
+      );
+      assert.equal(
+        result.issues.filter(
+          (issue) => issue.code === 'unsupported-lit-binding-value'
+        ).length,
+        1
+      );
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('first lazy analysis validates and publishes one project snapshot', async () => {
+  const configFile = join(legacyDirectory, 'tsconfig.two-roots.json');
+  const rootA = join(legacyDirectory, 'src/root-a.ts');
+  const rootB = join(legacyDirectory, 'src/root-b.ts');
+  const localFile = join(legacyDirectory, 'src/local.ts');
+  const missingFile = join(legacyDirectory, 'src/missing.ts');
+  const template =
+    "import {html} from 'lit';\nhtml`<button @click=${42}></button>`;";
+  const registry = await createRegistrySession({
+    mode: 'consumer',
+    eagerness: 'lazy',
+    currentDirectory: legacyDirectory,
+    configFileName: configFile,
+    files: [
+      {
+        fileName: configFile,
+        text: JSON.stringify({
+          compilerOptions: {
+            target: 'esnext',
+            module: 'nodenext',
+            strict: true,
+          },
+          files: ['src/root-a.ts', 'src/root-b.ts'],
+        }),
+      },
+      {fileName: rootA, text: 'export const a = 1;'},
+      {fileName: rootB, text: "import './local.js';\n" + template},
+      {fileName: localFile, text: template},
+    ],
+  });
+  const session = createTemplateAnalysisSession(registry);
+
+  try {
+    const result = await session.analyzeFile(rootB);
+    assert.equal(result.documents.length, 1);
+    for (const fileName of [rootB, localFile]) {
+      assert.equal(registry.isProjectSourceFile(fileName), true);
+      assert.equal(await registry.validateProjectSourceFile(fileName), true);
+      assert.equal((await registry.extractTaggedTemplates(fileName)).length, 1);
+    }
+
+    await registry.update([{fileName: rootB, text: template}]);
+    assert.equal(registry.isProjectSourceFile(localFile), false);
+    await assert.rejects(session.analyzeFile(localFile), /project source/i);
+
+    const emptyRegistry = await createRegistrySession({
+      mode: 'consumer',
+      eagerness: 'lazy',
+      currentDirectory: legacyDirectory,
+      configFileName: configFile,
+      files: [
+        {
+          fileName: configFile,
+          text: JSON.stringify({
+            compilerOptions: {module: 'nodenext', strict: true},
+            files: ['src/root-a.ts'],
+          }),
+        },
+        {fileName: rootA, text: 'export const a = 1;'},
+      ],
+    });
+    try {
+      const emptySession = createTemplateAnalysisSession(emptyRegistry);
+      await assert.rejects(
+        emptySession.analyzeFile(missingFile),
+        /project source/i
+      );
+      assert.equal(emptyRegistry.current(), undefined);
+    } finally {
+      await emptyRegistry.dispose();
+    }
+  } finally {
+    await registry.dispose();
+  }
+});
+
+test('completion handles comments, raw text, declarations, casing, and static uncertainty', async () => {
+  const fileName = join(legacyDirectory, 'src/review-html-contexts.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const cases = [
+    ['comment arrow', '<!-- a > b <counter-element .| > -->', false, []],
+    [
+      'textarea',
+      '<textarea><counter-element .| ></counter-element></textarea>',
+      false,
+      [],
+    ],
+    ['style', '<style>/* <counter-element .| > */</style>', false, []],
+    [
+      'doctype',
+      '<!doctype html><counter-element .| ></counter-element>',
+      false,
+      ['count'],
+    ],
+    ['uppercase', '<COUNTER-ELEMENT .| ></COUNTER-ELEMENT>', false, ['count']],
+    ['incomplete static', '<counter-element .count="existing" .|', false, []],
+    [
+      'closed static',
+      '<counter-element .count="existing" .| ></counter-element>',
+      false,
+      [],
+    ],
+    [
+      'static uncertain',
+      '${unsafeStatic("<!--")}<counter-element .| ></counter-element>-->',
+      true,
+      [],
+    ],
+    [
+      'static ordinary',
+      '<counter-element .| ></counter-element>',
+      true,
+      ['count'],
+    ],
+  ] as const;
+  let source = [
+    "import {html} from 'lit';",
+    "import {html as staticHtml, unsafeStatic} from 'lit/static-html.js';",
+    "import './counter-element.js';",
+    '',
+  ].join('\n');
+  const positions = cases.map(([, template, isStatic]) => {
+    source += isStatic ? 'staticHtml`' : 'html`';
+    const position = source.length + template.indexOf('|');
+    source += template.replace('|', '') + '`;\n';
+    return position;
+  });
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [{fileName, text: source}],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      await session.analyzeFile(fileName);
+      for (const [index, [label, , , expected]] of cases.entries()) {
+        assert.deepEqual(
+          (await session.completeProperties(fileName, positions[index]!)).map(
+            (item) => item.name
+          ),
+          expected,
+          label
+        );
+      }
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
+  const fileName = join(legacyDirectory, 'src/review-raw-end.ts');
+  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const cases: [string, string, string[]][] = [
+    ...['textarea', 'title', 'style', 'script'].flatMap(
+      (tag): [string, string, string[]][] => [
+        [
+          `${tag} completion`,
+          `<${tag}>text</${tag}><counter-element .| ></counter-element>`,
+          ['count'],
+        ],
+        [
+          `${tag} event`,
+          `<${tag}>text</${tag}><input @input=\${42}/>`,
+          ['no-noncallable-event-binding'],
+        ],
+      ]
+    ),
+    [
+      'case and whitespace',
+      '<textarea>text</TEXTAREA ><counter-element .| ></counter-element>',
+      ['count'],
+    ],
+    [
+      'false suffix',
+      '<textarea>text</textareaX><counter-element .| ></counter-element>',
+      [],
+    ],
+    [
+      'inside raw text',
+      '<textarea><counter-element .| ></counter-element></textarea>',
+      [],
+    ],
+    [
+      'after expression',
+      '<textarea>${"hi"}</textarea><counter-element .| ></counter-element>',
+      ['count'],
+    ],
+  ];
+  let source = "import {html} from 'lit';\nimport './counter-element.js';\n";
+  const positions = cases.map(([, template]) => {
+    source += 'html`';
+    const position = source.length + template.indexOf('|');
+    source += template.replace('|', '') + '`;\n';
+    return position;
+  });
+
+  for (const eagerness of ['eager', 'lazy'] as const) {
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      eagerness,
+      currentDirectory: legacyDirectory,
+      rootFiles: [fileName, componentFile],
+      files: [{fileName, text: source}],
+      compilerOptions,
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      const result = await session.analyzeFile(fileName);
+      for (const [index, [label, template, expected]] of cases.entries()) {
+        if (template.includes('|')) {
+          assert.deepEqual(
+            (await session.completeProperties(fileName, positions[index]!)).map(
+              (item) => item.name
+            ),
+            expected,
+            label
+          );
+        } else {
+          assert.deepEqual(
+            result.diagnostics
+              .filter(
+                (diagnostic) =>
+                  diagnostic.range.start >=
+                    result.documents[index]!.templateRange.start &&
+                  diagnostic.range.end <=
+                    result.documents[index]!.templateRange.end
+              )
+              .map((diagnostic) => diagnostic.source),
+            expected,
+            label
+          );
+        }
+      }
+    } finally {
+      await registry.dispose();
+    }
+  }
+});
+
+test('cold membership uses the complete program and one initial snapshot', async () => {
+  const configFile = join(legacyDirectory, 'tsconfig.cold.json');
+  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const template =
+    "import {html} from 'lit';\nhtml`<button @click=${42}></button>`;";
+
+  for (const rootSource of [
+    "import './probe-local.js';",
+    '/// <reference path="./probe-local.ts" />\nexport {};',
+  ]) {
+    const registry = await createRegistrySession({
+      mode: 'consumer',
+      eagerness: 'lazy',
+      currentDirectory: legacyDirectory,
+      configFileName: configFile,
+      files: [
+        {
+          fileName: configFile,
+          text: JSON.stringify({
+            compilerOptions: {
+              target: 'esnext',
+              module: 'nodenext',
+              strict: true,
+            },
+            files: ['src/probe-root.ts'],
+          }),
+        },
+        {fileName: rootFile, text: rootSource},
+        {fileName: localFile, text: template},
+      ],
+    });
+    const session = createTemplateAnalysisSession(registry);
+
+    try {
+      assert.throws(
+        () => registry.isProjectSourceFile(localFile),
+        /not initialized/i
+      );
+      assert.equal(await registry.validateProjectSourceFile(localFile), true);
+      assert.equal(registry.isProjectSourceFile(localFile), true);
+      assert.equal(
+        (await registry.extractTaggedTemplates(localFile)).length,
+        1
+      );
+
+      await session.analyzeFile(rootFile);
+      await session.analyzeFile(localFile);
+      assert.equal(registry.isProjectSourceFile(localFile), true);
+
+      await registry.update([{fileName: rootFile, text: 'export {}'}]);
+      assert.equal(registry.isProjectSourceFile(localFile), false);
+      assert.equal(await registry.validateProjectSourceFile(localFile), false);
+      await assert.rejects(session.analyzeFile(localFile), /project source/i);
+    } finally {
+      await registry.dispose();
+    }
   }
 });

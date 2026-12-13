@@ -4,6 +4,7 @@ import type {
   TaggedTemplateRecord,
   TaggedTemplateSegment,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {HtmlScanner} from './html-scanner.js';
 
 export type SourceMappingKind =
   'exact' | 'enclosing' | 'boundary' | 'interpolation';
@@ -39,6 +40,7 @@ export function buildVirtualTemplate(
   let text = '';
   const mappings: SourceMapping[] = [];
   const issues: AnalysisIssue[] = [];
+  const scanner = new HtmlScanner();
 
   if (markers.length !== record.expressions.length) {
     issues.push({
@@ -61,14 +63,22 @@ export function buildVirtualTemplate(
     } else {
       const virtualStart = text.length;
       text += segment.cookedText;
+      scanner.write(segment.cookedText);
       mappings.push(...mapStaticSegment(segment, virtualStart));
     }
 
     const expression = record.expressions[index];
     const marker = markers[index];
     if (expression && marker !== undefined) {
+      const nextSegment = record.staticSegments[index + 1];
+      const attribute = scanner.attributeValueContext();
+      const needsSeparator =
+        nextSegment?.cookedText?.startsWith('/>') === true &&
+        attribute !== undefined &&
+        attribute.quote === undefined;
       const virtualStart = text.length;
       text += marker;
+      scanner.write(marker);
       mappings.push({
         kind: 'interpolation',
         virtualRange: {start: virtualStart, end: text.length},
@@ -76,6 +86,20 @@ export function buildVirtualTemplate(
         expressionRange: expression.range,
         expressionIndex: index,
       });
+
+      if (needsSeparator && nextSegment) {
+        const separatorStart = text.length;
+        text += ' ';
+        scanner.write(' ');
+        mappings.push({
+          kind: 'boundary',
+          sourceRange: {
+            start: nextSegment.rawRange.start,
+            end: nextSegment.rawRange.start,
+          },
+          virtualRange: {start: separatorStart, end: text.length},
+        });
+      }
     }
   }
 
@@ -176,7 +200,9 @@ function mapStaticSegment(
         continue;
       }
 
-      const cookedLength = cookedCodePointLength(cooked, cookedIndex);
+      const cookedLength = /^\\u[\dA-Fa-f]{4}/.test(raw.slice(rawIndex))
+        ? 1
+        : cookedCodePointLength(cooked, cookedIndex);
       pushMapping(mappings, {
         kind: 'enclosing',
         sourceRange: {

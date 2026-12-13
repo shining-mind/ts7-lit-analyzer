@@ -18,6 +18,7 @@ import {
   type RegistryView,
 } from '../registry.js';
 import {deepFreeze} from './deep-freeze.js';
+import {scanHtmlPropertyName} from './html-scanner.js';
 import {
   parseLitTemplate,
   type LitBindingRecord,
@@ -124,7 +125,10 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options?: DiscoveryOperationOptions
   ): Promise<TemplateAnalysisResult> {
     throwIfCancelled(options);
-    if (!this.registry.isProjectSourceFile(fileName)) {
+    if (
+      this.registry.eagerness !== 'lazy' &&
+      !(await this.registry.validateProjectSourceFile(fileName, options))
+    ) {
       throw new Error('Template analysis requires a project source file.');
     }
     let view: RegistryView;
@@ -298,6 +302,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TemplateAnalysisResult> {
+    throwIfCancelled(options);
     const current = this.currentResult;
     const view = this.registry.current();
     if (
@@ -316,37 +321,46 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options?: DiscoveryOperationOptions
   ): Promise<readonly PropertyCompletionItem[]> {
     const result = await this.analysisForFile(fileName, options);
+    throwIfCancelled(options);
+    let view = assertAnalysisView(this.registry, result);
     const target = completionTarget(result, position);
-    let view = this.registry.current();
-    const component = target && view?.byTagName(target.tagName);
-    if (!component || !view) return [];
+    const component = target && view.byTagName(target.tagName);
+    if (!component || !target) return [];
 
     if (
       this.registry.eagerness === 'lazy' &&
       capabilityStatus(component, AnalysisCapability.semantics) !== 'complete'
     ) {
-      await (this.registry as LazyRegistrySession).enrich(
+      const enrichedView = await (this.registry as LazyRegistrySession).enrich(
         [component.declarationEvidence.id],
         options
       );
-      view = this.registry.current() ?? view;
+      if (enrichedView.snapshotId !== view.snapshotId) {
+        throw new Error(
+          'Template analysis was superseded by a newer registry view.'
+        );
+      }
+      view = enrichedView;
     }
+
     const enriched =
       view.byTagName(component.declaration.tagName ?? '') ??
       view.byDeclarationId(component.declarationEvidence.id) ??
       component;
     const existing = new Set(
-      result.documents.flatMap((document) =>
-        document.bindings
-          .filter(
-            (binding) =>
-              binding.kind === 'property' &&
-              binding.elementTagName === target.tagName &&
-              binding.name
-          )
-          .map((binding) => binding.name!)
-      )
+      target.attributeNames
+        .filter((name) => name.startsWith('.'))
+        .map((name) => name.slice(1))
     );
+    for (const binding of target.document.bindings) {
+      if (
+        binding.kind === 'property' &&
+        binding.elementId === target.elementId &&
+        binding.name
+      ) {
+        existing.add(binding.name);
+      }
+    }
     const members = (enriched.declaration.members ?? []).filter(
       (member) =>
         member.kind === 'field' &&
@@ -368,6 +382,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       })
     );
     items.sort((first, second) => first.name.localeCompare(second.name));
+    throwIfCancelled(options);
     assertCurrentView(this.registry, view);
     return deepFreeze(items);
   }
@@ -378,22 +393,17 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options?: DiscoveryOperationOptions
   ): Promise<PropertyHover | undefined> {
     const result = await this.analysisForFile(fileName, options);
+    throwIfCancelled(options);
     const binding = propertyBindingAt(result, position);
-    const view = this.registry.current();
+    const view = assertAnalysisView(this.registry, result);
     const component = binding
-      ? view?.byTagName(binding.elementTagName ?? '')
+      ? view.byTagName(binding.elementTagName ?? '')
       : undefined;
     const member =
       component && binding?.name
         ? findProperty(component, binding.name)
         : undefined;
-    if (
-      !view ||
-      !component ||
-      !binding?.name ||
-      !binding.nameRange ||
-      !member
-    ) {
+    if (!component || !binding?.name || !binding.nameRange || !member) {
       return undefined;
     }
 
@@ -402,8 +412,9 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       binding.name,
       options
     );
-    if (!type) return undefined;
+    throwIfCancelled(options);
     assertCurrentView(this.registry, view);
+    if (!type) return undefined;
     return deepFreeze({
       name: binding.name,
       range: binding.nameRange,
@@ -418,12 +429,13 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options?: DiscoveryOperationOptions
   ): Promise<PropertyDefinition | undefined> {
     const result = await this.analysisForFile(fileName, options);
+    throwIfCancelled(options);
     const binding = propertyBindingAt(result, position);
-    const view = this.registry.current();
+    const view = assertAnalysisView(this.registry, result);
     const component = binding
-      ? view?.byTagName(binding.elementTagName ?? '')
+      ? view.byTagName(binding.elementTagName ?? '')
       : undefined;
-    if (!view || !component || !binding?.nameRange || !binding.name) {
+    if (!component || !binding?.nameRange || !binding.name) {
       return undefined;
     }
     const target = memberDeclaration(component, binding.name);
@@ -476,7 +488,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
 
-    const target = await this.registry.memberType(
+    const target = await this.registry.memberWriteType(
       component.declarationEvidence.id,
       binding.name,
       options
@@ -496,6 +508,18 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
           binding.nameRange
         )
       );
+      return;
+    }
+
+    if (
+      !(await this.isOrdinaryBindingValue(
+        fileName,
+        binding,
+        source,
+        issues,
+        options
+      ))
+    ) {
       return;
     }
 
@@ -582,6 +606,18 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
 
+    if (
+      !(await this.isOrdinaryBindingValue(
+        fileName,
+        binding,
+        source,
+        issues,
+        options
+      ))
+    ) {
+      return;
+    }
+
     const compatibility = await this.litSemantics.checkBooleanBinding(
       source,
       target.reference,
@@ -653,6 +689,18 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       return;
     }
 
+    if (
+      !(await this.isOrdinaryBindingValue(
+        fileName,
+        binding,
+        source,
+        issues,
+        options
+      ))
+    ) {
+      return;
+    }
+
     const compatibility = await this.litSemantics.checkEventListener(
       source,
       options
@@ -679,6 +727,36 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         sourceTypeText,
       });
     }
+  }
+
+  private async isOrdinaryBindingValue(
+    fileName: string,
+    binding: LitBindingRecord,
+    source: SemanticReference,
+    issues: AnalysisIssue[],
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean> {
+    const classification = await this.litSemantics.classifyBindingValue(
+      source,
+      options
+    );
+    if (classification === 'ordinary') {
+      return true;
+    }
+
+    issues.push(
+      issue(
+        classification === 'unsupported'
+          ? 'unsupported-lit-binding-value'
+          : 'binding-type-unavailable',
+        classification === 'unsupported'
+          ? `The Lit value bound to '${binding.name}' requires runtime directive or sentinel semantics.`
+          : `The value bound to '${binding.name}' has incomplete checker semantics.`,
+        fileName,
+        binding.nameRange ?? binding.expressionRanges[0]
+      )
+    );
+    return false;
   }
 
   private async expressionReference(
@@ -715,16 +793,43 @@ function litTemplateKind(
 function completionTarget(
   result: TemplateAnalysisResult,
   position: number
-): {tagName: string} | undefined {
+):
+  | {
+      document: LitTemplateDocument;
+      tagName: string;
+      attributeNames: readonly string[];
+      elementId?: string;
+    }
+  | undefined {
   for (const document of result.documents) {
+    if (document.hasStaticValueUncertainty) continue;
+
     const mapped = mapSourcePosition(document.mappings, position);
-    if (mapped?.virtualPosition === undefined) continue;
-    const element = document.elements.find(
-      (candidate) =>
-        candidate.startTagRange.start <= mapped.virtualPosition! &&
-        mapped.virtualPosition! <= candidate.startTagRange.end
+    const previous = mapped
+      ? undefined
+      : mapSourcePosition(document.mappings, position - 1);
+    const virtualPosition =
+      mapped?.virtualPosition ??
+      (previous?.virtualPosition === undefined
+        ? undefined
+        : previous.virtualPosition + 1);
+    if (virtualPosition === undefined) continue;
+
+    const startTag = scanHtmlPropertyName(
+      document.virtualText,
+      virtualPosition
     );
-    if (element) return {tagName: element.tagName};
+    if (!startTag) continue;
+
+    const element = document.elements.find(
+      (candidate) => candidate.startTagRange.start === startTag.startTagStart
+    );
+    return {
+      document,
+      tagName: element?.tagName ?? startTag.tagName.toLowerCase(),
+      attributeNames: startTag.attributeNames,
+      ...(element ? {elementId: element.elementId} : {}),
+    };
   }
   return undefined;
 }
@@ -734,6 +839,8 @@ function propertyBindingAt(
   position: number
 ): LitBindingRecord | undefined {
   for (const document of result.documents) {
+    if (document.hasStaticValueUncertainty) continue;
+
     const binding = document.bindings.find(
       (candidate) =>
         candidate.kind === 'property' &&
@@ -801,12 +908,15 @@ function requiredComponentIds(
   const ids = new Set<string>();
   for (const document of documents) {
     for (const binding of document.bindings) {
-      if (
-        !['property', 'boolean-attribute'].includes(binding.kind) ||
-        binding.shape !== 'expression-only'
-      ) {
+      const needsDiagnostics =
+        binding.shape === 'expression-only' &&
+        ['property', 'boolean-attribute'].includes(binding.kind);
+      const needsPropertyFeatures =
+        binding.kind === 'property' && binding.name && binding.nameRange;
+      if (!needsDiagnostics && !needsPropertyFeatures) {
         continue;
       }
+
       const component = view.byTagName(binding.elementTagName ?? '');
       if (component) ids.add(component.declarationEvidence.id);
     }
@@ -825,6 +935,23 @@ function issue(
 
 function throwIfCancelled(options?: DiscoveryOperationOptions): void {
   options?.signal?.throwIfAborted();
+}
+
+function assertAnalysisView(
+  registry: RegistrySession,
+  result: TemplateAnalysisResult
+): RegistryView {
+  const current = registry.current();
+  if (
+    !current ||
+    current.snapshotId !== result.snapshotId ||
+    current.generation !== result.generation
+  ) {
+    throw new Error(
+      'Template analysis was superseded by a newer registry view.'
+    );
+  }
+  return current;
 }
 
 function assertCurrentView(
