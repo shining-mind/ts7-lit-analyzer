@@ -1,8 +1,9 @@
 import {Command, Option} from 'commander';
 import {analyzerPackageVersion} from '@ts7-lit-analyzer/analyzer-core';
+import {check} from './commands/check.js';
 
 export function createCommand() {
-  return new Command()
+  const command = new Command()
     .name('ts7-lit-analyzer')
     .description('Check Lit bindings in one TypeScript project.')
     .version(`ts7-lit-analyzer ${analyzerPackageVersion}`)
@@ -22,6 +23,9 @@ export function createCommand() {
       '\nExit codes: 0 no errors, 1 binding errors, 2 usage or execution failure.'
     )
     .exitOverride();
+
+  command.action(check);
+  return command;
 }
 
 export type CliOptions = ReturnType<ReturnType<typeof createCommand>['opts']>;

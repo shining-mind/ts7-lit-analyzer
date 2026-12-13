@@ -21,7 +21,7 @@ test('has no runtime module exports', () => {
 });
 
 test('infers the option names, format choices and positive color flag', () => {
-  const options = createCommand().parse([], {from: 'user'}).opts();
+  const options = createCommand().opts();
   const knownKeys: 'color' | 'project' | 'format' extends keyof typeof options
     ? true
     : false = true;
@@ -32,10 +32,23 @@ test('infers the option names, format choices and positive color flag', () => {
   assert.ok(knownKeys && !misspelled);
   assert.equal(format, 'code');
   assert.equal(color, true);
-  assert.equal(
-    createCommand().parse(['--no-color'], {from: 'user'}).opts().color,
-    false
+});
+
+test('passes variadic inputs and parsed options to the root action', async () => {
+  let called = false;
+  const command = createCommand().action((inputs, options) => {
+    called = true;
+    assert.deepEqual(inputs, ['src', 'views/*.ts']);
+    assert.equal(options.color, false);
+    assert.equal(options.format, 'list');
+    assert.equal(options.project, 'app');
+  });
+
+  await command.parseAsync(
+    ['src', '--project', 'app', 'views/*.ts', '--format', 'list', '--no-color'],
+    {from: 'user'}
   );
+  assert.ok(called);
 });
 
 test('bin prints the package version and exits successfully', () => {
