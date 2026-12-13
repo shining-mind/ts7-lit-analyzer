@@ -261,7 +261,7 @@ export function consumerProvenanceEntry(
   };
 }
 
-function packageIdentityFromPath(
+export function packageIdentityFromPath(
   fileName: string
 ): PackageIdentity | undefined {
   const name = packageNameFromFileName(fileName);

@@ -51,6 +51,8 @@ export interface SemanticReference {
   snapshotId: string;
 }
 
+export type FrameworkName = 'vanilla' | 'lit';
+
 export const AnalysisCapability = {
   registration: 1 << 0,
   semantics: 1 << 1,
@@ -97,6 +99,7 @@ export interface MemberSemantics {
   memberName: string;
   declaration: DeclarationEvidence;
   type?: SemanticReference;
+  writeType?: SemanticReference;
   signature?: SemanticReference;
 }
 
@@ -139,6 +142,35 @@ export interface MemberTypeQuery {
   reference: SemanticReference;
 }
 
+export type BooleanBindingCompatibility =
+  'compatible' | 'incompatible-source' | 'incompatible-target' | 'incomplete';
+
+export type EventListenerCompatibility =
+  'compatible' | 'incompatible' | 'incomplete';
+
+export type BindingValueClassification =
+  'ordinary' | 'unsupported' | 'incomplete';
+
+export interface TemplateBindingSemantics {
+  classifyBindingValue(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<BindingValueClassification>;
+  mayBeStaticValue(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean>;
+  checkBooleanBinding(
+    source: SemanticReference,
+    target: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<BooleanBindingCompatibility>;
+  checkEventListener(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<EventListenerCompatibility>;
+}
+
 export interface VirtualSourceFile {
   fileName: string;
   text: string;
@@ -148,8 +180,41 @@ export interface SourceOverlay extends VirtualSourceFile {
   version?: number;
 }
 
+export interface TaggedTemplateTag {
+  range: SourceRange;
+  text: string;
+  declaration?: DeclarationEvidence;
+  unresolvedAlias?: boolean;
+}
+
+export interface TaggedTemplateSegment {
+  rawRange: SourceRange;
+  rawText: string;
+  cookedText?: string;
+}
+
+export interface TaggedTemplateExpression {
+  range: SourceRange;
+  interpolationRange: SourceRange;
+}
+
+export interface TaggedTemplateRecord {
+  projectId: string;
+  snapshotId: string;
+  fileName: string;
+  range: SourceRange;
+  tag: TaggedTemplateTag;
+  staticSegments: TaggedTemplateSegment[];
+  expressions: TaggedTemplateExpression[];
+}
+
 export interface DiscoveryOperationOptions {
   signal?: AbortSignal;
+}
+
+export interface DiscoveryScopeOptions extends DiscoveryOperationOptions {
+  /** Require project-owned inputs even for explicitly configured package roots. */
+  projectSourcesOnly?: boolean;
 }
 
 export interface VirtualSymlink {

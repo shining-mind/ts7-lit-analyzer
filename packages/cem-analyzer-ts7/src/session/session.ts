@@ -8,11 +8,16 @@ import type {
   DiscoveryOperationOptions,
   DiscoveryOptions,
   DiscoveryResult,
+  DiscoveryScopeOptions,
   DiscoveryTimingInfo,
+  FrameworkName,
   MemberTypeQuery,
   ProjectIdentity,
   SemanticReference,
   SourceOverlay,
+  SourceRange,
+  TaggedTemplateRecord,
+  TemplateBindingSemantics,
   WebComponentRecord,
 } from '../contracts.js';
 import {
@@ -22,18 +27,25 @@ import {
   getPackageIdentity,
 } from '../discovery/discovery.js';
 import {BaseDocumentationCache} from '../discovery/base-documentation-cache.js';
+import {InitialProgramCache} from './initial-program.js';
 import {LazyQueryTracker} from './lazy-queries.js';
+import {OperationQueue} from './operation-queue.js';
 import {
   createMetadataContext,
   mergeComponentMetadata,
 } from '../discovery/metadata.js';
-import {getAffectedModuleFiles} from '../graph/module-graph.js';
+import {
+  getAffectedModuleFiles,
+  type ProjectSnapshot,
+} from '../graph/module-graph.js';
 import {RegistrationIndex} from '../registry/registration-index.js';
 import {SessionConfiguration} from './configuration.js';
 import {SnapshotFactory, type DiscoverySnapshot} from './snapshot-factory.js';
 import {SnapshotRetention} from './snapshot-retention.js';
 import {assertNotCancelled} from './operations.js';
+import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
 import {
+  builtInFrameworkStrategies,
   collectFrameworkMetadata,
   type ComponentFrameworkFragment,
 } from '../strategies/index.js';
@@ -62,6 +74,27 @@ export interface DiscoverySession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<SemanticReference | undefined>;
+  getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined>;
+  isProjectSourceFile(fileName: string): boolean;
+  validateProjectSourceFile(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean>;
+  extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]>;
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics;
+  getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string>;
   isAssignable(
     source: SemanticReference,
     target: SemanticReference,
@@ -75,13 +108,18 @@ export interface DiscoverySession {
 export interface LazyDiscoverySession extends DiscoverySession {
   collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<DiscoveryResult>;
   enrich(
     componentIds: readonly string[],
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult>;
   getMemberType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined>;
+  getMemberWriteType(
     componentId: string,
     memberName: string,
     options?: DiscoveryOperationOptions
@@ -146,6 +184,12 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   private readonly lazyQueries = new LazyQueryTracker();
   private readonly baseDocumentationCache = new BaseDocumentationCache();
   private readonly overlays = new Map<string, string>();
+  private readonly initialPrograms = new InitialProgramCache();
+  private readonly initialScopeQueue = new OperationQueue();
+  private readonly mutationQueue = new OperationQueue();
+  // Membership belongs to the committed overlay, even if its native program
+  // was retired while preparing a change that was subsequently cancelled.
+  private validatedSourceFiles: ReadonlySet<string> | undefined;
   private state: SessionState | undefined;
   private generation = 1;
   private disposed = false;
@@ -218,32 +262,114 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
   async collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<DiscoveryResult> {
     this.ensureLazy();
+    const collect = () => {
+      this.ensureNotDisposed();
+      return this.collectScopeCurrent(files, options);
+    };
+    if (this.state) {
+      return this.mutationQueue.run(collect, options);
+    }
+
+    // An edit may invalidate a cold builder. Once a scope exists, all
+    // replacements of the active snapshot must share the mutation queue.
+    return this.initialScopeQueue.run(async () => {
+      while (!this.state && this.mutationQueue.pending) {
+        await this.mutationQueue.idle();
+        assertNotCancelled(options);
+      }
+      return this.state ? this.mutationQueue.run(collect, options) : collect();
+    }, options);
+  }
+
+  private async collectScopeCurrent(
+    files: readonly string[],
+    options?: DiscoveryScopeOptions
+  ): Promise<DiscoveryResult> {
     assertNotCancelled(options);
     const scope = new Set(this.registry.activeScope);
-    for (const fileName of files) {
-      scope.add(this.configuration.absolutePath(fileName));
+    const projectFiles: string[] = [];
+    for (const file of files) {
+      const fileName = this.configuration.absolutePath(file);
+      if (this.isDependencySource(fileName)) {
+        if (
+          options?.projectSourcesOnly ||
+          !this.configuration.isStandaloneRoot(fileName)
+        ) {
+          throw new Error('Dependency sources are not project scope inputs.');
+        }
+      } else if (this.state) {
+        if (!(await this.includesProjectSource(this.state, fileName))) {
+          throw new Error('The requested file must be a project source file.');
+        }
+        assertNotCancelled(options);
+      } else {
+        projectFiles.push(fileName);
+      }
+      scope.add(fileName);
     }
+
     if (scope.size === 0) {
       return this.emptyResult();
     }
+    if (
+      this.state !== undefined &&
+      scope.size === this.registry.activeScope.size
+    ) {
+      return this.assembleLazyResult(this.state);
+    }
     if (this.state === undefined) {
+      const lease = this.initialPrograms.acquire(() =>
+        this.snapshots.createInitialProgram(new Map(this.overlays))
+      );
       let state: SessionState | undefined;
+      let reuseInitial = true;
+
       try {
-        state = await this.buildSnapshot(undefined, [], [...scope], options);
+        const initial = await lease.promise;
+        reuseInitial = lease.users === 1;
+        state = await this.buildSnapshot(
+          undefined,
+          [],
+          [...scope],
+          options,
+          projectFiles,
+          reuseInitial ? initial : undefined
+        );
         state.index = new RegistrationIndex();
         await this.refreshIndex(state);
         assertNotCancelled(options);
+        const current = reuseInitial
+          ? this.initialPrograms.consume(lease)
+          : this.initialPrograms.isCurrent(lease);
+        if (!current) {
+          throw new Error('The initial discovery snapshot is stale.');
+        }
+
+        this.registry.extendScope([...scope]);
+        this.state = state;
+        this.validatedSourceFiles = undefined;
+        return this.assembleLazyResult(state);
       } catch (error) {
-        if (state) await state.snapshot.dispose();
+        if (state && state !== this.state) {
+          if (reuseInitial) {
+            this.initialPrograms.transfer(lease);
+          }
+          await state.snapshot.dispose();
+        } else if (!state && reuseInitial) {
+          await this.initialPrograms.retire(lease);
+        }
         throw error;
+      } finally {
+        if (!reuseInitial && state && state === this.state) {
+          await this.initialPrograms.retire(lease);
+        }
+        await this.initialPrograms.release(lease);
       }
-      this.registry.extendScope([...scope]);
-      this.state = state;
-      return this.assembleLazyResult(state);
     }
+
     const previous = this.state;
     let next: SessionState | undefined;
     let hasNewModules = false;
@@ -374,6 +500,35 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return query;
   }
 
+  async getMemberWriteType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined> {
+    this.ensureLazy();
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const record = this.registry.getEnriched(componentId);
+    if (!record) {
+      return undefined;
+    }
+
+    const query = await state.semantics.getMemberWriteTypeQuery(
+      record.declarationEvidence,
+      memberName
+    );
+    assertNotCancelled(options);
+    if (query) {
+      this.lazyQueries.track(
+        query.reference,
+        record.declarationEvidence,
+        memberName,
+        'write'
+      );
+    }
+    return query;
+  }
+
   async materializeTypes(
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
@@ -415,9 +570,14 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
     assertNotCancelled(options);
-    const removed = fileNames
-      .map((fileName) => this.configuration.absolutePath(fileName))
-      .filter((fileName) => this.overlays.has(fileName));
+    const names = fileNames.map((fileName) =>
+      this.configuration.absolutePath(fileName)
+    );
+    if (this.lazy && names.length > 0) {
+      return this.updateLazy([], names, options);
+    }
+
+    const removed = names.filter((fileName) => this.overlays.has(fileName));
     if (removed.length === 0) {
       return this.collect(options);
     }
@@ -503,6 +663,200 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return result;
   }
 
+  async getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const canonicalFileName = this.configuration.absolutePath(fileName);
+    const result = await state.semantics.getTypeAtRange(
+      canonicalFileName,
+      range
+    );
+    assertNotCancelled(options);
+    return result;
+  }
+
+  isProjectSourceFile(fileName: string): boolean {
+    const canonical = this.configuration.absolutePath(fileName);
+    if (
+      !this.state &&
+      !this.validatedSourceFiles &&
+      !this.configuration.includesRoot(canonical) &&
+      !this.isDependencySource(canonical)
+    ) {
+      throw new Error(
+        'Project source membership is not initialized; use validateProjectSourceFile.'
+      );
+    }
+    return this.projectSourceError(canonical) === undefined;
+  }
+
+  async validateProjectSourceFile(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean> {
+    this.ensureNotDisposed();
+    assertNotCancelled(options);
+    while (
+      (!this.state && this.initialScopeQueue.pending) ||
+      this.mutationQueue.pending
+    ) {
+      await Promise.all([
+        this.initialScopeQueue.idle(),
+        this.mutationQueue.idle(),
+      ]);
+      this.ensureNotDisposed();
+      assertNotCancelled(options);
+    }
+    return this.validateProjectSourceFileCurrent(fileName, options);
+  }
+
+  private async validateProjectSourceFileCurrent(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean> {
+    const canonicalFileName = this.configuration.absolutePath(fileName);
+    if (this.isDependencySource(canonicalFileName)) {
+      return false;
+    }
+
+    if (this.state) {
+      const valid = await this.includesProjectSource(
+        this.state,
+        canonicalFileName
+      );
+      assertNotCancelled(options);
+      return valid;
+    }
+
+    const lease = this.initialPrograms.acquire(() =>
+      this.snapshots.createInitialProgram(new Map(this.overlays))
+    );
+    try {
+      const initial = await lease.promise;
+      const sourceFiles = await this.snapshots.sourceFiles(initial);
+      const valid = await this.includesProjectSource(
+        initial,
+        canonicalFileName
+      );
+      assertNotCancelled(options);
+      if (this.initialPrograms.isCurrent(lease)) {
+        this.validatedSourceFiles = sourceFiles;
+      }
+      return valid;
+    } finally {
+      await this.initialPrograms.release(lease);
+    }
+  }
+
+  async extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]> {
+    assertNotCancelled(options);
+    const canonicalFileName = this.configuration.absolutePath(fileName);
+    if (this.lazy && !this.state) {
+      await this.collectScope([canonicalFileName], {
+        ...options,
+        projectSourcesOnly: true,
+      });
+    } else {
+      if (this.mutationQueue.pending) {
+        await this.mutationQueue.idle();
+        assertNotCancelled(options);
+      }
+      await this.assertProjectSource(canonicalFileName);
+    }
+    const state = this.ensureActive();
+    const result = await extractRecords({
+      program: state.project.program,
+      project: this.project,
+      snapshotId: state.snapshotId,
+      fileName: canonicalFileName,
+      registerExpressionNode: (range, node) =>
+        state.semantics.registerNodeAtRange(canonicalFileName, range, node),
+    });
+    assertNotCancelled(options);
+    return result;
+  }
+
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics {
+    const templateSemantics = builtInFrameworkStrategies.find(
+      (strategy) => strategy.name === framework
+    )?.templateSemantics;
+    if (!templateSemantics) {
+      throw new Error(
+        `Template binding semantics are unavailable for framework '${framework}'.`
+      );
+    }
+    return {
+      classifyBindingValue: async (reference, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const type = await state.semantics.resolveType(reference);
+        const result = await templateSemantics.classifyBindingValue(
+          state.project.checker,
+          type
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+      mayBeStaticValue: async (reference, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const type = await state.semantics.resolveType(reference);
+        const result = await templateSemantics.mayBeStaticValue(
+          state.project.checker,
+          type
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+      checkBooleanBinding: async (source, target, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const [sourceType, targetType] = await Promise.all([
+          state.semantics.resolveType(source),
+          state.semantics.resolveType(target),
+        ]);
+        const result = await templateSemantics.checkBooleanBinding(
+          state.project.checker,
+          sourceType,
+          targetType
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+      checkEventListener: async (reference, options) => {
+        assertNotCancelled(options);
+        const state = this.ensureActive();
+        const type = await state.semantics.resolveType(reference);
+        const result = await templateSemantics.checkEventListener(
+          state.project.checker,
+          type
+        );
+        assertNotCancelled(options);
+        return result;
+      },
+    };
+  }
+
+  async getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string> {
+    assertNotCancelled(options);
+    const state = this.ensureActive();
+    const result = await state.semantics.getTypeText(reference);
+    assertNotCancelled(options);
+    return result;
+  }
+
   async isAssignable(
     source: SemanticReference,
     target: SemanticReference,
@@ -536,22 +890,55 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     removedFileNames: readonly string[],
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
+    return this.mutationQueue.run(
+      () => this.updateLazyCurrent(overlays, removedFileNames, options),
+      options
+    );
+  }
+
+  private async updateLazyCurrent(
+    overlays: readonly SourceOverlay[],
+    removedFileNames: readonly string[],
+    options?: DiscoveryOperationOptions
+  ): Promise<DiscoveryResult> {
     this.ensureNotDisposed();
     assertNotCancelled(options);
+    const removed = removedFileNames.filter((fileName) =>
+      this.overlays.has(fileName)
+    );
+    if (removedFileNames.length > 0 && removed.length === 0) {
+      return this.collect(options);
+    }
+
+    if (this.state === undefined) {
+      const {changedFiles, nextOverlays} = this.prepareOverlays(
+        overlays,
+        removed
+      );
+      if (changedFiles.length > 0) {
+        await this.initialPrograms.invalidate();
+        assertNotCancelled(options);
+        this.validatedSourceFiles = undefined;
+      }
+
+      if (this.state === undefined) {
+        this.replaceOverlays(nextOverlays);
+        this.baseDocumentationCache.invalidate(changedFiles);
+        this.generation += 1;
+        return this.emptyResult();
+      }
+    }
+
+    const previous = this.ensureActive();
     const {changedFiles, originalOverlays} = this.applyOverlays(
       overlays,
-      removedFileNames
+      removed
     );
     this.baseDocumentationCache.invalidate(changedFiles);
-    if (this.state === undefined) {
-      this.generation += 1;
-      return this.emptyResult();
-    }
-    const previous = this.state;
     let next: SessionState | undefined;
     try {
       next = await this.buildSnapshot(
-        removedFileNames.length > 0 ? undefined : previous,
+        removed.length > 0 ? undefined : previous,
         changedFiles,
         undefined,
         options
@@ -563,6 +950,8 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         changedFiles
       );
       assertNotCancelled(options);
+      // Template source membership excludes explicit package roots.
+      this.registry.retainScope(new Set(next.graph.rootFiles));
       this.registry.invalidateAffected(affectedFiles);
       this.registry.retainIndexed(next.index.ids());
       this.lazyQueries.registerSuccessors(
@@ -579,13 +968,10 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return this.assembleLazyResult(next);
   }
 
-  private applyOverlays(
+  private prepareOverlays(
     overlays: readonly SourceOverlay[],
     removedFileNames: readonly string[] = []
-  ): {
-    changedFiles: string[];
-    originalOverlays: Map<string, string>;
-  } {
+  ): {changedFiles: string[]; nextOverlays: Map<string, string>} {
     const nextOverlays = new Map(this.overlays);
     const changedFiles: string[] = [];
     for (const overlay of overlays) {
@@ -598,20 +984,34 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         changedFiles.push(fileName);
       }
     }
+    return {changedFiles, nextOverlays};
+  }
 
+  private applyOverlays(
+    overlays: readonly SourceOverlay[],
+    removedFileNames: readonly string[] = []
+  ): {
+    changedFiles: string[];
+    originalOverlays: Map<string, string>;
+  } {
+    const {changedFiles, nextOverlays} = this.prepareOverlays(
+      overlays,
+      removedFileNames
+    );
     const originalOverlays = new Map(this.overlays);
-    this.overlays.clear();
-    for (const [fileName, text] of nextOverlays) {
-      this.overlays.set(fileName, text);
-    }
+    this.replaceOverlays(nextOverlays);
     return {changedFiles, originalOverlays};
   }
 
-  private restoreOverlays(originalOverlays: ReadonlyMap<string, string>): void {
+  private replaceOverlays(overlays: ReadonlyMap<string, string>): void {
     this.overlays.clear();
-    for (const [fileName, text] of originalOverlays) {
+    for (const [fileName, text] of overlays) {
       this.overlays.set(fileName, text);
     }
+  }
+
+  private restoreOverlays(originalOverlays: ReadonlyMap<string, string>): void {
+    this.replaceOverlays(originalOverlays);
   }
 
   private assembleLazyResult(state: SessionState): DiscoveryResult {
@@ -667,12 +1067,24 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     previous?: SessionState,
     changedFiles: readonly string[] = [],
     scope?: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryOperationOptions,
+    validateSourceFiles?: readonly string[],
+    initial?: ProjectSnapshot
   ): Promise<SessionState> {
+    const graphRoots = this.lazy
+      ? [...(scope ?? this.registry.activeScope)]
+      : this.configuration.roots;
+    let reconcileScope = false;
+    if (this.lazy && changedFiles.length > 0) {
+      const configured = new Set(this.configuration.roots);
+      reconcileScope = graphRoots.some((fileName) => !configured.has(fileName));
+    }
+
     return this.snapshots.build({
-      graphRoots: this.lazy
-        ? [...(scope ?? this.registry.activeScope)]
-        : this.configuration.roots,
+      graphRoots,
+      reconcileScope,
+      ...(initial ? {initial} : {}),
+      ...(validateSourceFiles ? {validateSourceFiles} : {}),
       overlays: this.overlays,
       ...(options ? {operation: options} : {}),
       ...(this.lazy
@@ -686,12 +1098,63 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   }
 
   private async disposeWorker(): Promise<void> {
+    await Promise.all([
+      this.initialScopeQueue.idle(),
+      this.mutationQueue.idle(),
+    ]);
+    await this.initialPrograms.disposeAll();
+    this.validatedSourceFiles = undefined;
     if (this.state !== undefined) {
       await this.retention.retain(this.state.snapshot);
       this.state = undefined;
     }
     await this.retention.disposeAll();
     await this.api.close();
+  }
+
+  private async assertProjectSource(fileName: string): Promise<void> {
+    if (this.isDependencySource(fileName)) {
+      throw new Error('Dependency sources are not template-analysis inputs.');
+    }
+
+    const state = this.ensureActive();
+    if (!(await this.includesProjectSource(state, fileName))) {
+      throw new Error('Template analysis requires a project source file.');
+    }
+  }
+
+  private projectSourceError(fileName: string): Error | undefined {
+    const canonical = this.configuration.absolutePath(fileName);
+    if (this.isDependencySource(canonical)) {
+      return new Error('Dependency sources are not template-analysis inputs.');
+    }
+
+    const included = this.state
+      ? this.state.sourceFiles.has(canonical)
+      : (this.validatedSourceFiles?.has(canonical) ??
+        this.configuration.includesRoot(canonical));
+    return included
+      ? undefined
+      : new Error('Template analysis requires a project source file.');
+  }
+
+  private isDependencySource(fileName: string): boolean {
+    return fileName.replaceAll('\\', '/').includes('/node_modules/');
+  }
+
+  private async includesProjectSource(
+    state: Pick<SessionState, 'project'>,
+    fileName: string
+  ): Promise<boolean> {
+    const sourceFile = await state.project.program.getSourceFile(fileName);
+    if (!sourceFile || this.isDependencySource(sourceFile.fileName)) {
+      return false;
+    }
+    return !(
+      (await state.project.program.isSourceFileFromExternalLibrary(
+        sourceFile
+      )) || (await state.project.program.isSourceFileDefaultLibrary(sourceFile))
+    );
   }
 
   private ensureNotDisposed(): void {

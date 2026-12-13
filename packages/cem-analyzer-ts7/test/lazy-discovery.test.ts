@@ -599,3 +599,16 @@ test('rejects invalid retention bounds', async () => {
     /retentionBound/i
   );
 });
+
+test('repeated unchanged scope does not rebuild the native snapshot', async () => {
+  const session = await createDiscoverySession(lazyOptions());
+  try {
+    const first = await session.collectScope([appFile]);
+    const second = await session.collectScope([appFile]);
+
+    assert.equal(second.snapshotId, first.snapshotId);
+    assert.ok(second.generation > first.generation);
+  } finally {
+    await session.dispose();
+  }
+});

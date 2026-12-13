@@ -8,6 +8,11 @@ export interface SourceRange {
 export interface AnalyzerDiagnostic {
   source: string;
   message: string;
+  fileName: string;
+  range: SourceRange;
+  severity: 'error';
+  sourceTypeText?: string;
+  targetTypeText?: string;
 }
 
 export interface AnalyzerCodeFixAction {

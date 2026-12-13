@@ -14,7 +14,7 @@ A registry session is **single-project** — one TypeScript configuration, one e
 
 - **`WebComponentRecord`** — the engine's adopted record: a CEM `CustomElementDeclaration` (members, attributes, events, slots, CSS metadata) composed with separate identity, registration evidence, provenance, semantic references, and per-capability completeness. The registry re-exports these contracts rather than defining a parallel model; engine records are the registry records.
 - **`RegistryView`** — an immutable index bound to one project, snapshot, and generation. Applying a successor discovery result yields a new view; unaffected records are structurally reused and the previous view keeps its data.
-- **`SemanticReference`** — an opaque, snapshot-scoped key to a checker type. The real `Type`/`Signature` handles stay engine-private; contracts carry only the key plus project/snapshot identity, never live TypeScript objects.
+- **`SemanticReference`** — an opaque, snapshot-scoped key to a checker type. The real `Type`/`Signature` handles stay engine-private; contracts carry only the key plus project/snapshot identity, never live TypeScript objects. Expression references are interned separately by checker type within each snapshot and never follow member successor transitions; explicitly tracked member references may resolve through structurally reused records in a successor snapshot.
 - **`ConsumerProvenance`** — a consumer-facing import path (export alias, module, package) that reaches a declaration. A component imported directly and through renamed re-exports retains every path.
 
 ## Invariants
@@ -25,7 +25,9 @@ A registry session is **single-project** — one TypeScript configuration, one e
 
 **Semantics are checker-only.** Type queries and assignability delegate to the engine through references from one project and snapshot; cross-project and cross-snapshot references are rejected. CEM `type.text` is display documentation, never an assignability input or fallback. Display-oriented features (hover, completion) legitimately consume metadata and materialized text; the checker-only constraint applies to checking, not displaying.
 
-**Cancellation preserves the last good view.** An aborted operation rejects without replacing the current view; it does not imply native in-flight cancellation.
+**Cancellation respects the discovery commit.** A cancelled read or a mutation aborted before commit rejects without replacing the current view. After discovery commits a scope change, overlay update, or removal, the registry returns the corresponding view even if cancellation arrives during cleanup. Cancellation does not terminate native requests.
+
+**Discovery scope and template inputs have distinct boundaries.** Explicit standalone package roots can supply public components in eager and lazy modes. Including a dependency in discovery never makes its templates eligible for analysis.
 
 ## Boundaries and intentional differences
 

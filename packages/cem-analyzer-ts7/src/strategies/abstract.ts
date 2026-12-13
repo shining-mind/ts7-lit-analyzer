@@ -29,14 +29,17 @@ import {
 
 import type {
   AnalysisIssue,
+  BindingValueClassification,
+  BooleanBindingCompatibility,
   DeclarationEvidence,
+  EventListenerCompatibility,
+  FrameworkName,
   RegistrationEvidence,
   SourceRange,
 } from '../contracts.js';
 
+export type {FrameworkName} from '../contracts.js';
 export type ClassLikeDeclaration = ClassDeclaration | ClassExpression;
-
-export type FrameworkName = 'vanilla' | 'lit';
 
 export type FrameworkEvidenceKind =
   | 'framework'
@@ -75,8 +78,26 @@ export interface FrameworkStrategyContext {
   sourceFiles: readonly SourceFile[];
 }
 
+export interface FrameworkTemplateSemantics {
+  classifyBindingValue(
+    checker: Checker,
+    type: Type
+  ): Promise<BindingValueClassification>;
+  mayBeStaticValue(checker: Checker, type: Type): Promise<boolean>;
+  checkBooleanBinding(
+    checker: Checker,
+    source: Type,
+    target: Type
+  ): Promise<BooleanBindingCompatibility>;
+  checkEventListener(
+    checker: Checker,
+    type: Type
+  ): Promise<EventListenerCompatibility>;
+}
+
 export interface FrameworkStrategy {
   readonly name: FrameworkName;
+  readonly templateSemantics?: FrameworkTemplateSemantics;
   index(
     context: FrameworkStrategyContext
   ): Promise<readonly ComponentFrameworkFragment[]>;

@@ -4,11 +4,16 @@ export {createDiscoverySession} from './session/index.js';
 export {AnalysisCapability} from './contracts.js';
 export type {
   AnalysisIssue,
+  BindingValueClassification,
+  BooleanBindingCompatibility,
   ComponentAnalysis,
   ConsumerProvenance,
   DeclarationEvidence,
   DiscoveryResult,
+  DiscoveryScopeOptions,
   DocumentationEvidence,
+  EventListenerCompatibility,
+  FrameworkName,
   MemberSemantics,
   MemberTypeQuery,
   PackageIdentity,
@@ -17,6 +22,11 @@ export type {
   SemanticReference,
   SourceOverlay,
   SourceRange,
+  TaggedTemplateExpression,
+  TaggedTemplateRecord,
+  TaggedTemplateSegment,
+  TaggedTemplateTag,
+  TemplateBindingSemantics,
   VirtualSourceFile,
   WebComponentRecord,
 } from './contracts.js';

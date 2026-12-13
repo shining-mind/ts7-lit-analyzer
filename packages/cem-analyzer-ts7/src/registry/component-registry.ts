@@ -48,6 +48,12 @@ export class ComponentRegistry {
     }
   }
 
+  retainScope(sourceFiles: ReadonlySet<string>): void {
+    for (const fileName of this.scope) {
+      if (!sourceFiles.has(fileName)) this.scope.delete(fileName);
+    }
+  }
+
   getEnriched(id: string): WebComponentRecord | undefined {
     return this.enriched.get(id);
   }

@@ -20,6 +20,9 @@ test('exports the analyzer TypeScript contracts', () => {
   const diagnostic: AnalyzerDiagnostic = {
     source: 'test',
     message: 'example diagnostic',
+    fileName: '/virtual/index.ts',
+    range,
+    severity: 'error',
   };
   const action: AnalyzerCodeFixAction = {newText: 'replacement'};
   const fix: AnalyzerCodeFix = {actions: [action]};
@@ -29,7 +32,13 @@ test('exports the analyzer TypeScript contracts', () => {
     {
       config: {strict: true},
       range: {start: 0, end: 10},
-      diagnostic: {source: 'test', message: 'example diagnostic'},
+      diagnostic: {
+        source: 'test',
+        message: 'example diagnostic',
+        fileName: '/virtual/index.ts',
+        range,
+        severity: 'error',
+      },
       action: {newText: 'replacement'},
       fix: {actions: [{newText: 'replacement'}]},
     }

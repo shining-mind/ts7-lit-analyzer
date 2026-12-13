@@ -3,12 +3,17 @@ import {
   type DiscoveryOperationOptions,
   type DiscoveryOptions,
   type DiscoveryResult,
+  type DiscoveryScopeOptions,
   type DiscoverySession,
   type DiscoveryTimingInfo,
+  type FrameworkName,
   type LazyDiscoverySession,
   type MemberTypeQuery,
   type SemanticReference,
   type SourceOverlay,
+  type SourceRange,
+  type TaggedTemplateRecord,
+  type TemplateBindingSemantics,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 import {
@@ -25,6 +30,8 @@ import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
  * operations to the engine; it owns no parallel TypeScript semantics.
  */
 export interface RegistrySession {
+  readonly eagerness: 'eager' | 'lazy';
+
   /**
    * Collects an eager registry view. A lazy session returns its current view
    * without expanding the active scope.
@@ -55,6 +62,57 @@ export interface RegistrySession {
     memberName: string,
     options?: DiscoveryOperationOptions
   ): Promise<MemberTypeQuery | undefined>;
+
+  /** Returns a member's setter-aware write type for property assignment. */
+  memberWriteType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined>;
+
+  /** Returns the expression type reference at a source position. */
+  getTypeAtPosition(
+    fileName: string,
+    position: number,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined>;
+
+  /** Returns the expression type reference for an exact AST range. */
+  getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined>;
+
+  /**
+   * Returns whether a file belongs to the current program's source set. Before
+   * lazy initialization, non-root membership is unknown and throws; use
+   * validateProjectSourceFile for an authoritative cold answer.
+   */
+  isProjectSourceFile(fileName: string): boolean;
+
+  /** Validates program membership before a lazy scope is expanded. */
+  validateProjectSourceFile(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean>;
+
+  /** Extracts serializable tagged templates from a project source file. */
+  extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]>;
+
+  /** Returns template-binding semantics for a registered framework strategy. */
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics;
+
+  /** Materializes checker-provided display text for a semantic reference. */
+  getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string>;
 
   /**
    * Checks assignability through the TypeScript checker. Both references must
@@ -99,7 +157,7 @@ export interface LazyRegistrySession extends RegistrySession {
    */
   collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<RegistryView>;
 
   /**
@@ -130,6 +188,7 @@ export async function createRegistrySession(
 }
 
 class RegistrySessionImpl implements LazyRegistrySession {
+  readonly eagerness: 'eager' | 'lazy';
   private readonly engine: DiscoverySession;
   private readonly lazy: boolean;
   private readonly semantics: RegistrySemantics;
@@ -139,6 +198,7 @@ class RegistrySessionImpl implements LazyRegistrySession {
   constructor(engine: DiscoverySession, lazy: boolean) {
     this.engine = engine;
     this.lazy = lazy;
+    this.eagerness = lazy ? 'lazy' : 'eager';
     const provider: SemanticProvider = {
       getMemberType: (componentId, memberName, options) =>
         this.resolveMemberType(componentId, memberName, options),
@@ -158,7 +218,9 @@ class RegistrySessionImpl implements LazyRegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<RegistryView> {
     this.ensureActive();
-    return this.apply(await this.engine.update(overlays, options), options);
+    // The engine checks cancellation at commit. A later abort cannot undo
+    // the committed mutation while the previous snapshot is being released.
+    return this.apply(await this.engine.update(overlays, options));
   }
 
   async removeOverlays(
@@ -166,21 +228,15 @@ class RegistrySessionImpl implements LazyRegistrySession {
     options?: DiscoveryOperationOptions
   ): Promise<RegistryView> {
     this.ensureActive();
-    return this.apply(
-      await this.engine.removeOverlays(fileNames, options),
-      options
-    );
+    return this.apply(await this.engine.removeOverlays(fileNames, options));
   }
 
   async collectScope(
     files: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryScopeOptions
   ): Promise<RegistryView> {
     this.ensureActive();
-    return this.apply(
-      await this.lazyEngine().collectScope(files, options),
-      options
-    );
+    return this.apply(await this.lazyEngine().collectScope(files, options));
   }
 
   async enrich(
@@ -212,6 +268,88 @@ class RegistrySessionImpl implements LazyRegistrySession {
     this.ensureActive();
     options?.signal?.throwIfAborted();
     return this.semantics.memberType(componentId, memberName, options);
+  }
+
+  async memberWriteType(
+    componentId: string,
+    memberName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<MemberTypeQuery | undefined> {
+    this.ensureActive();
+    options?.signal?.throwIfAborted();
+    if (this.lazy) {
+      return this.lazyEngine().getMemberWriteType(
+        componentId,
+        memberName,
+        options
+      );
+    }
+
+    const record = this.view?.byDeclarationId(componentId);
+    const reference = record?.members.find(
+      (member) => member.memberName === memberName
+    )?.writeType;
+    const field = record ? findProperty(record, memberName) : undefined;
+    if (!reference || !field) {
+      return undefined;
+    }
+
+    const text = await this.engine.getTypeText(reference, options);
+    return {text, reference};
+  }
+
+  async getTypeAtPosition(
+    fileName: string,
+    position: number,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined> {
+    this.ensureActive();
+    return this.engine.getTypeAtPosition(fileName, position, options);
+  }
+
+  async getTypeAtRange(
+    fileName: string,
+    range: SourceRange,
+    options?: DiscoveryOperationOptions
+  ): Promise<SemanticReference | undefined> {
+    this.ensureActive();
+    return this.engine.getTypeAtRange(fileName, range, options);
+  }
+
+  isProjectSourceFile(fileName: string): boolean {
+    this.ensureActive();
+    return this.engine.isProjectSourceFile(fileName);
+  }
+
+  async validateProjectSourceFile(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean> {
+    this.ensureActive();
+    return this.engine.validateProjectSourceFile(fileName, options);
+  }
+
+  async extractTaggedTemplates(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<TaggedTemplateRecord[]> {
+    this.ensureActive();
+    return this.engine.extractTaggedTemplates(fileName, options);
+  }
+
+  getTemplateBindingSemantics(
+    framework: FrameworkName
+  ): TemplateBindingSemantics {
+    this.ensureActive();
+    return this.engine.getTemplateBindingSemantics(framework);
+  }
+
+  async getTypeText(
+    reference: SemanticReference,
+    options?: DiscoveryOperationOptions
+  ): Promise<string> {
+    this.ensureActive();
+    return this.engine.getTypeText(reference, options);
   }
 
   async isAssignable(

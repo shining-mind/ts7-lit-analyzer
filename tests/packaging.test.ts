@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {existsSync, readFileSync} from 'node:fs';
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
@@ -51,8 +52,16 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   const discoveryRequire = createRequire(
     join(workspaceRoot, 'packages/cem-analyzer-ts7/package.json')
   );
+  const coreRequire = createRequire(
+    join(workspaceRoot, 'packages/analyzer-core/package.json')
+  );
+  const parse5Require = createRequire(
+    join(dirname(dirname(coreRequire.resolve('parse5'))), 'package.json')
+  );
   const productionDependencies = [
     'custom-elements-manifest',
+    'parse5',
+    'entities',
     'typescript',
     `@typescript/typescript-${process.platform}-${process.arch}`,
   ];
@@ -62,10 +71,14 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   for (const dependencyName of productionDependencies) {
     const dependencyRequire = dependencyName.startsWith('@typescript/')
       ? typeScriptRequire
-      : discoveryRequire;
-    const dependencyManifest = dependencyRequire.resolve(
-      `${dependencyName}/package.json`
-    );
+      : dependencyName === 'entities'
+        ? parse5Require
+        : dependencyName === 'parse5'
+          ? coreRequire
+          : discoveryRequire;
+    const dependencyManifest = dependencyName.startsWith('@typescript/')
+      ? dependencyRequire.resolve(`${dependencyName}/package.json`)
+      : findPackageManifest(dependencyRequire.resolve(dependencyName));
     const output = execFileSync(
       'pnpm',
       ['pack', '--pack-destination', archiveDirectory],
@@ -115,6 +128,7 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
     '0.0.0'
   );
   assert.equal(coreManifest.dependencies['custom-elements-manifest'], '2.1.0');
+  assert.equal(coreManifest.dependencies.parse5, '8.0.1');
 
   for (const packageName of packageNames) {
     const installedName =
@@ -265,3 +279,21 @@ customElements.define('packed-element', PackedElement);`,
   assert.match(vsixContents, /extension\/LICENSE/);
   assert.doesNotMatch(vsixContents, /dist\/test\//);
 });
+
+function findPackageManifest(entryPoint: string): string {
+  let directory = dirname(entryPoint);
+  while (true) {
+    const manifest = join(directory, 'package.json');
+    if (
+      existsSync(manifest) &&
+      JSON.parse(readFileSync(manifest, 'utf8')).name
+    ) {
+      return manifest;
+    }
+    const parent = dirname(directory);
+    if (parent === directory) {
+      throw new Error(`Cannot locate package manifest for ${entryPoint}`);
+    }
+    directory = parent;
+  }
+}
