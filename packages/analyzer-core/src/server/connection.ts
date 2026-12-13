@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
-import {API, type Project} from 'typescript/async';
+import type {API, Project} from 'typescript/async';
 import {ProjectContext} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {
   ServerProjectAssociation,
   ServerConnection,
   ServerProject,
 } from './types.js';
+import {openPipe} from './pipe.js';
 import {prepareProject} from './project.js';
 
 export type {
@@ -20,7 +21,8 @@ export async function connectToServer(pipe: string): Promise<ServerConnection> {
     throw new Error('A TypeScript API pipe is required.');
   }
 
-  return new ServerConnectionImpl(await API.fromLSPConnection({pipe}));
+  const {client, disconnected} = await openPipe(pipe);
+  return new ServerConnectionImpl(client, disconnected);
 }
 
 /** The server owns document synchronization. Each project adopts a separate snapshot lease. */
@@ -31,7 +33,10 @@ class ServerConnectionImpl implements ServerConnection {
   private readonly pending = new Set<Promise<unknown>>();
   private closing: Promise<void> | undefined;
 
-  constructor(client: API<true>) {
+  readonly disconnected: AbortSignal;
+
+  constructor(client: API<true>, disconnected: AbortSignal) {
+    this.disconnected = disconnected;
     this.client = client;
   }
 
@@ -54,7 +59,8 @@ class ServerConnectionImpl implements ServerConnection {
   openProject(
     association: ServerProjectAssociation,
     files: readonly string[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: {collectTiming: boolean}
   ): Promise<ServerProject> {
     const scope = [...new Set(files)];
     return this.track(async () => {
@@ -86,6 +92,7 @@ class ServerConnectionImpl implements ServerConnection {
           context,
           project,
           scope,
+          options?.collectTiming ?? false,
           (released) => this.projects.delete(released)
         );
         this.check(signal);
@@ -133,12 +140,17 @@ class ServerConnectionImpl implements ServerConnection {
     }
   }
 
-  dispose(): Promise<void> {
-    this.closing ??= this.close();
+  dispose(options?: {disconnected: boolean}): Promise<void> {
+    this.closing ??= this.close(options?.disconnected ?? false);
     return this.closing;
   }
 
-  private async close(): Promise<void> {
+  private async close(disconnected: boolean): Promise<void> {
+    // The async SDK may keep a JSON-RPC request pending after the server exits.
+    // Closing our client rejects these requests. A live pipe drains normally.
+    const interrupted = disconnected
+      ? Promise.allSettled([this.client.close()])
+      : undefined;
     const draining = [...this.projects].map((project) => project.dispose());
     try {
       const [, results] = await Promise.all([
@@ -148,7 +160,8 @@ class ServerConnectionImpl implements ServerConnection {
       for (const result of results)
         if (result.status === 'rejected') throw result.reason;
     } finally {
-      await this.client.close();
+      if (interrupted) await interrupted;
+      else await this.client.close();
     }
   }
 }

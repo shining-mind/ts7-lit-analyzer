@@ -79,6 +79,11 @@ test('server scopes adopt the selected project, its references and imported decl
   const view = one.current();
   assert.ok(view);
   assert.ok(view.byTagName('x-counter'));
+  assert.equal(await one.sourceText(component), sources.get(component));
+  assert.equal(await one.sourceText(second), undefined);
+  const first = await one.templates.analyzeFile(app);
+  const repeated = await one.templates.analyzeFile(app);
+  assert.equal(repeated.generation, first.generation);
   assert.ok(view.byTagName('x-widget'));
   assert.ok(!view.byTagName('x-second'));
   assert.ok(two.current()?.byTagName('x-second'));
@@ -87,6 +92,7 @@ test('server scopes adopt the selected project, its references and imported decl
     /dependency/i
   );
   await Promise.all([one.dispose(), one.dispose()]);
+  await assert.rejects(one.sourceText(component), /inactive/);
   assert.equal(close.mock.callCount(), 0);
   assert.equal(
     two.current()?.project.id,
@@ -125,6 +131,27 @@ test('connection identity survives repeated native IDs and cancelled preparation
   );
   assert.equal(dispose.mock.callCount(), 1);
   assert.ok((await next.connection.openProject(current, [app])).current());
+});
+
+test('a disconnected pipe closes its client to unblock a pending native read', async (t) => {
+  const request = Promise.withResolvers<never>();
+  const close = t.mock.fn(async () => {
+    request.reject(new Error('disconnected'));
+  });
+  const open = t.mock.method(API, 'fromLSPConnection', async () => ({
+    getCurrentLanguageServerSnapshot: () => request.promise,
+    close,
+  }));
+  const connection = await connectToServer('test-pipe');
+  open.mock.restore();
+  const rejected = assert.rejects(
+    connection.defaultProject(app),
+    /disconnected/
+  );
+  const cleanup = connection.dispose({disconnected: true});
+  assert.equal(close.mock.callCount(), 1);
+  await Promise.all([cleanup, rejected, connection.dispose()]);
+  assert.equal(close.mock.callCount(), 1);
 });
 
 test('shutdown rejects a late routing result and drains its lease before closing', async (t) => {

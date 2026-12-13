@@ -394,6 +394,8 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       this.state !== undefined &&
       scope.size === this.registry.activeScope.size
     ) {
+      // A fixed server scope must retain the final generation across consumers.
+      if (this.context.supplied && this.state.result) return this.state.result;
       return this.assembleLazyResult(this.state);
     }
     if (this.context.supplied) {
@@ -494,6 +496,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         (id) => !this.registry.getEnriched(id)
       );
       if (!requested.length) {
+        if (this.context.supplied && state.result) return state.result;
         return this.assembleLazyResult(state);
       }
 
