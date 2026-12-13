@@ -168,3 +168,7 @@ Computing the readonly flag once per collected member reduced cold eager collect
 Incremental RCDATA/RAWTEXT closing-tag matching also removed quadratic behavior on a long false closing candidate. The isolated scanner's median for 32,000 candidate characters fell from **43.635 ms to 0.195 ms**, while restoring `counter-element` as the following lexical tag. This is a synthetic scanner measurement, not an end-to-end latency budget.
 
 Cold lazy admission now retains the initial configuration-root program for the first validation or scoped request. In the small import probe, validation fell from **73 RPC to 4 RPC** before the first extraction; the working scope is built from that retained program rather than from a second initial snapshot. Synchronous admission after initialization uses the complete program source-file set, including triple-slash references, without adding a module-graph scan.
+
+### Fifth and sixth review checks
+
+For scanner and cold-overlay changes, run `pnpm perf parser template edit lazy` before and after the change. For cold-scope ownership, queueing, and cancellation changes, run the complete `pnpm perf` set serially before and after. Compare terminal results in the task report rather than committing a new timing table. The deterministic cold-validation race is covered by `packages/cem-analyzer-ts7/test/template-session.test.ts`; concurrent extraction, reader ownership, atomic publication, cancellation, and disposal are covered by `packages/cem-analyzer-ts7/test/cold-lazy-concurrency.test.ts`.

@@ -1,6 +1,6 @@
 # TypeScript 7 template-analysis API evidence
 
-**Date:** 2026-12-11  
+**Date:** 2026-12-11
 **Status:** Verified on `typescript@7.1.0-beta` for the scenarios below. The API remains unstable; this is not a claim of complete Lit analysis or stable TS7 API behavior.
 
 ## Scope

@@ -59,6 +59,21 @@ The host SHALL request template analysis only for currently open project-owned s
 - **WHEN** membership is checked for an imported or triple-slash-referenced file before or after lazy initialization
 - **THEN** an initialized program provides the same complete source set to synchronous and asynchronous queries, an uninitialized synchronous query reports unknown rather than false exclusion, and cold validation and extraction reuse one initial program without publishing rejected scope
 
+#### Scenario: Cold lazy overlay invalidation
+
+- **WHEN** an overlay is added, changed, or removed after cold lazy validation but before the first scope is published, including while asynchronous validation is still running
+- **THEN** the initial program and its source-file set are invalidated together, subsequent extraction and membership use the current overlay, a stale validation cannot republish its source-file set, and each unused initial snapshot is disposed once after its users finish
+
+#### Scenario: Concurrent cold lazy scope ownership
+
+- **WHEN** two requests race to publish the first lazy scope, or validation is still reading the initial program while scope construction begins
+- **THEN** initial scope construction is serialized, an overlapping reader retains its own snapshot while the graph uses an independent snapshot when necessary, no request disposes another request's published snapshot, and subsequent extraction and update remain usable with each snapshot disposed once
+
+#### Scenario: Cancelled cold lazy mutation
+
+- **WHEN** a cold overlay addition, replacement, or removal is cancelled in flight, or asynchronous validation is cancelled before publishing its source-file set
+- **THEN** the previous overlay and membership state remain observable, the operation rejects, and a later extraction uses the previous content without a stale cache publication
+
 ### Requirement: Canonical Lit template identity
 
 Lit HTML templates SHALL be recognized by resolving the tag symbol to the canonical `html` declaration from `lit-html` or its static wrapper from `lit-html/static.js`, including direct imports, renamed imports, namespace accesses, and re-export chains. A matching local name alone MUST NOT identify a Lit template. Static values MUST NOT be executed or expanded.
@@ -169,6 +184,11 @@ The analyzer SHALL identify elements and expression-only property, boolean-attri
 
 - **WHEN** a template closes and then reopens markup after `textarea`, `title`, `style`, or `script`, including mixed casing, whitespace, expressions, or a false closing suffix
 - **THEN** lexical state leaves text mode only for an exact case-insensitive closing tag, resumes bindings and completion after it, and rejects false suffixes without rescanning the candidate
+
+#### Scenario: Interrupted raw-text closing candidate
+
+- **WHEN** another `<` interrupts a possible RCDATA/RAWTEXT closing tag, a matched name is followed by `/` or non-HTML whitespace, or `/` begins an unquoted attribute value
+- **THEN** the interrupting `<` is reconsidered as the next candidate in the same linear pass, only HTML whitespace, `/`, or `>` accept the matched closing name, and the slash-valued attribute does not make its element self-closing
 
 #### Scenario: Nearest child owner
 

@@ -26,6 +26,9 @@
 - **Imported non-root project source** — `tests/template-analysis-integration.test.ts` configures one entry file and verifies local and sibling imports through the program before lazy scope expansion; excluded, nonexistent, dependency, and unrelated files are rejected without a successful empty analysis.
 - **Consistent full-project admission** — two-root lazy integration checks synchronous filtering, asynchronous validation, and extraction before and after scope expansion and import removal; the first analysis reuses its validated snapshot, and a rejected initial request publishes no scope.
 - **Program-complete source admission** — cold lazy integration covers import and triple-slash-reference links, reports uninitialized synchronous membership explicitly, returns the same initialized answer across all three operations, and revalidates removal; cold validation and extraction share one initial program.
+- **Cold lazy overlay invalidation** — `tests/template-analysis-integration.test.ts` covers standalone/consumer overlay edits and removal plus import addition/removal after cold validation. `packages/cem-analyzer-ts7/test/template-session.test.ts` deterministically updates an overlay during validation, rejects stale source-file publication, extracts the edited text, and counts exactly one disposal per initial snapshot.
+- **Concurrent cold lazy scope ownership** — `packages/cem-analyzer-ts7/test/cold-lazy-concurrency.test.ts` races two cold extractions, covers normal/cancelled/invalidated scope construction with and without an import and an active validation reader, checks an update immediately after ownership transfer, and verifies subsequent reads, updates, and one disposal per initial snapshot. `tests/template-analysis-integration.test.ts` repeats the concurrent extraction/read/update scenario through the public registry.
+- **Cancelled cold lazy mutation** — the same engine suite aborts cold update and overlay removal in flight, compares `containsOverlays` and extracted text with the prior content, and proves cancelled validation leaves synchronous membership unknown rather than publishing its source-file set.
 
 ### Canonical Lit template identity
 
@@ -59,6 +62,7 @@
 - **Nearest child owner** — `lit-document.test.ts` verifies nested `span` ownership and parent `p` ownership after closed `span` and void `br` siblings.
 - **HTML lexical context** — parser tests cover quoted `>`, complete comment/doctype delimiters, RCDATA/RAWTEXT, text `<`, and unfinished tags; eager/lazy integration verifies completion for comment arrows, doctype, textarea/style, uppercase tags, and same-tag duplicate attributes, plus self-closing diagnostics. The follow-up prefix benchmark in `docs/performance.md` records near-linear recovery without a timing gate.
 - **RCDATA and RAWTEXT closing tags** — eager/lazy integration covers all four tags, mixed casing and whitespace, expressions, false closing suffixes, and positions inside/outside text mode; completion and property/event diagnostics resume only after exact closing tags.
+- **Interrupted raw-text closing candidate** — parser and eager/lazy integration cases interrupt empty, partial, and fully matched closing names with another real closing tag, cover `/` and non-HTML whitespace after a matched name, and distinguish slash-started unquoted values inside and after raw-text elements. The independent fifth-review matrix recovers all 20 completion and 40 diagnostic cases per mode.
 
 ### Local checker-backed binding diagnostics
 

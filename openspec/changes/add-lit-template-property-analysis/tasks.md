@@ -64,6 +64,18 @@
 - [x] 9.2 Use the current program's complete source-file set for synchronous admission, distinguish uninitialized lazy membership from exclusion, cover triple-slash references, and reuse one initial program across cold validation and extraction without publishing rejected scope.
 - [x] 9.3 Update OpenSpec evidence, design, package/parity guidance, and performance notes for the fourth review; rerun all fourth-review reproductions and the standard full validation set.
 
+## 10. Fifth review remediation
+
+- [x] 10.1 Version cold lazy initial programs and their source-file sets with overlays, reject stale asynchronous publication, and dispose unused snapshots once after their users finish; add update/removal, import-edit, concurrent-validation, and disposal regressions.
+- [x] 10.2 Reconsider interrupting `<` characters during RCDATA/RAWTEXT closing-tag matching, accept only HTML closing-tag delimiters, and treat an initial value slash as unquoted content; add interrupted-candidate, delimiter, and inside/outside-text regressions.
+- [x] 10.3 Update OpenSpec evidence, design, package/parity guidance, and performance notes for the fifth review; rerun all fifth-review reproductions and the standard full validation set.
+
+## 11. Sixth review remediation
+
+- [x] 11.1 Serialize initial lazy scope construction, preserve validation-reader ownership with an independent graph snapshot when necessary, and make final version checks and state publication atomic; add concurrent-extraction, reader, publication, follow-up update, and disposal regressions.
+- [x] 11.2 Serialize overlay mutations separately, prepare cold overlay changes without early publication, recheck cancellation before committing, and publish validated source files only after the signal check; add update/removal and cancelled-validation regressions.
+- [x] 11.3 Update OpenSpec evidence, design, package/parity guidance, and performance-check instructions for the sixth review; rerun every sixth-review reproduction and the standard full validation set.
+
 ## Workflow follow-up
 
 - Review the proposal, design, delta spec, and implementation evidence with issue #23 before acceptance.
