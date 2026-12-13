@@ -25,7 +25,9 @@ A registry session is **single-project** — one TypeScript configuration, one e
 
 **Semantics are checker-only.** Type queries and assignability delegate to the engine through references from one project and snapshot; cross-project and cross-snapshot references are rejected. CEM `type.text` is display documentation, never an assignability input or fallback. Display-oriented features (hover, completion) legitimately consume metadata and materialized text; the checker-only constraint applies to checking, not displaying.
 
-**Cancellation preserves the last good view.** An aborted operation rejects without replacing the current view; it does not imply native in-flight cancellation.
+**Cancellation respects the discovery commit.** A cancelled read or a mutation aborted before commit rejects without replacing the current view. After discovery commits a scope change, overlay update, or removal, the registry returns the corresponding view even if cancellation arrives during cleanup. Cancellation does not terminate native requests.
+
+**Discovery scope and template inputs have distinct boundaries.** Explicit standalone package roots can supply public components in eager and lazy modes. Including a dependency in discovery never makes its templates eligible for analysis.
 
 ## Boundaries and intentional differences
 

@@ -62,7 +62,7 @@ An unrelated local `html` function does not match. The engine remains generic; t
 
 Standalone discovery accepts an explicitly configured package entrypoint in both eager and lazy modes. The scope check must distinguish this root from an arbitrary path into an installed package. Consumer discovery continues to derive dependency entrypoints from project imports. Scope reconciliation must retain configured discovery roots even if the template source filter excludes them.
 
-Validate project ownership at the template boundary, including direct extraction before the first lazy scope. Use the same rule for later requests against an existing scope. Reject a dependency template without initializing a rejected scope or changing a previously collected public API. The current lazy implementation still applies the template filter to general discovery. Section 13 of the task list tracks the correction.
+Validate project ownership at the template boundary, including direct extraction before the first lazy scope. Use the same rule for later requests against an existing scope. Reject a dependency template without initializing a rejected scope or changing a previously collected public API. Template analysis and cold direct extraction request `projectSourcesOnly` when entering lazy scope. Generic discovery accepts a package path only when explicitly configured as a standalone root. Scope reconciliation retains the graph roots independently of template membership.
 
 ### 2. Build virtual HTML and a segmented map before invoking parse5
 

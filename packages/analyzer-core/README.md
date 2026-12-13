@@ -43,7 +43,8 @@ Lit exports `lit-html/private-ssr-support.js` through package `exports`, but `_g
 
 A session composes discovery results into successive registry views. Multi-project routing, open-file tracking, scheduling, and residency remain host responsibilities.
 
-- Operations accept the engine's host-neutral `DiscoveryOperationOptions`. An aborted operation rejects and leaves the current view usable; cancellation is logical rather than native request termination.
+- Operations accept an optional cancellation signal. Cancellation before publication rejects with the abort reason and preserves the current view. Scope and overlay changes commit when discovery makes the new state current. A later signal cannot undo the change or prevent the registry from returning the committed view. Cancellation does not terminate native requests.
+- Lazy `collectScope` accepts explicit standalone package roots for public API discovery. Passing `projectSourcesOnly: true` restricts the requested files to project sources. Template analysis always applies this restriction, including before the first lazy scope is published.
 - `removeOverlays` produces a successor view from configured or filesystem content after unsaved overlays are removed.
 - Timing is disabled by default. `getTimingInfo` and `resetTimingInfo` forward the engine's serializable diagnostic measurements; the core does not interpret them or create parallel semantic data. Instrumented views also expose `moduleResolutionFallbackCount` for the graph work backing the current result; uninstrumented views omit it. Hosts decide when to enable collection.
 

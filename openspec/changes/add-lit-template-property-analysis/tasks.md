@@ -86,10 +86,10 @@
 
 ## 13. Compatibility with accepted discovery and registry contracts
 
-- [ ] 13.1 Add a regression test with a standalone package entrypoint under `node_modules`. Reproduce the lazy rejection, compare eager and lazy public components, and verify that an unrelated installed package stays excluded.
-- [ ] 13.2 Separate discovery root admission from template admission. Preserve explicit package roots across scope extension and overlay reconciliation. Test that cold and initialized template requests still reject dependencies without publishing a rejected scope or losing public metadata.
-- [ ] 13.3 Test cancellation deterministically before commit and between discovery commit and registry publication for scope changes, overlay updates, and removals. Check the abort reason, returned view, current view, subsequent collection, generation, and overlay provenance. Cover read-only cancellation separately.
-- [ ] 13.4 Verify ordering and reachability with multiple roots and virtual overlay restoration. Compare the final diff with all three capability deltas and their accepted dependencies. Run the relevant before/after performance scenarios, full project checks, and strict OpenSpec validation. Update verification evidence and resolve any remaining discrepancies before acceptance.
+- [x] 13.1 Add a regression test with a standalone package entrypoint under `node_modules`. Reproduce the lazy rejection, compare eager and lazy public components, and verify that an unrelated installed package stays excluded.
+- [x] 13.2 Separate discovery root admission from template admission. Preserve explicit package roots across scope extension and overlay reconciliation. Test that cold and initialized template requests still reject dependencies without publishing a rejected scope or losing public metadata.
+- [x] 13.3 Test cancellation deterministically before commit and between discovery commit and registry publication for scope changes, overlay updates, and removals. Check the abort reason, returned view, current view, subsequent collection, generation, and overlay provenance. Cover read-only cancellation separately.
+- [x] 13.4 Verify ordering and reachability with multiple roots and virtual overlay restoration. Compare the final diff with all three capability deltas and their accepted dependencies. Run the relevant before/after performance scenarios, full project checks, and strict OpenSpec validation. Update verification evidence and resolve any remaining discrepancies before acceptance.
 
 ## Workflow follow-up
 
