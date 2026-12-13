@@ -6,6 +6,8 @@ import {
   capabilityStatus,
   createRegistrySession,
   findProperty,
+  type DiscoverySession,
+  type LazyDiscoverySession,
   type LazyRegistrySession,
   type RegistryView,
   type SemanticReference,
@@ -317,43 +319,143 @@ test('timing access is opt-in and forwards reset', async () => {
   }
 });
 
-test('late cancellation never hides a committed lazy overlay change', async () => {
-  for (const action of ['update', 'remove'] as const) {
-    for (const ticks of [0, 1, 2, 3, 6, 12]) {
-      const session = await createRegistrySession(options('lazy'));
-      const overlay = {fileName, text: source.replace('label', 'title')};
+function afterOperation<Args extends unknown[], Result>(
+  operation: (...args: Args) => Promise<Result>,
+  callback: () => void
+) {
+  return async (...args: Args) => {
+    const result = await operation(...args);
+    callback();
+    return result;
+  };
+}
+
+function assertSameState(actual: RegistryView, expected: RegistryView): void {
+  assert.equal(actual.snapshotId, expected.snapshotId);
+  assert.equal(actual.generation, expected.generation);
+  assert.equal(actual.containsOverlays, expected.containsOverlays);
+  assert.deepEqual(actual.overlayFiles, expected.overlayFiles);
+}
+
+for (const [action, initialized] of [
+  ['collectScope', false],
+  ['update', false],
+  ['removeOverlays', false],
+  ['update', true],
+  ['removeOverlays', true],
+] as const) {
+  const stage = initialized ? 'active' : 'cold';
+  for (const phase of ['before commit', 'after commit'] as const) {
+    test(`${stage} lazy ${action} cancellation ${phase} keeps registry and engine consistent`, async () => {
+      const session = await createRegistrySession({
+        ...options(),
+        eagerness: 'lazy',
+      });
       const controller = new AbortController();
-      const reason = new Error('cancel across commit');
+      const reason = new Error('cancel ' + phase);
       const signal = controller.signal;
+      const overlay = {fileName, text: source.replace('x-count', 'x-updated')};
 
       try {
-        if (action === 'remove') await session.update([overlay]);
+        if (initialized) await session.collectScope([fileName]);
+        if (action === 'removeOverlays') await session.update([overlay]);
+        const before = await session.collect();
+        const abort = () => {
+          assert.equal(session.current(), before);
+          controller.abort(reason);
+        };
+
+        // Abort after index preparation or cold invalidation, or after the engine
+        // returns but before the registry publishes its view.
+        const {engine} = session as unknown as {
+          engine: LazyDiscoverySession & {
+            refreshIndex(state: unknown): Promise<void>;
+            initialPrograms: {invalidate(): Promise<void>};
+          };
+        };
+        if (
+          phase === 'before commit' &&
+          !initialized &&
+          action !== 'collectScope'
+        ) {
+          const cache = engine.initialPrograms;
+          cache.invalidate = afterOperation(
+            cache.invalidate.bind(cache),
+            abort
+          );
+        } else if (phase === 'before commit') {
+          engine.refreshIndex = afterOperation(
+            engine.refreshIndex.bind(engine),
+            abort
+          );
+        } else if (action === 'collectScope') {
+          engine.collectScope = afterOperation(
+            engine.collectScope.bind(engine),
+            abort
+          );
+        } else if (action === 'update') {
+          engine.update = afterOperation(engine.update.bind(engine), abort);
+        } else {
+          engine.removeOverlays = afterOperation(
+            engine.removeOverlays.bind(engine),
+            abort
+          );
+        }
+
         const pending =
           action === 'update'
             ? session.update([overlay], {signal})
-            : session.removeOverlays([fileName], {signal});
-        for (let i = 0; i < ticks; i++) await Promise.resolve();
-        controller.abort(reason);
-
-        const committed = await pending.then(
-          (view) => {
-            assert.equal(session.current(), view);
-            return true;
-          },
-          (error: unknown) => {
-            assert.equal(error, reason);
-            return false;
+            : session[action]([fileName], {signal});
+        if (phase === 'before commit') {
+          await assert.rejects(pending, (error) => error === reason);
+          assert.equal(session.current(), before);
+          assertSameState(await session.collect(), before);
+        } else {
+          const result = await pending;
+          assert.equal(session.current(), result);
+          assert.ok(result.generation > before.generation);
+          const scoped = initialized || action === 'collectScope';
+          if (scoped) assert.notEqual(result.snapshotId, before.snapshotId);
+          else assert.equal(result.snapshotId, '');
+          assert.equal(result.containsOverlays, action === 'update');
+          assert.deepEqual(
+            result.overlayFiles,
+            action === 'update' ? [fileName] : []
+          );
+          if (scoped) {
+            assert.ok(
+              result.byTagName(action === 'update' ? 'x-updated' : 'x-count')
+            );
+          } else {
+            assert.deepEqual(result.components(), []);
           }
-        );
-        const expected = action === 'update' ? committed : !committed;
-        assert.equal(
-          (await session.collect()).containsOverlays,
-          expected,
-          `${action} after ${ticks} ticks`
-        );
+          assertSameState(await session.collect(), result);
+        }
+        assert.equal(signal.reason, reason);
       } finally {
         await session.dispose();
       }
-    }
+    });
+  }
+}
+
+test('read-only collection rejects cancellation after the engine returns', async () => {
+  const session = await createRegistrySession(options());
+  const controller = new AbortController();
+  const reason = new Error('cancel collection before publication');
+  try {
+    const before = await session.collect();
+    const {engine} = session as unknown as {engine: DiscoverySession};
+    engine.collect = afterOperation(engine.collect.bind(engine), () =>
+      controller.abort(reason)
+    );
+    await assert.rejects(
+      session.collect({signal: controller.signal}),
+      (error) => error === reason
+    );
+    assert.equal(session.current(), before);
+    assertSameState(await session.collect(), before);
+  } finally {
+    await session.dispose();
   }
 });
