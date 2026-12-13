@@ -1,5 +1,7 @@
 # Performance measurements
 
+Use the [local performance instructions](../.agents/docs/performance.md) for before-and-after checks with `pnpm perf`. The measurements below are historical observations for specific revisions.
+
 This document records a small, reproducible baseline for the host policies in [#22](https://github.com/shining-mind/ts7-lit-analyzer/issues/22). It is not a representative-project certification or a CI performance gate; that work remains in [#26](https://github.com/shining-mind/ts7-lit-analyzer/issues/26).
 
 ## Reproduce
@@ -9,7 +11,8 @@ From the repository root, using the pinned Node.js and pnpm versions:
 ```sh
 pnpm --dir tests/fixtures/webcomponents install --frozen-lockfile
 pnpm build
-node openspec/changes/add-analysis-host-policies/probes/host-policy-performance.mjs --runs=3
+probe=openspec/changes/archive/2026-11-24-add-analysis-host-policies/probes/host-policy-performance.mjs
+sed 's/^const repoRoot = .*/const repoRoot = process.cwd();/' "$probe" | node --input-type=module - --runs=3
 ```
 
 The probe uses only the public `@ts7-lit-analyzer/analyzer-core` session API. It runs eager and lazy scenarios serially and emits JSON containing the environment, fixture revision and status, every operation sample, and min/median/max/mean wall-time summaries. `--runs=N` accepts an integer from 1 to 20. The default is three runs.

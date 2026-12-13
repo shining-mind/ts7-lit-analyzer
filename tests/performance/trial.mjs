@@ -1,0 +1,326 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {
+  createRegistrySession,
+  createTemplateAnalysisSession,
+  parseLitTemplate,
+} from '../../packages/analyzer-core/dist/index.js';
+import {largeProject, componentCount} from './large.mjs';
+
+const [, , scenario, mode, trialIndex] = process.argv;
+const collectTiming = mode === 'counters';
+const repeats = collectTiming ? 1 : Number(mode);
+const output = {};
+
+function record(name, ms) {
+  if (!collectTiming) (output[name] ??= []).push(ms);
+}
+
+async function measure(registry, name, operation) {
+  let before;
+  if (collectTiming) {
+    await registry.resetTimingInfo();
+    before = (await registry.getTimingInfo()).totals;
+  }
+
+  const start = performance.now();
+  const result = await operation();
+  record(name, performance.now() - start);
+
+  if (collectTiming) {
+    const after = await registry.getTimingInfo();
+    assert.ok(after.enabled);
+    output[name] = Object.fromEntries(
+      ['requestCount', 'bytesSent', 'bytesReceived', 'sourceFilesFetched'].map(
+        (key) => [key, after.totals[key] - before[key]]
+      )
+    );
+  }
+
+  return result;
+}
+
+async function repeat(registry, name, operation, check) {
+  check(await operation());
+  for (let i = 0; i < repeats; i++) {
+    check(await measure(registry, name, operation));
+  }
+}
+
+async function templateProject() {
+  const currentDirectory = resolve('tests/fixtures/legacy');
+  const fileName = resolve(
+    currentDirectory,
+    'src/incompatible-type-binding.ts'
+  );
+  const component = resolve(currentDirectory, 'src/counter-element.ts');
+  const text = await readFile(fileName, 'utf8');
+  return {
+    fileName,
+    text,
+    component,
+    options: {
+      mode: 'standalone',
+      currentDirectory,
+      rootFiles: [fileName, component],
+    },
+  };
+}
+
+async function templates() {
+  const {fileName, text, component, options} =
+    scenario === 'large' ? largeProject() : await templateProject();
+  const start = performance.now();
+  const registry = await createRegistrySession({...options, collectTiming});
+
+  try {
+    const session = createTemplateAnalysisSession(registry);
+    record('create', performance.now() - start);
+    const analyze = () => session.analyzeFile(fileName);
+    const initial = await measure(registry, 'firstAnalysis', analyze);
+    record('coldTotal', performance.now() - start);
+    const {diagnostics} = initial;
+    assert.equal(diagnostics.length, 1);
+    assert.equal(diagnostics[0].source, 'no-incompatible-type-binding');
+    const position = text.lastIndexOf('.count') + 1;
+    assert.deepEqual(diagnostics[0].range, {
+      start: position,
+      end: position + 5,
+    });
+
+    if (scenario === 'large') {
+      const view = await registry.collect();
+      for (let index = 0; index < componentCount; index++)
+        assert.ok(view.byTagName('perf-card-' + index));
+      assert.ok(view.byTagName('md-dialog'));
+      assert.ok(view.byTagName('md-slider'));
+    }
+
+    if (scenario === 'edit') {
+      const changed = text.replace("'bad'", '42');
+      const edit = async () => {
+        await registry.update([{fileName, text: changed}]);
+        return analyze();
+      };
+      const restore = async () => {
+        await registry.removeOverlays([fileName]);
+        return analyze();
+      };
+
+      for (let i = 0; i < repeats; i++) {
+        const fixed = await measure(registry, 'editAndAnalyze', edit);
+        assert.equal(fixed.diagnostics.length, 0);
+        const restored = await measure(registry, 'restoreAndAnalyze', restore);
+        assert.deepEqual(restored.diagnostics, diagnostics);
+        assert.notEqual(fixed.snapshotId, restored.snapshotId);
+      }
+      return;
+    }
+
+    for (let i = 0; i < repeats; i++) {
+      const warm = await measure(registry, 'warmAnalysis', analyze);
+      assert.deepEqual(warm.diagnostics, diagnostics);
+      assert.equal(warm.documents[0], initial.documents[0]);
+    }
+
+    await repeat(
+      registry,
+      'hover',
+      () => session.hoverProperty(fileName, position + 1),
+      (item) => assert.equal(item?.typeText, 'number')
+    );
+    const target =
+      component ??
+      resolve(
+        options.currentDirectory,
+        'src/card-' + (componentCount - 1) + '.ts'
+      );
+    await repeat(
+      registry,
+      'definition',
+      () => session.definitionProperty(fileName, position + 1),
+      (item) => assert.equal(item?.target.fileName, target)
+    );
+
+    if (scenario === 'template') {
+      const incomplete =
+        text + '\nhtml`<counter-element . ></counter-element>`;';
+      await registry.update([{fileName, text: incomplete}]);
+      await repeat(
+        registry,
+        'completion',
+        () =>
+          session.completeProperties(
+            fileName,
+            incomplete.lastIndexOf(' . ') + 2
+          ),
+        (items) =>
+          assert.ok(
+            items.some(
+              (item) => item.name === 'count' && item.typeText === 'number'
+            )
+          )
+      );
+    }
+  } finally {
+    await registry.dispose();
+  }
+}
+
+async function largeEdit() {
+  const {fileName, options} = largeProject();
+  const active = options.files.slice(componentCount - 20, componentCount);
+  const card = active.at(-1);
+  const original = 'perf-card-' + (componentCount - 1);
+  const changed = 'perf-card-alt';
+  const edits = [{...card, text: card.text.replace(original, changed)}, card];
+
+  // Balance process warm-up across the two independent sessions.
+  const scopes = {
+    rootOnly: [fileName],
+    withImports: [fileName, ...active.map((file) => file.fileName)],
+  };
+  if (!collectTiming) {
+    for (const name of Object.keys(scopes)) output[name] = [];
+  }
+  const entries = Object.entries(scopes);
+  if (Number(trialIndex) % 2) entries.reverse();
+
+  for (const [name, files] of entries) {
+    const registry = await createRegistrySession({
+      ...options,
+      retentionBound: 1,
+      collectTiming,
+    });
+    try {
+      let view = await registry.collectScope(files);
+      assert.ok(view.byTagName(original));
+      for (let i = 0; i < repeats; i++) {
+        const previous = view;
+        const edit = edits[i % 2];
+        view = await measure(registry, name, () => registry.update([edit]));
+        assert.notEqual(view.snapshotId, previous.snapshotId);
+        assert.ok(view.generation > previous.generation);
+        assert.deepEqual(view.overlayFiles, [card.fileName]);
+        assert.ok(view.byTagName(i % 2 ? original : changed));
+        assert.ok(!view.byTagName(i % 2 ? changed : original));
+        assert.ok(view.byTagName('md-dialog'));
+        for (const file of active)
+          assert.ok(registry.isProjectSourceFile(file.fileName));
+      }
+    } finally {
+      await registry.dispose();
+    }
+  }
+}
+
+async function discovery() {
+  const currentDirectory = resolve('tests/fixtures/webcomponents');
+  const configFileName = resolve(currentDirectory, 'tsconfig.json');
+  const consumer = resolve(currentDirectory, 'src/consumer.ts');
+  const lazy = scenario === 'lazy';
+  const start = performance.now();
+  const registry = await createRegistrySession({
+    mode: 'consumer',
+    eagerness: scenario,
+    currentDirectory,
+    configFileName,
+    collectTiming,
+  });
+
+  try {
+    record('create', performance.now() - start);
+    const scope = () => registry.collectScope([consumer]);
+    const collect = () => registry.collect();
+    const view = await measure(
+      registry,
+      lazy ? 'firstScope' : 'firstCollect',
+      lazy ? scope : collect
+    );
+    record('coldTotal', performance.now() - start);
+    const id = view.byTagName('fixture-current-lit').declarationEvidence.id;
+    assert.ok(view.byTagName('md-dialog'));
+    const check = (current) =>
+      assert.equal(
+        current.byTagName('fixture-current-lit')?.declarationEvidence.id,
+        id
+      );
+    await repeat(registry, 'cachedCollect', collect, check);
+    if (collectTiming) assert.equal(output.cachedCollect.requestCount, 0);
+
+    if (lazy) {
+      await repeat(registry, 'repeatScope', scope, check);
+      check(await measure(registry, 'enrichOne', () => registry.enrich([id])));
+    }
+
+    const query = () => registry.memberType(id, 'count');
+    assert.equal(
+      (await measure(registry, 'firstMemberType', query))?.text,
+      'number'
+    );
+    await repeat(registry, 'repeatMemberType', query, (item) =>
+      assert.equal(item?.text, 'number')
+    );
+  } finally {
+    await registry.dispose();
+  }
+}
+
+async function parser() {
+  const inputs = [
+    ...[20, 40, 80].map((size) => [
+      'comment' + size,
+      '<!-- ' + '${1}'.repeat(size) + ' -->',
+    ]),
+    ...[8000, 16000, 32000].map((size) => [
+      'raw' + size,
+      '<textarea></' + 'X'.repeat(size) + '></textarea>',
+    ]),
+  ];
+  const fileName = resolve('parser.ts');
+  const text = [
+    'declare const html: any;',
+    ...inputs.map(
+      ([, prefix]) =>
+        'html`' + prefix + '<counter-element .count=${1}></counter-element>`;'
+    ),
+  ].join('\n');
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    currentDirectory: process.cwd(),
+    rootFiles: [fileName],
+    files: [{fileName, text}],
+  });
+
+  try {
+    const records = await registry.extractTaggedTemplates(fileName);
+    assert.equal(records.length, inputs.length);
+    for (const [index, [name]] of inputs.entries()) {
+      const parse = () => parseLitTemplate(records[index]);
+      parse();
+      for (let i = 0; i < repeats; i++) {
+        const start = performance.now();
+        const document = parse();
+        record(name, performance.now() - start);
+        const property = document.bindings.find(
+          (binding) => binding.kind === 'property'
+        );
+        assert.equal(property?.elementTagName, 'counter-element');
+        assert.equal(
+          text.slice(property.nameRange.start, property.nameRange.end),
+          'count'
+        );
+      }
+    }
+  } finally {
+    await registry.dispose();
+  }
+}
+
+if (scenario === 'parser') await parser();
+else if (scenario === 'large-edit') await largeEdit();
+else if (scenario === 'lazy' || scenario === 'eager') await discovery();
+else await templates();
+
+console.log(JSON.stringify(output));
