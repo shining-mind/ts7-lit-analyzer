@@ -195,7 +195,7 @@ test('session identifies and rejects non-project template sources', async () => 
   }
 });
 
-test('warm extraction resolves a repeated tag symbol only once', async () => {
+test('a repeated tag resolves once and subsequent extraction reuses only snapshot-local facts', async () => {
   const source =
     "import {html} from 'lit-html';\n" + 'html`<p>${1}</p>`;\n'.repeat(200);
   const session = await createDiscoverySession({
@@ -204,14 +204,34 @@ test('warm extraction resolves a repeated tag symbol only once', async () => {
   });
 
   try {
-    assert.equal((await session.extractTaggedTemplates(fileName)).length, 200);
+    await session.resetTimingInfo();
+    const initial = await session.extractTaggedTemplates(fileName);
+    assert.equal(initial.length, 200);
+    const cold = await session.getTimingInfo();
+    assert.equal(cold.totals.requestCount, 5);
+    assert.equal(
+      cold.recentRequests.filter(
+        (request) => request.method === 'getImmediateAliasedSymbol'
+      ).length,
+      1
+    );
+    initial[0].tag.text = 'mutated';
+    initial[0].expressions.length = 0;
+
     await session.resetTimingInfo();
     const before = await session.getTimingInfo();
     const records = await session.extractTaggedTemplates(fileName);
     const after = await session.getTimingInfo();
 
     assert.equal(records.length, 200);
-    assert.equal(after.totals.requestCount - before.totals.requestCount, 3);
+    assert.equal(after.totals.requestCount - before.totals.requestCount, 0);
+    assert.equal(records[0].tag.text, 'html');
+    assert.equal(records[0].expressions.length, 1);
+
+    await session.update([{fileName, text: source.replaceAll('<p>', '<div>')}]);
+    const updated = await session.extractTaggedTemplates(fileName);
+    assert.notEqual(updated[0].snapshotId, records[0].snapshotId);
+    assert.equal(updated[0].staticSegments[0].rawText, '<div>');
   } finally {
     await session.dispose();
   }
