@@ -12,6 +12,8 @@ The registry and editor-host foundations are implemented, but the analyzer still
 - Recognize static Lit HTML tags without expanding `literal` or `unsafeStatic`; templates whose markup may depend on static values produce explicit incomplete analysis for affected regions.
 - Compose template analysis with eager and lazy registry sessions, explicit lazy enrichment, cancellation, unsaved overlays, and project references without introducing another TypeScript parser or type checker.
 - Analyze templates only in host-selected open project source files. Closed project and dependency sources still contribute discovery and member semantics, but dependency render templates are never analysis inputs, including when opened or explicitly requested.
+- Preserve standalone discovery of explicitly supplied package entrypoints in both eager and lazy modes. Apply project-source restrictions at the template boundary.
+- Define ordering for overlapping lazy scope changes and overlays. Use the discovery commit as the cancellation boundary for scope changes, overlay updates, and removals in both discovery and registry sessions.
 - Add focused mapping, parser, semantic, and integration coverage, including the existing legacy `counter-element` scenario and an unsaved property-type update.
 - Harden the vertical slice against accessor write-type mismatches, stale feature results and semantic handles, unsupported Lit values, dependent static markup, incomplete member types, and superlinear template-document construction.
 - Bound repeated expression-handle storage, validate source membership through the TypeScript program, and share one lexical HTML state machine across marker preparation, fallback recovery, and positional features.
@@ -27,12 +29,13 @@ The change deliberately does not add CLI or VS Code providers, a delivery transp
 
 ### Modified Capabilities
 
-None. The new capability owns the additive template operations and analysis behavior; existing registry and discovery requirements remain unchanged.
+- [ts7-component-discovery](./specs/ts7-component-discovery/spec.md) — preserve explicit standalone package roots, define lazy scope and overlay ordering, and distinguish cancellation before and after a mutation commits.
+- [component-registry](./specs/component-registry/spec.md) — keep mutation results and the current view consistent with discovery when a signal arrives after commit.
 
 ## Impact
 
-- `packages/cem-analyzer-ts7`: additive tagged-template records and session operations using the existing TS7 program, checker, snapshot, and cancellation lifecycle.
-- `packages/analyzer-core`: new virtual-document, Lit template, property-analysis, and shared-result modules; additive session forwarding and a pinned parse5 dependency.
+- `packages/cem-analyzer-ts7` owns tagged-template extraction, discovery scope, overlay ordering, and the final cancellation check before each scope or overlay commit.
+- `packages/analyzer-core` owns virtual documents, Lit template analysis, property features, and registry publication of committed discovery results. Parsing uses a pinned parse5 dependency.
 - `tests/fixtures/legacy`, `tests/fixtures/webcomponents`, and package/root integration tests: focused property-binding, source-mapping, eager/lazy, overlay, and project-reference evidence.
 - `docs/parity.md`, package guides, and the TypeScript 7 research record: verified scope, limitations, and any measured extraction/request costs.
 - Issues: implements #23 and contributes to parent #2; CLI and editor exposure remain #24 and #25.

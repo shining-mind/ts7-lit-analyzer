@@ -62,7 +62,7 @@ The host SHALL request template analysis only for currently open project-owned s
 #### Scenario: Cold lazy overlay invalidation
 
 - **WHEN** an overlay is added, changed, or removed after cold lazy validation but before the first scope is published, including while asynchronous validation is still running
-- **THEN** the initial program and its source-file set are invalidated together, subsequent extraction and membership use the current overlay, a stale validation cannot republish its source-file set, and each unused initial snapshot is disposed once after its users finish
+- **THEN** the committed change invalidates both the initial program and its source-file set, subsequent extraction and membership use the current overlay, a stale validation cannot republish its source-file set, and each unused initial snapshot is disposed once after its users finish
 
 #### Scenario: Concurrent cold lazy scope ownership
 
@@ -71,8 +71,23 @@ The host SHALL request template analysis only for currently open project-owned s
 
 #### Scenario: Cancelled cold lazy mutation
 
-- **WHEN** a cold overlay addition, replacement, or removal is cancelled in flight, or asynchronous validation is cancelled before publishing its source-file set
+- **WHEN** a cold overlay addition, replacement, or removal is cancelled before commit, or asynchronous validation is cancelled before publishing its source-file set
 - **THEN** the previous overlay and membership state remain observable, the operation rejects, and a later extraction uses the previous content without a stale cache publication
+
+#### Scenario: Pending overlay before initial template extraction
+
+- **WHEN** the first template extraction starts while a previously requested overlay change is pending
+- **THEN** extraction and subsequent reads use the committed content and import membership, including configured virtual or filesystem content after removal
+
+#### Scenario: Scope loses its only import
+
+- **WHEN** replacing or removing an overlay makes a previously scoped file unreachable from the configured project
+- **THEN** the session drops that file from scope, rejects analysis of the excluded file, and can analyze it again after an import restores membership
+
+#### Scenario: Explicit discovery root remains excluded from template analysis
+
+- **WHEN** a caller explicitly configures a dependency entrypoint for standalone discovery and then requests its templates
+- **THEN** template extraction and analysis reject the dependency without losing its public component metadata
 
 ### Requirement: Canonical Lit template identity
 

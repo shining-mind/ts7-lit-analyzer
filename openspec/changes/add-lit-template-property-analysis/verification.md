@@ -7,7 +7,7 @@
 - `pnpm lint`
 - `pnpm format:check`
 - `pnpm test`
-- `openspec validate add-lit-template-property-analysis --strict`
+- `pnpm exec openspec validate --all --strict`
 - `node openspec/changes/add-lit-template-property-analysis/probes/template-analysis.mjs`
 
 ## Requirement and scenario evidence
@@ -29,6 +29,19 @@
 - **Cold lazy overlay invalidation** — `tests/template-analysis-integration.test.ts` covers standalone/consumer overlay edits and removal plus import addition/removal after cold validation. `packages/cem-analyzer-ts7/test/template-session.test.ts` deterministically updates an overlay during validation, rejects stale source-file publication, extracts the edited text, and counts exactly one disposal per initial snapshot.
 - **Concurrent cold lazy scope ownership** — `packages/cem-analyzer-ts7/test/cold-lazy-concurrency.test.ts` races two cold extractions, covers normal/cancelled/invalidated scope construction with and without an import and an active validation reader, checks an update immediately after ownership transfer, and verifies subsequent reads, updates, and one disposal per initial snapshot. `tests/template-analysis-integration.test.ts` repeats the concurrent extraction/read/update scenario through the public registry.
 - **Cancelled cold lazy mutation** — the same engine suite aborts cold update and overlay removal in flight, compares `containsOverlays` and extracted text with the prior content, and proves cancelled validation leaves synchronous membership unknown rather than publishing its source-file set.
+- **Pending overlay before initial template extraction** — `packages/cem-analyzer-ts7/test/cold-lazy-concurrency.test.ts` overlaps addition and removal with extraction. `tests/template-analysis-integration.test.ts` checks the resulting Lit import and diagnostics through the registry.
+- **Scope loses its only import** — `tests/template-analysis-integration.test.ts` removes, restores, and replaces the importing overlay and checks membership and template analysis after each transition.
+- **Explicit discovery root remains excluded from template analysis** — pending tasks 13.1–13.2. Existing dependency rejection tests do not establish that public metadata survives rejection for an explicitly configured package.
+
+### Discovery compatibility
+
+- **Explicit standalone dependency entrypoint** — known regression. With an explicit root under `node_modules`, eager collection returns the component and lazy scope collection rejects it. Tasks 13.1–13.2 require both modes to return the public API while template analysis stays unavailable.
+- **Ordered lazy scope and overlay changes** — `packages/cem-analyzer-ts7/test/cold-lazy-concurrency.test.ts` covers pending edits before initial scope and validation, queued removal in cold and initialized sessions, invalidated builders, and both orders of active scope expansion and import removal. Task 13.4 checks preservation of other roots.
+- **Logical operation cancellation** — the same suite checks prior text and membership after cancellation, including overlay removal. Task 13.3 covers the exact commit boundary across the engine and registry.
+
+### Registry compatibility
+
+- **Registry operation cancellation** — `packages/analyzer-core/test/session.test.ts` checks cancelled collection and semantic queries and varies abort timing for lazy overlay addition and removal. Deterministic before/after commit checks for all three mutations and comparison of the current view with the next collection remain open in task 13.3.
 
 ### Canonical Lit template identity
 

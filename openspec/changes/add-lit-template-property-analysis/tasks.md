@@ -76,6 +76,21 @@
 - [x] 11.2 Serialize overlay mutations separately, prepare cold overlay changes without early publication, recheck cancellation before committing, and publish validated source files only after the signal check; add update/removal and cancelled-validation regressions.
 - [x] 11.3 Update OpenSpec evidence, design, package/parity guidance, and performance-check instructions for the sixth review; rerun every sixth-review reproduction and the standard full validation set.
 
+## 12. Seventh review remediation
+
+- [x] 12.1 Reproduce overlapping lazy reads, import changes, queued removal and delayed cancellation with regression tests. Cover the public registry and discovery APIs.
+- [x] 12.2 Coordinate first scope and validation with overlay publication, order removal with writes, and preserve committed membership and text on cancellation. Check snapshot ownership and recovery.
+- [x] 12.3 Reconcile the active scope after removing its only import and keep public mutation results consistent with engine commits when cancellation arrives during cleanup.
+- [x] 12.4 Serialize active scope expansion with overlay publication and verify that an invalidated cold builder releases its snapshot once.
+- [x] 12.5 Update the delta spec, design and verification evidence. Rerun prior reproductions, full validation and all six local performance scenarios.
+
+## 13. Compatibility with accepted discovery and registry contracts
+
+- [ ] 13.1 Add a regression test with a standalone package entrypoint under `node_modules`. Reproduce the lazy rejection, compare eager and lazy public components, and verify that an unrelated installed package stays excluded.
+- [ ] 13.2 Separate discovery root admission from template admission. Preserve explicit package roots across scope extension and overlay reconciliation. Test that cold and initialized template requests still reject dependencies without publishing a rejected scope or losing public metadata.
+- [ ] 13.3 Test cancellation deterministically before commit and between discovery commit and registry publication for scope changes, overlay updates, and removals. Check the abort reason, returned view, current view, subsequent collection, generation, and overlay provenance. Cover read-only cancellation separately.
+- [ ] 13.4 Verify ordering and reachability with multiple roots and virtual overlay restoration. Compare the final diff with all three capability deltas and their accepted dependencies. Run the relevant before/after performance scenarios, full project checks, and strict OpenSpec validation. Update verification evidence and resolve any remaining discrepancies before acceptance.
+
 ## Workflow follow-up
 
 - Review the proposal, design, delta spec, and implementation evidence with issue #23 before acceptance.
