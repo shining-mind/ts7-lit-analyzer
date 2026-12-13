@@ -50,12 +50,19 @@ export class SnapshotSemantics {
     fileName: string,
     range: SourceRange
   ): Promise<SemanticReference | undefined> {
-    const sourceFile = await this.program.getSourceFile(fileName);
-    const node = sourceFile ? this.nodeAtRange(sourceFile, range) : undefined;
+    const node = await this.expressionNode(fileName, range);
     const type = node ? await this.checker.getTypeAtLocation(node) : undefined;
     return type && !type.isErrorType()
       ? this.handles.storeSnapshotType(type)
       : undefined;
+  }
+
+  async expressionNode(
+    fileName: string,
+    range: SourceRange
+  ): Promise<Node | undefined> {
+    const sourceFile = await this.program.getSourceFile(fileName);
+    return sourceFile ? this.nodeAtRange(sourceFile, range) : undefined;
   }
 
   registerNodeAtRange(fileName: string, range: SourceRange, node: Node): void {

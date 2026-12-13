@@ -19,29 +19,7 @@ import {
 
 import type {AnalysisIssue, DeclarationEvidence} from '../contracts.js';
 
-/**
- * Shared member-collection helpers. Declaration selection prefers declaration
- * files so dual packages keep declaration authority; type issues distinguish
- * implicit any from explicit any and checker error types.
- */
-export async function selectDeclaration(
-  symbol: Symbol
-): Promise<Declaration | undefined> {
-  let fallback: Declaration | undefined;
-  const handles = symbol.valueDeclaration
-    ? [symbol.valueDeclaration, ...symbol.declarations]
-    : symbol.declarations;
-  for (const handle of handles) {
-    const declaration = await handle.resolve();
-    if (declaration) {
-      fallback ??= declaration;
-      if (declaration.getSourceFile().isDeclarationFile) {
-        return declaration;
-      }
-    }
-  }
-  return fallback;
-}
+export {selectDeclaration} from './declaration.js';
 
 export function createDeclarationEvidence(
   declaration: Node,

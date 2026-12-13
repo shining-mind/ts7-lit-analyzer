@@ -1,3 +1,4 @@
+import type {ProjectContext} from './project-context.js';
 import type {API} from 'typescript/async';
 
 import type {DiscoveryOperationOptions, ProjectIdentity} from '../contracts.js';
@@ -41,6 +42,7 @@ export interface SnapshotBuildOptions {
  * updates reuse the previous native snapshot as their base.
  */
 export class SnapshotFactory {
+  private readonly context: ProjectContext;
   private readonly api: API;
   private readonly configuration: SessionConfiguration;
   private readonly project: ProjectIdentity;
@@ -48,11 +50,13 @@ export class SnapshotFactory {
 
   constructor(
     api: API,
+    context: ProjectContext,
     configuration: SessionConfiguration,
     project: ProjectIdentity,
     collectModuleResolutionFallbackCount: boolean
   ) {
     this.api = api;
+    this.context = context;
     this.configuration = configuration;
     this.project = project;
     this.collectModuleResolutionFallbackCount =
@@ -120,6 +124,7 @@ export class SnapshotFactory {
 
       const built = await buildModuleGraph({
         api: this.api,
+        retire: (snapshot) => this.context.retireTemporary(snapshot),
         initial,
         rootFiles: graphRoots,
         initialProgramRoots,
@@ -163,6 +168,7 @@ export class SnapshotFactory {
 
         const projectBuilt = await buildModuleGraph({
           api: this.api,
+          retire: (snapshot) => this.context.retireTemporary(snapshot),
           initial: {snapshot: built.snapshot, project: built.project},
           rootFiles: options.indexGraphRoots,
           initialProgramRoots: [...indexProgramRoots],
@@ -202,7 +208,7 @@ export class SnapshotFactory {
       };
     } catch (error) {
       if (!options.initial || current !== initial) {
-        await current.snapshot.dispose();
+        await this.context.retireTemporary(current.snapshot);
       }
       throw error;
     }
@@ -246,9 +252,7 @@ export class SnapshotFactory {
         },
       ],
     };
-    const snapshot = base
-      ? await base.snapshot.update(params)
-      : await this.api.createSnapshot(params);
+    const snapshot = await this.context.createSnapshot(params, base?.snapshot);
     const program = snapshot.operation.createdPrograms?.[0];
     if (program === undefined) {
       await snapshot.dispose();

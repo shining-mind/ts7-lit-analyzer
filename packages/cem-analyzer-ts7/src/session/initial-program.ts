@@ -17,6 +17,16 @@ export class InitialProgramCache {
   private current: InitialProgramLease | undefined;
   private version = 0;
 
+  private readonly retireSnapshot: (
+    snapshot: ProjectSnapshot['snapshot']
+  ) => Promise<void>;
+
+  constructor(
+    retireSnapshot: (snapshot: ProjectSnapshot['snapshot']) => Promise<void>
+  ) {
+    this.retireSnapshot = retireSnapshot;
+  }
+
   acquire(create: () => Promise<ProjectSnapshot>): InitialProgramLease {
     this.current ??= this.create(create);
     this.current.users += 1;
@@ -119,7 +129,7 @@ export class InitialProgramCache {
     lease.disposePromise ??= (async () => {
       try {
         const initial = await lease.promise;
-        await initial.snapshot.dispose();
+        await this.retireSnapshot(initial.snapshot);
       } finally {
         this.entries.delete(lease);
         lease.settle();

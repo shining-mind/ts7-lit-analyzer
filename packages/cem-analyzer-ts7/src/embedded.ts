@@ -1,0 +1,6 @@
+export {createEmbeddedDiscovery} from './session/session.js';
+export {
+  ProjectContext,
+  type SnapshotAccess,
+} from './session/project-context.js';
+export {selectDeclaration} from './semantics/declaration.js';

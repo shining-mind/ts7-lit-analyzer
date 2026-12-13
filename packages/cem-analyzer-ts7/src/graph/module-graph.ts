@@ -76,6 +76,7 @@ interface PreviousModuleGraph {
 interface ModuleGraphOptions {
   api: API;
   initial: ProjectSnapshot;
+  retire?: (snapshot: Snapshot) => Promise<void>;
   rootFiles: readonly string[];
   initialProgramRoots?: readonly string[];
   retainProgramRoots?: readonly string[];
@@ -107,6 +108,7 @@ export async function buildModuleGraph(
   const resolver = options.createResolver
     ? await options.createResolver()
     : await options.api.createModuleResolver(options.compilerOptions);
+  const retire = options.retire ?? ((snapshot: Snapshot) => snapshot.dispose());
   let current = options.initial;
   try {
     const rootFiles = normalizeFiles(options.rootFiles);
@@ -244,7 +246,7 @@ export async function buildModuleGraph(
 
       if (nextPending.length > 0) {
         const next = await options.reload([...includedRoots], current);
-        await current.snapshot.dispose();
+        await retire(current.snapshot);
         current = next;
       }
       pending = nextPending;
@@ -286,7 +288,7 @@ export async function buildModuleGraph(
         ],
         current
       );
-      await current.snapshot.dispose();
+      await retire(current.snapshot);
       current = next;
     }
 
@@ -309,7 +311,7 @@ export async function buildModuleGraph(
       },
     };
   } catch (error) {
-    await current.snapshot.dispose();
+    await retire(current.snapshot);
     throw error;
   } finally {
     await resolver.dispose();
