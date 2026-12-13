@@ -174,7 +174,7 @@ A registry session SHALL compose a discovery session with the registry without r
 
 ### Requirement: Registry operation cancellation
 
-Registry-session analysis, query, scope, enrichment, and update operations SHALL accept and forward optional cancellation signals to the discovery engine. Cancelled operations SHALL NOT replace the current registry view.
+Registry analysis, query, scope, enrichment, update, and overlay removal operations SHALL forward optional cancellation signals to discovery. Cancelled operations MUST NOT replace the current view. For scope changes and overlay updates or removals, the registry SHALL honor discovery's commit decision. A signal received after commit MUST NOT suppress the committed view or cause an abort rejection.
 
 #### Scenario: Cancelled collection
 
@@ -185,6 +185,16 @@ Registry-session analysis, query, scope, enrichment, and update operations SHALL
 
 - **WHEN** a registry semantic query is cancelled
 - **THEN** the rejection is propagated without constructing a parallel type answer in the core
+
+#### Scenario: Discovery cancels before commit
+
+- **WHEN** discovery rejects a scope change, overlay update, or removal because the signal was aborted before commit
+- **THEN** the registry propagates the abort reason and keeps the previous view, generation, and overlay provenance
+
+#### Scenario: Cancellation after mutation commit
+
+- **WHEN** the signal is aborted after discovery commits a scope change, overlay update, or removal but before the registry returns its result
+- **THEN** the registry returns the committed view and, without an intervening mutation, the current view and a subsequent collection agree on snapshot, generation, and overlay provenance
 
 ### Requirement: Registry overlay removal
 
