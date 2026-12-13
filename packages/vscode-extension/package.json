@@ -68,7 +68,8 @@
     "build:test": "tsc -p tsconfig.json --noEmit false --outDir .test-dist",
     "typecheck": "tsc -p tsconfig.json",
     "test:vscode": "pnpm run build:test && vscode-test",
-    "package:vsix": "vsce package --no-dependencies --out dist/ts7-lit-extension-0.0.0.vsix"
+    "package:vsix": "vsce package --no-dependencies --out dist/ts7-lit-extension-0.0.0.vsix",
+    "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run build:test && node fixtures/native-preview/run.mjs"
   },
   "exports": {
     ".": {
@@ -79,14 +80,17 @@
   "devDependencies": {
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.5",
+    "@types/semver": "7.7.1",
     "@types/vscode": "1.140.0",
     "@vscode/test-cli": "0.0.15",
     "@vscode/test-electron": "3.1.0",
     "@vscode/vsce": "4.0.0",
     "mocha": "12.0.3",
-    "rolldown": "1.2.15"
+    "rolldown": "1.2.15",
+    "typescript": "7.1.0-beta"
   },
   "dependencies": {
-    "@ts7-lit-analyzer/analyzer-core": "workspace:*"
+    "@ts7-lit-analyzer/analyzer-core": "workspace:*",
+    "semver": "7.8.5"
   }
 }

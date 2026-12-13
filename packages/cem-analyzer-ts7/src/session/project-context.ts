@@ -6,6 +6,7 @@ import type {
   Snapshot,
   Type,
 } from 'typescript/async';
+import type {ProjectSnapshot} from '../graph/module-graph.js';
 import type {Node} from 'typescript/ast';
 import type {
   DiscoveryResult,
@@ -40,7 +41,9 @@ export interface SnapshotAccess {
 
 /** One client, one ordered update stream and one lifetime for every final program. */
 export class ProjectContext {
-  private readonly client: API;
+  private readonly client: API<boolean>;
+  /** A server-owned program is immutable for the lifetime of this context. */
+  readonly supplied: (ProjectSnapshot & {scope: readonly string[]}) | undefined;
   private published: DiscoveryResult | undefined;
   // The graph builder and a cold program lease can both unwind the same failed build.
   private readonly retired = new WeakMap<Snapshot, Promise<void>>();
@@ -54,7 +57,12 @@ export class ProjectContext {
   /** @internal */
   readonly retention: SnapshotRetention;
 
-  constructor(client: API, retentionBound?: number) {
+  constructor(
+    client: API<boolean>,
+    retentionBound?: number,
+    supplied?: ProjectSnapshot & {scope: readonly string[]}
+  ) {
+    this.supplied = supplied;
     this.client = client;
     if (
       retentionBound !== undefined &&
@@ -66,7 +74,7 @@ export class ProjectContext {
   }
 
   /** @internal */
-  attach(detach: () => Promise<void>): API {
+  attach(detach: () => Promise<void>): API<boolean> {
     if (this.detach || this.active || this.closing) {
       throw new Error('Project context is already attached or disposed.');
     }
@@ -85,6 +93,7 @@ export class ProjectContext {
     params: CreateSnapshotParams,
     base?: Snapshot
   ): Promise<Snapshot> {
+    if (this.supplied) throw new Error('Cannot rebuild a supplied program.');
     return base ? base.update(params) : this.client.createSnapshot(params);
   }
 
@@ -178,11 +187,13 @@ export class ProjectContext {
     } finally {
       try {
         if (this.active) await this.retention.retain(this.active.snapshot);
+        else if (this.supplied)
+          await this.retireTemporary(this.supplied.snapshot);
         this.active = undefined;
         this.published = undefined;
         await this.retention.disposeAll();
       } finally {
-        await this.client.close();
+        if (!this.supplied) await this.client.close();
       }
     }
   }

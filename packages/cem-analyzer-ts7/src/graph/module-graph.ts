@@ -76,7 +76,9 @@ interface PreviousModuleGraph {
 }
 
 interface ModuleGraphOptions {
-  api: API;
+  api: API<boolean>;
+  /** A supplied program may only traverse sources already in its graph. */
+  programFiles?: ReadonlySet<string> | undefined;
   initial: ProjectSnapshot;
   retire?: (snapshot: Snapshot) => Promise<void>;
   rootFiles: readonly string[];
@@ -116,9 +118,17 @@ export async function buildModuleGraph(
     return exists;
   }
 
-  const resolver = options.createResolver
-    ? await options.createResolver()
-    : await options.api.createModuleResolver(options.compilerOptions);
+  function inProgram(file: string): boolean {
+    return options.programFiles
+      ? options.programFiles.has(file)
+      : fileExists(file);
+  }
+
+  const resolver = options.programFiles
+    ? undefined
+    : options.createResolver
+      ? await options.createResolver()
+      : await options.api.createModuleResolver(options.compilerOptions);
   const retire = options.retire ?? ((snapshot: Snapshot) => snapshot.dispose());
   let current = options.initial;
   try {
@@ -151,7 +161,11 @@ export async function buildModuleGraph(
 
       // Replaying known edges requires no native work. Expand only before
       // reading new sources, or once at the end for the final program.
-      if (fresh.length && includedRoots.size !== programRootCount) {
+      if (
+        !options.programFiles &&
+        fresh.length &&
+        includedRoots.size !== programRootCount
+      ) {
         const next = await options.reload([...includedRoots], current);
         await retire(current.snapshot);
         current = next;
@@ -182,25 +196,28 @@ export async function buildModuleGraph(
         lookups,
         128,
         async ({source, specifier}) => {
-          const directory = dirname(source.sourceFile.fileName);
-          const key = JSON.stringify([
-            directory,
-            specifier.text,
-            specifier.resolutionMode,
-          ]);
-          let resolution = resolutions.get(key);
-          if (!resolution) {
-            resolution = resolver.resolveModuleName(
-              specifier.text,
+          let directoryResult;
+          if (resolver) {
+            const directory = dirname(source.sourceFile.fileName);
+            const key = JSON.stringify([
               directory,
+              specifier.text,
               specifier.resolutionMode,
-              {snapshot: current.snapshot}
-            );
-            resolutions.set(key, resolution);
+            ]);
+            let resolution = resolutions.get(key);
+            if (!resolution) {
+              resolution = resolver.resolveModuleName(
+                specifier.text,
+                directory,
+                specifier.resolutionMode,
+                {snapshot: current.snapshot}
+              );
+              resolutions.set(key, resolution);
+            }
+            directoryResult = await resolution;
           }
-          const result = await resolution;
           const resolved =
-            result.resolvedModule ??
+            directoryResult?.resolvedModule ??
             (await current.project.program.getResolvedModule(
               source.sourceFile.fileName,
               specifier.text,
@@ -213,7 +230,7 @@ export async function buildModuleGraph(
           let resolvedFileName = resolved
             ? normalizeFileName(resolved.resolvedFileName)
             : undefined;
-          if (!resolvedFileName || !fileExists(resolvedFileName)) {
+          if (!resolvedFileName || !inProgram(resolvedFileName)) {
             if (options.collectModuleResolutionFallbackCount)
               moduleResolutionFallbackCount++;
             resolvedFileName = await resolveModuleSourceFileName(
@@ -240,7 +257,7 @@ export async function buildModuleGraph(
           }
 
           const implementation = getImplementationFileName(resolvedFileName);
-          if (implementation && fileExists(implementation))
+          if (implementation && inProgram(implementation))
             dependency.implementationFileName = implementation;
           return dependency;
         }
@@ -303,7 +320,10 @@ export async function buildModuleGraph(
 
     addProvenance(rootFiles, modules);
     const prune = [...includedRoots].some((fileName) => !modules.has(fileName));
-    if (prune || programRootCount !== includedRoots.size) {
+    if (
+      !options.programFiles &&
+      (prune || programRootCount !== includedRoots.size)
+    ) {
       const next = await options.reload(
         [
           ...new Set([
@@ -339,7 +359,7 @@ export async function buildModuleGraph(
     await retire(current.snapshot);
     throw error;
   } finally {
-    await resolver.dispose();
+    await resolver?.dispose();
   }
 }
 

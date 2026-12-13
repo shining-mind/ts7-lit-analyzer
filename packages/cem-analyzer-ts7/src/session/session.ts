@@ -201,7 +201,7 @@ async function openSession(
 class DiscoverySessionImpl implements LazyDiscoverySession {
   private readonly context: ProjectContext;
   private readonly ownsContext: boolean;
-  private readonly api: API;
+  private readonly api: API<boolean>;
   private readonly project: ProjectIdentity;
   private readonly lazy: boolean;
   private readonly collectTiming: boolean;
@@ -268,7 +268,30 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     // Register before the first await so owner shutdown also drains cold opens.
     return this.mutationQueue.run(async () => {
       this.ensureNotDisposed();
-      await this.configuration.read(this.api);
+      const supplied = this.context.supplied;
+      await this.configuration.read(this.api, supplied?.project);
+      if (supplied) {
+        if (!this.lazy || !supplied.scope.length || this.overlays.size) {
+          throw new Error(
+            'A supplied program requires a fixed lazy scope without overlays.'
+          );
+        }
+        const scope = supplied.scope.map((file) =>
+          this.configuration.absolutePath(file)
+        );
+        const state = await this.buildSnapshot({
+          initial: supplied,
+          scope,
+          validateSourceFiles: scope,
+        });
+        state.index = new RegistrationIndex();
+        await this.refreshIndex(state);
+        this.ensureNotDisposed();
+        this.registry.extendScope(scope);
+        this.state = state;
+        this.assembleLazyResult(state);
+        return;
+      }
       this.ensureNotDisposed();
       if (this.lazy) return;
 
@@ -372,6 +395,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       scope.size === this.registry.activeScope.size
     ) {
       return this.assembleLazyResult(this.state);
+    }
+    if (this.context.supplied) {
+      throw new Error('Changing scope requires a new supplied program.');
     }
     if (this.state === undefined) {
       const lease = this.initialPrograms.acquire(() =>
@@ -647,6 +673,8 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   ): Promise<DiscoveryResult> {
     return this.mutationQueue.run(() => {
       this.ensureNotDisposed();
+      if (this.context.supplied)
+        throw new Error('Cannot change overlays on a supplied program.');
       const removed = removedFileNames.filter((fileName) =>
         this.overlays.has(fileName)
       );

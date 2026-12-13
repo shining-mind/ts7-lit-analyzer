@@ -61,11 +61,15 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   const cliRequire = createRequire(
     join(workspaceRoot, 'packages/analyzer-cli/package.json')
   );
+  const extensionRequire = createRequire(
+    join(workspaceRoot, 'packages/vscode-extension/package.json')
+  );
   const typeScriptRequire = createRequire(
     discoveryRequire.resolve('typescript/package.json')
   );
   const productionDependencies = {
     commander: cliRequire,
+    semver: extensionRequire,
     'custom-elements-manifest': discoveryRequire,
     parse5: coreRequire,
     entities: parse5Require,
@@ -148,6 +152,16 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   const embedded = await import(pathToFileURL(probe).href);
   assert.equal(typeof embedded.createEmbeddedDiscovery, 'function');
   assert.equal(typeof embedded.ProjectContext, 'function');
+  const serverProbe = join(consumerDirectory, 'server.mjs');
+  await writeFile(
+    serverProbe,
+    "export * from '@ts7-lit-analyzer/analyzer-core/server';"
+  );
+  const server = await import(pathToFileURL(serverProbe).href);
+  assert.deepEqual(Object.keys(server), ['connectToServer']);
+  assert.equal(coreManifest.exports['./editor'], undefined);
+  assert.equal(coreManifest.dependencies.vscode, undefined);
+
   const engineManifest = JSON.parse(
     await readFile(
       join(
@@ -261,6 +275,8 @@ customElements.define('packed-element', PackedElement);`,
     for (const path of [
       'analyzer-core/dist/index',
       'analyzer-core/dist/session',
+      'analyzer-core/dist/server/connection',
+      'analyzer-core/dist/server/types',
       'analyzer-core/dist/template/analysis',
       'cem-analyzer-ts7/dist/index',
     ]) {

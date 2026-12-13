@@ -6,9 +6,33 @@ The registry provides component evidence for template analysis and other consume
 
 ## Role
 
-The registry indexes public component records from `cem-analyzer-ts7`. It resolves attribute aliases and exposes member read and write references. The core project session owns the TS7 client shared by discovery and template analysis. The template analyzer uses that checker directly for Lit policy. Registry consumers need no framework selection.
+The registry indexes public component records from `cem-analyzer-ts7`. It resolves attribute aliases and exposes member read and write references. The core owns the TS7 client shared by discovery and template analysis. The template analyzer uses that checker directly for Lit policy. Registry consumers need no framework selection.
 
 A registry session is **single-project** — one TypeScript configuration, one engine program, snapshots and generations within it. Multi-project coordination and host policies (open-file tracking and scheduling) belong to the hosts; see [architecture](architecture.md). Package-specific session controls are documented in the [analyzer-core package guide](../packages/analyzer-core/README.md).
+
+## Server snapshot ownership
+
+Use `connectToServer(pipe)` from `@ts7-lit-analyzer/analyzer-core/server` to attach to a running TS7 server. The host obtains the API pipe and synchronizes sources. It can connect before selecting a file. Each `defaultProject(fileName)` call queries the current server snapshot. Pass the returned association and source paths to `openProject` to analyze that scope.
+
+```ts
+import {connectToServer} from '@ts7-lit-analyzer/analyzer-core/server';
+
+async function analyze(pipe: string, fileName: string) {
+  const connection = await connectToServer(pipe);
+  try {
+    const association = await connection.defaultProject(fileName);
+    if (!association) throw new Error('No project for this file.');
+    const project = await connection.openProject(association, [fileName]);
+    return await project.templates.analyzeFile(fileName);
+  } finally {
+    await connection.dispose();
+  }
+}
+```
+
+Closing the connection also disposes its projects. A long-lived host can instead retain the connection and release individual projects with `project.dispose()`. A connection epoch distinguishes otherwise identical native project IDs across restarts. Multiple registries can share the client. They have independent views, semantic references and reader lifetimes. Acquire a new project for a changed scope or server snapshot, and dispose the prior lease when it is superseded. Only the connection owner closes the pipe. A successful acquisition alone does not establish that VS Code edits have reached the server.
+
+The CLI continues to use `createRegistrySession` and its own spawned context. Standalone CEM discovery retains independent ownership. Neither path requires the editor or native-preview.
 
 ## Key entities
 

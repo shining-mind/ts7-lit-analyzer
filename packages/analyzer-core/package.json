@@ -16,6 +16,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server/connection.d.ts",
+      "import": "./dist/server/connection.js"
     }
   },
   "dependencies": {

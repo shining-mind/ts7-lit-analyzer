@@ -2,7 +2,13 @@
 
 This package owns editor activation, document tracking, project routing, analysis scheduling, spawned registry-session residency, and VS Code integration. It consumes `analyzer-core` and does not implement component or template semantics. The repository-wide package boundaries and semantic design are described in [the architecture guide](../../docs/architecture.md).
 
-The current implementation provides spawned host orchestration with real Extension Development Host coverage. Template analysis and language-feature providers remain follow-up work, and each TS7 program remains project-wide. Logical cancellation does not terminate native requests; native-preview pipe integration and runtime-complete packaging remain [#25](https://github.com/shining-mind/ts7-lit-analyzer/issues/25).
+The current implementation provides spawned host orchestration with real Extension Development Host coverage. Template analysis and language-feature providers remain follow-up work, and each TS7 program remains project-wide. Logical cancellation does not terminate native requests; production native-preview integration and runtime-complete packaging remain [#25](https://github.com/shining-mind/ts7-lit-analyzer/issues/25).
+
+## Native-preview compatibility probe
+
+The [isolated probe](../../docs/research/2026-12-13-native-preview.md) exercises the connection manager and host-independent `analyzer-core/server` entry point separately from production activation. It requires the selected TypeScript SDK to be at least `7.1.0-beta`, including prerelease precedence, and to support the async API pipe. A newer SDK can still have an incompatible protocol. The verified combination uses VS Code 1.140.0 and native-preview 1.0.2 on macOS arm64.
+
+For an old-SDK error, enable TypeScript 7, select a compatible version in the TypeScript version picker or configure `js/ts.tsdk.path` with the TypeScript package directory, and restart the TypeScript server. SDK selection remains under user control. The probe manages only temporary profiles.
 
 ## Class structure
 

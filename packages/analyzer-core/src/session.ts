@@ -189,17 +189,22 @@ export async function createRegistrySession(
   let context: ProjectContext | undefined;
   try {
     context = new ProjectContext(client, options.retentionBound);
-    const engine = await createEmbeddedDiscovery(options, context);
-    return new RegistrySessionImpl(
-      engine,
-      options.eagerness === 'lazy',
-      context
-    );
+    return await openRegistry(options, context);
   } catch (error) {
     if (context) await context.dispose();
     else await client.close();
     throw error;
   }
+}
+
+// Both client owners must attach discovery to their own context before exposing a view.
+/** @internal */
+export async function openRegistry(
+  options: DiscoveryOptions,
+  context: ProjectContext
+): Promise<RegistrySession> {
+  const engine = await createEmbeddedDiscovery(options, context);
+  return new RegistrySessionImpl(engine, options.eagerness === 'lazy', context);
 }
 
 class RegistrySessionImpl implements LazyRegistrySession {
