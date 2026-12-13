@@ -26,7 +26,9 @@ import {
   getPackageIdentity,
 } from '../discovery/discovery.js';
 import {BaseDocumentationCache} from '../discovery/base-documentation-cache.js';
+import {InitialProgramCache} from './initial-program.js';
 import {LazyQueryTracker} from './lazy-queries.js';
+import {OperationQueue} from './operation-queue.js';
 import {
   createMetadataContext,
   mergeComponentMetadata,
@@ -181,8 +183,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   private readonly lazyQueries = new LazyQueryTracker();
   private readonly baseDocumentationCache = new BaseDocumentationCache();
   private readonly overlays = new Map<string, string>();
-  private projectSourceFiles: ReadonlySet<string> | undefined;
-  private initialProgram: Promise<ProjectSnapshot> | undefined;
+  private readonly initialPrograms = new InitialProgramCache();
+  private readonly initialScopeQueue = new OperationQueue();
+  private readonly overlayUpdateQueue = new OperationQueue();
   private state: SessionState | undefined;
   private generation = 1;
   private disposed = false;
@@ -258,6 +261,19 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
     this.ensureLazy();
+    if (this.state === undefined) {
+      return this.initialScopeQueue.run(
+        () => this.collectScopeCurrent(files, options),
+        options
+      );
+    }
+    return this.collectScopeCurrent(files, options);
+  }
+
+  private async collectScopeCurrent(
+    files: readonly string[],
+    options?: DiscoveryOperationOptions
+  ): Promise<DiscoveryResult> {
     assertNotCancelled(options);
     const requestedFiles = files.map((fileName) =>
       this.configuration.absolutePath(fileName)
@@ -289,33 +305,63 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       return this.assembleLazyResult(this.state);
     }
     if (this.state === undefined) {
-      const initial = await this.getInitialProgram();
+      const lease = this.initialPrograms.acquire(() =>
+        this.snapshots.createInitialProgram(new Map(this.overlays))
+      );
       let state: SessionState | undefined;
+      let reuseInitial = true;
+      let released = false;
+      const release = async () => {
+        if (!released) {
+          released = true;
+          await this.initialPrograms.release(lease);
+        }
+      };
+
       try {
+        const initial = await lease.promise;
+        reuseInitial = lease.users === 1;
         state = await this.buildSnapshot(
           undefined,
           [],
           [...scope],
           options,
           requestedFiles,
-          initial
+          reuseInitial ? initial : undefined
         );
         state.index = new RegistrationIndex();
         await this.refreshIndex(state);
+        await release();
         assertNotCancelled(options);
+        if (reuseInitial) {
+          if (!this.initialPrograms.consume(lease)) {
+            throw new Error('The initial discovery snapshot is stale.');
+          }
+        } else if (!this.initialPrograms.isCurrent(lease)) {
+          throw new Error('The initial discovery snapshot is stale.');
+        }
       } catch (error) {
         if (state) {
+          if (reuseInitial) {
+            this.initialPrograms.transfer(lease);
+          }
+          await release();
           await state.snapshot.dispose();
         } else {
-          await initial.snapshot.dispose();
+          if (reuseInitial) {
+            await this.initialPrograms.retire(lease);
+          }
+          await release();
         }
-        this.initialProgram = undefined;
         throw error;
       }
-      this.initialProgram = undefined;
       this.registry.extendScope([...scope]);
       this.state = state;
-      return this.assembleLazyResult(state);
+      const result = this.assembleLazyResult(state);
+      if (!reuseInitial) {
+        await this.initialPrograms.retire(lease);
+      }
+      return result;
     }
     const previous = this.state;
     let next: SessionState | undefined;
@@ -625,7 +671,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     const canonical = this.configuration.absolutePath(fileName);
     if (
       !this.state &&
-      !this.projectSourceFiles &&
+      !this.initialPrograms.sourceFiles &&
       !this.configuration.includesRoot(canonical) &&
       !this.isDependencySource(canonical)
     ) {
@@ -642,6 +688,18 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   ): Promise<boolean> {
     this.ensureNotDisposed();
     assertNotCancelled(options);
+    if (!this.state && this.initialScopeQueue.pending) {
+      await this.initialScopeQueue.idle();
+      this.ensureNotDisposed();
+      assertNotCancelled(options);
+    }
+    return this.validateProjectSourceFileCurrent(fileName, options);
+  }
+
+  private async validateProjectSourceFileCurrent(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<boolean> {
     const canonicalFileName = this.configuration.absolutePath(fileName);
     if (this.isDependencySource(canonicalFileName)) {
       return false;
@@ -656,11 +714,22 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       return valid;
     }
 
-    const initial = await this.getInitialProgram();
-    this.projectSourceFiles = await this.snapshots.sourceFiles(initial);
-    const valid = await this.includesProjectSource(initial, canonicalFileName);
-    assertNotCancelled(options);
-    return valid;
+    const lease = this.initialPrograms.acquire(() =>
+      this.snapshots.createInitialProgram(new Map(this.overlays))
+    );
+    try {
+      const initial = await lease.promise;
+      const sourceFiles = await this.snapshots.sourceFiles(initial);
+      const valid = await this.includesProjectSource(
+        initial,
+        canonicalFileName
+      );
+      assertNotCancelled(options);
+      this.initialPrograms.publishSourceFiles(lease, sourceFiles);
+      return valid;
+    } finally {
+      await this.initialPrograms.release(lease);
+    }
   }
 
   async extractTaggedTemplates(
@@ -794,18 +863,42 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     removedFileNames: readonly string[],
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult> {
+    return this.overlayUpdateQueue.run(
+      () => this.updateLazyCurrent(overlays, removedFileNames, options),
+      options
+    );
+  }
+
+  private async updateLazyCurrent(
+    overlays: readonly SourceOverlay[],
+    removedFileNames: readonly string[],
+    options?: DiscoveryOperationOptions
+  ): Promise<DiscoveryResult> {
     this.ensureNotDisposed();
     assertNotCancelled(options);
+    if (this.state === undefined) {
+      const {changedFiles, nextOverlays} = this.prepareOverlays(
+        overlays,
+        removedFileNames
+      );
+      if (changedFiles.length > 0) {
+        await this.initialPrograms.invalidate();
+      }
+      assertNotCancelled(options);
+      if (this.state === undefined) {
+        this.replaceOverlays(nextOverlays);
+        this.baseDocumentationCache.invalidate(changedFiles);
+        this.generation += 1;
+        return this.emptyResult();
+      }
+    }
+
+    const previous = this.ensureActive();
     const {changedFiles, originalOverlays} = this.applyOverlays(
       overlays,
       removedFileNames
     );
     this.baseDocumentationCache.invalidate(changedFiles);
-    if (this.state === undefined) {
-      this.generation += 1;
-      return this.emptyResult();
-    }
-    const previous = this.state;
     let next: SessionState | undefined;
     try {
       next = await this.buildSnapshot(
@@ -837,13 +930,10 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     return this.assembleLazyResult(next);
   }
 
-  private applyOverlays(
+  private prepareOverlays(
     overlays: readonly SourceOverlay[],
     removedFileNames: readonly string[] = []
-  ): {
-    changedFiles: string[];
-    originalOverlays: Map<string, string>;
-  } {
+  ): {changedFiles: string[]; nextOverlays: Map<string, string>} {
     const nextOverlays = new Map(this.overlays);
     const changedFiles: string[] = [];
     for (const overlay of overlays) {
@@ -856,20 +946,34 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         changedFiles.push(fileName);
       }
     }
+    return {changedFiles, nextOverlays};
+  }
 
+  private applyOverlays(
+    overlays: readonly SourceOverlay[],
+    removedFileNames: readonly string[] = []
+  ): {
+    changedFiles: string[];
+    originalOverlays: Map<string, string>;
+  } {
+    const {changedFiles, nextOverlays} = this.prepareOverlays(
+      overlays,
+      removedFileNames
+    );
     const originalOverlays = new Map(this.overlays);
-    this.overlays.clear();
-    for (const [fileName, text] of nextOverlays) {
-      this.overlays.set(fileName, text);
-    }
+    this.replaceOverlays(nextOverlays);
     return {changedFiles, originalOverlays};
   }
 
-  private restoreOverlays(originalOverlays: ReadonlyMap<string, string>): void {
+  private replaceOverlays(overlays: ReadonlyMap<string, string>): void {
     this.overlays.clear();
-    for (const [fileName, text] of originalOverlays) {
+    for (const [fileName, text] of overlays) {
       this.overlays.set(fileName, text);
     }
+  }
+
+  private restoreOverlays(originalOverlays: ReadonlyMap<string, string>): void {
+    this.replaceOverlays(originalOverlays);
   }
 
   private assembleLazyResult(state: SessionState): DiscoveryResult {
@@ -921,11 +1025,6 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     await state.index!.refresh(context);
   }
 
-  private getInitialProgram(): Promise<ProjectSnapshot> {
-    this.initialProgram ??= this.snapshots.createInitialProgram(this.overlays);
-    return this.initialProgram;
-  }
-
   private buildSnapshot(
     previous?: SessionState,
     changedFiles: readonly string[] = [],
@@ -953,11 +1052,11 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   }
 
   private async disposeWorker(): Promise<void> {
-    if (this.initialProgram) {
-      const initial = await this.initialProgram;
-      await initial.snapshot.dispose();
-      this.initialProgram = undefined;
-    }
+    await Promise.all([
+      this.initialScopeQueue.idle(),
+      this.overlayUpdateQueue.idle(),
+    ]);
+    await this.initialPrograms.disposeAll();
     if (this.state !== undefined) {
       await this.retention.retain(this.state.snapshot);
       this.state = undefined;
@@ -985,7 +1084,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
     const included = this.state
       ? this.state.sourceFiles.has(canonical)
-      : (this.projectSourceFiles?.has(canonical) ??
+      : (this.initialPrograms.sourceFiles?.has(canonical) ??
         this.configuration.includesRoot(canonical));
     return included
       ? undefined

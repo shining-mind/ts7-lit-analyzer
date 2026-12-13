@@ -6,6 +6,7 @@ import {
   type DiscoverySession,
   type SemanticReference,
 } from '../dist/index.js';
+import type {SnapshotFactory} from '../dist/session/snapshot-factory.js';
 
 const fileName = '/virtual/index.ts';
 const dependencyFileName = '/virtual/node_modules/dependency/index.d.ts';
@@ -407,4 +408,79 @@ test('eager member collection queries the readonly flag once per field', async (
   } finally {
     await session.dispose();
   }
+});
+
+test('overlay changes during cold validation discard stale program state', async () => {
+  const localFile = '/virtual/local.ts';
+  const initial = [
+    "import './local.js';",
+    'declare const html: (strings: TemplateStringsArray) => unknown;',
+    'html`<p>old</p>`;',
+  ].join('\n');
+  const edited = initial
+    .replace("import './local.js';", 'export {};')
+    .replace('old', 'edited');
+  const session = await createDiscoverySession({
+    ...options(initial),
+    eagerness: 'lazy',
+    files: [
+      ...options(initial).files,
+      {fileName: localFile, text: 'export const local = 1;'},
+    ],
+  });
+  const internals = session as unknown as {snapshots: SnapshotFactory};
+  const snapshots = internals.snapshots;
+  const sourceFiles = snapshots.sourceFiles.bind(snapshots);
+  const createInitialProgram = snapshots.createInitialProgram.bind(snapshots);
+  const disposals = new Map<string, number>();
+  let notifyStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    notifyStarted = resolve;
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+
+  snapshots.sourceFiles = async (snapshot) => {
+    const files = await sourceFiles(snapshot);
+    notifyStarted();
+    await gate;
+    return files;
+  };
+  snapshots.createInitialProgram = async (overlays) => {
+    const initial = await createInitialProgram(overlays);
+    const dispose = initial.snapshot.dispose.bind(initial.snapshot);
+    const id = String(initial.snapshot.id);
+    initial.snapshot.dispose = async () => {
+      disposals.set(id, (disposals.get(id) ?? 0) + 1);
+      return dispose();
+    };
+    return initial;
+  };
+
+  try {
+    const pending = session.validateProjectSourceFile(localFile);
+    await started;
+    await session.update([{fileName, text: edited}]);
+    release();
+
+    assert.equal(await pending, true);
+    assert.throws(
+      () => session.isProjectSourceFile(localFile),
+      /not initialized/i
+    );
+    assert.equal(await session.validateProjectSourceFile(localFile), false);
+    assert.equal(session.isProjectSourceFile(localFile), false);
+
+    const [record] = await session.extractTaggedTemplates(fileName);
+    assert.ok(record);
+    assert.equal(record.staticSegments[0]?.cookedText, '<p>edited</p>');
+  } finally {
+    release();
+    await session.dispose();
+  }
+
+  assert.equal(disposals.size, 2);
+  assert.deepEqual([...disposals.values()], [1, 1]);
 });
