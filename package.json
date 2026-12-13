@@ -12,6 +12,8 @@
     "lint": "oxlint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "perf:setup": "pnpm --dir tests/fixtures/legacy install --frozen-lockfile && pnpm --dir tests/fixtures/webcomponents install --frozen-lockfile",
+    "perf": "pnpm build && node tests/performance/run.mjs",
     "test": "pnpm run test:smoke && pnpm run --no-bail \"/^test:(baseline|discovery|registry|packaging|e2e)$/\"",
     "test:smoke": "pnpm build && pnpm --filter @ts7-lit-analyzer/analyzer-core test:smoke && pnpm --filter @ts7-lit-analyzer/analyzer-cli test:smoke && node --test tests/workspace.test.ts",
     "test:baseline": "pnpm --dir tests/fixtures/legacy install --frozen-lockfile && node --test tests/legacy-cli-baseline.test.ts tests/template-analysis-integration.test.ts && pnpm --dir tests/fixtures/legacy run test:upstream",

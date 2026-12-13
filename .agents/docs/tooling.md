@@ -7,6 +7,8 @@ Use the workspace scripts rather than invoking package-specific tool binaries di
 - `pnpm lint` — run Oxlint with the repository configuration. Do not treat it as a type check or proof of exact ESLint parity.
 - `pnpm format` — format the workspace with Prettier when the requested changes permit broad formatting; otherwise format only the files you changed with `pnpm exec prettier --write <paths>`.
 - `pnpm format:check` — verify formatting without modifying files.
+- `pnpm perf:setup` — install the two isolated performance fixtures from their frozen lockfiles.
+- `pnpm perf` — build and run the [local performance scenarios](./performance.md) serially. Select scenarios by name, e.g. `pnpm perf template large`. Keep benchmarks separate from parallel tests.
 - `pnpm test` — run smoke/build first, then run baseline, discovery, packaging, and e2e suites in parallel.
 - `pnpm test:smoke` — build all packages, run analyzer and CLI smoke tests, then run repository package-entry smoke tests.
 - `pnpm --filter @ts7-lit-analyzer/analyzer-core test:smoke` and `pnpm --filter @ts7-lit-analyzer/analyzer-cli test:smoke` — build the selected package and its workspace dependencies, then run only its smoke tests with Node 26 `node --test` executing TypeScript directly.
