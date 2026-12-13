@@ -29,6 +29,7 @@ Read only the documents relevant to the task:
 - [Code Factory](./.agents/docs/code-factory.md) — before planning, dispatching, reviewing, or reworking background OpenSpec implementations
 - [Code Factory agent prompt](./.agents/docs/code-factory-agent-prompt.md) — before dispatching or resuming a Code Factory implementation agent
 - [Tooling commands](./.agents/docs/tooling.md) — before running build, typecheck, lint, formatting, or test commands; also before changing tool configuration or versions
+- [Local performance checks](./.agents/docs/performance.md) — before editing or reviewing discovery, registry, checker calls, template analysis, snapshot management, or interactive editor paths
 - [Pull request requirements](./.agents/docs/pull-requests.md) — before preparing or reviewing a pull request
 - [Commit requirements](./.agents/docs/commit.md) — before creating, amending, or reviewing a commit
 - [Contributor guidelines](./CONTRIBUTING.md) and [commit requirements](./.agents/docs/commit.md) — before updating contributor guidance or DCO requirements
