@@ -1,4 +1,3 @@
-import type {CustomElementField} from 'custom-elements-manifest';
 import type {Checker} from 'typescript/async';
 import {
   isArrayLiteralExpression,
@@ -42,21 +41,16 @@ import {
   sourceRange,
   type ClassLikeDeclaration,
   type ComponentFrameworkFragment,
-  type FrameworkEvidenceKind,
   type FrameworkStrategy,
   type FrameworkStrategyContext,
   type MutableFragment,
 } from './abstract.js';
+import {addReactiveProperty, literalKey} from './lit-options.js';
 
 interface DecoratorIdentity {
   customElement: Set<number>;
   property: Set<number>;
   state: Set<number>;
-}
-
-interface ReactiveOptions {
-  attribute?: string | false;
-  reflect?: boolean;
 }
 
 export class LitFrameworkStrategy implements FrameworkStrategy {
@@ -288,16 +282,13 @@ async function collectPropertyDecorators(
     if (kind !== 'property' && kind !== 'state') {
       continue;
     }
-    const options: ReactiveOptions =
-      kind === 'property'
-        ? parseReactiveOptions(call?.arguments[0])
-        : {attribute: false};
     addReactiveProperty(
       fragment,
       member.name.text,
-      options,
+      call?.arguments[0],
       decorator,
-      'reactive-decorator'
+      'decorator',
+      kind === 'state'
     );
   }
 }
@@ -314,11 +305,21 @@ function collectStaticProperties(
   ) {
     return;
   }
+  if (member.getSourceFile().isDeclarationFile) return;
+
   const configuration = getStaticPropertiesConfiguration(member);
+  const writes = (fragment.configurationWrites ??= []);
+  // Even an empty own map shadows the map copied by a later super spread.
+  writes.push({kind: 'map'});
+  const fileName = member.getSourceFile().fileName;
   if (!configuration) {
-    addUnsupportedSyntax(fragment, member);
+    const target = isPropertyDeclaration(member)
+      ? (member.initializer ?? member)
+      : member;
+    writes.push({kind: 'unknown', fileName, range: sourceRange(target)});
     return;
   }
+
   for (const property of configuration.properties) {
     if (
       isSpreadAssignment(property) &&
@@ -326,23 +327,21 @@ function collectStaticProperties(
       property.expression.expression.kind === SyntaxKind.SuperKeyword &&
       property.expression.name.text === 'properties'
     ) {
-      continue;
+      writes.push({kind: 'inherit'});
+    } else {
+      const key = isSpreadAssignment(property)
+        ? undefined
+        : literalKey(property.name);
+      if (key === undefined) {
+        const target = isSpreadAssignment(property) ? property : property.name;
+        writes.push({kind: 'unknown', fileName, range: sourceRange(target)});
+      } else {
+        const value = isPropertyAssignment(property)
+          ? property.initializer
+          : property;
+        addReactiveProperty(fragment, key, value, property, 'static');
+      }
     }
-    if (
-      !isPropertyAssignment(property) ||
-      (!isIdentifier(property.name) && !isStringLiteralLikeNode(property.name))
-    ) {
-      addUnsupportedSyntax(fragment, property);
-      continue;
-    }
-    const options = parseReactiveOptions(property.initializer);
-    addReactiveProperty(
-      fragment,
-      property.name.text,
-      options,
-      property,
-      'static-reactive-properties'
-    );
   }
 }
 
@@ -354,16 +353,14 @@ function getStaticPropertiesConfiguration(
       ? member.initializer
       : undefined;
   }
-  for (const statement of member.body?.statements ?? []) {
-    if (
-      isReturnStatement(statement) &&
-      statement.expression &&
-      isObjectLiteralExpression(statement.expression)
-    ) {
-      return statement.expression;
-    }
-  }
-  return undefined;
+  const statements = member.body?.statements;
+  if (statements?.length !== 1) return undefined;
+  const [statement] = statements;
+  return isReturnStatement(statement) &&
+    statement.expression &&
+    isObjectLiteralExpression(statement.expression)
+    ? statement.expression
+    : undefined;
 }
 
 async function collectCompiledDecorator(
@@ -412,16 +409,13 @@ async function collectCompiledDecorator(
         continue;
       }
       const fragment = getOrCreateFragment(fragments, declaration);
-      const options: ReactiveOptions =
-        kind === 'property'
-          ? parseReactiveOptions(entry.arguments[0])
-          : {attribute: false};
       addReactiveProperty(
         fragment,
         memberName.text,
-        options,
+        entry.arguments[0],
         entry,
-        'compiled-decorator'
+        'compiled-decorator',
+        kind === 'state'
       );
     }
   }
@@ -451,76 +445,6 @@ function addLitRegistration(
   if (!fragment.declaration.id) {
     fragment.declaration = declarationEvidence(declaration);
   }
-}
-
-function addReactiveProperty(
-  fragment: MutableFragment,
-  propertyName: string,
-  options: ReactiveOptions,
-  evidenceNode: Node,
-  kind: FrameworkEvidenceKind
-): void {
-  const attributeName =
-    options.attribute === false
-      ? undefined
-      : (options.attribute ?? propertyName);
-  const member: CustomElementField = {kind: 'field', name: propertyName};
-  if (attributeName) {
-    member.attribute = attributeName;
-  }
-  if (options.reflect) {
-    member.reflects = true;
-  }
-  addUnique(fragment.members, member);
-  if (attributeName) {
-    addUnique(fragment.attributes, {
-      name: attributeName,
-      fieldName: propertyName,
-    });
-  }
-  addUnique(fragment.evidence, {
-    kind,
-    strategy: 'lit',
-    fileName: evidenceNode.getSourceFile().fileName,
-    range: sourceRange(evidenceNode),
-    memberName: propertyName,
-    ...(attributeName ? {attributeName} : {}),
-  });
-}
-
-function addUnsupportedSyntax(fragment: MutableFragment, node: Node): void {
-  addUnique(fragment.issues, {
-    code: 'unsupported-syntax',
-    message:
-      'The reactive property configuration is not a supported literal form.',
-    fileName: node.getSourceFile().fileName,
-    range: sourceRange(node),
-  });
-}
-
-function parseReactiveOptions(node: Node | undefined): ReactiveOptions {
-  if (!node || !isObjectLiteralExpression(node)) {
-    return {};
-  }
-  const options: ReactiveOptions = {};
-  for (const property of node.properties) {
-    if (!isPropertyAssignment(property) || !isIdentifier(property.name)) {
-      continue;
-    }
-    if (property.name.text === 'attribute') {
-      if (isStringLiteralLikeNode(property.initializer)) {
-        options.attribute = property.initializer.text;
-      } else if (property.initializer.kind === SyntaxKind.FalseKeyword) {
-        options.attribute = false;
-      }
-    } else if (
-      property.name.text === 'reflect' &&
-      property.initializer.kind === SyntaxKind.TrueKeyword
-    ) {
-      options.reflect = true;
-    }
-  }
-  return options;
 }
 
 async function decoratorKind(

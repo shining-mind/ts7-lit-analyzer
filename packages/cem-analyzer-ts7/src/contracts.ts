@@ -48,6 +48,31 @@ export interface RegistrationEvidence {
 
 export type FrameworkName = 'vanilla' | 'lit';
 
+/** Source syntax only. A reference does not establish runtime identity. */
+export interface MemberOptionEvidence {
+  name: string;
+  range: SourceRange;
+  value:
+    | {kind: 'reference'; name: string}
+    | {kind: 'literal'; value: string | boolean}
+    | {kind: 'function'}
+    | {kind: 'object'; keys: string[]; incomplete: boolean}
+    | {kind: 'unresolved'};
+}
+
+export interface MemberConfiguration {
+  memberName: string;
+  strategy: FrameworkName;
+  origin: 'decorator' | 'compiled-decorator' | 'static';
+  fileName: string;
+  range: SourceRange;
+  attribute:
+    | {kind: 'default' | 'explicit'; name: string}
+    | {kind: 'disabled'}
+    | {kind: 'unresolved'; range: SourceRange};
+  options: MemberOptionEvidence[];
+}
+
 export const AnalysisCapability = {
   registration: 1 << 0,
   semantics: 1 << 1,
@@ -117,6 +142,7 @@ export interface WebComponentRecord {
   members: MemberSemantics[];
   analysis: ComponentAnalysis;
   documentationEvidence?: DocumentationEvidence[];
+  memberConfigurations?: MemberConfiguration[];
   consumerProvenance?: ConsumerProvenance[];
 }
 

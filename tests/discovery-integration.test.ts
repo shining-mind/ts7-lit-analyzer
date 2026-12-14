@@ -89,3 +89,51 @@ test('Material Web combines declaration semantics with JavaScript metadata', asy
     AnalysisCapability.semantics
   );
 });
+
+test('Material Web text field inherits lowercase default names from its compiled decorators', async (t) => {
+  const fileName = join(fixtureDirectory, 'src/text-field-consumer.ts');
+  const session = await createDiscoverySession({
+    mode: 'standalone',
+    currentDirectory: fixtureDirectory,
+    rootFiles: [fileName],
+    files: [
+      {
+        fileName,
+        text: "import '@material/web/textfield/filled-text-field.js';",
+      },
+    ],
+  });
+  t.after(() => session.dispose());
+
+  const result = await session.collect();
+  const field = requireComponent(result.components, 'MdFilledTextField');
+  const read = field.memberConfigurations?.find(
+    (entry) => entry.memberName === 'readOnly'
+  );
+  assert.match(read?.fileName ?? '', /textfield\/internal\/text-field\.js$/);
+  assert.equal(read?.origin, 'compiled-decorator');
+  assert.deepEqual(read?.attribute, {kind: 'default', name: 'readonly'});
+  assert.deepEqual(
+    read?.options.find((option) => option.name === 'type')?.value,
+    {kind: 'reference', name: 'Boolean'}
+  );
+  const declaration = field.members.find(
+    (member) => member.memberName === 'readOnly'
+  )?.declaration;
+  assert.match(
+    declaration?.fileName ?? '',
+    /textfield\/internal\/text-field\.d\.ts$/
+  );
+  assert.deepEqual(
+    field.declaration.attributes?.filter(
+      (attribute) => attribute.fieldName === 'readOnly'
+    ),
+    [{name: 'readonly', fieldName: 'readOnly'}]
+  );
+  assert.ok(
+    field.declaration.attributes?.some(
+      (attribute) =>
+        attribute.name === 'error-text' && attribute.fieldName === 'errorText'
+    )
+  );
+});

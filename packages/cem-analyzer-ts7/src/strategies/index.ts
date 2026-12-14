@@ -16,6 +16,7 @@ import {
   type FrameworkStrategyContext,
 } from './abstract.js';
 import {litFrameworkStrategy} from './lit.js';
+import {resolveConfigurations} from './member-configuration.js';
 import {vanillaFrameworkStrategy} from './vanilla.js';
 
 export {litFrameworkStrategy, LitFrameworkStrategy} from './lit.js';
@@ -80,6 +81,20 @@ export async function collectFrameworkMetadata(
       canonicalFragments.set(fragment.declaration.id, fragment);
     }
   }
+
+  // Project once after pairing JS with declarations. Inheritance can replace
+  // these mappings without losing independent facts such as observed names.
+  for (const fragment of canonicalFragments.values()) {
+    if (!fragment.configurationWrites) continue;
+    const {attributes, members, issues} = fragment;
+    const resolved = resolveConfigurations([fragment.configurationWrites]);
+    fragment.independent = {attributes, members, issues};
+    fragment.attributes = [...attributes, ...resolved.attributes];
+    fragment.members = [...members, ...resolved.members];
+    fragment.issues = [...issues, ...resolved.issues];
+    fragment.memberConfigurations = resolved.configurations;
+  }
+
   return [...canonicalFragments.values()];
 }
 

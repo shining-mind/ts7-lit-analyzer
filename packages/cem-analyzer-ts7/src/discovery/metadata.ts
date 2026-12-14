@@ -32,11 +32,16 @@ import {
   type ComponentFrameworkFragment,
 } from '../strategies/index.js';
 import {
+  type ConfigurationWrite,
   getInstanceType,
   type ClassLikeDeclaration,
 } from '../strategies/abstract.js';
 import {selectDeclaration} from '../semantics/collection.js';
-import type {BaseDocumentationCache} from './base-documentation-cache.js';
+import type {
+  BaseDocumentation,
+  BaseDocumentationCache,
+} from './base-documentation-cache.js';
+import {resolveConfigurations} from '../strategies/member-configuration.js';
 
 export interface MetadataContext {
   program: Program;
@@ -137,15 +142,21 @@ async function mergeComponent(
   component: WebComponentRecord,
   fragment: ComponentFrameworkFragment,
   documentation: ClassDocumentationFragment | undefined,
-  baseDocumentation: readonly ClassDocumentationFragment[],
+  baseDocumentation: readonly BaseDocumentation[],
   context: MetadataContext,
   fragmentsByDeclaration: ReadonlyMap<string, ComponentFrameworkFragment>
 ): Promise<WebComponentRecord> {
   const declaration = component.declaration;
-  const metadataMembers = new Map<string, CustomElementField>();
-  for (const member of fragment.members) {
-    metadataMembers.set(member.name, member);
-  }
+  const framework = memberMetadata(
+    component,
+    fragment,
+    baseDocumentation,
+    fragmentsByDeclaration
+  );
+  const metadataMembers = new Map(
+    framework.members.map((member) => [member.name, member])
+  );
+
   for (const member of documentation?.members ?? []) {
     metadataMembers.set(
       member.name,
@@ -156,30 +167,6 @@ async function mergeComponent(
   const ignoredMembers = new Set<string>();
   const documentedMembers = new Map<string, CustomElementField>();
   const memberAttributes: Attribute[] = [];
-  for (const semantics of component.members) {
-    const declaringFragment = findDeclaringFragment(
-      fragmentsByDeclaration,
-      semantics.declaration,
-      semantics.memberName
-    );
-    const frameworkMember = declaringFragment?.members.find(
-      (member) => member.name === semantics.memberName
-    );
-    if (frameworkMember) {
-      metadataMembers.set(
-        semantics.memberName,
-        mergeFieldMetadata(
-          metadataMembers.get(semantics.memberName),
-          frameworkMember
-        )
-      );
-    }
-    memberAttributes.push(
-      ...(declaringFragment?.attributes.filter(
-        (attribute) => attribute.fieldName === semantics.memberName
-      ) ?? [])
-    );
-  }
   const evidence = await memberNodes(context.program, component.members);
   for (const semantics of component.members) {
     const node = evidence.get(semantics.declaration);
@@ -220,8 +207,17 @@ async function mergeComponent(
     (member) => !ignoredMembers.has(member.memberName)
   );
 
+  const publicConfigurations = framework.configurations.filter(
+    (entry) => !ignoredMembers.has(entry.memberName)
+  );
+  if (publicConfigurations.length)
+    component.memberConfigurations = publicConfigurations;
+
   declaration.attributes = mergeUnique(
-    fragment.attributes,
+    framework.attributes.filter(
+      (attribute) =>
+        !attribute.fieldName || !ignoredMembers.has(attribute.fieldName)
+    ),
     documentation?.attributes ?? [],
     memberAttributes
   );
@@ -273,11 +269,93 @@ async function mergeComponent(
       AnalysisCapability.slots |
       AnalysisCapability.css
   );
-  if (fragment.issues.length > 0) {
+  if (framework.issues.length > 0) {
     markAnalysisIncomplete(component.analysis, AnalysisCapability.attributes);
-    component.analysis.issues.push(...fragment.issues);
+    component.analysis.issues.push(...framework.issues);
   }
   return component;
+}
+
+function memberMetadata(
+  component: WebComponentRecord,
+  fragment: ComponentFrameworkFragment,
+  bases: readonly BaseDocumentation[],
+  fragments: ReadonlyMap<string, ComponentFrameworkFragment>
+) {
+  const hierarchy = new Set([
+    fragment.declaration.id,
+    ...bases.map((base) => base.declarationId),
+  ]);
+  const layers = bases.toReversed().flatMap(({declarationId}) => {
+    const writes = fragments.get(declarationId)?.configurationWrites;
+    return writes ? [writes] : [];
+  });
+  const inheritedAttributes: Attribute[] = [];
+  const inheritedMembers: CustomElementField[] = [];
+  const declared = new Set<string>();
+  const mixins: ConfigurationWrite[] = [];
+  for (const {memberName, declaration} of component.members) {
+    declared.add(memberName);
+    const owner = findDeclaringFragment(fragments, declaration, memberName);
+    if (!owner || owner === fragment) continue;
+    const inherited = owner.independent ?? owner;
+    inheritedAttributes.push(
+      ...inherited.attributes.filter(
+        (attribute) => attribute.fieldName === memberName
+      )
+    );
+    const member = inherited.members.find((item) => item.name === memberName);
+    if (member) inheritedMembers.push(member);
+
+    // An intersection from a mixin may only expose the declaring member.
+    if (!hierarchy.has(owner.declaration.id)) {
+      const configuration = owner.memberConfigurations?.find(
+        (entry) => entry.memberName === memberName
+      );
+      if (configuration) mixins.push({kind: 'member', configuration});
+    }
+  }
+
+  if (mixins.length) layers.unshift(mixins);
+  const declarationOnly = /\.d\.[cm]?ts$/.test(
+    component.declarationEvidence.fileName
+  );
+  if (!layers.length && !declarationOnly && !fragment.issues.length) {
+    return {
+      members: [...fragment.members, ...inheritedMembers],
+      attributes: [...fragment.attributes, ...inheritedAttributes],
+      issues: fragment.issues,
+      configurations: fragment.memberConfigurations ?? [],
+    };
+  }
+
+  if (fragment.configurationWrites) layers.push(fragment.configurationWrites);
+  const resolved = resolveConfigurations(layers, component.declaration.members);
+  const independent = fragment.independent ?? fragment;
+  const attributes = [...independent.attributes, ...inheritedAttributes];
+  const members = [...independent.members, ...inheritedMembers];
+  const direct = new Set(fragment.members.map((member) => member.name));
+  const visible = (name: string) =>
+    declared.has(name) || (!declarationOnly && direct.has(name));
+  members.push(...resolved.members.filter((member) => visible(member.name)));
+
+  // Preserve direct declaration order, then checker order for inherited members.
+  const byField = new Map(
+    resolved.attributes.map((attribute) => [attribute.fieldName, attribute])
+  );
+  for (const name of new Set([...direct, ...declared])) {
+    const attribute = byField.get(name);
+    if (attribute && visible(name)) attributes.push(attribute);
+  }
+
+  return {
+    members,
+    attributes,
+    issues: [...independent.issues, ...resolved.issues],
+    configurations: resolved.configurations.filter((entry) =>
+      visible(entry.memberName)
+    ),
+  };
 }
 
 function findDeclaringFragment(
@@ -293,13 +371,16 @@ function findDeclaringFragment(
   ) {
     return direct;
   }
-  return [...fragments.values()].find(
-    (fragment) =>
+  for (const fragment of fragments.values()) {
+    if (
       fragment.declaration.fileName === evidence.fileName &&
       fragment.declaration.range.start <= evidence.range.start &&
       fragment.declaration.range.end >= evidence.range.end &&
       fragment.members.some((member) => member.name === memberName)
-  );
+    )
+      return fragment;
+  }
+  return undefined;
 }
 
 function mergeFieldMetadata<T extends ClassMember>(
@@ -369,7 +450,7 @@ async function collectBaseDocumentation(
   classDeclaration: ClassDeclaration,
   startKey: string,
   context: MetadataContext
-): Promise<ClassDocumentationFragment[]> {
+): Promise<BaseDocumentation[]> {
   if (context.baseDocumentationCache && context.snapshotId) {
     return context.baseDocumentationCache.collectBaseDocumentation(
       classDeclaration,
@@ -382,7 +463,7 @@ async function collectBaseDocumentation(
     );
   }
 
-  const fragments: ClassDocumentationFragment[] = [];
+  const fragments: BaseDocumentation[] = [];
   const visited = new Set<string>();
   await walk(classDeclaration);
   return fragments;
@@ -399,7 +480,10 @@ async function collectBaseDocumentation(
       return;
     }
     visited.add(key);
-    fragments.push(collectClassDocumentation(base.declaration));
+    fragments.push({
+      ...collectClassDocumentation(base.declaration),
+      declarationId: key,
+    });
     await walk(base.declaration);
   }
 }

@@ -23,8 +23,12 @@ export interface BaseDocumentationContext {
   snapshotId: string;
 }
 
+export interface BaseDocumentation extends ClassDocumentationFragment {
+  declarationId: string;
+}
+
 interface BaseDocumentationEntry {
-  fragment: ClassDocumentationFragment;
+  fragment: BaseDocumentation;
   baseLinkKey?: string;
 }
 
@@ -71,11 +75,11 @@ export class BaseDocumentationCache {
     classDeclaration: ClassDeclaration,
     startKey: string,
     context: BaseDocumentationContext
-  ): Promise<ClassDocumentationFragment[]> {
+  ): Promise<BaseDocumentation[]> {
     this.alignSnapshot(context.snapshotId);
     const generation = this.entries.currentGeneration;
 
-    const fragments: ClassDocumentationFragment[] = [];
+    const fragments: BaseDocumentation[] = [];
     const visited = new Set<string>();
     let entry = await this.ensureEntry(
       startKey,
@@ -109,7 +113,10 @@ export class BaseDocumentationCache {
       key,
       async () => {
         const declaration = await resolveDeclaration();
-        const fragment = collectClassDocumentation(declaration);
+        const fragment = {
+          ...collectClassDocumentation(declaration),
+          declarationId: key,
+        };
         const base = await resolveBaseClass(declaration, context.checker);
         let baseLinkKey: string | undefined;
         if (

@@ -41,6 +41,14 @@ The CLI continues to use `createRegistrySession` and its own spawned context. St
 - **`SemanticReference`** — an opaque, snapshot-scoped key to a checker type. The snapshot handle store owns native types and signatures. Contracts carry the key and project and snapshot identities. The embedded owner can resolve a checked type during a read lease. Expression references are interned separately by checker type within each snapshot and never follow member successor transitions; explicitly tracked member references may resolve through structurally reused records in a successor snapshot.
 - **`ConsumerProvenance`** — a consumer-facing import path (export alias, module, package) that reaches a declaration. A component imported directly and through renamed re-exports retains every path.
 
+## Member configuration
+
+Use `findProperty(record, 'readOnly')` for the JavaScript name and `resolveAttribute(record, 'readonly')` for its default Lit attribute. An explicit alias replaces the default, even when the spelling is identical. Exact lookup preserves vanilla names too. State and `attribute: false` disable reactive mapping. If a subclass supplies unresolved options, inspect `record.analysis.issues`. The inherited alias is unavailable until the effective mapping is known. Property references remain available.
+
+After collection or enrichment, `WebComponentRecord.memberConfigurations` holds optional evidence for the effective configuration of each configured member. A `MemberConfiguration` records the strategy, property name, origin, source file and UTF-16 range. Its attribute mapping distinguishes a default name, an explicit alias, a disabled attribute and an unresolved configuration. Check attribute coverage before treating missing information as meaningful.
+
+Each `MemberOptionEvidence` gives an option name, the range of its value and a description of its syntax. Lit records `type` and `converter` independently. A reference such as `String` or `codecs.flag` preserves the spelling without proving runtime identity. Functions retain only their form. An inline converter object lists known `fromAttribute` and `toAttribute` keys and flags incomplete key information. Unsupported expressions have an unresolved value. Reading this data never runs a converter or requests a checker type. The property checker continues to use the declared read and write types.
+
 ## Invariants
 
 **Canonical identity is authoritative.** Declaration identity uses the canonical real-path module plus qualified symbol name and is stable across edits; source ranges are separate evidence and may shift. Consumer-facing aliases and modules are additive provenance, never a replacement for canonical identity.

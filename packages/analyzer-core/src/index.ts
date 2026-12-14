@@ -23,6 +23,8 @@ export type {
   DiscoveryTimingInfo,
   DocumentationEvidence,
   LazyDiscoverySession,
+  MemberConfiguration,
+  MemberOptionEvidence,
   MemberSemantics,
   MemberTypeQuery,
   PackageIdentity,
