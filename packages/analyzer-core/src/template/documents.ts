@@ -13,7 +13,11 @@ import {
 } from './lit-document.js';
 import {literalNames, staticSubstitutions} from './static-names.js';
 
-export interface TemplateAnalysisOptions extends TemplateTagOptions {
+import type {BuiltinRuleId} from './rules/builtins.js';
+import type {RuleOptions} from './rules/policy.js';
+
+export interface TemplateAnalysisOptions
+  extends TemplateTagOptions, RuleOptions<BuiltinRuleId> {
   retentionBound?: number;
 }
 
@@ -39,6 +43,7 @@ export class TemplateDocumentsCache {
     if (!Number.isInteger(retentionBound) || retentionBound < 0) {
       throw new Error('retentionBound must be a non-negative integer.');
     }
+
     this.languages = new TemplateLanguages(options);
     this.retentionBound = retentionBound;
   }
@@ -52,6 +57,7 @@ export class TemplateDocumentsCache {
     const pendingDocuments = new Map<string, TemplateDocuments>();
 
     let literals: ReadonlyMap<number, string> | undefined;
+
     for (const record of records) {
       const kind = this.languages.select(record.tag);
       if (!kind) continue;
@@ -69,6 +75,7 @@ export class TemplateDocumentsCache {
         substitutions,
         pendingDocuments
       );
+
       if (parsed.document) documents.push(parsed.document);
       cssDocuments.push(...parsed.styles);
     }
@@ -94,6 +101,7 @@ export class TemplateDocumentsCache {
       (key, value) =>
         key === 'projectId' || key === 'snapshotId' ? undefined : value
     );
+
     const key = `${record.fileName}:${fingerprint}`;
     const cached =
       this.documentHistory.get(key)?.document ?? pendingDocuments.get(key);
@@ -118,9 +126,11 @@ export class TemplateDocumentsCache {
       snapshotId,
       ...this.retainedSnapshotIds.filter((id) => id !== snapshotId),
     ].slice(0, this.retentionBound + 1);
+
     for (const [key, document] of pendingDocuments) {
       this.documentHistory.set(key, {snapshotId, document});
     }
+
     for (const [key, entry] of this.documentHistory) {
       if (!this.retainedSnapshotIds.includes(entry.snapshotId)) {
         this.documentHistory.delete(key);

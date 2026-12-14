@@ -22,6 +22,11 @@ export class BindingContext {
   private readonly fileName: string;
   private readonly options: DiscoveryOperationOptions | undefined;
   private readonly expressions = new Map<string, Promise<Type | undefined>>();
+  private file?: ReturnType<SnapshotAccess['program']['getSourceFile']>;
+  private readonly nodes = new Map<
+    string,
+    ReturnType<SnapshotAccess['expressionNode']>
+  >();
 
   constructor(
     access: SnapshotAccess,
@@ -32,6 +37,16 @@ export class BindingContext {
     this.access = access;
     this.fileName = resolve(directory, fileName);
     this.options = options;
+  }
+
+  get program() {
+    this.assertCurrent();
+    return this.access.program;
+  }
+
+  source() {
+    this.assertCurrent();
+    return (this.file ??= this.program.getSourceFile(this.fileName));
   }
 
   get checker() {
@@ -58,7 +73,13 @@ export class BindingContext {
 
   expressionNode(range: SourceRange) {
     this.assertCurrent();
-    return this.access.expressionNode(this.fileName, range);
+    const key = `${range.start}:${range.end}`;
+    let pending = this.nodes.get(key);
+    if (!pending) {
+      pending = this.access.expressionNode(this.fileName, range);
+      this.nodes.set(key, pending);
+    }
+    return pending;
   }
 
   private async lookup(range: SourceRange): Promise<Type | undefined> {

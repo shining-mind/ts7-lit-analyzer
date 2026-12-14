@@ -110,8 +110,11 @@ export async function renderReport(
       section(issues)
     );
   }
+  const warnings = report.diagnostics.filter(
+    (item) => item.severity === 'warning'
+  ).length;
   blocks.push(
-    `Checked ${count(report.fileCount, 'file')}. ${count(diagnostics.length, 'error')}.`
+    `Checked ${count(report.fileCount, 'file')}. ${count(diagnostics.length - warnings, 'error')}.${warnings ? ' ' + count(warnings, 'warning') + '.' : ''}`
   );
   const output = blocks.join('\n\n');
   return markdown || !options.color ? stripVTControlCharacters(output) : output;

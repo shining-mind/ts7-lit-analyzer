@@ -1,0 +1,373 @@
+import {SymbolFlags, type Type} from 'typescript/async';
+import {
+  isClassDeclaration,
+  isClassExpression,
+  isSetAccessorDeclaration,
+  SyntaxKind,
+} from 'typescript/ast';
+import type {MemberConfiguration} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {
+  findProperty,
+  resolveAttribute,
+  capabilityStatus,
+} from '../../registry.js';
+import type {RuleContext} from './policy.js';
+import {conversion, type Conversion} from './conversion.js';
+
+import {evidence} from './evidence.js';
+import {nodeAt} from './nodes.js';
+
+const globalNames = new Set(
+  'accesskey autocapitalize autofocus class contenteditable dir draggable enterkeyhint exportparts hidden id inert inputmode is itemid itemprop itemref itemscope itemtype lang nonce part popover role slot spellcheck style tabindex title translate'.split(
+    ' '
+  )
+);
+
+const aria = new Set(
+  'activedescendant atomic autocomplete braillelabel brailleroledescription busy checked colcount colindex colindextext colspan controls current describedby description details disabled dropeffect errormessage expanded flowto grabbed haspopup hidden invalid keyshortcuts label labelledby level live modal multiline multiselectable orientation owns placeholder posinset pressed readonly relevant required roledescription rowcount rowindex rowindextext rowspan selected setsize sort valuemax valuemin valuenow valuetext'.split(
+    ' '
+  )
+);
+
+const booleans = new Set(
+  'allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected'.split(
+    ' '
+  )
+);
+
+const numeric = new Set(
+  'cols colspan height maxlength minlength rows rowspan size span start tabindex width'.split(
+    ' '
+  )
+);
+
+const reflections = new Map(
+  Object.entries({
+    readonly: 'readOnly',
+    maxlength: 'maxLength',
+    minlength: 'minLength',
+    for: 'htmlFor',
+    tabindex: 'tabIndex',
+    rowspan: 'rowSpan',
+    colspan: 'colSpan',
+    formnovalidate: 'formNoValidate',
+    novalidate: 'noValidate',
+    acceptcharset: 'acceptCharset',
+    playsinline: 'playsInline',
+    allowfullscreen: 'allowFullscreen',
+  })
+);
+
+const native = new Set(
+  'accept action alt autocomplete autoplay capture checked cols colspan controls default disabled download for form height href label list loop max maxlength min minlength multiple muted name open pattern placeholder readonly rel required reversed rows rowspan selected size span src start step target type value width wrap'.split(
+    ' '
+  )
+);
+
+// HTML keywords belong to the receiving attribute. In particular, "type"
+// on a link is a MIME type and does not share the input vocabulary.
+const keywords = new Map<string, ReadonlySet<string>>([
+  [
+    'input.type',
+    new Set(
+      'button checkbox color date datetime-local email file hidden image month number password radio range reset search submit tel text time url week'.split(
+        ' '
+      )
+    ),
+  ],
+  ['button.type', new Set(['button', 'reset', 'submit'])],
+  ['textarea.wrap', new Set(['hard', 'soft'])],
+  ['dir', new Set(['auto', 'ltr', 'rtl'])],
+  ['translate', new Set(['', 'yes', 'no'])],
+  ['contenteditable', new Set(['', 'true', 'false', 'plaintext-only'])],
+  ['spellcheck', new Set(['', 'true', 'false'])],
+  ['draggable', new Set(['true', 'false'])],
+]);
+
+type PropertyTarget =
+  | Type
+  | 'unknown-template-component'
+  | 'unknown-template-member'
+  | 'binding-type-unavailable';
+
+export interface AttributeTarget {
+  kind: 'known' | 'missing' | 'unavailable';
+  conversion?: Conversion;
+  type?: Type;
+  acceptsBooleanText?: boolean;
+  keywords?: ReadonlySet<string>;
+  config?: MemberConfiguration;
+}
+
+function platform(tag: string, name: string): AttributeTarget {
+  const values = keywords.get(name) ?? keywords.get(`${tag}.${name}`);
+  const acceptsBooleanText =
+    name.startsWith('aria-') ||
+    ['contenteditable', 'spellcheck', 'draggable'].includes(name);
+  return {
+    kind: 'known',
+    acceptsBooleanText,
+    ...(values ? {keywords: values} : {}),
+    conversion: booleans.has(name)
+      ? 'Boolean'
+      : numeric.has(name)
+        ? 'Number'
+        : 'String',
+  };
+}
+
+export class Targets {
+  readonly context: RuleContext;
+  private readonly globals = new Map<string, Promise<Type | undefined>>();
+  private readonly instances = new Map<string, Promise<Type | undefined>>();
+  private readonly writes = new Map<string, Promise<PropertyTarget>>();
+  private readonly attributes = new Map<string, Promise<AttributeTarget>>();
+  private readonly iterations = new Map<number, Promise<Type[] | undefined>>();
+
+  constructor(context: RuleContext) {
+    this.context = context;
+  }
+
+  conflict(tag: string) {
+    return evidence(this.context.view).conflicts.has(tag);
+  }
+
+  component(tag: string) {
+    return this.conflict(tag) ? undefined : this.context.view.byTagName(tag);
+  }
+
+  global(name: string) {
+    let pending = this.globals.get(name);
+    if (!pending) {
+      const {checker} = this.context.checks;
+      pending = checker
+        .resolveName(name, SymbolFlags.Type)
+        .then((symbol) =>
+          symbol ? checker.getDeclaredTypeOfSymbol(symbol) : undefined
+        );
+
+      this.globals.set(name, pending);
+    }
+
+    return pending;
+  }
+
+  iterationValues(type: Type) {
+    let pending = this.iterations.get(type.id);
+    if (!pending) {
+      pending = this.lookupIterationValues(type);
+      this.iterations.set(type.id, pending);
+    }
+
+    return pending;
+  }
+
+  private async lookupIterationValues(type: Type) {
+    const iterable = await this.global('Iterable');
+    if (!iterable) return;
+    // String property lookup escapes symbol keys. Compare the unique key from
+    // this program's Iterable declaration with the instantiated member instead.
+    const key = (await iterable.getProperties()).find((member) =>
+      member.escapedName.startsWith('__@iterator@')
+    )?.escapedName;
+
+    if (!key) return;
+    const method = (await type.getProperties()).find(
+      (member) => member.escapedName === key
+    );
+
+    if (!method || method.flags & SymbolFlags.Optional) return;
+
+    const {checker} = this.context.checks;
+    const iterator = await callResult(await checker.getTypeOfSymbol(method));
+    if (!iterator) return;
+    const next = await checker.getTypeOfPropertyOfType(iterator, 'next');
+    const result = next && (await callResult(next));
+    if (!result) return;
+
+    const values: Type[] = [];
+    for (const part of result.isUnionType()
+      ? await result.getTypes()
+      : [result]) {
+      // The completion value of a generator never reaches the child part.
+      const done = await checker.getTypeOfPropertyOfType(part, 'done');
+      if (done?.isBooleanLiteralType() && done.value) continue;
+      const value = await checker.getTypeOfPropertyOfType(part, 'value');
+      if (!value) return;
+      values.push(value);
+    }
+
+    return values;
+  }
+
+  instance(tag: string) {
+    let pending = this.instances.get(tag);
+    if (!pending) {
+      pending = this.lookup(tag);
+      this.instances.set(tag, pending);
+    }
+
+    return pending;
+  }
+
+  private async lookup(tag: string) {
+    if (this.conflict(tag)) return;
+    const {checker, program} = this.context.checks;
+    const component = this.component(tag);
+    if (component) {
+      const evidence = component.declarationEvidence;
+      const source = await program.getSourceFile(evidence.fileName);
+      const node = source && nodeAt(source, evidence.range);
+      if (!node || !(isClassDeclaration(node) || isClassExpression(node)))
+        return;
+      return checker.getDeclaredTypeOfSymbol(
+        await checker.getSymbolOfDeclaration(node)
+      );
+    }
+
+    const map = await this.global('HTMLElementTagNameMap');
+    return map ? checker.getTypeOfPropertyOfType(map, tag) : undefined;
+  }
+
+  property(tag: string, name: string) {
+    const key = JSON.stringify([tag, name]);
+    let pending = this.writes.get(key);
+    if (!pending) {
+      pending = this.lookupWrite(tag, name);
+      this.writes.set(key, pending);
+    }
+
+    return pending;
+  }
+
+  private async lookupWrite(
+    tag: string,
+    name: string
+  ): Promise<PropertyTarget> {
+    const target = await this.writeType(tag, name);
+    if (target && !target.isErrorType()) return target;
+    const instance = await this.instance(tag);
+    if (!instance) return 'unknown-template-component';
+    if (!instance.isErrorType() && !(await instance.getProperty(name)))
+      return 'unknown-template-member';
+    return 'binding-type-unavailable';
+  }
+
+  private async writeType(tag: string, name: string) {
+    const component = this.component(tag);
+    const {registry, options, checks} = this.context;
+    if (component && findProperty(component, name)) {
+      const target = await registry.memberWriteType(
+        component.declarationEvidence.id,
+        name,
+        options
+      );
+
+      return target ? checks.member(target.reference) : undefined;
+    }
+
+    const instance = await this.instance(tag);
+    if (!instance || instance.isErrorType()) return;
+    const {checker} = checks;
+    const member = await checker.getPropertyOfType(instance, name);
+    if (!member || (await checker.isReadonlySymbol(member))) return;
+    if (!component && !(member.flags & SymbolFlags.SetAccessor))
+      return checker.getTypeOfPropertyOfType(instance, name);
+
+    for (const handle of member.declarations) {
+      const declaration = await handle.resolve();
+      if (!declaration) return;
+      if (
+        'modifiers' in declaration &&
+        Array.isArray(declaration.modifiers) &&
+        declaration.modifiers.some(
+          (mod) =>
+            mod.kind === SyntaxKind.PrivateKeyword ||
+            mod.kind === SyntaxKind.ProtectedKeyword
+        )
+      )
+        return;
+      if (isSetAccessorDeclaration(declaration)) {
+        const parameter = declaration.parameters[0];
+        if (!parameter) return;
+        const type = await checker.getTypeAtLocation(parameter);
+        return type?.isTypeParameter() ? undefined : type;
+      }
+    }
+
+    return checker.getTypeOfPropertyOfType(instance, name);
+  }
+
+  attribute(tag: string, name: string) {
+    const key = JSON.stringify([tag, name]);
+    let pending = this.attributes.get(key);
+    if (!pending) {
+      pending = this.lookupAttribute(tag, name.toLowerCase());
+      this.attributes.set(key, pending);
+    }
+
+    return pending;
+  }
+
+  private async lookupAttribute(
+    tag: string,
+    name: string
+  ): Promise<AttributeTarget> {
+    if (this.conflict(tag)) return {kind: 'unavailable'};
+    const component = this.component(tag);
+    if (component) {
+      const resolved = resolveAttribute(component, name);
+      const field = resolved?.attribute.fieldName;
+      if (resolved) {
+        const config = component.memberConfigurations?.find(
+          (item) => item.memberName === field
+        );
+
+        if (!field || !config) return {kind: 'known'};
+        const mode = await conversion(this.context.checks, config);
+        if (!mode) return {kind: 'known', config};
+        const type = await this.property(tag, field);
+        return {
+          kind: 'known',
+          config,
+          conversion: mode,
+          ...(typeof type === 'string' ? {} : {type}),
+        };
+      }
+    }
+
+    if (
+      globalNames.has(name) ||
+      /^data-.+/.test(name) ||
+      (name.startsWith('aria-') && aria.has(name.slice(5)))
+    )
+      return platform(tag, name);
+    if (component) {
+      if (
+        capabilityStatus(component, AnalysisCapability.attributes) !==
+          'complete' ||
+        component.memberConfigurations?.some(
+          (item) => item.attribute.kind === 'unresolved'
+        )
+      )
+        return {kind: 'unavailable'};
+      return {kind: 'missing'};
+    }
+
+    const instance = await this.instance(tag);
+    if (!instance || instance.isErrorType()) return {kind: 'unavailable'};
+    const property = reflections.get(name) ?? name;
+    if (
+      (native.has(name) || reflections.has(name)) &&
+      (await instance.getProperty(property))
+    )
+      return platform(tag, name);
+    return {kind: 'missing'};
+  }
+}
+async function callResult(method: Type) {
+  const calls = await method.getCallSignatures();
+  if (calls.length !== 1) return;
+  return calls[0].getReturnType();
+}

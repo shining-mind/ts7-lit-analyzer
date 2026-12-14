@@ -5,53 +5,6 @@ import type {
   EventListenerCompatibility,
 } from './compatibility.js';
 
-export async function classifyLitBindingValue(
-  type: Type,
-  seen = new Set<number>()
-): Promise<'ordinary' | 'unsupported' | 'incomplete'> {
-  if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
-    return 'incomplete';
-  }
-
-  if (type.isTypeParameter()) {
-    if (seen.has(type.id)) {
-      return 'incomplete';
-    }
-
-    const constraint = await type.getConstraint();
-    return constraint
-      ? classifyLitBindingValue(constraint, new Set(seen).add(type.id))
-      : 'incomplete';
-  }
-
-  if (type.isUnionType() || type.isIntersectionType()) {
-    let incomplete = false;
-    for (const constituent of await type.getTypes()) {
-      const result = await classifyLitBindingValue(constituent, seen);
-      if (result === 'unsupported') {
-        return result;
-      }
-      incomplete ||= result === 'incomplete';
-    }
-
-    return incomplete ? 'incomplete' : 'ordinary';
-  }
-
-  const symbol = await type.getSymbol();
-  const declaration = symbol ? await selectDeclaration(symbol) : undefined;
-  const fileName = declaration?.getSourceFile().fileName.replaceAll('\\', '/');
-  if (!symbol || !fileName?.includes('/node_modules/lit-html/')) {
-    return 'ordinary';
-  }
-
-  const isDirective =
-    symbol.name === 'DirectiveResult' && fileName.endsWith('/directive.d.ts');
-  const isSentinel =
-    (symbol.name === 'noChange' || symbol.name === 'nothing') &&
-    (fileName.endsWith('/lit-html.d.ts') || fileName.endsWith('/index.d.ts'));
-  return isDirective || isSentinel ? 'unsupported' : 'ordinary';
-}
-
 export async function mayBeLitStaticValue(
   checker: Checker,
   type: Type,
@@ -128,7 +81,7 @@ export async function booleanBindingCompatibility(
   return (await acceptsBoolean(target)) ? 'compatible' : 'incompatible-target';
 }
 
-async function classifyBooleanSource(
+export async function classifyBooleanSource(
   type: Type
 ): Promise<'compatible' | 'incompatible-source' | 'incomplete'> {
   if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
@@ -180,7 +133,7 @@ async function classifyBooleanSource(
   return 'incompatible-source';
 }
 
-async function acceptsBoolean(type: Type): Promise<boolean> {
+export async function acceptsBoolean(type: Type): Promise<boolean> {
   if (type.isErrorType()) {
     return false;
   }

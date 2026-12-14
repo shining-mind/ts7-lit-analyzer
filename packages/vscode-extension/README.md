@@ -1,6 +1,6 @@
 # TypeScript 7 Lit Extension
 
-The extension uses the TypeScript server already running in VS Code. It reports Lit property, boolean attribute and event binding errors in **Problems**. For property names it offers completion, hover with the current type and documentation, and Go to Definition, including inherited properties. These features cover the [core's supported Lit subset](../../docs/parity.md). CSS, fixes and full legacy rule parity remain outside this scope.
+The extension uses the TypeScript server already running in VS Code. It displays the core's default errors and warnings in **Problems**. A static `<!-- @ts-ignore -->` suppresses findings on the next element subtree. Unsaved edits refresh both severities. Rule settings are currently available through the core API only. For property names it offers completion, hover with the current type and documentation, and Go to Definition, including inherited properties. These features cover the [core's supported Lit subset](../../docs/parity.md). CSS, fixes and full legacy rule parity remain outside this scope.
 
 Property completion and hover also work when another file in the same project registers the component. The consumer can import only Lit. The registry describes known components and cannot guarantee that registration runs at runtime.
 

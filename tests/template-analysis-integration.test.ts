@@ -220,14 +220,14 @@ test('local boolean and event checks report exact incompatible bindings', async 
 import {html} from 'lit';
 import './counter.js';
 const listener = {handleEvent(event: Event) { void event; }};
-html\`<counter-element
-  ?active=\${true}
+html\`<input
+  ?disabled=\${true}
   @good=\${() => {}}
   @object=\${listener}
   @nil=\${null}
-></counter-element>\`;
-html\`<counter-element ?active=\${'bad'}></counter-element>\`;
-html\`<counter-element ?count=\${true} @bad=\${123}></counter-element>\`;
+>\`;
+html\`<input ?disabled=\${'bad'}>\`;
+html\`<input ?type=\${true} @bad=\${123}>\`;
 `;
   const registry = await createRegistrySession({
     mode: 'standalone',
@@ -259,8 +259,8 @@ customElements.define('counter-element', CounterElement);
         name: source.slice(diagnostic.range.start, diagnostic.range.end),
       })),
       [
-        {source: 'no-incompatible-type-binding', name: 'active'},
-        {source: 'no-incompatible-type-binding', name: 'count'},
+        {source: 'no-incompatible-type-binding', name: 'disabled'},
+        {source: 'no-invalid-boolean-binding', name: 'type'},
         {source: 'no-noncallable-event-binding', name: 'bad'},
       ]
     );
@@ -312,7 +312,6 @@ customElements.define('counter-element', CounterElement);
       'binding-type-unavailable',
       'unknown-template-component',
       'unknown-template-member',
-      'unsupported-attribute-binding',
       'unsupported-mixed-binding',
       'static-value-uncertainty',
     ]) {
@@ -940,7 +939,7 @@ test('property checks use setter types and reject unavailable member semantics',
   }
 });
 
-test('canonical Lit directives and sentinel values are explicitly unsupported', async () => {
+test('canonical live and removal work while opaque directive wrappers stay incomplete', async () => {
   const fileName = join(legacyDirectory, 'src/review-lit-values.ts');
   const componentFile = join(legacyDirectory, 'src/counter-element.ts');
   const source = [
@@ -972,7 +971,7 @@ test('canonical Lit directives and sentinel values are explicitly unsupported', 
       assert.deepEqual(result.diagnostics, []);
       assert.deepEqual(
         result.issues.map((issue) => issue.code),
-        Array(5).fill('unsupported-lit-binding-value')
+        Array(2).fill('unsupported-lit-binding-value')
       );
     } finally {
       await registry.dispose();
@@ -1387,7 +1386,7 @@ test('generic Lit values and erroneous event members are incomplete', async () =
         result.issues.filter(
           (issue) => issue.code === 'unsupported-lit-binding-value'
         ).length,
-        2
+        1
       );
       assert.equal(
         result.issues.filter(
@@ -1569,7 +1568,7 @@ test('shared constraints are classified independently per recursion path', async
         result.issues.filter(
           (issue) => issue.code === 'binding-type-unavailable'
         ).length,
-        1
+        3
       );
       assert.equal(
         result.issues.filter(
@@ -2267,9 +2266,7 @@ function activeSnapshot(registry: RegistrySession) {
 }
 
 test('a failed boolean operand waits for the pending checker request during shutdown', async (t) => {
-  const {fileName, options} = bindingFixture(
-    '<x-example ?active=${1}></x-example>'
-  );
+  const {fileName, options} = bindingFixture('<input ?disabled=${1}>');
   const registry = await createRegistrySession(options);
   const session = createTemplateAnalysisSession(registry);
   const release = Promise.withResolvers<void>();
@@ -2538,9 +2535,9 @@ test('static HTML shares one full expression lookup across lazy enrichment', asy
 test('local Lit names, listener unions and incomplete values use declaration and checker evidence', async () => {
   const {fileName, text, options} = bindingFixture(
     [
-      '<x-example .active=${nothing} ?active=${noChange} @good=${listener} @bad=${mixed}></x-example>',
-      '<x-example ?active=${unknownValue} @missing=${missing}></x-example>',
-      '<x-example ?active=${broad} @nil=${undefined} @never=${bottom}></x-example>',
+      '<x-example .active=${nothing}></x-example><input ?disabled=${noChange} @good=${listener} @bad=${mixed}>',
+      '<input ?disabled=${unknownValue} @missing=${missing}>',
+      '<input ?disabled=${broad} @nil=${undefined} @never=${bottom}>',
       '<x-example .active=${local}></x-example>',
     ].join('')
   );
@@ -2653,7 +2650,7 @@ test('boolean bindings resolve Lit aliases before checking sources and targets',
   const text = [
     "import {html,LitElement} from 'lit';",
     'export class Toggle extends LitElement {',
-    '  static properties = { active: {attribute:"is-active"}, label:{attribute:"aria-label"} };',
+    '  static properties = { active: {attribute:"is-active",type:Boolean}, label:{attribute:"aria-label"} };',
     '  active=false;',
     '  label="";',
     '}',

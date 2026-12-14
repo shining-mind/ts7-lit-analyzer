@@ -197,7 +197,9 @@ export class LitProviders implements Publication, Disposable {
         const diagnostic = new Diagnostic(
           range(document, item.range),
           item.message,
-          DiagnosticSeverity.Error
+          item.severity === 'warning'
+            ? DiagnosticSeverity.Warning
+            : DiagnosticSeverity.Error
         );
         diagnostic.source = source;
         diagnostic.code = item.source;

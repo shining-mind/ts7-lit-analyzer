@@ -1,4 +1,4 @@
-import {parseFragment, type DefaultTreeAdapterTypes} from 'parse5';
+import {html, parseFragment, type DefaultTreeAdapterTypes} from 'parse5';
 
 import type {
   AnalysisIssue,
@@ -30,6 +30,9 @@ export type LitBindingShape =
   'expression-only' | 'mixed' | 'static' | 'unknown';
 
 export interface LitElementRecord {
+  parentId?: string;
+  tagRange?: SourceRange;
+  suppressedRange?: SourceRange;
   elementId: string;
   tagName: string;
   /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
@@ -38,6 +41,8 @@ export interface LitElementRecord {
   startTagRange: SourceRange;
   /** UTF-16 offsets in `LitTemplateDocument.virtualText`, not source offsets. */
   endTagRange?: SourceRange;
+  /** Only foreign elements honor the self-closing flag in HTML. */
+  selfClosing?: boolean;
 }
 
 export interface LitBindingRecord {
@@ -48,6 +53,9 @@ export interface LitBindingRecord {
   name?: string;
   /** UTF-16 offsets in the original TypeScript source. */
   nameRange?: SourceRange;
+  /** Decoded HTML text segments surrounding the expressions, in source order. */
+  strings?: readonly string[];
+  valueRange?: SourceRange;
   expressionIndexes: readonly number[];
   /** UTF-16 offsets in the original TypeScript source. */
   expressionRanges: readonly SourceRange[];
@@ -62,6 +70,7 @@ export interface LitTemplateDocument {
   bindings: readonly LitBindingRecord[];
   issues: readonly AnalysisIssue[];
   hasStaticValueUncertainty: boolean;
+  hasUnfinishedMarkup?: boolean;
 }
 
 export interface LitDocumentOptions {
@@ -129,6 +138,7 @@ export function parseHtml(
   const fragment = parseFragment(virtual.text, {
     sourceCodeLocationInfo: true,
     onParseError(error) {
+      if (error.code.startsWith('eof-')) document.hasUnfinishedMarkup = true;
       issues.push({
         code: 'html-parse-error',
         message: `HTML parse uncertainty: ${error.code}.`,
@@ -148,45 +158,101 @@ export function parseHtml(
     virtual.text,
     interpolationMappings
   );
-  visitElements(fragment, (element) => {
-    const location = element.sourceCodeLocation;
-    if (!location?.startTag) return;
+  const ids = new Map<DefaultTreeAdapterTypes.ParentNode, string>();
+  const ignored = new Set<DefaultTreeAdapterTypes.Element>();
+  const commentExpressions = new Set<number>();
+  visitElements(
+    fragment,
+    (element) => {
+      const location = element.sourceCodeLocation;
+      if (!location?.startTag) return;
 
-    const elementId = `element-${elements.length}`;
-    if (
-      element.tagName === 'style' &&
-      !uncertain.size &&
-      !virtual.issues.length
-    ) {
-      const style = styleBody(element, elementId, record, virtual, issues);
-      if (style) styles.push(style);
-    }
+      const elementId = `element-${elements.length}`;
+      if (
+        element.tagName === 'style' &&
+        !uncertain.size &&
+        !virtual.issues.length
+      ) {
+        const style = styleBody(element, elementId, record, virtual, issues);
+        if (style) styles.push(style);
+      }
 
-    elements.push(elementRecord(element, elementId));
-
-    for (const attribute of element.attrs) {
-      const attributeLocation = location.attrs?.[attribute.name];
-      if (attributeLocation) {
-        bindings.push(
-          createAttributeBinding(
-            virtual.text,
-            virtual.mappings,
-            interpolationMappings,
-            markers,
-            element.tagName,
-            elementId,
-            attribute.name,
-            attribute.value,
-            {
-              start: attributeLocation.startOffset,
-              end: attributeLocation.endOffset,
-            },
-            uncertain
-          )
+      ids.set(element, elementId);
+      const item = elementRecord(element, elementId);
+      if (
+        element.namespaceURI !== html.NS.HTML &&
+        virtual.text.endsWith('/>', item.startTagRange.end)
+      )
+        item.selfClosing = true;
+      const parent = element.parentNode && ids.get(element.parentNode);
+      if (parent) item.parentId = parent;
+      const start = item.startTagRange.start + 1;
+      const tagRange = sourceRangeForVirtualRange(
+        virtual.mappings,
+        start,
+        start + element.tagName.length
+      );
+      if (tagRange) item.tagRange = tagRange;
+      if (ignored.has(element) && item.range.end > item.range.start) {
+        const suppressed = sourceRangeForVirtualRange(
+          virtual.mappings,
+          item.range.start,
+          item.range.end
         );
+        if (suppressed) item.suppressedRange = suppressed;
+      }
+      elements.push(item);
+
+      for (const attribute of element.attrs) {
+        const attributeLocation = location.attrs?.[attribute.name];
+        if (attributeLocation) {
+          bindings.push(
+            createAttributeBinding(
+              virtual.text,
+              virtual.mappings,
+              interpolationMappings,
+              markers,
+              element.tagName,
+              elementId,
+              attribute.name,
+              attribute.value,
+              {
+                start: attributeLocation.startOffset,
+                end: attributeLocation.endOffset,
+              },
+              uncertain
+            )
+          );
+        }
+      }
+    },
+    (node) => {
+      let ignore = false;
+      for (const child of node.childNodes) {
+        if ('data' in child) {
+          const location = child.sourceCodeLocation;
+          if (!location) continue;
+          const embedded = interpolationMappingsInRange(interpolationMappings, {
+            start: location.startOffset,
+            end: location.endOffset,
+          });
+          for (const mapping of embedded)
+            if (mapping.expressionIndex !== undefined)
+              commentExpressions.add(mapping.expressionIndex);
+          if (!ignore && /(?:^|\s)@ts-ignore(?:\s|$)/.test(child.data)) {
+            ignore =
+              !embedded.length &&
+              virtual.text.startsWith('<!--', location.startOffset) &&
+              virtual.text.slice(location.endOffset - 3, location.endOffset) ===
+                '-->';
+          }
+        } else if ('tagName' in child) {
+          if (ignore && child.sourceCodeLocation?.startTag) ignored.add(child);
+          ignore = false;
+        } else if (!('value' in child) || child.value.trim()) ignore = false;
       }
     }
-  });
+  );
 
   if (
     names?.size &&
@@ -210,7 +276,13 @@ export function parseHtml(
   );
   addChildBindings(
     record,
-    interpolationMappings,
+    commentExpressions.size
+      ? interpolationMappings.filter(
+          (item) =>
+            item.expressionIndex === undefined ||
+            !commentExpressions.has(item.expressionIndex)
+        )
+      : interpolationMappings,
     bindings,
     elements,
     uncertain
@@ -257,13 +329,15 @@ export function elementRecord(
 
 export function visitElements(
   node: DefaultTreeAdapterTypes.ParentNode,
-  visit: (element: DefaultTreeAdapterTypes.Element) => void
+  visit: (element: DefaultTreeAdapterTypes.Element) => void,
+  siblings?: (node: DefaultTreeAdapterTypes.ParentNode) => void
 ): void {
+  siblings?.(node);
   for (const child of node.childNodes) {
     if ('tagName' in child) {
       visit(child);
-      visitElements(child, visit);
-      if ('content' in child) visitElements(child.content, visit);
+      visitElements(child, visit, siblings);
+      if ('content' in child) visitElements(child.content, visit, siblings);
     }
   }
 }
@@ -320,7 +394,29 @@ function createAttributeBinding(
           ? 'expression-only'
           : 'mixed';
 
+  const strings: string[] = [];
+  let offset = 0;
+  for (const index of expressionIndexes) {
+    const marker = markers[index];
+    const end = value.indexOf(marker, offset);
+    if (end < 0) break;
+    strings.push(value.slice(offset, end));
+    offset = end + marker.length;
+  }
+  strings.push(value.slice(offset));
+  const prefix = virtualText
+    .slice(nameEnd, location.end)
+    .match(/^\s*=\s*(["']?)/);
+  const valueRange =
+    prefix &&
+    sourceRangeForVirtualRange(
+      mappings,
+      nameEnd + prefix[0].length,
+      location.end - prefix[1].length
+    );
   return {
+    ...(valueRange ? {valueRange} : {}),
+    ...(kind === 'element' ? {} : {strings}),
     kind,
     shape,
     elementId,

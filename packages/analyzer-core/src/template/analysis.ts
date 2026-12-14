@@ -1,11 +1,9 @@
-import type {Type} from 'typescript/async';
 import {contextFor} from '../project-context.js';
 import {BindingContext, settleAll} from './binding-context.js';
-import {
-  classifyLitBindingValue,
-  booleanBindingCompatibility,
-  eventListenerCompatibility,
-} from './lit-binding.js';
+import {RulePolicy, type RuleDefinition} from './rules/policy.js';
+import {evidence} from './rules/evidence.js';
+import {builtins} from './rules/builtins.js';
+import {prepareFindings} from './rules/analysis.js';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {
   AnalysisIssue,
@@ -19,7 +17,6 @@ import {
   capabilityStatus,
   findProperty,
   memberDeclaration,
-  resolveAttribute,
   type RegistryView,
 } from '../registry.js';
 import {deepFreeze} from './deep-freeze.js';
@@ -105,13 +102,19 @@ export function createTemplateAnalysisSession(
   return new TemplateAnalysisSessionImpl(registry, options);
 }
 
-class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
+export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
+  private readonly policy: RulePolicy;
   private readonly published = new WeakSet<TemplateAnalysisResult>();
   private readonly registry: RegistrySession;
   private readonly cache: TemplateDocumentsCache;
   private currentResult: TemplateAnalysisResult | undefined;
 
-  constructor(registry: RegistrySession, options: TemplateAnalysisOptions) {
+  constructor(
+    registry: RegistrySession,
+    options: TemplateAnalysisOptions,
+    definitions: readonly RuleDefinition[] = builtins
+  ) {
+    this.policy = new RulePolicy(definitions, options);
     this.registry = registry;
     this.cache = new TemplateDocumentsCache(options);
   }
@@ -219,7 +222,15 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
 
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
-    const requiredComponents = requiredComponentIds(view, documents);
+    const declarationSource = await checks.source();
+    checks.assertCurrent();
+    assertCurrentView(this.registry, view);
+    const requiredComponents = requiredComponentIds(
+      view,
+      documents,
+      this.policy,
+      declarationSource
+    );
     if (this.registry.eagerness === 'lazy' && requiredComponents.length > 0) {
       view = await (this.registry as LazyRegistrySession).enrich(
         requiredComponents,
@@ -229,54 +240,21 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
 
-    const diagnostics: AnalyzerDiagnostic[] = [];
-    const issues = documents.flatMap((document) => [...document.issues]);
+    const issues = documents.flatMap((doc) => [...doc.issues]);
     for (const style of cssDocuments) issues.push(...style.issues);
-    addUnsupportedBindingIssues(fileName, documents, issues);
-    await settleAll(
-      documents.flatMap((document) =>
-        document.bindings.map(async (binding) => {
-          if (binding.kind === 'property') {
-            await this.checkPropertyBinding(
-              fileName,
-              view,
-              binding,
-              diagnostics,
-              issues,
-              checks,
-              options
-            );
-          } else if (binding.kind === 'boolean-attribute') {
-            await this.checkBooleanBinding(
-              fileName,
-              view,
-              binding,
-              diagnostics,
-              issues,
-              checks,
-              options
-            );
-          } else if (binding.kind === 'event-listener') {
-            await this.checkEventBinding(
-              fileName,
-              binding,
-              diagnostics,
-              issues,
-              checks
-            );
-          }
-        })
-      )
+    const diagnostics = await this.policy.run(
+      {fileName, view, registry: this.registry, checks, documents, options},
+      issues,
+      prepareFindings
     );
-
+    issues.sort(
+      (a, b) =>
+        (a.range?.start ?? 0) - (b.range?.start ?? 0) ||
+        a.code.localeCompare(b.code)
+    );
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
     this.cache.publish(view.snapshotId, pendingDocuments);
-    diagnostics.sort(
-      (first, second) =>
-        first.range.start - second.range.start ||
-        first.source.localeCompare(second.source)
-    );
     const result = deepFreeze({
       projectId: view.project.id,
       snapshotId: view.snapshotId,
@@ -443,297 +421,6 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     assertCurrentView(this.registry, view);
     return deepFreeze({originRange: binding.nameRange, target});
   }
-
-  private async checkPropertyBinding(
-    fileName: string,
-    view: RegistryView,
-    binding: LitBindingRecord,
-    diagnostics: AnalyzerDiagnostic[],
-    issues: AnalysisIssue[],
-    checks: BindingContext,
-    options?: DiscoveryOperationOptions
-  ): Promise<void> {
-    if (
-      binding.shape !== 'expression-only' ||
-      !binding.name ||
-      !binding.nameRange ||
-      !binding.expressionRanges[0]
-    ) {
-      return;
-    }
-
-    const component = view.byTagName(binding.elementTagName ?? '');
-    if (!component) {
-      issues.push(
-        issue(
-          'unknown-template-component',
-          `Component '${binding.elementTagName}' is not present in the registry.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-
-    const member = findProperty(component, binding.name);
-    if (!member) {
-      issues.push(
-        issue(
-          'unknown-template-member',
-          `Property '${binding.name}' is not present on '${binding.elementTagName}'.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-
-    const target = await this.registry.memberWriteType(
-      component.declarationEvidence.id,
-      binding.name,
-      options
-    );
-    const source = await checks.expression(binding.expressionRanges[0]);
-    if (!target || !source) {
-      issues.push(
-        issue(
-          'binding-type-unavailable',
-          `Checker types are unavailable for '${binding.name}'.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-
-    if (
-      !(await this.isOrdinaryBindingValue(
-        fileName,
-        binding,
-        source,
-        issues,
-        checks
-      ))
-    ) {
-      return;
-    }
-
-    const write = await checks.member(target.reference);
-    const assignable = await checks.checker.isTypeAssignableTo(source, write);
-    if (!assignable) {
-      const [sourceTypeText, targetTypeText] = await checks.describe(
-        source,
-        write
-      );
-      diagnostics.push({
-        source: 'no-incompatible-type-binding',
-        message: `Type '${sourceTypeText}' is not assignable to '${targetTypeText}'.`,
-        fileName,
-        range: binding.nameRange,
-        severity: 'error',
-        sourceTypeText,
-        targetTypeText,
-      });
-    }
-  }
-
-  private async checkBooleanBinding(
-    fileName: string,
-    view: RegistryView,
-    binding: LitBindingRecord,
-    diagnostics: AnalyzerDiagnostic[],
-    issues: AnalysisIssue[],
-    checks: BindingContext,
-    options?: DiscoveryOperationOptions
-  ): Promise<void> {
-    if (
-      binding.shape !== 'expression-only' ||
-      !binding.name ||
-      !binding.nameRange ||
-      !binding.expressionRanges[0]
-    ) {
-      return;
-    }
-
-    const component = view.byTagName(binding.elementTagName ?? '');
-    const attribute = component
-      ? resolveAttribute(component, binding.name)
-      : undefined;
-    const memberName = component
-      ? (attribute?.attribute.fieldName ??
-        (findProperty(component, binding.name) ? binding.name : undefined))
-      : undefined;
-    if (!component || !memberName) {
-      issues.push(
-        issue(
-          'unknown-template-member',
-          `Boolean attribute '${binding.name}' is not present on '${binding.elementTagName}'.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-
-    const target = await this.registry.memberType(
-      component.declarationEvidence.id,
-      memberName,
-      options
-    );
-    const source = await checks.expression(binding.expressionRanges[0]);
-    if (!target || !source) {
-      issues.push(
-        issue(
-          'binding-type-unavailable',
-          `Checker types are unavailable for '${binding.name}'.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-
-    if (
-      !(await this.isOrdinaryBindingValue(
-        fileName,
-        binding,
-        source,
-        issues,
-        checks
-      ))
-    ) {
-      return;
-    }
-
-    const read = await checks.member(target.reference);
-    const compatibility = await booleanBindingCompatibility(source, read);
-    if (compatibility === 'incomplete') {
-      issues.push(
-        issue(
-          'binding-type-unavailable',
-          `The boolean binding '${binding.name}' has incomplete checker semantics.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-    if (compatibility !== 'compatible') {
-      const [sourceTypeText, targetTypeText] = await checks.describe(
-        source,
-        read
-      );
-      diagnostics.push({
-        source: 'no-incompatible-type-binding',
-        message:
-          compatibility === 'incompatible-source'
-            ? `Type '${sourceTypeText}' is not assignable to 'boolean | null | undefined'.`
-            : `Boolean binding '${binding.name}' targets non-boolean type '${targetTypeText}'.`,
-        fileName,
-        range: binding.nameRange,
-        severity: 'error',
-        sourceTypeText,
-        targetTypeText,
-      });
-    }
-  }
-
-  private async checkEventBinding(
-    fileName: string,
-    binding: LitBindingRecord,
-    diagnostics: AnalyzerDiagnostic[],
-    issues: AnalysisIssue[],
-    checks: BindingContext
-  ): Promise<void> {
-    if (
-      binding.shape !== 'expression-only' ||
-      !binding.name ||
-      !binding.nameRange ||
-      !binding.expressionRanges[0]
-    ) {
-      return;
-    }
-
-    const source = await checks.expression(binding.expressionRanges[0]);
-    if (!source) {
-      issues.push(
-        issue(
-          'binding-type-unavailable',
-          `Checker type is unavailable for event '${binding.name}'.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-
-    if (
-      !(await this.isOrdinaryBindingValue(
-        fileName,
-        binding,
-        source,
-        issues,
-        checks
-      ))
-    ) {
-      return;
-    }
-
-    const compatibility = await eventListenerCompatibility(
-      checks.checker,
-      source
-    );
-    if (compatibility === 'incomplete') {
-      issues.push(
-        issue(
-          'binding-type-unavailable',
-          `The event binding '${binding.name}' has incomplete checker semantics.`,
-          fileName,
-          binding.nameRange
-        )
-      );
-      return;
-    }
-    if (compatibility === 'incompatible') {
-      const sourceTypeText = await checks.checker.typeToString(source);
-      diagnostics.push({
-        source: 'no-noncallable-event-binding',
-        message: `Event listener type '${sourceTypeText}' is not callable and has no callable handleEvent.`,
-        fileName,
-        range: binding.nameRange,
-        severity: 'error',
-        sourceTypeText,
-      });
-    }
-  }
-
-  private async isOrdinaryBindingValue(
-    fileName: string,
-    binding: LitBindingRecord,
-    source: Type,
-    issues: AnalysisIssue[],
-    checks: BindingContext
-  ): Promise<boolean> {
-    checks.assertCurrent();
-    const classification = await classifyLitBindingValue(source);
-    if (classification === 'ordinary') {
-      return true;
-    }
-
-    issues.push(
-      issue(
-        classification === 'unsupported'
-          ? 'unsupported-lit-binding-value'
-          : 'binding-type-unavailable',
-        classification === 'unsupported'
-          ? `The Lit value bound to '${binding.name}' requires runtime directive or sentinel semantics.`
-          : `The value bound to '${binding.name}' has incomplete checker semantics.`,
-        fileName,
-        binding.nameRange ?? binding.expressionRanges[0]
-      )
-    );
-    return false;
-  }
 }
 
 function completionTarget(
@@ -804,95 +491,56 @@ function propertyBindingAt(
   return undefined;
 }
 
-function addUnsupportedBindingIssues(
-  fileName: string,
-  documents: readonly LitTemplateDocument[],
-  issues: AnalysisIssue[]
-): void {
-  for (const document of documents) {
-    for (const binding of document.bindings) {
-      if (binding.expressionIndexes.length === 0) continue;
-      const range = binding.nameRange ?? binding.expressionRanges[0];
-      if (!range) continue;
-
-      if (
-        binding.shape === 'mixed' &&
-        ['property', 'boolean-attribute', 'event-listener'].includes(
-          binding.kind
-        )
-      ) {
-        issues.push(
-          issue(
-            'unsupported-mixed-binding',
-            `Mixed '${binding.kind}' values are outside expression-only analysis.`,
-            fileName,
-            range
-          )
-        );
-      } else if (
-        binding.elementTagName === 'style' &&
-        binding.name?.toLowerCase() === 'type' &&
-        binding.kind === 'attribute'
-      ) {
-        continue;
-      } else if (binding.kind === 'attribute') {
-        issues.push(
-          issue(
-            'unsupported-attribute-binding',
-            'Ordinary attribute analysis requires explicit converter semantics.',
-            fileName,
-            range
-          )
-        );
-      } else if (
-        binding.kind === 'child' &&
-        binding.elementTagName === 'style'
-      ) {
-        continue;
-      } else if (binding.kind === 'child' || binding.kind === 'element') {
-        issues.push(
-          issue(
-            'unsupported-binding-kind',
-            `The '${binding.kind}' binding kind is outside this analysis slice.`,
-            fileName,
-            range
-          )
-        );
-      }
-    }
-  }
-}
-
 function requiredComponentIds(
   view: RegistryView,
-  documents: readonly LitTemplateDocument[]
+  documents: readonly LitTemplateDocument[],
+  policy: RulePolicy,
+  source: {fileName: string; text: string} | undefined
 ): string[] {
   const ids = new Set<string>();
+  if (
+    source &&
+    /properties|@|__decorate/.test(source.text) &&
+    (policy.enabled('no-invalid-attribute-name') ||
+      policy.enabled('no-incompatible-property-type') ||
+      policy.enabled('no-property-visibility-mismatch'))
+  ) {
+    for (const record of evidence(view).byFile.get(source.fileName) ?? []) {
+      if (
+        capabilityStatus(record, AnalysisCapability.attributes) ===
+        'not-collected'
+      )
+        ids.add(record.declarationEvidence.id);
+    }
+  }
   for (const document of documents) {
+    if (document.hasStaticValueUncertainty) continue;
+    const tags = new Set<string>();
     for (const binding of document.bindings) {
-      const needsDiagnostics =
-        binding.shape === 'expression-only' &&
-        ['property', 'boolean-attribute'].includes(binding.kind);
-      const needsPropertyFeatures =
-        binding.kind === 'property' && binding.name && binding.nameRange;
-      if (!needsDiagnostics && !needsPropertyFeatures) {
-        continue;
-      }
-
-      const component = view.byTagName(binding.elementTagName ?? '');
-      if (component) ids.add(component.declarationEvidence.id);
+      if (
+        binding.nameRange &&
+        binding.elementTagName &&
+        (binding.kind === 'property' ||
+          binding.kind === 'boolean-attribute' ||
+          binding.kind === 'attribute' ||
+          (binding.kind === 'event-listener' &&
+            policy.enabled('no-unknown-event')))
+      )
+        tags.add(binding.elementTagName);
+    }
+    if (policy.enabled('no-unknown-slot'))
+      for (const element of document.elements) tags.add(element.tagName);
+    for (const tag of tags) {
+      const component = view.byTagName(tag);
+      if (
+        component &&
+        capabilityStatus(component, AnalysisCapability.semantics) ===
+          'not-collected'
+      )
+        ids.add(component.declarationEvidence.id);
     }
   }
   return [...ids];
-}
-
-function issue(
-  code: string,
-  message: string,
-  fileName: string,
-  range: SourceRange
-): AnalysisIssue {
-  return {code, message, fileName, range};
 }
 
 function throwIfCancelled(options?: DiscoveryOperationOptions): void {
