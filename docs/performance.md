@@ -2,7 +2,7 @@
 
 Use the [local performance instructions](../.agents/docs/performance.md) for before-and-after checks with `pnpm perf`. The measurements below are historical observations for specific revisions.
 
-This document records a small, reproducible baseline for the host policies in [#22](https://github.com/shining-mind/ts7-lit-analyzer/issues/22). It is not a representative-project certification or a CI performance gate; that work remains in [#26](https://github.com/shining-mind/ts7-lit-analyzer/issues/26).
+This document records a small, reproducible baseline for the host policies in [#22](https://github.com/shining-mind/ts7-lit-analyzer/issues/22). See the [cross-host evidence in #26](https://github.com/shining-mind/ts7-lit-analyzer/issues/26#issuecomment-7684032762).
 
 ## Reproduce
 
@@ -112,7 +112,7 @@ These budgets are deliberately loose regression-detection targets for this exact
 | Overlay update, either mode         |           250 ms |                1,200 |                5 MiB |
 | Overlay removal, either mode        |           350 ms |                1,600 |                7 MiB |
 
-For this fixture, use 100 MB whole-probe heap after cold collection and 256 MB aggregate matching native RSS after any measured operation as preliminary memory observation budgets. These values are intentionally above the observed spread and are not per-registry limits. Representative memory evidence, final budgets, and any adaptive memory-based residency policy remain #26 work.
+For this fixture, use 100 MB whole-probe heap after cold collection and 256 MB aggregate matching native RSS after any measured operation as preliminary memory observation budgets. These values are intentionally above the observed spread and are not per-registry limits. The newer host measurements in #26 use separate process attribution. Adaptive residency remains an open question.
 
 ## Template-analysis probe
 

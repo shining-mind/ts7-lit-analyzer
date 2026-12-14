@@ -1,4 +1,4 @@
-import {copyFile, mkdir, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 
 export async function createFixture(root) {
@@ -19,6 +19,33 @@ export async function createFixture(root) {
   for (const name of ['counter-element.ts', 'incompatible-type-binding.ts']) {
     await copyFile(join(legacy, 'src', name), join(root, 'src', name));
   }
+  const template = await readFile(
+    join(root, 'src/incompatible-type-binding.ts'),
+    'utf8'
+  );
+  for (const [tag, source] of [
+    [
+      'decorated-counter',
+      `import {LitElement} from 'lit';
+import {customElement} from 'lit/decorators.js';
+@customElement('decorated-counter')
+export class Decorated extends LitElement { count: number = 1; }`,
+    ],
+    [
+      'mapped-counter',
+      `export class Mapped extends HTMLElement { count: number = 1; }
+declare global {
+  interface HTMLElementTagNameMap { 'mapped-counter': Mapped }
+}`,
+    ],
+  ]) {
+    await writeFile(join(root, 'src', tag + '.ts'), source);
+    await writeFile(
+      join(root, 'src', tag + '-consumer.ts'),
+      template.replaceAll('counter-element', tag)
+    );
+  }
+
   await writeFile(
     join(root, 'tsconfig.json'),
     JSON.stringify({

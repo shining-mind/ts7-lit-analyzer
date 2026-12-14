@@ -113,33 +113,41 @@ async function verifyProviders(events) {
   host = await extension.activate();
   await until('legacy diagnostics', () => findings(legacy).length === 1);
   await verifySdk(events, 0);
-  const [diagnostic] = findings(legacy);
-  assert.equal(diagnostic.code, 'no-incompatible-type-binding');
-  const {start, end} = diagnostic.range;
-  assert.deepEqual(
-    [start.line, start.character, end.line, end.character],
-    [5, 3, 5, 8]
-  );
-  assert.equal(diagnostic.severity, vscode.DiagnosticSeverity.Error);
-  const file = 'src/incompatible-type-binding.ts';
-  assert.equal(legacy.uri.fsPath, uri(file).fsPath);
-  assert.equal(
-    diagnostic.message,
-    `Type '"bad"' is not assignable to 'number'.`
-  );
-  assert.equal(legacy.getText(diagnostic.range), 'count');
-  assert.equal(legacy.isDirty, false);
-  await writeFile(
-    uri('diagnostics.json').fsPath,
-    JSON.stringify({
-      uri: legacy.uri.toString(),
+  const reports = [];
+  async function checkSaved(document, file, line, column) {
+    await until(file + ' diagnostic', () => findings(document).length === 1);
+    const [diagnostic] = findings(document);
+    const {start, end} = diagnostic.range;
+    assert.equal(document.uri.fsPath, uri(file).fsPath);
+    assert.equal(document.isDirty, false);
+    assert.equal(diagnostic.code, 'no-incompatible-type-binding');
+    assert.equal(diagnostic.severity, vscode.DiagnosticSeverity.Error);
+    assert.equal(
+      diagnostic.message,
+      `Type '"bad"' is not assignable to 'number'.`
+    );
+    assert.equal(document.getText(diagnostic.range), 'count');
+    assert.deepEqual(
+      [start.line, start.character, end.line, end.character],
+      [line, column, line, column + 5]
+    );
+    reports.push({
+      uri: document.uri.toString(),
       start: [start.line, start.character],
       end: [end.line, end.character],
       severity: vscode.DiagnosticSeverity[diagnostic.severity].toLowerCase(),
       code: diagnostic.code,
       message: diagnostic.message,
-    })
-  );
+    });
+  }
+
+  await checkSaved(legacy, 'src/incompatible-type-binding.ts', 5, 3);
+  for (const tag of ['decorated-counter', 'mapped-counter']) {
+    const file = 'src/' + tag + '-consumer.ts';
+    const doc = await open(file);
+    await checkSaved(doc, file, 5, 3);
+    await hover(doc, 'number');
+  }
 
   const mixed = await open('mixed.ts');
   await until('mixed diagnostics', () => findings(mixed).length === 3);
@@ -221,7 +229,24 @@ async function verifyProviders(events) {
   const component = await open('lib/element.ts', vscode.ViewColumn.Two);
   const errorOn = (line) =>
     findings(app).length === 1 && findings(app)[0].range.start.line === line;
-  await until('consumer error', () => errorOn(2));
+  await checkSaved(app, 'app.ts', 2, 17);
+  await writeFile(uri('diagnostics.json').fsPath, JSON.stringify(reports));
+  async function verifyReferencedDefinition() {
+    const links = await execute(
+      'vscode.executeDefinitionProvider',
+      app.uri,
+      findings(app)[0].range.start
+    );
+    const target = links.find(
+      (link) => link.targetUri?.fsPath === component.uri.fsPath
+    );
+    assert.ok(target, JSON.stringify(links));
+    assert.match(
+      component.getText(target.targetRange),
+      /^(?:declare )?count(?:: number;?)?$/
+    );
+  }
+  await verifyReferencedDefinition();
   await hover(app, 'number');
   const changeType = (from, to) =>
     change(component, 'count: ' + from, 'count: ' + to);
@@ -273,6 +298,7 @@ async function verifyProviders(events) {
   assert.ok(errorOn(3));
   await execute('workbench.action.revertAndCloseActiveEditor');
   await until('restored consumer', () => errorOn(2));
+  await verifyReferencedDefinition();
   await hover(app, 'number');
   const reopened = await open('lib/element.ts', vscode.ViewColumn.Two);
   const configuration = vscode.workspace.getConfiguration('ts7LitAnalyzer');

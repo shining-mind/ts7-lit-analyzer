@@ -7,12 +7,14 @@ import {test} from 'node:test';
 import type {ClassField} from 'custom-elements-manifest';
 import dedent from 'ts-dedent';
 import {
+  SyntaxKind,
   isClassDeclaration,
   isIdentifier,
   isPropertyDeclaration,
   type PropertyDeclaration,
   type SourceFile,
 } from 'typescript/ast';
+import {createKeywordTypeNode} from 'typescript/ast/factory';
 import {API, type Snapshot} from 'typescript/async';
 import {createFileSystemLayer} from 'typescript/fs';
 
@@ -364,6 +366,21 @@ test('retains the declared-type anomaly and location-based alternatives', async 
       const sourceFile = await project.program.getSourceFile(counterFile);
       assert.ok(sourceFile);
       const declaration = referencedCountDeclaration(sourceFile);
+      assert.ok(declaration.type);
+      const target = await project.checker.getTypeFromTypeNode(
+        declaration.type
+      );
+      assert.equal(
+        await project.checker.typeToString(target, declaration),
+        declaration.type.getText()
+      );
+      await assert.rejects(
+        project.checker.getTypeFromTypeNode(
+          createKeywordTypeNode(SyntaxKind.NumberKeyword)
+        ),
+        /RemoteNode/
+      );
+
       const symbol = await project.checker.getSymbolOfDeclaration(declaration);
       const declared = await project.checker.getDeclaredTypeOfSymbol(symbol);
       const location = await project.checker.getTypeOfSymbolAtLocation(

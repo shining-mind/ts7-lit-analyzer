@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const repository = resolve(import.meta.dirname, '..');
 
-test('CLI and VS Code report the same error on the saved count binding', async (t) => {
+test('CLI and VS Code agree on registrations and a referenced count binding', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'lit-parity-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   const workspace = join(root, 'project');
@@ -22,40 +22,48 @@ test('CLI and VS Code report the same error on the saved count binding', async (
     }
   );
 
-  const report = JSON.parse(
+  const reports = JSON.parse(
     await readFile(join(workspace, 'diagnostics.json'), 'utf8')
   );
-  const file = 'src/incompatible-type-binding.ts';
-  assert.equal(
-    await realpath(fileURLToPath(report.uri)),
-    await realpath(join(workspace, file))
-  );
-
   const cli = join(repository, 'packages/analyzer-cli');
   const manifest = JSON.parse(
     await readFile(join(cli, 'package.json'), 'utf8')
   );
-  const result = spawnSync(
-    process.execPath,
-    [
-      resolve(cli, manifest.bin['ts7-lit-analyzer']),
-      '--format',
-      'list',
-      '--no-color',
-      file,
-    ],
-    {cwd: workspace, encoding: 'utf8', timeout: 30000}
-  );
-  if (result.error) throw result.error;
-  assert.equal(result.status, 1, result.stderr);
-  assert.equal(result.stderr, '');
+  const files = [
+    'src/incompatible-type-binding.ts',
+    'src/decorated-counter-consumer.ts',
+    'src/mapped-counter-consumer.ts',
+    'app.ts',
+  ];
+  assert.equal(reports.length, files.length);
+  for (const [index, file] of files.entries()) {
+    const report = reports[index];
+    assert.equal(
+      await realpath(fileURLToPath(report.uri)),
+      await realpath(join(workspace, file))
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        resolve(cli, manifest.bin['ts7-lit-analyzer']),
+        '--format',
+        'list',
+        '--no-color',
+        file,
+      ],
+      {cwd: workspace, encoding: 'utf8', timeout: 30000}
+    );
+    if (result.error) throw result.error;
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stderr, '');
 
-  const position = ([line, character]: [number, number]) =>
-    `${line + 1}:${character + 1}`;
-  const range = `${position(report.start)}–${position(report.end)}`;
-  assert.deepEqual(result.stdout.trimEnd().split(/\r?\n/), [
-    `${file}:${range}  ${report.severity}  ${report.message}  (${report.code})`,
-    '',
-    'Checked 1 file. 1 error.',
-  ]);
+    const position = ([line, character]: [number, number]) =>
+      `${line + 1}:${character + 1}`;
+    const range = `${position(report.start)}–${position(report.end)}`;
+    assert.deepEqual(result.stdout.trimEnd().split(/\r?\n/), [
+      `${file}:${range}  ${report.severity}  ${report.message}  (${report.code})`,
+      '',
+      'Checked 1 file. 1 error.',
+    ]);
+  }
 });

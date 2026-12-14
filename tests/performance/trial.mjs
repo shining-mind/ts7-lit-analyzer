@@ -12,6 +12,9 @@ const [, , scenario, mode, trialIndex] = process.argv;
 const collectTiming = mode === 'counters';
 const repeats = collectTiming ? 1 : Number(mode);
 const output = {};
+const memory = process.env.LIT_PERF_RESOURCES
+  ? await import('./resources.mjs')
+  : undefined;
 
 function record(name, ms) {
   if (!collectTiming) (output[name] ??= []).push(ms);
@@ -80,6 +83,7 @@ async function templates() {
     const analyze = () => session.analyzeFile(fileName);
     const initial = await measure(registry, 'firstAnalysis', analyze);
     record('coldTotal', performance.now() - start);
+    memory?.checkpoint('firstAnalysis');
     const {diagnostics} = initial;
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].source, 'no-incompatible-type-binding');
@@ -114,6 +118,7 @@ async function templates() {
         const restored = await measure(registry, 'restoreAndAnalyze', restore);
         assert.deepEqual(restored.diagnostics, diagnostics);
         assert.notEqual(fixed.snapshotId, restored.snapshotId);
+        if (i === 0) memory?.checkpoint('firstEditCycle');
       }
       return;
     }
@@ -164,7 +169,9 @@ async function templates() {
       );
     }
   } finally {
+    memory?.checkpoint('afterWork');
     await registry.dispose();
+    memory?.checkpoint('disposed');
   }
 }
 
@@ -233,6 +240,7 @@ async function largeMember() {
     const id = view.byTagName(tag).declarationEvidence.id;
     view = await registry.enrich([id]);
     assert.equal((await registry.memberType(id, 'count'))?.text, 'number');
+    memory?.checkpoint('primed');
     if (!collectTiming) output.updateAndQuery = [];
     for (let i = 0; i < repeats; i++) {
       const previous = view;
@@ -249,7 +257,9 @@ async function largeMember() {
       assert.equal(result?.reference.snapshotId, view.snapshotId);
     }
   } finally {
+    memory?.checkpoint('afterWork');
     await registry.dispose();
+    memory?.checkpoint('disposed');
   }
 }
 
