@@ -110,10 +110,30 @@ HTML recovery retains parser issues. Self-closing syntax on a non-void HTML elem
 ### Adding a rule
 
 1. Create `src/template/rules/<rule-id>/rule.ts` and `rule.test.ts`. [The unknown attribute rule](src/template/rules/no-unknown-attribute/rule.ts) shows a binding visitor. [The slot rule](src/template/rules/no-unknown-slot/rule.ts) also requests lazy metadata.
-2. Define the ID, both profile levels and any required metadata. Return visitors from `create`. Keep mutable state inside that factory so it lasts for one file in one snapshot. Report the document and original UTF-16 range for template findings.
-3. Register the definition in [builtins.ts](src/template/rules/builtins.ts). After building, run `pnpm test:rules` from the repository root. Mark the expected diagnostic span with `[|...|]` and include a valid control. The suite runs each rule in isolation in both eager and lazy modes.
+2. Define the ID, both profile levels and any required metadata. Put the applicability check, diagnostic condition, message and range in the rule. Use `create` for independent visitors that need the current context. Keep mutable state inside that factory so it lasts for one file in one snapshot. Report the document and original UTF-16 range for template findings.
+3. Register the definition in [builtins.ts](src/template/rules/builtins.ts). After building, run `pnpm test:rules` from the repository root.
 
-The [runner](src/template/rule-engine/runner.ts) dispatches file, configuration, registration, element, binding and value visitors. [Shared semantics](src/template/semantics/parts.ts) supplies checker facts and determines which writes are reliable even when a diagnostic is disabled. The [reporter](src/template/rule-engine/reporting.ts) assigns severity and rule ID, suppresses ignored findings and returns sorted, deduplicated diagnostics. The [test-only rule](test/extra/rule.ts) uses the same path without entering the built-in catalog.
+Write one example per entry in `valid` or `invalid`. The [test helper](test/rule-fixture.ts) registers each example as a separate `node:test` test in each discovery mode (eager and lazy). Each test gets a fresh project with only the rule under test enabled.
+
+```ts
+testRule('no-expressionless-property-binding', {
+  valid: [markup('<input .value=${"ok"}>')],
+  invalid: [
+    {
+      code: markup('<input .[|value|]="text">'),
+      message: "Binding 'value' requires an expression.",
+    },
+  ],
+});
+```
+
+The `[|...|]` syntax comes from TypeScript FourSlash. The helper strips the markers before analysis and expects exactly one diagnostic covering the marked UTF-16 range. In `.[|value|]`, the range covers `value` and excludes the leading dot. A valid example has no markers and must produce no diagnostics.
+
+The [runner](src/template/rule-engine/runner.ts) dispatches file, configuration, registration, element and binding visitors. A `binding` visitor sees the original part. A `write` visitor runs only after structural checks. A `value` visitor receives [shared semantic facts](src/template/semantics/parts.ts) from the current checker.
+
+Use `syntax`, `directive` or `attribute` for synchronous checks that compete for a single diagnostic. Each returns a finding or `undefined`. The first match in registration order owns the cause even when its level is `off`. For example, a nullish value takes precedence over a boolean or complex attribute mismatch. Muting the nullable rule suppresses its message without relabeling the failure. Keep independent checks in visitors so they can coexist.
+
+The [reporter](src/template/rule-engine/reporting.ts) assigns severity and rule ID, suppresses ignored findings and returns sorted, deduplicated diagnostics. The [test-only rule](test/extra/rule.ts) uses the same path without entering the built-in catalog.
 
 ### Targets and conversion
 
