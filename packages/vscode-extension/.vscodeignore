@@ -1,10 +1,4 @@
-.test-dist/
-.vscode-test.mjs
-.vscode-test/
-fixtures/
-node_modules/
-rolldown.config.mjs
-src/
-tsconfig.json
-tsconfig.build.json
-dist/*.vsix
+**
+!LICENSE
+!dist/index.js
+!dist/THIRD_PARTY_NOTICES.txt

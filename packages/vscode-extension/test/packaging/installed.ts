@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import {
+  cp,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {basename, dirname, join, resolve} from 'node:path';
+import {runTests} from '@vscode/test-electron';
+import {
+  configure,
+  ensureLitFixture,
+  extensionRoot,
+  installExtensions,
+  nativePreview,
+  repository,
+} from '../helpers/native-preview.js';
+
+export async function assertContained(root: string) {
+  const entries = await readdir(root, {recursive: true, withFileTypes: true});
+  for (const entry of entries) {
+    assert.ok(
+      !entry.isSymbolicLink(),
+      'Unexpected link in deployment: ' + join(entry.parentPath, entry.name)
+    );
+  }
+}
+
+/** Copy packages out of pnpm's virtual store without retaining the workspace symlinks. */
+async function copyPackage(source: string, target: string) {
+  const path = await realpath(source);
+  await cp(path, target, {
+    recursive: true,
+    filter: (file) => basename(file) !== 'node_modules',
+  });
+  return path;
+}
+
+async function fixture(root: string) {
+  const legacy = join(repository, 'tests/fixtures/legacy');
+  const workspace = join(root, 'workspace');
+  await mkdir(join(workspace, 'src'), {recursive: true});
+  for (const name of ['counter-element.ts', 'incompatible-type-binding.ts']) {
+    await copyFile(join(legacy, 'src', name), join(workspace, 'src', name));
+  }
+  const copied = new Map<string, string>();
+  async function copyDependency(modules: string, name: string) {
+    const source = await realpath(join(modules, name));
+    if (copied.has(name)) {
+      assert.equal(copied.get(name), source);
+      return;
+    }
+    copied.set(name, source);
+    await copyPackage(source, join(workspace, 'node_modules', name));
+    const manifest = JSON.parse(
+      await readFile(join(source, 'package.json'), 'utf8')
+    );
+    const siblings = name.startsWith('@')
+      ? dirname(dirname(source))
+      : dirname(source);
+    for (const id of Object.keys(manifest.dependencies ?? {}))
+      await copyDependency(siblings, id);
+  }
+  await copyDependency(join(legacy, 'node_modules'), 'lit');
+  await writeFile(
+    join(workspace, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        target: 'ESNext',
+        module: 'NodeNext',
+        types: [],
+      },
+      include: ['src/*.ts'],
+    })
+  );
+
+  return workspace;
+}
+
+export async function verifyInstalled(archive: string) {
+  const native = await nativePreview();
+  ensureLitFixture();
+  const root = await mkdtemp(join(tmpdir(), 'lit-installed-'));
+  const original = process.cwd();
+  try {
+    const workspace = await fixture(root);
+    const sdkModules = join(root, 'sdk/node_modules');
+    const sdk = join(sdkModules, 'typescript');
+    const source = await copyPackage(
+      join(repository, 'node_modules/typescript'),
+      sdk
+    );
+    const platformPackage =
+      '@typescript/typescript-' + process.platform + '-' + process.arch;
+    await copyPackage(
+      join(dirname(source), platformPackage),
+      join(sdkModules, platformPackage)
+    );
+    const driver = join(root, 'driver');
+    await mkdir(driver);
+    await writeFile(
+      join(driver, 'package.json'),
+      JSON.stringify({
+        name: 'installed-vsix-driver',
+        publisher: 'ts7-lit-analyzer',
+        version: '0.0.0',
+        engines: {vscode: '^1.140.0'},
+      })
+    );
+    const tests = join(driver, 'installed.mjs');
+    await copyFile(join(import.meta.dirname, 'installed-driver.js'), tests);
+    const product = join(root, 'product.vsix');
+    await copyFile(archive, product);
+    const flags = await installExtensions(root, native, product);
+    await configure(join(root, 'profile'), sdk);
+    await assertContained(workspace);
+    await assertContained(join(root, 'sdk'));
+    await assertContained(join(root, 'extensions'));
+    process.chdir(root);
+    await runTests({
+      vscodeExecutablePath: native.executable,
+      extensionDevelopmentPath: driver,
+      extensionTestsPath: tests,
+      extensionTestsEnv: {
+        NODE_PATH: '',
+        NODE_OPTIONS: '',
+        INIT_CWD: root,
+        PWD: root,
+      },
+      launchArgs: [workspace, ...flags],
+    });
+  } finally {
+    process.chdir(original);
+    await rm(root, {recursive: true, force: true, maxRetries: 3});
+  }
+}
+
+if (import.meta.main) {
+  const {name, version} = JSON.parse(
+    await readFile(join(extensionRoot, 'package.json'), 'utf8')
+  );
+  const archive =
+    process.argv[2] ?? join(extensionRoot, 'dist', `${name}-${version}.vsix`);
+  await verifyInstalled(resolve(archive));
+}
