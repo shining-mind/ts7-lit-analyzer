@@ -29,6 +29,38 @@ test('CLI and VS Code agree on registrations and a referenced count binding', as
   const manifest = JSON.parse(
     await readFile(join(cli, 'package.json'), 'utf8')
   );
+  const levels = JSON.parse(
+    await readFile(join(workspace, 'levels.json'), 'utf8')
+  );
+  const output = spawnSync(
+    process.execPath,
+    [
+      resolve(cli, manifest.bin['ts7-lit-analyzer']),
+      '--format',
+      'list',
+      '--no-color',
+      'levels.ts',
+    ],
+    {cwd: workspace, encoding: 'utf8'}
+  );
+  assert.equal(output.status, 1, output.stderr);
+  assert.deepEqual(output.stdout.trimEnd().split(/\r?\n/), [
+    ...levels.map(
+      (item: {
+        start: number[];
+        end: number[];
+        severity: string;
+        message: string;
+        code: string;
+      }) => {
+        const position = (coords: number[]) =>
+          coords.map((n) => n + 1).join(':');
+        return `levels.ts:${position(item.start)}–${position(item.end)}  ${item.severity}  ${item.message}  (${item.code})`;
+      }
+    ),
+    '',
+    'Checked 1 file. 1 error. 1 warning.',
+  ]);
   const files = [
     'src/incompatible-type-binding.ts',
     'src/decorated-counter-consumer.ts',

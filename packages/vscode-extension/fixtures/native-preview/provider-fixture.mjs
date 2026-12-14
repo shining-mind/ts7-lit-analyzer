@@ -100,11 +100,29 @@ declare global {
     "import {Base} from './base.js';\nclass Child extends Base {}\ncustomElements.define('x-child',Child);"
   );
   await writeFile(
+    join(root, 'native.ts'),
+    [
+      "import {html} from 'lit';",
+      'type HTMLElementTagNameMap = {input:never};',
+      'declare global { interface HTMLInputElement { extra:number; readonly frozen:string; get variant():number; set variant(v:string); } }',
+      "class Native extends HTMLElement {} customElements.define('x-native',Native);",
+      "class Override extends HTMLElement { override popover:any=0; } customElements.define('x-override',Override);",
+      "html`<input .extra=${'bad'} .frozen=${1} .variant=${1}><input .variant=${'ok'}><x-native .popover=${1}></x-native><x-override .popover=${1}></x-override>`;",
+    ].join('\n')
+  );
+  await writeFile(
+    join(root, 'levels.ts'),
+    [
+      "import {html} from 'lit';",
+      'html`😀<!-- @ts-ignore --><input .value=${3}><input .value=${1}><section>`;',
+    ].join('\r\n')
+  );
+  await writeFile(
     join(root, 'mixed.ts'),
     [
       "\ufeffimport {html} from 'lit';",
       "import './child.js';",
-      "html`😀<x-child .count=${'bad'} ?active=${'bad'} @bad=${123} title=${42}></x-child>`;",
+      "html`😀<x-child .count=${'bad'} @bad=${123} title=${42}></x-child><input ?disabled=${'bad'}>`;",
     ].join('\r\n')
   );
   await writeFile(

@@ -353,13 +353,83 @@ async function verifyProviders(events) {
     await hover(doc, 'number');
   }
 
+  const native = await open('native.ts');
+  const nativeNames = () =>
+    findings(native)
+      .map((item) => native.getText(item.range))
+      .sort()
+      .join();
+  await until(
+    'native writes in the server project',
+    () => nativeNames() === 'extra,popover,variant'
+  );
+  await change(native, 'extra:number', 'extra:string');
+  await until(
+    'unsaved native augmentation',
+    () => nativeNames() === 'popover,variant'
+  );
+  await execute('workbench.action.revertAndCloseActiveEditor');
+  const levels = await open('levels.ts');
+  await until(
+    'warning and unsuppressed native error',
+    () => findings(levels).length === 2
+  );
+  const items = findings(levels).sort((a, b) =>
+    a.range.start.compareTo(b.range.start)
+  );
+  assert.deepEqual(
+    items.map((item) => [item.code, item.severity, levels.getText(item.range)]),
+    [
+      [
+        'no-incompatible-type-binding',
+        vscode.DiagnosticSeverity.Error,
+        'value',
+      ],
+      ['no-unclosed-tag', vscode.DiagnosticSeverity.Warning, 'section'],
+    ]
+  );
+  assert.equal(
+    levels.offsetAt(items[0].range.start),
+    levels.getText().lastIndexOf('value')
+  );
+  await writeFile(
+    uri('levels.json').fsPath,
+    JSON.stringify(
+      items.map((item) => ({
+        start: [item.range.start.line, item.range.start.character],
+        end: [item.range.end.line, item.range.end.character],
+        severity: vscode.DiagnosticSeverity[item.severity].toLowerCase(),
+        message: item.message,
+        code: item.code,
+      }))
+    )
+  );
+  await change(levels, '<section>', '<section></section>');
+  await until(
+    'only the error remains',
+    () =>
+      findings(levels).length === 1 &&
+      findings(levels)[0].severity === vscode.DiagnosticSeverity.Error
+  );
+  await change(levels, '<section></section>', '<section>');
+  await until('both severities restored', () => findings(levels).length === 2);
+  await change(levels, '${1}', '${"ok"}');
+  await until(
+    'only the warning remains',
+    () =>
+      findings(levels).length === 1 &&
+      findings(levels)[0].severity === vscode.DiagnosticSeverity.Warning
+  );
+  await change(levels, '<section>', '<section></section>');
+  await until('warning cleared', () => !findings(levels).length);
+  await execute('workbench.action.revertAndCloseActiveEditor');
   const mixed = await open('mixed.ts');
   await until('mixed diagnostics', () => findings(mixed).length === 3);
   assert.deepEqual(
     findings(mixed)
       .map((item) => mixed.getText(item.range))
       .sort(),
-    ['active', 'bad', 'count']
+    ['bad', 'count', 'disabled']
   );
   assert.ok(
     findings(mixed).some((item) => item.code === 'no-noncallable-event-binding')

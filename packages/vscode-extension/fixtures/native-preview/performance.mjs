@@ -17,14 +17,18 @@ async function untilDiagnostic(uri, literal, action) {
   const done = Promise.withResolvers();
   const subscription = vscode.languages.onDidChangeDiagnostics((event) => {
     if (!event.uris.some((item) => item.fsPath === uri.fsPath)) return;
-    const errors = vscode.languages
+    const findings = vscode.languages
       .getDiagnostics(uri)
       .filter((d) => d.source === 'ts7-lit-analyzer');
+    // The static .co completion probe can also have its own structural error.
+    const errors = findings.filter(
+      (item) => item.code !== 'no-expressionless-property-binding'
+    );
     if (
       errors.length === 1 &&
       errors[0].message === `Type '"${literal}"' is not assignable to 'number'.`
     ) {
-      done.resolve({error: errors[0], end: performance.now()});
+      done.resolve({error: errors[0], end: performance.now(), findings});
     }
   });
   const timer = setTimeout(
@@ -33,7 +37,17 @@ async function untilDiagnostic(uri, literal, action) {
   );
   try {
     const start = performance.now();
-    const [{error, end}] = await Promise.all([done.promise, action()]);
+    const [{error, end, findings}] = await Promise.all([
+      done.promise,
+      action(),
+    ]);
+    const other = findings.filter((item) => item !== error);
+    assert.ok(other.length <= 1);
+    if (other.length) {
+      assert.equal(other[0].code, 'no-expressionless-property-binding');
+      assert.equal(other[0].severity, vscode.DiagnosticSeverity.Error);
+      assert.ok(other[0].range.isEqual(new vscode.Range(3, 23, 3, 25)));
+    }
     assert.equal(error.code, 'no-incompatible-type-binding');
     assert.equal(error.severity, vscode.DiagnosticSeverity.Error);
     assert.ok(error.range.isEqual(new vscode.Range(2, 23, 2, 28)));

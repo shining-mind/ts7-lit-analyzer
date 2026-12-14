@@ -9,5 +9,9 @@ export async function check(
   const cwd = process.cwd();
   const report = await analyzeProject(cwd, inputs, options.project);
   console.log(await renderReport(report, cwd, options));
-  process.exitCode = report.diagnostics.length ? 1 : 0;
+  process.exitCode = report.diagnostics.some(
+    (item) => item.severity === 'error'
+  )
+    ? 1
+    : 0;
 }

@@ -184,7 +184,7 @@ test('the core and CLI agree on property, boolean and event diagnostics', async 
       valid +
       '\n' +
       invalid +
-      '\nhtml`<counter-element ?active=${1} @click=${0}></counter-element>`;',
+      '\nhtml`<input ?disabled=${1} @click=${0}>`;',
   });
   const file = join(cwd, 'views/card.ts');
   const registry = await createRegistrySession({
@@ -222,14 +222,14 @@ test('the core and CLI agree on property, boolean and event diagnostics', async 
 });
 
 test('issues describe incomplete coverage without changing diagnostic counts', async (t) => {
-  const child = 'html`<div>${1}</div>`;';
+  const child = 'html`<div>${missing}</div>`;';
   const cwd = await fixture(t, {
     'views/a.ts': tag + child,
     'views/b.ts': tag + invalid,
   });
   const issueOnly = check(cwd, 0, 'views/a.ts');
   assert.match(issueOnly, /Incomplete coverage/);
-  assert.match(issueOnly, /unsupported-binding-kind/);
+  assert.match(issueOnly, /binding-type-unavailable/);
   assert.match(issueOnly, /0 errors/);
   const mixed = check(cwd, 1);
   assert.match(mixed, /Incomplete coverage/);
@@ -319,4 +319,19 @@ test('one session is disposed before publishing a result or reporting failure', 
     unopened.stderr,
     /Cannot open TypeScript project: .*tsconfig\.json/
   );
+});
+test('warnings, errors and independent incomplete coverage in all formats', async (t) => {
+  const cwd = await fixture(t, {
+    'views/a.ts':
+      tag + 'html`<!-- @ts-ignore --><input .value=${42}><div>${missing}`;',
+    'views/b.ts': tag + invalid,
+  });
+  for (const format of ['list', 'markdown', 'code']) {
+    const warning = check(cwd, 0, '--format', format, 'views/a.ts');
+    assert.match(warning, /no-unclosed-tag/);
+    assert.match(warning, /0 errors\. 1 warning/);
+    assert.match(warning, /binding-type-unavailable/);
+    assert.doesNotMatch(warning, /no-incompatible-type-binding/);
+    assert.match(check(cwd, 1, '--format', format), /1 error\. 1 warning/);
+  }
 });
