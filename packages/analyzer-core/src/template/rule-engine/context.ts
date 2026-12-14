@@ -6,7 +6,8 @@ import type {
 } from '../lit-document.js';
 import type {Configuration, Registration} from '../semantics/declarations.js';
 import type {Part, ValueFacts} from '../semantics/parts.js';
-import type {Report} from './reporting.js';
+import type {AttributeFacts} from '../semantics/attributes.js';
+import type {Finding, Report} from './reporting.js';
 
 export interface RuleInput extends SemanticInput {
   readonly fileName: string;
@@ -30,13 +31,21 @@ export interface Visitors {
   registration?(registration: Registration): Visit;
   element?(entry: ElementContext): Visit;
   binding?(part: Part): Visit;
+  write?(part: Part): Visit;
   value?(part: Part, facts: ValueFacts): Visit;
 }
 
 export type RuleLevel = 'off' | 'warn' | 'error';
 export type Requirement = 'configurations' | 'events' | 'slots';
 
-export interface RuleDefinition {
+/** Synchronous, ordered checks. A match excludes fallback diagnostics even when muted. */
+export interface PartChecks {
+  syntax(part: Part): Finding | undefined;
+  directive(part: Part, name: string, arity: number): Finding | undefined;
+  attribute(part: Part, facts: AttributeFacts): Finding | undefined;
+}
+
+export interface RuleDefinition extends Partial<PartChecks> {
   readonly id: string;
   readonly defaults: RuleLevel;
   readonly strict: RuleLevel;
@@ -45,11 +54,12 @@ export interface RuleDefinition {
   create?(context: RuleContext, report: Report): Visitors;
 }
 
+type AtLeastOne<T> = {[K in keyof T]: Pick<T, K>}[keyof T];
+
 export function defineRule<const Id extends string>(
-  definition: RuleDefinition & {
-    id: Id;
-    create: NonNullable<RuleDefinition['create']>;
-  }
+  definition: RuleDefinition & {id: Id} & (
+      {create: NonNullable<RuleDefinition['create']>} | AtLeastOne<PartChecks>
+    )
 ) {
   return definition;
 }

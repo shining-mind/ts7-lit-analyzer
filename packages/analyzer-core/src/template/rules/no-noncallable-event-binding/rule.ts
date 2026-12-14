@@ -8,9 +8,19 @@ export const rule = defineRule({
   create({checks}, report) {
     return {
       async value({document, range}, facts) {
-        if (facts.kind !== 'listener' || !facts.nonCallable) return;
+        if (facts.kind !== 'listener') {
+          return;
+        }
+
+        const listener = facts.listeners.find(
+          ({compatibility}) => compatibility === 'incompatible'
+        );
+        if (!listener) {
+          return;
+        }
+
         const sourceTypeText = await checks.checker.typeToString(
-          facts.nonCallable
+          listener.source
         );
         report({
           document,

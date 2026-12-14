@@ -13,20 +13,30 @@ export const rule = defineRule({
         if (
           binding.kind !== 'event-listener' ||
           binding.shape !== 'expression-only'
-        )
+        ) {
           return;
+        }
+
         const component = targets.component(tag);
         if (component) {
-          if (
-            findEvent(component, name) ||
-            optionalMetadataCoverage(component, AnalysisCapability.events) !==
-              'documented'
-          )
+          const coverage = optionalMetadataCoverage(
+            component,
+            AnalysisCapability.events
+          );
+          if (coverage !== 'documented' || findEvent(component, name)) {
             return;
-        } else if (!(await targets.instance(tag))) return;
+          }
+        } else {
+          const element = await targets.instance(tag);
+          if (!element) {
+            return;
+          }
+        }
+
         const events = await targets.global('HTMLElementEventMap');
-        if (events && !(await events.getProperty(name)))
+        if (events && !(await events.getProperty(name))) {
           report({document, range, message: `Unknown event '${name}'.`});
+        }
       },
     };
   },

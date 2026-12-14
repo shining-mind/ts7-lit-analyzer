@@ -5,16 +5,23 @@ export const rule = defineRule({
   defaults: 'error',
   strict: 'error',
 
-  create(_, report) {
+  syntax({document, binding, name, range}) {
+    if (binding.shape !== 'static') {
+      return;
+    }
+
+    if (
+      binding.kind !== 'property' &&
+      binding.kind !== 'boolean-attribute' &&
+      binding.kind !== 'event-listener'
+    ) {
+      return;
+    }
+
     return {
-      binding({document, syntax, name, range}) {
-        if (syntax === 'expressionless')
-          report({
-            document,
-            range,
-            message: `Binding '${name}' requires an expression.`,
-          });
-      },
+      document,
+      range,
+      message: `Binding '${name}' requires an expression.`,
     };
   },
 });

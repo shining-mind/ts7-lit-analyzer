@@ -1057,3 +1057,40 @@ test('a synchronous visitor failure drains pending snapshot work before rejectio
   assert.ok(completed);
   assert.equal(session.current(), undefined);
 });
+
+for (const [cause, type] of [
+  ['no-nullable-attribute-binding', 'null | boolean'],
+  ['no-boolean-in-attribute-binding', 'boolean | object'],
+  ['no-complex-attribute-binding', 'object | "bogus"'],
+] as const) {
+  test(`${cause} takes precedence over a competing attribute diagnosis`, async (t) => {
+    const source =
+      imports +
+      `declare const value: ${type};\n` +
+      markup('<input type=${value}>');
+    const {analyze} = await project(t, source);
+    const result = await analyze();
+    assert.deepEqual(result.ids, [cause]);
+  });
+
+  test(`muting ${cause} cannot expose a lower-priority attribute diagnosis`, async (t) => {
+    const source =
+      imports +
+      `declare const value: ${type};\n` +
+      markup('<input type=${value}>');
+    const {analyze} = await project(t, source);
+    const result = await analyze({rules: {[cause]: 'off'}});
+    assert.deepEqual(result.diagnostics, []);
+  });
+}
+
+test('a muted stray suffix cannot turn into a legacy attribute warning', async (t) => {
+  const {analyze} = await project(t, imports + markup('<input value$=${1}}>'));
+  const result = await analyze({
+    rules: {
+      'no-unintended-mixed-binding': 'off',
+      'no-legacy-attribute': 'warn',
+    },
+  });
+  assert.deepEqual(result.diagnostics, []);
+});

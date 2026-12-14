@@ -30,7 +30,7 @@ const reserved = new Set(
   )
 );
 
-function validTag(name: string) {
+export function validTag(name: string) {
   return (
     !reserved.has(name) &&
     name.includes('-') &&
@@ -51,7 +51,6 @@ export interface Registration {
   tag: string;
   range: {start: number; end: number};
   global: boolean;
-  valid: boolean;
 }
 
 export function* configurations(
@@ -181,6 +180,5 @@ async function resolveRegistration(targets: Targets, call: CallExpression) {
     tag: tag.text,
     range: {start: tag.getStart(), end: tag.end},
     global,
-    valid: validTag(tag.text),
   };
 }

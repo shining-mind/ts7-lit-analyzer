@@ -11,17 +11,25 @@ export const rule = defineRule({
     return {
       element({document, element, parent, slot}) {
         const range = element.tagRange;
-        if (!range || !parent) return;
+        if (!range || !parent) {
+          return;
+        }
+
         const component = targets.component(parent.tagName);
         if (
           !component ||
           optionalMetadataCoverage(component, AnalysisCapability.slots) !==
             'documented'
-        )
+        ) {
           return;
-        if (slot && slot.shape !== 'static') return;
+        }
+
+        if (slot && slot.shape !== 'static') {
+          return;
+        }
+
         const name = slot?.strings?.[0] ?? '';
-        if (!findSlot(component, name))
+        if (!findSlot(component, name)) {
           report({
             document,
             range: slot?.valueRange ?? range,
@@ -29,6 +37,7 @@ export const rule = defineRule({
               ? `Unknown slot '${name}'.`
               : 'No default slot is documented.',
           });
+        }
       },
     };
   },

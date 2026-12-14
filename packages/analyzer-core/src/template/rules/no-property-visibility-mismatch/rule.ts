@@ -10,7 +10,10 @@ export const rule = defineRule({
   create({checks}, report) {
     return {
       async configuration({source, config, field}) {
-        if (!field) return;
+        if (!field) {
+          return;
+        }
+
         const {name, hidden} = field;
         const {attribute} = config;
         const state = config.options.find(
@@ -23,19 +26,21 @@ export const rule = defineRule({
             decorator && isDecorator(decorator)
               ? decorator.expression
               : decorator;
-          if (call && isCallExpression(call))
+          if (call && isCallExpression(call)) {
             internal =
               (await identity(checks.checker, call.expression))?.symbol.name ===
               'state';
+          }
         }
 
-        if (internal ? !hidden : hidden && 'name' in attribute)
+        if (internal ? !hidden : hidden && 'name' in attribute) {
           report({
             range: {start: name.getStart(), end: name.end},
             message: internal
               ? 'Internal state should be private or protected.'
               : 'A public reactive property should be visible.',
           });
+        }
       },
     };
   },

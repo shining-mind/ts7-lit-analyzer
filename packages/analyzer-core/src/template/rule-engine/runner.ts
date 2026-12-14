@@ -5,8 +5,30 @@ import {configurations, registrations} from '../semantics/declarations.js';
 import {inspectValue, partFor, type Part} from '../semantics/parts.js';
 import {Targets} from '../semantics/targets.js';
 import type {RuleContext, RuleInput, Visitors} from './context.js';
-import type {RulePolicy} from './policy.js';
-import {Reporter} from './reporting.js';
+import type {RuleCheck, RulePolicy} from './policy.js';
+import {Reporter, type Finding} from './reporting.js';
+
+function firstMatch<Args extends unknown[]>(
+  checks: readonly RuleCheck<(...args: Args) => Finding | undefined>[],
+  reporter: Reporter
+) {
+  const handlers = checks.map(({check, id, severity}) => ({
+    check,
+    report: severity && reporter.forRule(id, severity),
+  }));
+
+  return (...args: Args) => {
+    for (const {check, report} of handlers) {
+      const finding = check(...args);
+      if (finding) {
+        report?.(finding);
+        return true;
+      }
+    }
+
+    return false;
+  };
+}
 
 export async function runRules(
   policy: RulePolicy,
@@ -25,35 +47,56 @@ export async function runRules(
 
   const visitors: Visitors[] = [];
   for (const rule of policy.active) {
-    if (rule.create)
+    if (rule.create) {
       visitors.push(
         rule.create(context, reporter.forRule(rule.id, rule.severity))
       );
+    }
   }
 
+  const checkSyntax = firstMatch(policy.syntax, reporter);
+  const checkDirective = firstMatch(policy.directive, reporter);
+  const checkAttribute = firstMatch(policy.attribute, reporter);
+  const writes = visitors.flatMap((v) => v.write ?? []);
   const elements = visitors.flatMap((v) => v.element ?? []);
   const bindings = visitors.flatMap((v) => v.binding ?? []);
   const values = visitors.flatMap((v) => v.value ?? []);
   const work: Promise<void>[] = [visitDeclarations(context, visitors)];
 
   function track(task: void | Promise<void>) {
-    if (task) work.push(task);
+    if (task) {
+      work.push(task);
+    }
   }
 
   async function visitValue(part: Part) {
-    const facts = await inspectValue(context, part);
-    if (!facts) return;
+    const facts = await inspectValue(context, part, checkDirective);
+    if (!facts) {
+      return;
+    }
+
+    if (facts.kind === 'attribute') {
+      checkAttribute(part, facts);
+    }
+
     for (const visit of values) {
       const pending = visit(part, facts);
-      if (pending) await pending;
+      if (pending) {
+        await pending;
+      }
     }
   }
 
   try {
-    for (const visitor of visitors) track(visitor.file?.());
+    for (const visitor of visitors) {
+      track(visitor.file?.());
+    }
 
     for (const document of input.documents) {
-      if (document.hasStaticValueUncertainty) continue;
+      if (document.hasStaticValueUncertainty) {
+        continue;
+      }
+
       const slots = policy.needs('slots')
         ? new Map<string, LitBindingRecord>()
         : undefined;
@@ -65,19 +108,42 @@ export async function runRules(
           binding.kind === 'attribute' &&
           binding.elementId &&
           binding.name?.toLowerCase() === 'slot'
-        )
+        ) {
           slots.set(binding.elementId, binding);
+        }
 
         const part = partFor(document, binding);
-        if (!part) continue;
-        for (const visit of bindings) track(visit(part));
-        if (part.syntax === 'valid') work.push(visitValue(part));
-        else if (part.syntax === 'mixed')
+        if (!part) {
+          continue;
+        }
+
+        for (const visit of bindings) {
+          track(visit(part));
+        }
+
+        if (checkSyntax(part)) {
+          continue;
+        }
+
+        if (
+          binding.shape === 'mixed' &&
+          binding.kind !== 'attribute' &&
+          binding.kind !== 'child' &&
+          binding.kind !== 'element'
+        ) {
           context.incomplete(
             'unsupported-mixed-binding',
             `Mixed '${binding.kind}' values require a single expression.`,
             part.range
           );
+          continue;
+        }
+
+        for (const visit of writes) {
+          track(visit(part));
+        }
+
+        work.push(visitValue(part));
       }
 
       for (const element of document.elements) {
@@ -89,7 +155,9 @@ export async function runRules(
           slot: slots?.get(element.elementId),
         };
 
-        for (const visit of elements) track(visit(entry));
+        for (const visit of elements) {
+          track(visit(entry));
+        }
       }
     }
   } catch (error) {
@@ -108,17 +176,28 @@ async function visitDeclarations(
 ) {
   const fields = visitors.flatMap((v) => v.configuration ?? []);
   const tags = visitors.flatMap((v) => v.registration ?? []);
-  if (!fields.length && !tags.length) return;
+  if (!fields.length && !tags.length) {
+    return;
+  }
+
   const source = await checks.source();
-  if (!source || source.isDeclarationFile) return;
+  if (!source || source.isDeclarationFile) {
+    return;
+  }
 
   if (fields.length) {
-    for (const field of configurations(targets, source))
-      for (const visit of fields) await visit(field);
+    for (const field of configurations(targets, source)) {
+      for (const visit of fields) {
+        await visit(field);
+      }
+    }
   }
 
   if (tags.length) {
-    for await (const tag of registrations(targets, source))
-      for (const visit of tags) await visit(tag);
+    for await (const tag of registrations(targets, source)) {
+      for (const visit of tags) {
+        await visit(tag);
+      }
+    }
   }
 }

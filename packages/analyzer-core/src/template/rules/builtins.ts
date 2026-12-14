@@ -22,25 +22,28 @@ import {rule as noUnknownProperty} from './no-unknown-property/rule.js';
 import {rule as noUnknownSlot} from './no-unknown-slot/rule.js';
 import {rule as noUnknownTagName} from './no-unknown-tag-name/rule.js';
 
+// The first matching check in each group owns the diagnostic, even when muted.
 export const builtins = [
+  noUnintendedMixedBinding,
+  noExpressionlessPropertyBinding,
+  noLegacyAttribute,
+
+  noNullableAttributeBinding,
   noBooleanInAttributeBinding,
   noComplexAttributeBinding,
-  noExpressionlessPropertyBinding,
-  noIncompatiblePropertyType,
   noIncompatibleTypeBinding,
+
+  noIncompatiblePropertyType,
   noInvalidAttributeName,
   {id: 'no-invalid-css', defaults: 'warn', strict: 'error'},
   noInvalidBooleanBinding,
   noInvalidDirectiveBinding,
   noInvalidTagName,
-  noLegacyAttribute,
   noMissingElementTypeDefinition,
   noMissingImport,
   noNoncallableEventBinding,
-  noNullableAttributeBinding,
   noPropertyVisibilityMismatch,
   noUnclosedTag,
-  noUnintendedMixedBinding,
   noUnknownAttribute,
   noUnknownEvent,
   noUnknownProperty,

@@ -1,18 +1,34 @@
 import {testRule} from '../../../../.test-dist/rule-fixture.js';
 
-testRule(
-  'no-invalid-attribute-name',
-  'checks literal aliases including whitespace',
-  `export class Example extends LitElement {
-  static properties = {
-    first: {attribute: "valid-name"},
-    second: {attribute: [|"bad name"|]},
-  };
-
-  first = "";
-  second = "";
+testRule('no-invalid-attribute-name', {
+  valid: [
+    `export class Example extends LitElement {
+  static properties = {label: {attribute: "valid-name"}};
+  label = "";
 }
-customElements.define("x-example", Example);
-`,
-  "Invalid attribute name 'bad name'."
-);
+customElements.define("x-example", Example);`,
+    `export class Example extends LitElement {
+  static properties = {label: {attribute: false}};
+  label = "";
+}
+customElements.define("x-example", Example);`,
+  ],
+  invalid: [
+    {
+      code: `export class Example extends LitElement {
+  static properties = {label: {attribute: [|"bad name"|]}};
+  label = "";
+}
+customElements.define("x-example", Example);`,
+      message: "Invalid attribute name 'bad name'.",
+    },
+    {
+      code: `export class Example extends LitElement {
+  static properties = {label: {attribute: [|"bad/name"|]}};
+  label = "";
+}
+customElements.define("x-example", Example);`,
+      message: "Invalid attribute name 'bad/name'.",
+    },
+  ],
+});

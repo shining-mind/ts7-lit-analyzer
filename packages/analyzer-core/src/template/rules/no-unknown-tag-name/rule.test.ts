@@ -1,8 +1,23 @@
 import {markup, testRule} from '../../../../.test-dist/rule-fixture.js';
 
-testRule(
-  'no-unknown-tag-name',
-  'recognizes native names and highlights an unknown opening name',
-  markup('<button></button><[|x-missing|]></x-missing>'),
-  'Unknown HTML element <x-missing>.'
-);
+const card = `export class Card extends HTMLElement { count = 0; }
+customElements.define("x-card", Card);
+`;
+
+testRule('no-unknown-tag-name', {
+  valid: [
+    markup('<button></button>'),
+    markup('<div></div>'),
+    card + markup('<x-card></x-card>'),
+  ],
+  invalid: [
+    {
+      code: markup('<[|x-missing|]></x-missing>'),
+      message: 'Unknown HTML element <x-missing>.',
+    },
+    {
+      code: markup('<[|element|]></element>'),
+      message: 'Unknown HTML element <element>.',
+    },
+  ],
+});

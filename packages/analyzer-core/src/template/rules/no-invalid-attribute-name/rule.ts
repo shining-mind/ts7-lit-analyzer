@@ -9,13 +9,18 @@ export const rule = defineRule({
     return {
       configuration({config}) {
         const {attribute} = config;
-        if (!('name' in attribute)) return;
+        if (!('name' in attribute)) {
+          return;
+        }
+
         if (
           attribute.name &&
           !attribute.name.includes('\0') &&
           !/[\s"'>/=]/.test(attribute.name)
-        )
+        ) {
           return;
+        }
+
         report({
           range:
             config.options.find((option) => option.name === 'attribute')

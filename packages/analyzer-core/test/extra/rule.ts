@@ -1,3 +1,4 @@
+import {TypeFlags} from 'typescript/async';
 import {defineRule} from '../../dist/template/rule-engine/context.js';
 
 /** Test-only definition registered alongside the built-ins. */
@@ -15,7 +16,10 @@ export const extra = defineRule({
           report({document, range: binding.nameRange, message: 'extra'});
       },
       value({document, range}, facts) {
-        if (facts.kind === 'attribute' && facts.problems.has('nullable'))
+        if (
+          facts.kind === 'attribute' &&
+          facts.sources.some((source) => source.flags & TypeFlags.Null)
+        )
           report({document, range, message: 'extra nullable'});
       },
     };

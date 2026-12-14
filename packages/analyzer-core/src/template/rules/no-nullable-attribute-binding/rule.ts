@@ -1,3 +1,4 @@
+import {TypeFlags} from 'typescript/async';
 import {defineRule} from '../../rule-engine/context.js';
 
 export const rule = defineRule({
@@ -5,17 +6,16 @@ export const rule = defineRule({
   defaults: 'error',
   strict: 'error',
 
-  create(_, report) {
-    return {
-      value({document, range}, facts) {
-        if (facts.kind === 'attribute' && facts.primary === 'nullable')
-          report({
-            document,
-            range,
-            message:
-              'Null and undefined commit empty text. Use nothing to remove the attribute.',
-          });
-      },
-    };
+  attribute({document, range}, {sources}) {
+    const nullish = TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Void;
+    if (sources.some((source) => source.flags & nullish)) {
+      return {
+        document,
+        range,
+        message:
+          'Null and undefined commit empty text. Use nothing to remove the attribute.',
+      };
+    }
+    return undefined;
   },
 });

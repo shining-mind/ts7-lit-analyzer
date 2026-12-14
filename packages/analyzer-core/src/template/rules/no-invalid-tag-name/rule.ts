@@ -1,3 +1,4 @@
+import {validTag} from '../../semantics/declarations.js';
 import {defineRule} from '../../rule-engine/context.js';
 
 export const rule = defineRule({
@@ -7,9 +8,10 @@ export const rule = defineRule({
 
   create(_, report) {
     return {
-      registration({tag, range, valid}) {
-        if (!valid)
+      registration({tag, range}) {
+        if (!validTag(tag)) {
           report({range, message: `Invalid custom element name '${tag}'.`});
+        }
       },
     };
   },

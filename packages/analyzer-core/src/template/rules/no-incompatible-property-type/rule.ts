@@ -12,24 +12,34 @@ export const rule = defineRule({
   create(context, report) {
     return {
       async configuration({record, config, field}) {
-        if (!field || !('name' in config.attribute)) return;
+        if (!field || !('name' in config.attribute)) {
+          return;
+        }
+
         const {name} = field;
         const mode = await conversion(context.checks, config);
-        if (!mode) return;
+        if (!mode) {
+          return;
+        }
+
         const read = await context.registry.memberType(
           record.declarationEvidence.id,
           config.memberName,
           context.options
         );
 
-        if (!read) return;
+        if (!read) {
+          return;
+        }
+
         const type = await context.checks.member(read.reference);
-        if (await incompatibleConversion(type, mode, context.checks.checker))
+        if (await incompatibleConversion(type, mode, context.checks.checker)) {
           report({
             range: config.options.find((option) => option.name === 'type')
               ?.range ?? {start: name.getStart(), end: name.end},
             message: `The ${mode} converter does not match '${config.memberName}'.`,
           });
+        }
       },
     };
   },

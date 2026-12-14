@@ -5,16 +5,22 @@ export const rule = defineRule({
   defaults: 'warn',
   strict: 'warn',
 
-  create(_, report) {
+  syntax({document, binding, name, range}) {
+    if (binding.kind === 'child' || binding.kind === 'element') {
+      return;
+    }
+
+    if (
+      binding.shape !== 'mixed' ||
+      !/^["'}]$/.test(binding.strings?.at(-1) ?? '')
+    ) {
+      return;
+    }
+
     return {
-      binding({document, syntax, name, range}) {
-        if (syntax === 'trailing-text')
-          report({
-            document,
-            range,
-            message: `Unexpected text after the expression in '${name}'.`,
-          });
-      },
+      document,
+      range,
+      message: `Unexpected text after the expression in '${name}'.`,
     };
   },
 });

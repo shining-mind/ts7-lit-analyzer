@@ -1,3 +1,5 @@
+import type {Conversion} from './conversion.js';
+import type {EventListenerCompatibility} from '../compatibility.js';
 import {TypeFlags, type Type} from 'typescript/async';
 import {
   acceptsBoolean,
@@ -9,7 +11,7 @@ import type {SemanticContext} from './context.js';
 import type {Targets} from './targets.js';
 import type {SourceRange} from '../../contracts.js';
 import {outcomes} from './values.js';
-import {attributeProblems, type Problem} from './attributes.js';
+import {attributeFacts, type AttributeFacts} from './attributes.js';
 import {settleAll} from '../binding-context.js';
 
 export interface Part {
@@ -18,25 +20,6 @@ export interface Part {
   name: string;
   tag: string;
   range: SourceRange;
-  syntax: ReturnType<typeof syntaxOf>;
-}
-
-// Classify syntax before dispatch so disabling a structural diagnostic
-// cannot make an unreliable write eligible for a value check.
-function syntaxOf({kind, shape, strings, name = ''}: LitBindingRecord) {
-  if (kind === 'child' || kind === 'element') return 'valid';
-  if (shape === 'static' && kind !== 'attribute') return 'expressionless';
-  if (shape === 'mixed' && /^["'}]$/.test(strings?.at(-1) ?? ''))
-    return 'trailing-text';
-  if (
-    kind === 'attribute' &&
-    (/[?$]$/.test(name) ||
-      (shape === 'static' &&
-        /\{\{[^}]+\}\}|\[\[[^\]]+\]\]/.test(strings?.[0] ?? '')))
-  )
-    return 'legacy';
-  if (kind !== 'attribute' && shape === 'mixed') return 'mixed';
-  return 'valid';
 }
 
 export function partFor(
@@ -44,43 +27,48 @@ export function partFor(
   binding: LitBindingRecord
 ): Part | undefined {
   const {kind, name = '', elementTagName: tag = ''} = binding;
-  if (binding.shape === 'unknown' || (kind === 'child' && tag === 'style'))
+  if (binding.shape === 'unknown' || (kind === 'child' && tag === 'style')) {
     return;
+  }
+
   const unnamed = kind === 'element' || kind === 'child';
   const range = unnamed ? binding.expressionRanges[0] : binding.nameRange;
-  if (!range || (!unnamed && !name)) return;
-  return {document, binding, range, name, tag, syntax: syntaxOf(binding)};
+  if (!range || (!unnamed && !name)) {
+    return;
+  }
+
+  return {document, binding, range, name, tag};
 }
 
-const attributePriority: readonly Problem[] = [
-  'nullable',
-  'boolean',
-  'complex',
-  'type',
-];
-
 export type ValueFacts =
-  | {kind: 'directive'; outcome: 'invalid' | 'bad-payload'}
+  | {kind: 'directive'; payloads: readonly Type[]}
   | {kind: 'element'; sources: readonly Type[]}
-  | {kind: 'listener'; nonCallable: Type | undefined}
-  | {kind: 'property'; target: Type; incompatible: Type | undefined}
+  | {
+      kind: 'listener';
+      listeners: readonly {
+        source: Type;
+        compatibility: EventListenerCompatibility;
+      }[];
+    }
+  | {kind: 'property'; target: Type; sources: readonly Type[]}
   | {
       kind: 'toggle';
       target: Type | undefined;
-      acceptsBoolean: boolean;
-      incompatible: Type | undefined;
+      conversion: Conversion;
+      inputs: readonly {
+        source: Type;
+        compatibility: Awaited<ReturnType<typeof classifyBooleanSource>>;
+      }[];
+      acceptsBoolean: boolean | undefined;
     }
-  | {
-      kind: 'attribute';
-      problems: ReadonlySet<Problem>;
-      primary: Problem | undefined;
-    };
+  | AttributeFacts;
 
-// Coverage belongs to the analysis even if the corresponding rule is off.
 export async function inspectValue(
   {targets, checks, incomplete: issue}: SemanticContext,
-  {binding, tag, name, range}: Part
+  part: Part,
+  checkDirective: (part: Part, name: string, arity: number) => boolean
 ): Promise<ValueFacts | undefined> {
+  const {binding, tag, name, range} = part;
   const {kind} = binding;
   const incomplete = (code = 'binding-type-unavailable') =>
     issue(
@@ -90,29 +78,57 @@ export async function inspectValue(
     );
 
   const segments = await settleAll(
-    binding.expressionRanges.map((_, index) => outcomes(checks, binding, index))
+    binding.expressionRanges.map((_, index) =>
+      outcomes(checks, binding, index, (name, arity) =>
+        checkDirective(part, name, arity)
+      )
+    )
   );
 
   const values = segments.flat();
-  if (values.includes('invalid'))
-    return {kind: 'directive', outcome: 'invalid'};
-  if (values.includes('bad-payload'))
-    return {kind: 'directive', outcome: 'bad-payload'};
-  if (values.includes('opaque')) incomplete('unsupported-lit-binding-value');
-  if (values.includes('incomplete')) incomplete();
+  if (values.includes('blocked')) {
+    return;
+  }
+
+  if (values.includes('opaque')) {
+    incomplete('unsupported-lit-binding-value');
+  }
+
+  if (values.includes('incomplete')) {
+    incomplete();
+  }
+
   if (
     kind === 'attribute' &&
     segments.some((segment) => segment.length === 1 && segment[0] === 'nothing')
-  )
+  ) {
     return;
+  }
+
+  if (kind === 'child') {
+    const payloads = values.flatMap((item) =>
+      typeof item === 'object' && 'payload' in item ? [item.payload] : []
+    );
+
+    if (payloads.length) {
+      return {kind: 'directive', payloads};
+    }
+  }
+
   const sources = values.filter(
-    (value): value is Type => typeof value !== 'string'
+    (value): value is Type => typeof value !== 'string' && !('payload' in value)
   );
 
-  if (kind === 'element') return {kind, sources};
+  if (kind === 'element') {
+    return {kind, sources};
+  }
+
   if (kind === 'child') {
     for (const source of sources) {
-      if (source.flags & (TypeFlags.Never | TypeFlags.Any)) continue;
+      if (source.flags & (TypeFlags.Never | TypeFlags.Any)) {
+        continue;
+      }
+
       if (!(await renderable(targets, source, new Set()))) {
         incomplete();
         break;
@@ -122,39 +138,55 @@ export async function inspectValue(
   }
 
   if (kind === 'event-listener') {
+    const listeners = [];
     for (const source of sources) {
-      const result = await eventListenerCompatibility(checks.checker, source);
-      if (result === 'incomplete') incomplete();
-      if (result === 'incompatible')
-        return {kind: 'listener', nonCallable: source};
+      const compatibility = await eventListenerCompatibility(
+        checks.checker,
+        source
+      );
+      listeners.push({source, compatibility});
+      if (compatibility === 'incomplete') {
+        incomplete();
+      } else if (compatibility === 'incompatible') {
+        break;
+      }
     }
 
-    return {kind: 'listener', nonCallable: undefined};
+    return {kind: 'listener', listeners};
   }
 
   if (kind === 'property') {
-    if (values.includes('nothing'))
+    if (values.includes('nothing')) {
       sources.push(await checks.checker.getUndefinedType());
-    if (!sources.length) return;
+    }
+
+    if (!sources.length) {
+      return;
+    }
+
     const target = await targets.property(tag, name);
     if (typeof target === 'string') {
       incomplete(target);
       return;
     }
 
-    for (const source of sources) {
-      if (!(await checks.checker.isTypeAssignableTo(source, target)))
-        return {kind, target, incompatible: source};
-    }
-
-    return {kind, target, incompatible: undefined};
+    return {kind, target, sources};
   }
 
-  if (segments.length && !sources.length && binding.shape === 'expression-only')
+  if (
+    segments.length &&
+    !sources.length &&
+    binding.shape === 'expression-only'
+  ) {
     return;
+  }
+
   const attribute = await targets.attribute(tag, name);
   if (attribute.kind !== 'known') {
-    if (segments.length) incomplete('unknown-template-member');
+    if (segments.length) {
+      incomplete('unknown-template-member');
+    }
+
     return;
   }
 
@@ -164,42 +196,32 @@ export async function inspectValue(
       incomplete();
       return;
     }
-    const valid = target
-      ? await acceptsBoolean(target)
-      : conversion === 'Boolean';
-    if (valid) {
+    const accepts = target ? await acceptsBoolean(target) : undefined;
+    const inputs = [];
+    if (accepts ?? conversion === 'Boolean') {
       for (const source of sources) {
-        const result = await classifyBooleanSource(source);
-        if (result === 'incomplete') incomplete();
-        if (result === 'incompatible-source')
-          return {
-            kind: 'toggle',
-            target,
-            acceptsBoolean: valid,
-            incompatible: source,
-          };
+        const compatibility = await classifyBooleanSource(source);
+        inputs.push({source, compatibility});
+        if (compatibility === 'incomplete') {
+          incomplete();
+        } else if (compatibility === 'incompatible-source') {
+          break;
+        }
       }
     }
+
     return {
       kind: 'toggle',
       target,
-      acceptsBoolean: valid,
-      incompatible: undefined,
+      conversion,
+      inputs,
+      acceptsBoolean: accepts,
     };
   }
 
-  const problems = await attributeProblems(
-    attribute,
-    binding,
-    segments,
-    checks.checker
+  return attributeFacts(attribute, binding, segments, checks.checker, () =>
+    incomplete('attribute-conversion-unavailable')
   );
-
-  if (problems.has('incomplete'))
-    incomplete('attribute-conversion-unavailable');
-  // Determine precedence independently of which diagnostics are enabled.
-  const primary = attributePriority.find((problem) => problems.has(problem));
-  return {kind: 'attribute', problems, primary};
 }
 
 async function renderable(
@@ -207,15 +229,28 @@ async function renderable(
   type: Type,
   seen: Set<number>
 ): Promise<boolean> {
-  if (type.isErrorType() || type.flags & TypeFlags.Unknown || seen.has(type.id))
+  if (
+    type.isErrorType() ||
+    type.flags & TypeFlags.Unknown ||
+    seen.has(type.id)
+  ) {
     return false;
+  }
+
   if (type.isUnionType()) {
-    for (const part of await type.getTypes())
-      if (!(await renderable(targets, part, seen))) return false;
+    for (const part of await type.getTypes()) {
+      if (!(await renderable(targets, part, seen))) {
+        return false;
+      }
+    }
+
     return true;
   }
 
-  if (!(type.flags & TypeFlags.Object)) return true;
+  if (!(type.flags & TypeFlags.Object)) {
+    return true;
+  }
+
   const symbol = (await type.getAliasSymbol()) ?? (await type.getSymbol());
   if (symbol?.name.includes('TemplateResult')) {
     const declaration = await symbol.declarations[0]?.resolve();
@@ -224,8 +259,9 @@ async function renderable(
         ?.getSourceFile()
         .fileName.replaceAll('\\', '/')
         .includes('/node_modules/lit-html/')
-    )
+    ) {
       return true;
+    }
   }
 
   const {checker} = targets.context.checks;
@@ -236,12 +272,19 @@ async function renderable(
   }
 
   const node = await targets.global('Node');
-  if (node && (await checker.isTypeAssignableTo(type, node))) return true;
+  if (node && (await checker.isTypeAssignableTo(type, node))) {
+    return true;
+  }
 
   const yields = await targets.iterationValues(type);
-  if (!yields) return false;
+  if (!yields) {
+    return false;
+  }
+
   for (const value of yields) {
-    if (!(await renderable(targets, value, path))) return false;
+    if (!(await renderable(targets, value, path))) {
+      return false;
+    }
   }
 
   return true;

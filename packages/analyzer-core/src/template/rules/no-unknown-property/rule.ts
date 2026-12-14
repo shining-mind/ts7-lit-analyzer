@@ -7,14 +7,18 @@ export const rule = defineRule({
 
   create({targets}, report) {
     return {
-      async binding({document, syntax, binding, name, range, tag}) {
-        if (syntax !== 'valid' || binding.kind !== 'property') return;
-        if ((await targets.property(tag, name)) === 'unknown-template-member')
+      async write({document, binding, name, range, tag}) {
+        if (binding.kind !== 'property') {
+          return;
+        }
+
+        if ((await targets.property(tag, name)) === 'unknown-template-member') {
           report({
             document,
             range,
             message: `Unknown property '${name}' on <${tag}>.`,
           });
+        }
       },
     };
   },

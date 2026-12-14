@@ -7,18 +7,21 @@ export const rule = defineRule({
 
   create({targets}, report) {
     return {
-      async binding({document, syntax, binding, name, range, tag}) {
+      async write({document, binding, name, range, tag}) {
         if (
-          syntax !== 'valid' ||
-          (binding.kind !== 'attribute' && binding.kind !== 'boolean-attribute')
-        )
+          binding.kind !== 'attribute' &&
+          binding.kind !== 'boolean-attribute'
+        ) {
           return;
-        if ((await targets.attribute(tag, name)).kind === 'missing')
+        }
+
+        if ((await targets.attribute(tag, name)).kind === 'missing') {
           report({
             document,
             range,
             message: `Unknown attribute '${name}' on <${tag}>.`,
           });
+        }
       },
     };
   },

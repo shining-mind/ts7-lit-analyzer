@@ -8,7 +8,17 @@ export const rule = defineRule({
   create({checks}, report) {
     return {
       async value({document, range, name}, facts) {
-        if (facts.kind !== 'toggle' || facts.acceptsBoolean) return;
+        if (facts.kind !== 'toggle') {
+          return;
+        }
+
+        const accepts = facts.target
+          ? facts.acceptsBoolean
+          : facts.conversion === 'Boolean';
+        if (accepts) {
+          return;
+        }
+
         const targetTypeText = facts.target
           ? await checks.checker.typeToString(facts.target)
           : 'string';

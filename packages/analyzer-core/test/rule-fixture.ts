@@ -61,37 +61,60 @@ export async function project(
   return {registry, analyze};
 }
 
-/** Run a registered rule in isolation. [|...|] marks the only expected diagnostic. */
+interface RuleCases {
+  valid: readonly string[];
+  invalid: readonly {code: string; message: string}[];
+  files?: Record<string, string>;
+}
+
+/** Each example runs in a fresh project for each discovery mode. */
 export function testRule(
   id: BuiltinRuleId,
-  description: string,
-  input: string,
-  message: string,
-  extra: Record<string, string> = {}
+  {valid, invalid, files}: RuleCases
 ) {
-  test(id + ' ' + description, async (t) => {
-    const marked = imports + input;
-    const start = marked.indexOf('[|');
-    const end = marked.indexOf('|]') - 2;
-    assert.ok(start >= 0 && end > start, 'Expected one marked range');
-    const source = marked.replace('[|', '').replace('|]', '');
-    const rules = Object.fromEntries(
-      builtins.map((rule) => [rule.id, rule.id === id ? 'error' : 'off'])
-    );
+  const rules = Object.fromEntries(
+    builtins.map((rule) => [rule.id, rule.id === id ? 'error' : 'off'])
+  );
 
-    for (const mode of ['lazy', 'eager'] as const) {
-      const {analyze} = await project(t, source, mode, extra);
-      const {diagnostics} = await analyze({rules});
-      assert.deepEqual(
-        diagnostics.map(({source, severity, range, message}) => ({
-          source,
-          severity,
-          range,
-          message,
-        })),
-        [{source: id, severity: 'error', range: {start, end}, message}],
-        mode
-      );
+  for (const mode of ['lazy', 'eager'] as const) {
+    for (const [index, code] of valid.entries()) {
+      test(`${id} (${mode}) valid #${index + 1}`, async (t) => {
+        assert.doesNotMatch(code, /\[\||\|\]/, 'Unexpected diagnostic marker');
+        const {analyze} = await project(t, imports + code, mode, files);
+        const {diagnostics} = await analyze({rules});
+        assert.deepEqual(diagnostics, []);
+      });
     }
-  });
+
+    for (const [index, {code, message}] of invalid.entries()) {
+      test(`${id} (${mode}) invalid #${index + 1}`, async (t) => {
+        const {source, range} = markedSource(imports + code);
+        const {analyze} = await project(t, source, mode, files);
+        const {diagnostics} = await analyze({rules});
+        assert.deepEqual(
+          diagnostics.map(({source, severity, range, message}) => ({
+            source,
+            severity,
+            range,
+            message,
+          })),
+          [{source: id, severity: 'error', range, message}]
+        );
+      });
+    }
+  }
+}
+
+/** Strip a single TypeScript FourSlash-style [|...|] marker and retain its UTF-16 range. */
+function markedSource(code: string) {
+  const start = code.indexOf('[|');
+  const end = code.indexOf('|]') - 2;
+  const source = code.replace('[|', '').replace('|]', '');
+  assert.ok(start >= 0 && end > start, 'Expected one marked range');
+  assert.doesNotMatch(
+    source,
+    /\[\||\|\]/,
+    'Unexpected extra diagnostic marker'
+  );
+  return {source, range: {start, end}};
 }

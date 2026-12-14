@@ -5,16 +5,18 @@ export const rule = defineRule({
   defaults: 'off',
   strict: 'off',
 
-  create(_, report) {
-    return {
-      binding({document, syntax, name, range}) {
-        if (syntax === 'legacy')
-          report({
-            document,
-            range,
-            message: `Use Lit binding syntax for '${name}'.`,
-          });
-      },
-    };
+  syntax({document, binding, name, range}) {
+    if (binding.kind !== 'attribute') {
+      return;
+    }
+
+    const polymerValue =
+      binding.shape === 'static' &&
+      /\{\{[^}]+\}\}|\[\[[^\]]+\]\]/.test(binding.strings?.[0] ?? '');
+    if (!polymerValue && !/[?$]$/.test(name)) {
+      return;
+    }
+
+    return {document, range, message: `Use Lit binding syntax for '${name}'.`};
   },
 });
