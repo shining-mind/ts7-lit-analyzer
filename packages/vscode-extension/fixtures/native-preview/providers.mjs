@@ -195,6 +195,117 @@ async function verifySeparateRegistration(consumer) {
   );
 }
 
+async function verifyTemplateRecovery() {
+  const document = await open('recovery.ts');
+  const position = () =>
+    document.positionAt(document.getText().indexOf('.readOnly') + 2);
+  const readHover = async () => {
+    const hovers = await execute(
+      'vscode.executeHoverProvider',
+      document.uri,
+      position()
+    );
+    return hovers.find((item) =>
+      item.contents.some((value) => value.value?.includes('readOnly: boolean'))
+    );
+  };
+  async function checkCurrent(known) {
+    const source = document.getText();
+    const expected = [
+      source.indexOf('.readOnly=', source.indexOf('.readOnly=') + 1) + 1,
+    ];
+    if (known) expected.unshift(source.indexOf('.readOnly') + 1);
+    await until('current binding ranges after template edit', () => {
+      const actual = findings(document)
+        .map((d) => document.offsetAt(d.range.start))
+        .sort((a, b) => a - b);
+      return (
+        actual.length === expected.length &&
+        expected.every((start, i) => actual[i] === start)
+      );
+    });
+    const hover = await readHover();
+    if (known) {
+      assert.ok(hover);
+      assert.equal(document.getText(hover.range), 'readOnly');
+      assert.equal(document.offsetAt(hover.range.start), expected[0]);
+    } else assert.equal(hover, undefined);
+  }
+
+  await checkCurrent(true);
+  await change(document, "${'bad'}", '${}');
+  await checkCurrent(false);
+  await change(document, '${}', "${'bad'}");
+  await checkCurrent(true);
+  await change(document, 'const tag', 'let tag');
+  await checkCurrent(false);
+  await change(document, 'let tag', 'const tag');
+  await change(document, 'view`<', 'view`😀<');
+  await checkCurrent(true);
+  const before = document.getText();
+  const cursor = document.positionAt(before.lastIndexOf('.readO') + 6);
+  const list = await execute(
+    'vscode.executeCompletionItemProvider',
+    document.uri,
+    cursor
+  );
+  const item = list.items.find(
+    (candidate) =>
+      candidate.label === 'readOnly' &&
+      candidate.kind === vscode.CompletionItemKind.Property
+  );
+  assert.ok(item);
+  const range = item.range.replacing ?? item.range;
+  assert.equal(document.getText(range), 'readO');
+  assert.ok(range.end.isEqual(cursor));
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(document.uri, range, item.insertText ?? item.label);
+  assert.ok(await vscode.workspace.applyEdit(edit));
+  assert.equal(document.getText(), before.replace('.readO`', '.readOnly`'));
+  await host.orchestration.idle();
+
+  // Hold a real analysis until the editor has already repaired the input.
+  const connection = host.testing.connection();
+  const openProject = connection.openProject.bind(connection);
+  let entered = false;
+  let release;
+  const pause = new Promise((resolve) => {
+    release = resolve;
+  });
+  connection.openProject = async (...args) => {
+    const project = await openProject(...args);
+    const analyze = project.templates.analyzeFile.bind(project.templates);
+    project.templates.analyzeFile = async (...parameters) => {
+      const analysis = await analyze(...parameters);
+      if (
+        !entered &&
+        parameters[0] === document.fileName &&
+        analysis.issues.some(
+          (issue) => issue.code === 'static-value-uncertainty'
+        )
+      ) {
+        entered = true;
+        await pause;
+      }
+      return analysis;
+    };
+    return project;
+  };
+
+  try {
+    await change(document, 'const tag', 'let tag');
+    await until('uncertain analysis in flight', () => entered);
+    await change(document, 'let tag', 'const tag');
+  } finally {
+    connection.openProject = openProject;
+    release();
+  }
+  await host.orchestration.idle();
+  await checkCurrent(true);
+  await execute('workbench.action.revertAndCloseActiveEditor');
+  console.log('Template recovery and protected completion passed');
+}
+
 async function verifyProviders(events) {
   const extension = vscode.extensions.getExtension(
     'ts7-lit-analyzer.ts7-lit-extension'
@@ -202,6 +313,7 @@ async function verifyProviders(events) {
   const consumer = await open('unimported.ts');
   host = await extension.activate();
   await verifySeparateRegistration(consumer);
+  await verifyTemplateRecovery();
   const legacy = await open('src/incompatible-type-binding.ts');
   await until('legacy diagnostics', () => findings(legacy).length === 1);
   await verifySdk(events, 0);

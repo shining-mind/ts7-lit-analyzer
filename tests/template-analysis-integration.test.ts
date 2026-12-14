@@ -277,7 +277,7 @@ test('analysis reports explicit incompleteness without fabricated diagnostics', 
 import {html} from 'lit';
 import {html as staticHtml, literal} from 'lit/static-html.js';
 import './counter.js';
-const tag = literal\`counter-element\`;
+let tag = literal\`counter-element\`;
 html\`<counter-element .count=\${missing}></counter-element>\`;
 html\`<unknown-element .count=\${1}></unknown-element>\`;
 html\`<counter-element .unknown=\${1}></counter-element>\`;

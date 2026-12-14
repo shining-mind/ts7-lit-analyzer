@@ -1,3 +1,5 @@
+import type {SourceMapping} from './source-map.js';
+
 export interface HtmlAttributeValueContext {
   startTagStart: number;
   tagName: string;
@@ -302,23 +304,20 @@ export class HtmlScanner {
 
 export function scanHtmlAttributeValues(
   virtualText: string,
-  markers: readonly string[]
+  interpolations: readonly SourceMapping[]
 ): (HtmlAttributeValueContext | undefined)[] {
   const scanner = new HtmlScanner();
   const contexts: (HtmlAttributeValueContext | undefined)[] = [];
   let offset = 0;
 
-  for (const marker of markers) {
-    const markerStart = virtualText.indexOf(marker, offset);
-    if (markerStart < 0) {
-      contexts.push(undefined);
-      continue;
-    }
-
-    scanner.write(virtualText.slice(offset, markerStart));
-    contexts.push(scanner.attributeValueContext());
-    scanner.write(marker);
-    offset = markerStart + marker.length;
+  for (const {
+    virtualRange: {start, end},
+    expressionIndex,
+  } of interpolations) {
+    scanner.write(virtualText.slice(offset, start));
+    contexts[expressionIndex!] = scanner.attributeValueContext();
+    scanner.write(virtualText.slice(start, end));
+    offset = end;
   }
   return contexts;
 }

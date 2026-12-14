@@ -21,6 +21,18 @@ export async function createFixture(root) {
     "export class Separate extends HTMLElement { readOnly = false; }\ncustomElements.define('x-separate', Separate);"
   );
   await writeFile(
+    join(root, 'recovery.ts'),
+    [
+      "import {html} from 'lit';",
+      "import {html as view,literal} from 'lit/static-html.js';",
+      'const tag = literal`x-separate`;',
+      "view`<${tag} .readOnly=${'bad'}></${tag}>`;",
+      "html`<x-separate .readOnly=${'other'}></x-separate>`;",
+      'html`<style>.a {width:${1}px}</style>😀${1 +',
+      '  2}<x-separate .readO`;',
+    ].join('\r\n')
+  );
+  await writeFile(
     join(root, 'unimported.ts'),
     [
       "import {html} from 'lit';",

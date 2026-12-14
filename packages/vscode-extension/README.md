@@ -4,6 +4,8 @@ The extension uses the TypeScript server already running in VS Code. It reports 
 
 Property completion and hover also work when another file in the same project registers the component. The consumer can import only Lit. The registry describes known components and cannot guarantee that registration runs at runtime.
 
+The [provider suite](fixtures/native-preview/providers.mjs) verifies that an uncertain static element or missing expression clears affected property results while another template stays usable. Repair restores diagnostics and hover without reopening the file. Completion after a style body and multiline expression replaces just the typed property prefix. Formatting and fix providers remain future work.
+
 ## Setup
 
 1. Install and enable [TypeScript Native Preview](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview). Enable `js/ts.experimental.useTsgo`.

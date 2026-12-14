@@ -60,6 +60,12 @@ export {
 } from './registry.js';
 
 export {RegistrySemantics, type SemanticProvider} from './semantics.js';
+export type {CssTemplateDocument} from './template/css-document.js';
+export type {
+  EditableDocument,
+  EditProjection,
+  TemplateEdit,
+} from './template/edit-projection.js';
 
 export {
   createRegistrySession,

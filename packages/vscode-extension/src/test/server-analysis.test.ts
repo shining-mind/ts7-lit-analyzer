@@ -44,6 +44,9 @@ function candidate(
       this.disposed++;
     },
     templates: {
+      async projectEdits() {
+        throw new Error('Unexpected edit projection');
+      },
       async analyzeFile(fileName) {
         return {
           fileName,
@@ -53,6 +56,7 @@ function candidate(
           diagnostics: [],
           issues: [],
           documents: [],
+          cssDocuments: [],
         };
       },
       async hoverProperty() {

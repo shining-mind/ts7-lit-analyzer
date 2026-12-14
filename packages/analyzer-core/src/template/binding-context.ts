@@ -56,8 +56,13 @@ export class BindingContext {
     return pending;
   }
 
+  expressionNode(range: SourceRange) {
+    this.assertCurrent();
+    return this.access.expressionNode(this.fileName, range);
+  }
+
   private async lookup(range: SourceRange): Promise<Type | undefined> {
-    const node = await this.access.expressionNode(this.fileName, range);
+    const node = await this.expressionNode(range);
     if (!node) return undefined;
     const type = await this.checker.getTypeAtLocation(node);
     return type && !type.isErrorType() ? type : undefined;
