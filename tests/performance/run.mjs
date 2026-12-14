@@ -2,6 +2,14 @@ import {execFileSync} from 'node:child_process';
 import {cpus} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
+import {readFileSync} from 'node:fs';
+import {
+  cliBenchmark,
+  cliScope,
+  compareCli,
+  coreMemory,
+  editorBenchmark,
+} from './hosts.mjs';
 import {summarize} from './statistics.mjs';
 
 const {values, positionals} = parseArgs({
@@ -43,8 +51,21 @@ function trial(scenario, collectTiming, index = 0) {
   );
 }
 
+if (process.env.TS_API_TIMING_DIR || process.env.LIT_PERF_RESOURCES)
+  throw new Error(
+    'Clear TS_API_TIMING_DIR and LIT_PERF_RESOURCES before benchmarking'
+  );
 const results = {};
 const environment = {
+  revision: execFileSync('git', ['rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim(),
+  dirty: Boolean(
+    execFileSync('git', ['status', '--porcelain'], {encoding: 'utf8'}).trim()
+  ),
+  typescript: JSON.parse(
+    readFileSync('node_modules/typescript/package.json', 'utf8')
+  ).version,
   node: process.version,
   platform: process.platform,
   arch: process.arch,
@@ -54,14 +75,32 @@ const environment = {
   largeEditRepeats,
 };
 
+const extra = new Map([
+  ['cli', () => cliBenchmark(runs)],
+  ['cli-scope', cliScope],
+  ['cli-compare', () => compareCli(runs)],
+  ['memory', coreMemory],
+  ['editor', () => editorBenchmark(runs, repeats)],
+]);
+const supported = [...scenarios, ...extra.keys()];
 for (const scenario of selected) {
-  if (!scenarios.includes(scenario))
-    throw new Error('Choose from ' + scenarios.join(', '));
+  if (!supported.includes(scenario))
+    throw new Error('Choose from ' + supported.join(', '));
 }
 
 if (!values.json) console.log(environment);
 for (const scenario of selected) {
   if (!values.json) console.log(scenario);
+  const measure = extra.get(scenario);
+  if (measure) {
+    results[scenario] = measure();
+    if (!values.json) {
+      const {summary, observations} = results[scenario];
+      if (summary) console.table(summary);
+      console.dir(observations ?? results[scenario], {depth: null});
+    }
+    continue;
+  }
   const samples = Array.from({length: runs}, (_, index) =>
     trial(scenario, false, index)
   );
