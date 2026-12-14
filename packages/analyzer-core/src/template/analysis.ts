@@ -1,9 +1,10 @@
 import {contextFor} from '../project-context.js';
 import {BindingContext, settleAll} from './binding-context.js';
-import {RulePolicy, type RuleDefinition} from './rules/policy.js';
-import {evidence} from './rules/evidence.js';
+import {RulePolicy} from './rule-engine/policy.js';
+import type {RuleDefinition} from './rule-engine/context.js';
+import {evidence} from './semantics/evidence.js';
 import {builtins} from './rules/builtins.js';
-import {prepareFindings} from './rules/analysis.js';
+import {runRules} from './rule-engine/runner.js';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {
   AnalysisIssue,
@@ -242,10 +243,10 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
 
     const issues = documents.flatMap((doc) => [...doc.issues]);
     for (const style of cssDocuments) issues.push(...style.issues);
-    const diagnostics = await this.policy.run(
+    const diagnostics = await runRules(
+      this.policy,
       {fileName, view, registry: this.registry, checks, documents, options},
-      issues,
-      prepareFindings
+      issues
     );
     issues.sort(
       (a, b) =>
@@ -501,9 +502,7 @@ function requiredComponentIds(
   if (
     source &&
     /properties|@|__decorate/.test(source.text) &&
-    (policy.enabled('no-invalid-attribute-name') ||
-      policy.enabled('no-incompatible-property-type') ||
-      policy.enabled('no-property-visibility-mismatch'))
+    policy.needs('configurations')
   ) {
     for (const record of evidence(view).byFile.get(source.fileName) ?? []) {
       if (
@@ -523,12 +522,11 @@ function requiredComponentIds(
         (binding.kind === 'property' ||
           binding.kind === 'boolean-attribute' ||
           binding.kind === 'attribute' ||
-          (binding.kind === 'event-listener' &&
-            policy.enabled('no-unknown-event')))
+          (binding.kind === 'event-listener' && policy.needs('events')))
       )
         tags.add(binding.elementTagName);
     }
-    if (policy.enabled('no-unknown-slot'))
+    if (policy.needs('slots'))
       for (const element of document.elements) tags.add(element.tagName);
     for (const tag of tags) {
       const component = view.byTagName(tag);

@@ -1,61 +1,51 @@
-import type {
-  RuleContext,
-  RuleDefinition,
-  RuleLevel,
-  Finding,
-} from './policy.js';
-
-function rule<const Id extends string>(
-  id: Id,
-  defaults: RuleLevel,
-  strict: RuleLevel
-): RuleDefinition & {id: Id} {
-  return {
-    id,
-    defaults,
-    strict,
-    check(context, report) {
-      for (const finding of context.candidates.get(id) ?? []) report(finding);
-    },
-  };
-}
+import type {RuleDefinition} from '../rule-engine/context.js';
+import {rule as noBooleanInAttributeBinding} from './no-boolean-in-attribute-binding/rule.js';
+import {rule as noComplexAttributeBinding} from './no-complex-attribute-binding/rule.js';
+import {rule as noExpressionlessPropertyBinding} from './no-expressionless-property-binding/rule.js';
+import {rule as noIncompatiblePropertyType} from './no-incompatible-property-type/rule.js';
+import {rule as noIncompatibleTypeBinding} from './no-incompatible-type-binding/rule.js';
+import {rule as noInvalidAttributeName} from './no-invalid-attribute-name/rule.js';
+import {rule as noInvalidBooleanBinding} from './no-invalid-boolean-binding/rule.js';
+import {rule as noInvalidDirectiveBinding} from './no-invalid-directive-binding/rule.js';
+import {rule as noInvalidTagName} from './no-invalid-tag-name/rule.js';
+import {rule as noLegacyAttribute} from './no-legacy-attribute/rule.js';
+import {rule as noMissingElementTypeDefinition} from './no-missing-element-type-definition/rule.js';
+import {rule as noMissingImport} from './no-missing-import/rule.js';
+import {rule as noNoncallableEventBinding} from './no-noncallable-event-binding/rule.js';
+import {rule as noNullableAttributeBinding} from './no-nullable-attribute-binding/rule.js';
+import {rule as noPropertyVisibilityMismatch} from './no-property-visibility-mismatch/rule.js';
+import {rule as noUnclosedTag} from './no-unclosed-tag/rule.js';
+import {rule as noUnintendedMixedBinding} from './no-unintended-mixed-binding/rule.js';
+import {rule as noUnknownAttribute} from './no-unknown-attribute/rule.js';
+import {rule as noUnknownEvent} from './no-unknown-event/rule.js';
+import {rule as noUnknownProperty} from './no-unknown-property/rule.js';
+import {rule as noUnknownSlot} from './no-unknown-slot/rule.js';
+import {rule as noUnknownTagName} from './no-unknown-tag-name/rule.js';
 
 export const builtins = [
-  rule('no-boolean-in-attribute-binding', 'error', 'error'),
-  rule('no-complex-attribute-binding', 'error', 'error'),
-  rule('no-expressionless-property-binding', 'error', 'error'),
-  rule('no-incompatible-property-type', 'warn', 'error'),
-  rule('no-incompatible-type-binding', 'error', 'error'),
-  rule('no-invalid-attribute-name', 'error', 'error'),
-  rule('no-invalid-boolean-binding', 'error', 'error'),
+  noBooleanInAttributeBinding,
+  noComplexAttributeBinding,
+  noExpressionlessPropertyBinding,
+  noIncompatiblePropertyType,
+  noIncompatibleTypeBinding,
+  noInvalidAttributeName,
   {id: 'no-invalid-css', defaults: 'warn', strict: 'error'},
-  rule('no-invalid-directive-binding', 'error', 'error'),
-  rule('no-invalid-tag-name', 'error', 'error'),
-  rule('no-legacy-attribute', 'off', 'off'),
-  rule('no-missing-element-type-definition', 'off', 'off'),
-  rule('no-missing-import', 'off', 'warn'),
-  rule('no-noncallable-event-binding', 'error', 'error'),
-  rule('no-nullable-attribute-binding', 'error', 'error'),
-  rule('no-property-visibility-mismatch', 'off', 'warn'),
-  rule('no-unclosed-tag', 'warn', 'error'),
-  rule('no-unintended-mixed-binding', 'warn', 'warn'),
-  rule('no-unknown-attribute', 'off', 'warn'),
-  rule('no-unknown-event', 'off', 'off'),
-  rule('no-unknown-property', 'off', 'warn'),
-  rule('no-unknown-slot', 'off', 'warn'),
-  rule('no-unknown-tag-name', 'off', 'warn'),
+  noInvalidBooleanBinding,
+  noInvalidDirectiveBinding,
+  noInvalidTagName,
+  noLegacyAttribute,
+  noMissingElementTypeDefinition,
+  noMissingImport,
+  noNoncallableEventBinding,
+  noNullableAttributeBinding,
+  noPropertyVisibilityMismatch,
+  noUnclosedTag,
+  noUnintendedMixedBinding,
+  noUnknownAttribute,
+  noUnknownEvent,
+  noUnknownProperty,
+  noUnknownSlot,
+  noUnknownTagName,
 ] as const satisfies readonly RuleDefinition[];
 
 export type BuiltinRuleId = (typeof builtins)[number]['id'];
-
-/** Select the cause before filtering by severity. Shared semantic work runs once per part. */
-export function candidate(
-  context: RuleContext,
-  id: BuiltinRuleId,
-  finding: Finding
-) {
-  if (!context.enabled(id)) return;
-  const bucket = context.candidates.get(id);
-  if (bucket) bucket.push(finding);
-  else context.candidates.set(id, [finding]);
-}

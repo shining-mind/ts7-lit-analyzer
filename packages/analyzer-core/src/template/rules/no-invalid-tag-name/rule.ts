@@ -1,0 +1,16 @@
+import {defineRule} from '../../rule-engine/context.js';
+
+export const rule = defineRule({
+  id: 'no-invalid-tag-name',
+  defaults: 'error',
+  strict: 'error',
+
+  create(_, report) {
+    return {
+      registration({tag, range, valid}) {
+        if (!valid)
+          report({range, message: `Invalid custom element name '${tag}'.`});
+      },
+    };
+  },
+});

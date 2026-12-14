@@ -1,66 +1,24 @@
+import {extra} from '../packages/analyzer-core/.test-dist/extra/rule.js';
 import {contextFor} from '../packages/analyzer-core/dist/project-context.js';
 import assert from 'node:assert/strict';
-import test, {type TestContext} from 'node:test';
+import test from 'node:test';
 import {join} from 'node:path';
 import {
-  createRegistrySession,
   createTemplateAnalysisSession,
   type TemplateAnalysisOptions,
 } from '../packages/analyzer-core/dist/index.js';
 import {TemplateAnalysisSessionImpl} from '../packages/analyzer-core/dist/template/analysis.js';
 import {builtins} from '../packages/analyzer-core/dist/template/rules/builtins.js';
+import {RulePolicy} from '../packages/analyzer-core/dist/template/rule-engine/policy.js';
+import type {RuleDefinition} from '../packages/analyzer-core/dist/template/rule-engine/context.js';
+
 import {
-  RulePolicy,
-  type RuleDefinition,
-} from '../packages/analyzer-core/dist/template/rules/policy.js';
-
-const currentDirectory = join(import.meta.dirname, 'fixtures/legacy');
-const fileName = join(currentDirectory, 'src/rules.ts');
-const imports = "import {html,LitElement,nothing,noChange} from 'lit';\n";
-const markup = (body: string) => 'html`' + body + '`;';
-
-async function project(
-  t: TestContext,
-  source: string,
-  eagerness: 'lazy' | 'eager' = 'lazy',
-  extra: Record<string, string> = {},
-  compilerOptions: Record<string, unknown> = {}
-) {
-  const files = [
-    {fileName, text: source},
-    ...Object.entries(extra).map(([name, text]) => ({
-      fileName: join(currentDirectory, 'src', name),
-      text,
-    })),
-  ];
-
-  const registry = await createRegistrySession({
-    mode: 'standalone',
-    eagerness,
-    currentDirectory,
-    rootFiles: files.map((file) => file.fileName),
-    files,
-    compilerOptions: {strict: true, skipLibCheck: true, ...compilerOptions},
-  });
-
-  t.after(() => registry.dispose());
-  const analyze = async (options: TemplateAnalysisOptions = {}) => {
-    const result = await createTemplateAnalysisSession(
-      registry,
-      options
-    ).analyzeFile(fileName);
-    return {
-      ...result,
-      ids: result.diagnostics.map((item) => item.source),
-      names: result.diagnostics.map((item) =>
-        source.slice(item.range.start, item.range.end)
-      ),
-      codes: result.issues.map((item) => item.code),
-    };
-  };
-
-  return {registry, analyze};
-}
+  currentDirectory,
+  fileName,
+  imports,
+  markup,
+  project,
+} from '../packages/analyzer-core/.test-dist/rule-fixture.js';
 
 const mismatch = 'no-incompatible-type-binding';
 const invalid = 'no-invalid-directive-binding';
@@ -127,21 +85,6 @@ for (const mode of ['lazy', 'eager'] as const) {
         '\n' +
         markup('<style>broken {</style>');
       const {registry, analyze} = await project(t, source, mode);
-      const extra: RuleDefinition = {
-        id: 'extra',
-        defaults: 'off',
-        strict: 'warn',
-        check({documents}, report) {
-          for (const document of documents)
-            for (const binding of document.bindings) {
-              if (!binding.nameRange) continue;
-
-              for (let i = 0; i < 2; i++)
-                report({document, range: binding.nameRange, message: 'extra'});
-            }
-        },
-      };
-
       const options = {
         strict: true,
         rules: {extra: 'error', 'no-unclosed-tag': 'off'},
@@ -307,12 +250,16 @@ test('concurrent sessions isolate profiles and retain a pending trusted check th
       id: 'extra',
       defaults: 'warn',
       strict: 'error',
-      async check({checks}, report) {
-        const original = await checks.source();
-        entered.resolve();
-        await gate.promise;
-        assert.equal(original?.text, source);
-        report({range: {start: 0, end: 1}, message: 'late'});
+      create({checks}, report) {
+        return {
+          async file() {
+            const original = await checks.source();
+            entered.resolve();
+            await gate.promise;
+            assert.equal(original?.text, source);
+            report({range: {start: 0, end: 1}, message: 'late'});
+          },
+        };
       },
     };
 
@@ -1049,4 +996,64 @@ test('unproven child iterators, array-like records and non-renderable yields sta
   const result = await analyze();
   assert.deepEqual(result.ids, []);
   assert.deepEqual(result.codes, Array(5).fill('binding-type-unavailable'));
+});
+
+test('a trusted rule sees the same conversion facts even when the built-in diagnostic is disabled', async (t) => {
+  const source =
+    imports +
+    markup('<!-- @ts-ignore --><p title=${null}></p><p title=${null}></p>');
+  const {registry} = await project(t, source);
+  const session = new TemplateAnalysisSessionImpl(
+    registry,
+    {strict: true, rules: {'no-nullable-attribute-binding': 'off'}},
+    [...builtins, extra]
+  );
+  const {diagnostics} = await session.analyzeFile(fileName);
+  const start = source.lastIndexOf('title');
+  assert.deepEqual(diagnostics, [
+    {
+      fileName,
+      range: {start, end: start + 5},
+      source: 'extra',
+      severity: 'warning',
+      message: 'extra nullable',
+    },
+  ]);
+});
+
+test('a synchronous visitor failure drains pending snapshot work before rejection', async (t) => {
+  const {registry} = await project(t, imports + markup('<input .value=${1}>'));
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let completed = false;
+  const failing: RuleDefinition = {
+    id: 'failing',
+    defaults: 'error',
+    strict: 'error',
+    create({checks}) {
+      return {
+        async file() {
+          entered.resolve();
+          await gate.promise;
+          await checks.source();
+          completed = true;
+        },
+        binding() {
+          throw new Error('test visitor failed');
+        },
+      };
+    },
+  };
+  const session = new TemplateAnalysisSessionImpl(registry, {}, [
+    ...builtins,
+    failing,
+  ]);
+  const pending = session.analyzeFile(fileName);
+  const rejection = assert.rejects(pending, /test visitor failed/);
+  await entered.promise;
+  await new Promise((resolve) => setImmediate(resolve));
+  gate.resolve();
+  await rejection;
+  assert.ok(completed);
+  assert.equal(session.current(), undefined);
 });

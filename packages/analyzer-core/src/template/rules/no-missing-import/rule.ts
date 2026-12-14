@@ -10,10 +10,59 @@ import {
   type SourceFile,
   type Node,
 } from 'typescript/ast';
-import type {RuleContext} from './policy.js';
-import type {Targets} from './targets.js';
-import {nodeAt} from './nodes.js';
-import {candidate} from './builtins.js';
+import {defineRule, type RuleContext} from '../../rule-engine/context.js';
+import {nodeAt} from '../../semantics/nodes.js';
+
+export const rule = defineRule({
+  id: 'no-missing-import',
+  defaults: 'off',
+  strict: 'warn',
+
+  create(context, report) {
+    let graph: ReturnType<typeof reachability> | undefined;
+    return {
+      async element({document, element}) {
+        const {tagName: tag, tagRange: range} = element;
+        const record = context.targets.component(tag);
+        if (!range || !record) return;
+        const paths = new Set<string>();
+
+        for (const registration of record.registrations) {
+          if (registration.tagName !== tag || registration.scope !== 'global')
+            continue;
+          const source = await context.checks.program.getSourceFile(
+            registration.fileName
+          );
+
+          if (!source || source.isDeclarationFile) continue;
+          const node = nodeAt(source, registration.range);
+          if (node && (isCallExpression(node) || isDecorator(node)))
+            paths.add(source.fileName);
+        }
+
+        const [target] = paths;
+        if (paths.size !== 1) return;
+        const source = await context.checks.source();
+        if (!source || target === source.fileName) return;
+        graph ??= reachability(context, source);
+        const {visited, incomplete} = await graph;
+        if (visited.has(target)) return;
+        if (incomplete)
+          context.incomplete(
+            'import-path-unavailable',
+            `Cannot verify the registration path for <${tag}>.`,
+            range
+          );
+        else
+          report({
+            document,
+            range,
+            message: `No static import path to the registration of <${tag}>.`,
+          });
+      },
+    };
+  },
+});
 
 function uncertain(node: Node): boolean {
   return (
@@ -84,51 +133,4 @@ async function reachability(context: RuleContext, source: SourceFile) {
   }
 
   return {visited, incomplete};
-}
-
-export async function checkImports(targets: Targets) {
-  const {context} = targets;
-  let graph: Awaited<ReturnType<typeof reachability>> | undefined;
-
-  for (const document of context.documents) {
-    if (document.hasStaticValueUncertainty) continue;
-
-    for (const {tagName: tag, tagRange: range} of document.elements) {
-      const record = targets.component(tag);
-      if (!range || !record) continue;
-      const paths = new Set<string>();
-
-      for (const registration of record.registrations) {
-        if (registration.tagName !== tag || registration.scope !== 'global')
-          continue;
-        const source = await context.checks.program.getSourceFile(
-          registration.fileName
-        );
-
-        if (!source || source.isDeclarationFile) continue;
-        const node = nodeAt(source, registration.range);
-        if (node && (isCallExpression(node) || isDecorator(node)))
-          paths.add(source.fileName);
-      }
-
-      const [target] = paths;
-      if (paths.size !== 1) continue;
-      const source = await context.checks.source();
-      if (!source || target === source.fileName) continue;
-      graph ??= await reachability(context, source);
-      if (graph.visited.has(target)) continue;
-      if (graph.incomplete)
-        context.incomplete(
-          'import-path-unavailable',
-          `Cannot verify the registration path for <${tag}>.`,
-          range
-        );
-      else
-        candidate(context, 'no-missing-import', {
-          document,
-          range,
-          message: `No static import path to the registration of <${tag}>.`,
-        });
-    }
-  }
 }

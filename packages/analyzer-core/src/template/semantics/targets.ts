@@ -12,9 +12,8 @@ import {
   resolveAttribute,
   capabilityStatus,
 } from '../../registry.js';
-import type {RuleContext} from './policy.js';
+import type {SemanticInput} from './context.js';
 import {conversion, type Conversion} from './conversion.js';
-
 import {evidence} from './evidence.js';
 import {nodeAt} from './nodes.js';
 
@@ -118,14 +117,14 @@ function platform(tag: string, name: string): AttributeTarget {
 }
 
 export class Targets {
-  readonly context: RuleContext;
+  readonly context: SemanticInput;
   private readonly globals = new Map<string, Promise<Type | undefined>>();
   private readonly instances = new Map<string, Promise<Type | undefined>>();
   private readonly writes = new Map<string, Promise<PropertyTarget>>();
   private readonly attributes = new Map<string, Promise<AttributeTarget>>();
   private readonly iterations = new Map<number, Promise<Type[] | undefined>>();
 
-  constructor(context: RuleContext) {
+  constructor(context: SemanticInput) {
     this.context = context;
   }
 
