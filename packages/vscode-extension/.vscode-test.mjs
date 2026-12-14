@@ -1,8 +1,9 @@
 import {defineConfig} from '@vscode/test-cli';
-import {tmpdir} from 'node:os';
+import assert from 'node:assert/strict';
 import {join} from 'node:path';
 
-const testDataDirectory = join(tmpdir(), `ts7-lit-vscode-${process.pid}`);
+const testDataDirectory = process.env.LIT_TEST_PROFILE;
+assert.ok(testDataDirectory, 'Run pnpm test:vscode to prepare native-preview');
 
 export default defineConfig({
   files: '.test-dist/test/**/*.test.js',
@@ -10,8 +11,7 @@ export default defineConfig({
   extensionDevelopmentPath: '.',
   workspaceFolder: 'fixtures/orchestration/orchestration.code-workspace',
   launchArgs: [
-    '--disable-extensions',
-    `--user-data-dir=${join(testDataDirectory, 'user')}`,
+    `--user-data-dir=${join(testDataDirectory, 'profile')}`,
     `--extensions-dir=${join(testDataDirectory, 'extensions')}`,
   ],
   download: {

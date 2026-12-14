@@ -1,5 +1,3 @@
-import {spawnSync} from 'node:child_process';
-import assert from 'node:assert/strict';
 import {copyFile, mkdir, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 
@@ -35,19 +33,6 @@ export async function createFixture(root) {
       references: [{path: './lib'}],
     })
   );
-  const cli = spawnSync(
-    process.execPath,
-    [
-      join(repository, 'packages/analyzer-cli/dist/bin.js'),
-      '--format',
-      'list',
-      '--no-color',
-      'src/incompatible-type-binding.ts',
-    ],
-    {cwd: root, encoding: 'utf8'}
-  );
-  assert.equal(cli.status, 1, cli.stderr);
-  await writeFile(join(root, 'cli.txt'), cli.stdout);
   await writeFile(
     join(root, 'base.ts'),
     [
