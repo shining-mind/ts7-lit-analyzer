@@ -10,7 +10,7 @@ export interface AnalyzerDiagnostic {
   message: string;
   fileName: string;
   range: SourceRange;
-  severity: 'error';
+  severity: 'error' | 'warning';
   sourceTypeText?: string;
   targetTypeText?: string;
 }
