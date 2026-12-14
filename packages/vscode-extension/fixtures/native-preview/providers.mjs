@@ -3,7 +3,7 @@ import {
   interruptRequest,
 } from '../../.test-dist/test/provider-races.js';
 import assert from 'node:assert/strict';
-import {readFile, realpath} from 'node:fs/promises';
+import {realpath, writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import * as vscode from 'vscode';
 
@@ -123,12 +123,24 @@ async function verifyProviders(events) {
   assert.equal(diagnostic.severity, vscode.DiagnosticSeverity.Error);
   const file = 'src/incompatible-type-binding.ts';
   assert.equal(legacy.uri.fsPath, uri(file).fsPath);
-  const cli = await readFile(uri('cli.txt').fsPath, 'utf8');
   assert.equal(
-    cli.split('\n')[0],
-    `${file}:${start.line + 1}:${start.character + 1}–${end.line + 1}:${end.character + 1}  error  ${diagnostic.message}  (${diagnostic.code})`
+    diagnostic.message,
+    `Type '"bad"' is not assignable to 'number'.`
   );
-  console.log('CLI and Problems match');
+  assert.equal(legacy.getText(diagnostic.range), 'count');
+  assert.equal(legacy.isDirty, false);
+  await writeFile(
+    uri('diagnostics.json').fsPath,
+    JSON.stringify({
+      uri: legacy.uri.toString(),
+      start: [start.line, start.character],
+      end: [end.line, end.character],
+      severity: vscode.DiagnosticSeverity[diagnostic.severity].toLowerCase(),
+      code: diagnostic.code,
+      message: diagnostic.message,
+    })
+  );
+
   const mixed = await open('mixed.ts');
   await until('mixed diagnostics', () => findings(mixed).length === 3);
   assert.deepEqual(

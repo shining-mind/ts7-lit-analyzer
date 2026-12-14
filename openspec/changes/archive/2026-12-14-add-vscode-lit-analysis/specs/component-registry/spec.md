@@ -2,13 +2,7 @@
 
 ### Requirement: Discovery-backed registry session
 
-A registry session SHALL compose embedded discovery with a core-owned TS7 context without requiring a manifest. Core SHALL own API client creation, native snapshot lifetime, scope and overlay coordination and disposal. Discovery, registry queries and template checks SHALL use one final program and checker per published snapshot. The registry MUST NOT implement a parallel type model. Server-backed project sessions MAY share a core-owned client within one connection. Connecting to an existing TS7 API pipe SHALL be independent of VS Code and of the presence of open documents.
-
-#### Scenario: Connect before selecting a project
-
-- **WHEN** a Node.js host supplies a compatible TS7 API pipe without a source path
-- **THEN** core returns a connection without selecting a project or acquiring a snapshot
-- **AND** the host can request a default project later or dispose the connection without making a query
+A registry session SHALL compose embedded discovery with a core-owned TS7 context without requiring a manifest. Core SHALL own API client creation, native snapshot lifetime, scope and overlay coordination and disposal. Discovery, registry queries and template checks SHALL use one final program and checker per published snapshot. The registry MUST NOT implement a parallel type model.
 
 #### Scenario: Consumer project session
 
@@ -37,6 +31,23 @@ A registry session SHALL compose embedded discovery with a core-owned TS7 contex
 - **THEN** it refuses new operations immediately, drains pending work, releases discovery and native resources exactly once and closes the shared client last
 - **AND** repeated disposal waits for the same cleanup
 
+#### Scenario: Standalone invocation
+
+- **WHEN** the CLI or another existing consumer creates a registry without an editor connection
+- **THEN** it retains its independent spawned client, overlay operations and disposal semantics without requiring VS Code
+
+## ADDED Requirements
+
+### Requirement: Server-owned registry connections
+
+Server-backed project sessions MAY share a core-owned client within one connection. Connecting to an existing TS7 API pipe SHALL be independent of VS Code and of the presence of open documents.
+
+#### Scenario: Connect before selecting a project
+
+- **WHEN** a Node.js host supplies a compatible TS7 API pipe without a source path
+- **THEN** core returns a connection without selecting a project or acquiring a snapshot
+- **AND** the host can request a default project later or dispose the connection without making a query
+
 #### Scenario: Evict one project on a shared connection
 
 - **WHEN** one resident editor registry is disposed while another still reads its project on the same connection
@@ -47,8 +58,3 @@ A registry session SHALL compose embedded discovery with a core-owned TS7 contex
 
 - **WHEN** a new connection reuses project or snapshot identifiers from a disconnected server
 - **THEN** previous references, caches and pending reads cannot provide evidence for the new session
-
-#### Scenario: Standalone invocation
-
-- **WHEN** the CLI or another existing consumer creates a registry without an editor connection
-- **THEN** it retains its independent spawned client, overlay operations and disposal semantics without requiring VS Code

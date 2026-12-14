@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
+
 import {
   mkdir,
   mkdtemp,
@@ -11,37 +10,30 @@ import {
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {runTests} from '@vscode/test-electron';
 import {
-  downloadAndUnzipVSCode,
-  resolveCliPathFromVSCodeExecutablePath,
-  runTests,
-} from '@vscode/test-electron';
+  nativePreview,
+  repository,
+  configure,
+  installExtensions,
+  ensureLitFixture,
+} from '../../.test-dist/helpers/native-preview.js';
 
 const providers = process.argv.includes('--providers');
-const archive = process.env.NATIVE_PREVIEW_VSIX;
-assert.ok(
-  archive,
-  'Set NATIVE_PREVIEW_VSIX to the pinned native-preview archive.'
-);
-const bytes = await readFile(archive);
-assert.equal(
-  createHash('sha256').update(bytes).digest('hex'),
-  '5c109385db6235fea538c303168266ae54036d839dfd5571c9f59daaea8ccde1',
-  'Expected TypeScriptTeam.native-preview 1.0.2 for darwin-arm64'
-);
-const sdk = resolve(import.meta.dirname, '../../../../node_modules/typescript');
-const executable = await downloadAndUnzipVSCode({
-  version: '1.140.0',
-  cachePath: resolve(import.meta.dirname, '../../.vscode-test'),
-});
+const native = await nativePreview();
+ensureLitFixture();
+const sdk = join(repository, 'node_modules/typescript');
 const root = await mkdtemp(join(tmpdir(), 'lit-native-probe-'));
-const workspace = join(root, 'workspace');
+// The caller can own the saved project and diagnostic report after the host exits.
+const workspace =
+  providers && process.argv[3]
+    ? resolve(process.argv[3])
+    : join(root, 'workspace');
 const second = join(root, 'second');
 const folders = join(root, 'routing.code-workspace');
 const driver = join(root, 'driver');
 const extensionsFlag = `--extensions-dir=${join(root, 'extensions')}`;
 const profile = join(root, 'profile');
-const vsix = join(root, 'native-preview.vsix');
 try {
   await mkdir(join(profile, 'User'), {recursive: true});
   await mkdir(workspace);
@@ -51,7 +43,7 @@ try {
   await writeFile(
     folders,
     JSON.stringify({
-      folders: [{path: 'workspace'}, {path: 'second'}],
+      folders: [{path: workspace}, {path: 'second'}],
     })
   );
   await writeFile(join(workspace, 'shared.ts'), 'export const shared = true;');
@@ -87,7 +79,6 @@ try {
     join(workspace, 'node_modules/lit'),
     'dir'
   );
-  await writeFile(vsix, bytes);
   await writeFile(
     join(driver, 'package.json'),
     JSON.stringify({
@@ -121,29 +112,13 @@ try {
     const {createFixture} = await import('./provider-fixture.mjs');
     await createFixture(workspace);
   }
-  execFileSync(
-    resolveCliPathFromVSCodeExecutablePath(executable),
-    [`--user-data-dir=${profile}`, extensionsFlag, '--install-extension', vsix],
-    {stdio: 'inherit', timeout: 60000}
-  );
+  await installExtensions(root, native);
   for (const bundled of providers ? [false] : [true, false]) {
     const userData = bundled ? join(root, 'bundled') : profile;
-    await mkdir(join(userData, 'User'), {recursive: true});
-    await writeFile(
-      join(userData, 'User', 'settings.json'),
-      JSON.stringify({
-        'js/ts.experimental.useTsgo': true,
-        ...(!bundled ? {'js/ts.tsdk.path': sdk} : {}),
-        'extensions.autoUpdate': 'off',
-        'extensions.autoCheckUpdates': false,
-        'files.autoSave': 'off',
-        'telemetry.telemetryLevel': 'off',
-      })
-    );
-    const settingsPath = join(userData, 'User', 'settings.json');
+    const settingsPath = await configure(userData, bundled ? undefined : sdk);
     const before = await readFile(settingsPath, 'utf8');
     await runTests({
-      vscodeExecutablePath: executable,
+      vscodeExecutablePath: native.executable,
       extensionDevelopmentPath: providers
         ? resolve(import.meta.dirname, '../..')
         : driver,

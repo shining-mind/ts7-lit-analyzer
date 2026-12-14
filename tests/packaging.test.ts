@@ -192,6 +192,21 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
     );
   }
 
+  const extension = join(consumerDirectory, 'node_modules/ts7-lit-extension');
+  for (const file of ['index.js', 'index.d.ts', 'THIRD_PARTY_NOTICES.txt']) {
+    await readFile(join(extension, 'dist', file));
+  }
+
+  for (const directory of [
+    '.test-dist',
+    '.vscode-test',
+    'src',
+    'test',
+    'fixtures',
+  ]) {
+    assert.equal(existsSync(join(extension, directory)), false, directory);
+  }
+
   const discoveryPackage = await import(
     pathToFileURL(
       join(
@@ -397,30 +412,6 @@ customElements.define('packed-element', PackedElement);`,
     /invalid\.ts:3:19–3:24.*no-incompatible-type-binding/
   );
   assert.match(invalid.stdout, /Checked 1 file\. 1 error/);
-
-  const extensionBundle = await readFile(
-    join(workspaceRoot, 'packages/vscode-extension/dist/index.js'),
-    'utf8'
-  );
-  // The extension externalizes workspace packages and TypeScript 7; the bundle
-  // imports the core at runtime rather than inlining the discovery engine.
-  assert.match(extensionBundle, /@ts7-lit-analyzer\/analyzer-core/);
-  assert.doesNotMatch(extensionBundle, /cemAnalyzerTs7PackageVersion/);
-
-  execFileSync('pnpm', ['--filter', 'ts7-lit-extension', 'package:vsix'], {
-    cwd: workspaceRoot,
-    stdio: 'pipe',
-  });
-  const vsixPath = join(
-    workspaceRoot,
-    'packages/vscode-extension/dist/ts7-lit-extension-0.0.0.vsix'
-  );
-  const vsixContents = execFileSync('unzip', ['-l', vsixPath], {
-    encoding: 'utf8',
-  });
-  assert.match(vsixContents, /extension\/package\.json/);
-  assert.match(vsixContents, /extension\/LICENSE/);
-  assert.doesNotMatch(vsixContents, /dist\/test\//);
 });
 
 function findPackageManifest(entryPoint: string): string {

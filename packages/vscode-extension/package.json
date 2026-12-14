@@ -8,13 +8,16 @@
     "url": "https://github.com/shining-mind/ts7-lit-analyzer.git",
     "directory": "packages/vscode-extension"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "BSD-3-Clause",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "engines": {
     "vscode": "^1.140.0"
   },
+  "extensionDependencies": [
+    "TypeScriptTeam.native-preview"
+  ],
   "activationEvents": [
     "onStartupFinished"
   ],
@@ -64,13 +67,19 @@
   },
   "main": "./dist/index.js",
   "scripts": {
-    "build": "rolldown -c && tsc -p tsconfig.build.json",
+    "build": "rolldown -c && tsc -p tsconfig.build.json && pnpm run build:packaging",
     "build:test": "tsc -p tsconfig.json --noEmit false --outDir .test-dist",
-    "typecheck": "tsc -p tsconfig.json",
-    "test:vscode": "pnpm run build:test && vscode-test",
-    "package:vsix": "vsce package --no-dependencies --out dist/ts7-lit-extension-0.0.0.vsix",
-    "test:providers": "pnpm --filter @ts7-lit-analyzer/analyzer-cli... build && pnpm build && pnpm run build:test && node fixtures/native-preview/run.mjs --providers",
-    "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run build:test && node fixtures/native-preview/run.mjs"
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json --noEmit",
+    "test:vscode": "pnpm run build:test && node .test-dist/helpers/native-preview.js --mocha",
+    "build:packaging": "tsc -p test/tsconfig.json",
+    "package:vsix": "vsce package --no-dependencies --out dist",
+    "test:providers": "pnpm --filter ts7-lit-extension... build && pnpm run test:providers:built",
+    "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run build:test && pnpm run build:packaging && pnpm run test:probe",
+    "test:vsix": "node --test .test-dist/packaging/vsix.test.js",
+    "test:installed": "node .test-dist/packaging/installed.js",
+    "test:native": "pnpm run test:probe && pnpm run test:providers:built",
+    "test:providers:built": "pnpm run build:test && node fixtures/native-preview/run.mjs --providers",
+    "test:probe": "node fixtures/native-preview/run.mjs"
   },
   "exports": {
     ".": {

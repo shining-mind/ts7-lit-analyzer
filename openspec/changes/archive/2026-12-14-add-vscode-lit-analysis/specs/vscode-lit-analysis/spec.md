@@ -4,10 +4,10 @@
 
 The extension SHALL publish core errors for eligible tracked project sources in its own diagnostic collection. It SHALL preserve the source URI, UTF-16 range, severity, rule ID and message. It SHALL replace each accepted set, clear obsolete entries, and surface incomplete coverage separately in Output without inventing errors.
 
-#### Scenario: CLI and editor report the same binding
+#### Scenario: The invalid count binding appears in Problems
 
-- **WHEN** the configured legacy fixture opens `incompatible-type-binding.ts` with matching saved content in the CLI and editor
-- **THEN** the extension reports exactly one `no-incompatible-type-binding` error on `count` on line 6, spanning VS Code positions (5, 3) to (5, 8), with the CLI's message
+- **WHEN** the editor opens the saved `incompatible-type-binding.ts` in the configured legacy fixture
+- **THEN** the extension reports exactly one `no-incompatible-type-binding` error on `count` on line 6, spanning VS Code positions (5, 3) to (5, 8), with the message `Type '"bad"' is not assignable to 'number'.`
 - **AND** the numeric binding on line 4 has no error
 
 #### Scenario: Mixed results and source coordinates
