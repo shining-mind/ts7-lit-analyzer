@@ -105,12 +105,104 @@ async function verifySdk(events, after) {
   console.log('Verified selected SDK', sdk.version);
 }
 
+async function verifySeparateRegistration(consumer) {
+  const text = consumer.getText();
+  const hoverPosition = consumer.positionAt(text.indexOf('.readOnly') + 2);
+  const cursor = consumer.positionAt(text.lastIndexOf('.readO') + 6);
+  async function features() {
+    const hovers = await execute(
+      'vscode.executeHoverProvider',
+      consumer.uri,
+      hoverPosition
+    );
+    const list = await execute(
+      'vscode.executeCompletionItemProvider',
+      consumer.uri,
+      cursor
+    );
+    return {
+      info: hovers.find((item) =>
+        item.contents.some((value) =>
+          value.value?.includes('readOnly: boolean')
+        )
+      ),
+      completion: list.items.find(
+        (item) =>
+          item.kind === vscode.CompletionItemKind.Property &&
+          item.label === 'readOnly'
+      ),
+    };
+  }
+
+  async function assertPresent() {
+    await until('separately registered binding', () =>
+      findings(consumer).some(
+        (item) =>
+          item.code === 'no-incompatible-type-binding' &&
+          consumer.getText(item.range) === 'readOnly'
+      )
+    );
+    const {info, completion} = await features();
+    assert.ok(info && completion);
+    assert.equal(consumer.getText(info.range), 'readOnly');
+    const range = completion.range.replacing ?? completion.range;
+    assert.equal(consumer.getText(range), 'readO');
+    assert.ok(range.end.isEqual(cursor));
+  }
+
+  assert.ok(
+    !vscode.workspace.textDocuments.some(
+      (doc) => doc.uri.fsPath === uri('registration.ts').fsPath
+    )
+  );
+  await assertPresent();
+  const registration = await open('registration.ts', vscode.ViewColumn.Two);
+  await host.orchestration.idle();
+  await change(
+    registration,
+    "customElements.define('x-separate', Separate);",
+    '// registration removed'
+  );
+  assert.ok(registration.isDirty);
+  await until('current project after registration removal', () => {
+    const {documents, runtimes} = host.orchestration.snapshot();
+    const tracked = documents.find(
+      (doc) => doc.uri === registration.uri.toString(true)
+    );
+    const runtime = runtimes.find((item) => item.key === tracked?.projectKey);
+    return (
+      tracked?.version === registration.version &&
+      runtime &&
+      !runtime.stale &&
+      !runtime.pending &&
+      runtime.acceptedRevision === runtime.revision &&
+      !findings(consumer).length
+    );
+  });
+  assert.deepEqual(await features(), {info: undefined, completion: undefined});
+
+  await change(
+    registration,
+    '// registration removed',
+    "customElements.define('x-separate', Separate);"
+  );
+  await assertPresent();
+  assert.equal(consumer.getText(), text);
+  await execute('workbench.action.revertAndCloseActiveEditor');
+  await execute('workbench.action.closeAllEditors');
+  console.log(
+    'Import-independent property features passed across registration changes'
+  );
+}
+
 async function verifyProviders(events) {
   const extension = vscode.extensions.getExtension(
     'ts7-lit-analyzer.ts7-lit-extension'
   );
-  const legacy = await open('src/incompatible-type-binding.ts');
+  const consumer = await open('unimported.ts');
   host = await extension.activate();
+  await verifySeparateRegistration(consumer);
+  const legacy = await open('src/incompatible-type-binding.ts');
   await until('legacy diagnostics', () => findings(legacy).length === 1);
   await verifySdk(events, 0);
   const reports = [];

@@ -16,6 +16,19 @@ export async function createFixture(root) {
     ].join('\n')
   );
   await mkdir(join(root, 'src'));
+  await writeFile(
+    join(root, 'registration.ts'),
+    "export class Separate extends HTMLElement { readOnly = false; }\ncustomElements.define('x-separate', Separate);"
+  );
+  await writeFile(
+    join(root, 'unimported.ts'),
+    [
+      "import {html} from 'lit';",
+      "html`<x-separate .readOnly=${'bad'}></x-separate>`;",
+      'html`<x-separate .readO`;',
+    ].join('\n')
+  );
+
   for (const name of ['counter-element.ts', 'incompatible-type-binding.ts']) {
     await copyFile(join(legacy, 'src', name), join(root, 'src', name));
   }
