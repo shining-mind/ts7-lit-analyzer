@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "rootDir": ".",
+    "outDir": "../.test-dist"
+  },
+  "include": ["rule-fixture.ts", "extra/rule.ts"]
+}

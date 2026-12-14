@@ -1,4 +1,9 @@
-import {SymbolFlags} from 'typescript/async';
+import {
+  SymbolFlags,
+  TypeFlags,
+  type Type,
+  type Checker,
+} from 'typescript/async';
 import type {MemberConfiguration} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {BindingContext} from '../binding-context.js';
 import {nodeAt} from './nodes.js';
@@ -37,4 +42,37 @@ export async function conversion(
   const symbol = await checks.checker.getSymbolAtLocation(node);
   const global = await checks.checker.resolveName(name, SymbolFlags.Value);
   return symbol && global?.id === symbol.id ? name : undefined;
+}
+
+export async function incompatibleConversion(
+  type: Type,
+  mode: Conversion,
+  checker: Checker
+) {
+  const types = type.isUnionType() ? await type.getTypes() : [type];
+  let known = false;
+
+  for (const item of types) {
+    if (item.flags & (TypeFlags.Null | TypeFlags.Undefined)) continue;
+    if (
+      item.isErrorType() ||
+      item.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Never) ||
+      item.isTypeParameter()
+    )
+      return false;
+    const family =
+      item.flags & (TypeFlags.String | TypeFlags.StringLiteral)
+        ? 'String'
+        : item.flags & (TypeFlags.Number | TypeFlags.NumberLiteral)
+          ? 'Number'
+          : item.flags & (TypeFlags.Boolean | TypeFlags.BooleanLiteral)
+            ? 'Boolean'
+            : (await checker.isArrayType(item))
+              ? 'Array'
+              : 'Object';
+    if (mode === family) return false;
+    known = true;
+  }
+
+  return known;
 }

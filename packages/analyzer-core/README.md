@@ -107,11 +107,39 @@ Static HTML comments containing the standalone token `@ts-ignore` suppress diagn
 
 HTML recovery retains parser issues. Self-closing syntax on a non-void HTML element still requires its end tag unless that tag is optional. Foreign self-closing elements and unfinished markup do not trigger this check.
 
+### Adding a rule
+
+1. Create `src/template/rules/<rule-id>/rule.ts` and `rule.test.ts`. [The unknown attribute rule](src/template/rules/no-unknown-attribute/rule.ts) shows a binding visitor. [The slot rule](src/template/rules/no-unknown-slot/rule.ts) also requests lazy metadata.
+2. Define the ID, both profile levels and any required metadata. Put the applicability check, diagnostic condition, message and range in the rule. Use `create` for independent visitors that need the current context. Keep mutable state inside that factory so it lasts for one file in one snapshot. Report the document and original UTF-16 range for template findings.
+3. Register the definition in [builtins.ts](src/template/rules/builtins.ts). After building, run `pnpm test:rules` from the repository root.
+
+Write one example per entry in `valid` or `invalid`. The [test helper](test/rule-fixture.ts) registers each example as a separate `node:test` test in each discovery mode (eager and lazy). Each test gets a fresh project with only the rule under test enabled.
+
+```ts
+testRule('no-expressionless-property-binding', {
+  valid: [markup('<input .value=${"ok"}>')],
+  invalid: [
+    {
+      code: markup('<input .[|value|]="text">'),
+      message: "Binding 'value' requires an expression.",
+    },
+  ],
+});
+```
+
+The `[|...|]` syntax comes from TypeScript FourSlash. The helper strips the markers before analysis and expects exactly one diagnostic covering the marked UTF-16 range. In `.[|value|]`, the range covers `value` and excludes the leading dot. A valid example has no markers and must produce no diagnostics.
+
+The [runner](src/template/rule-engine/runner.ts) dispatches file, configuration, registration, element and binding visitors. A `binding` visitor sees the original part. A `write` visitor runs only after structural checks. A `value` visitor receives [shared semantic facts](src/template/semantics/parts.ts) from the current checker.
+
+Use `syntax`, `directive` or `attribute` for synchronous checks that compete for a single diagnostic. Each returns a finding or `undefined`. The first match in registration order owns the cause even when its level is `off`. For example, a nullish value takes precedence over a boolean or complex attribute mismatch. Muting the nullable rule suppresses its message without relabeling the failure. Keep independent checks in visitors so they can coexist.
+
+The [reporter](src/template/rule-engine/reporting.ts) assigns severity and rule ID, suppresses ignored findings and returns sorted, deduplicated diagnostics. The [test-only rule](test/extra/rule.ts) uses the same path without entering the built-in catalog.
+
 ### Targets and conversion
 
 The leased project checker resolves the global `HTMLElementTagNameMap` even with a local shadow. Native writes use the instance property including augmentations and accessible setter parameters. A discovered component member takes precedence, including an unavailable write. The actual component instance supplies inherited DOM members such as `popover`. Missing libraries and conflicting registrations cannot justify a type verdict. A type map alone proves no runtime import.
 
-Only effective reactive mappings supply component conversion. A disabled, state, unresolved or renamed attribute cannot reappear through property spelling. Global attributes can remain independently applicable. [The bounded HTML vocabulary](src/template/rules/targets.ts) includes global text, class, style, slot, data attributes, known ARIA names, boolean presence, `maxlength` → `maxLength` and `readonly` → `readOnly`. Static text and expressions use case-insensitive HTML keyword sets for input and button `type`, textarea `wrap`, `dir`, `translate`, `contenteditable`, `spellcheck` and `draggable`. Component literal unions retain their own case-sensitive conversion. Other platform spellings and SVG are outside verified coverage. Native events use the project event map. Undocumented custom events and slots are open. Literal slots are compared on direct children only.
+Only effective reactive mappings supply component conversion. A disabled, state, unresolved or renamed attribute cannot reappear through property spelling. Global attributes can remain independently applicable. [The bounded HTML vocabulary](src/template/semantics/targets.ts) includes global text, class, style, slot, data attributes, known ARIA names, boolean presence, `maxlength` → `maxLength` and `readonly` → `readOnly`. Static text and expressions use case-insensitive HTML keyword sets for input and button `type`, textarea `wrap`, `dir`, `translate`, `contenteditable`, `spellcheck` and `draggable`. Component literal unions retain their own case-sensitive conversion. Other platform spellings and SVG are outside verified coverage. Native events use the project event map. Undocumented custom events and slots are open. Literal slots are compared on direct children only.
 
 | Inbound evidence  | Ordinary attribute behavior                                                                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -5,7 +5,7 @@
   "type": "module",
   "sideEffects": false,
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p test/tsconfig.json",
     "typecheck": "tsc -p tsconfig.json",
     "test:smoke": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && node --test test/*.test.ts"
   },

@@ -14,7 +14,7 @@ import {
 import {literalNames, staticSubstitutions} from './static-names.js';
 
 import type {BuiltinRuleId} from './rules/builtins.js';
-import type {RuleOptions} from './rules/policy.js';
+import type {RuleOptions} from './rule-engine/policy.js';
 
 export interface TemplateAnalysisOptions
   extends TemplateTagOptions, RuleOptions<BuiltinRuleId> {
