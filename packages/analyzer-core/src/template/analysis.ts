@@ -3,7 +3,6 @@ import {contextFor} from '../project-context.js';
 import {BindingContext, settleAll} from './binding-context.js';
 import {
   classifyLitBindingValue,
-  mayBeLitStaticValue,
   booleanBindingCompatibility,
   eventListenerCompatibility,
 } from './lit-binding.js';
@@ -12,7 +11,6 @@ import type {
   AnalysisIssue,
   DeclarationEvidence,
   DiscoveryOperationOptions,
-  TaggedTemplateRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 import type {AnalyzerDiagnostic, SourceRange} from '../contracts.js';
@@ -25,13 +23,21 @@ import {
   type RegistryView,
 } from '../registry.js';
 import {deepFreeze} from './deep-freeze.js';
-import {scanHtmlPropertyName} from './html-scanner.js';
 import {
-  parseLitTemplate,
-  type LitBindingRecord,
-  type LitTemplateDocument,
-} from './lit-document.js';
+  projectTemplateEdits,
+  type EditableDocument,
+  type EditProjection,
+  type TemplateEdit,
+} from './edit-projection.js';
+import {scanHtmlPropertyName} from './html-scanner.js';
+import type {LitBindingRecord, LitTemplateDocument} from './lit-document.js';
+import type {CssTemplateDocument} from './css-document.js';
 import {mapSourcePosition} from './source-map.js';
+import {
+  TemplateDocumentsCache,
+  type TemplateAnalysisOptions,
+} from './documents.js';
+export type {TemplateAnalysisOptions} from './documents.js';
 
 export interface TemplateAnalysisResult {
   projectId: string;
@@ -41,6 +47,7 @@ export interface TemplateAnalysisResult {
   diagnostics: readonly AnalyzerDiagnostic[];
   issues: readonly AnalysisIssue[];
   documents: readonly LitTemplateDocument[];
+  cssDocuments: readonly CssTemplateDocument[];
 }
 
 export interface PropertyCompletionItem {
@@ -62,6 +69,13 @@ export interface PropertyDefinition {
 }
 
 export interface TemplateAnalysisSession {
+  /** Map one virtual batch to original UTF-16 ranges without changing the source. */
+  projectEdits(
+    result: TemplateAnalysisResult,
+    document: EditableDocument,
+    edits: readonly TemplateEdit[],
+    options?: DiscoveryOperationOptions
+  ): Promise<EditProjection>;
   analyzeFile(
     fileName: string,
     options?: DiscoveryOperationOptions
@@ -84,10 +98,6 @@ export interface TemplateAnalysisSession {
   current(): TemplateAnalysisResult | undefined;
 }
 
-export interface TemplateAnalysisOptions {
-  retentionBound?: number;
-}
-
 export function createTemplateAnalysisSession(
   registry: RegistrySession,
   options: TemplateAnalysisOptions = {}
@@ -95,29 +105,68 @@ export function createTemplateAnalysisSession(
   return new TemplateAnalysisSessionImpl(registry, options);
 }
 
-interface DocumentHistoryEntry {
-  snapshotId: string;
-  document: LitTemplateDocument;
-}
-
 class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
+  private readonly published = new WeakSet<TemplateAnalysisResult>();
   private readonly registry: RegistrySession;
-  private readonly retentionBound: number;
-  private readonly documentHistory = new Map<string, DocumentHistoryEntry>();
-  private retainedSnapshotIds: string[] = [];
+  private readonly cache: TemplateDocumentsCache;
   private currentResult: TemplateAnalysisResult | undefined;
 
   constructor(registry: RegistrySession, options: TemplateAnalysisOptions) {
-    const retentionBound = options.retentionBound ?? 1;
-    if (!Number.isInteger(retentionBound) || retentionBound < 0) {
-      throw new Error('retentionBound must be a non-negative integer.');
-    }
     this.registry = registry;
-    this.retentionBound = retentionBound;
+    this.cache = new TemplateDocumentsCache(options);
   }
 
   current(): TemplateAnalysisResult | undefined {
     return this.currentResult;
+  }
+
+  async projectEdits(
+    result: TemplateAnalysisResult,
+    document: EditableDocument,
+    edits: readonly TemplateEdit[],
+    options?: DiscoveryOperationOptions
+  ): Promise<EditProjection> {
+    if (options?.signal?.aborted) return {ok: false, reason: 'cancelled'};
+    if (
+      !this.published.has(result) ||
+      !('elements' in document
+        ? result.documents.includes(document)
+        : result.cssDocuments.includes(document))
+    )
+      return {ok: false, reason: 'foreign'};
+
+    const view = this.registry.current();
+    if (
+      !view ||
+      view.project.id !== result.projectId ||
+      view.snapshotId !== result.snapshotId ||
+      view.generation !== result.generation
+    )
+      return {ok: false, reason: 'stale'};
+
+    const batch = edits.map(({range, newText}) => ({
+      range: {...range},
+      newText,
+    }));
+    try {
+      const projection = await contextFor(this.registry).read(
+        view,
+        async (access) => {
+          const source = await access.program.getSourceFile(document.fileName);
+          access.assertCurrent();
+          return source && projectTemplateEdits(document, batch, source.text);
+        }
+      );
+
+      if (options?.signal?.aborted) return {ok: false, reason: 'cancelled'};
+      if (!projection || this.registry.current() !== view)
+        return {ok: false, reason: 'stale'};
+      return projection;
+    } catch (error) {
+      if (options?.signal?.aborted) return {ok: false, reason: 'cancelled'};
+      if (this.registry.current() !== view) return {ok: false, reason: 'stale'};
+      throw error;
+    }
   }
 
   async analyzeFile(
@@ -165,28 +214,8 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     );
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
-    const documents: LitTemplateDocument[] = [];
-    const pendingDocuments = new Map<string, LitTemplateDocument>();
-
-    for (const record of records) {
-      const kind = litTemplateKind(record.tag.declaration);
-      if (!kind) continue;
-      const uncertainExpressionIndexes: number[] = [];
-
-      if (kind === 'static-html') {
-        await settleAll(
-          record.expressions.map(async (expression, index) => {
-            const type = await checks.expression(expression.range);
-            if (!type || (await mayBeLitStaticValue(checks.checker, type))) {
-              uncertainExpressionIndexes.push(index);
-            }
-          })
-        );
-      }
-      documents.push(
-        this.documentFor(record, uncertainExpressionIndexes, pendingDocuments)
-      );
-    }
+    const {documents, cssDocuments, pendingDocuments} =
+      await this.cache.prepare(records, checks);
 
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
@@ -202,6 +231,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
 
     const diagnostics: AnalyzerDiagnostic[] = [];
     const issues = documents.flatMap((document) => [...document.issues]);
+    for (const style of cssDocuments) issues.push(...style.issues);
     addUnsupportedBindingIssues(fileName, documents, issues);
     await settleAll(
       documents.flatMap((document) =>
@@ -241,7 +271,7 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
 
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
-    this.publishDocuments(view.snapshotId, pendingDocuments);
+    this.cache.publish(view.snapshotId, pendingDocuments);
     diagnostics.sort(
       (first, second) =>
         first.range.start - second.range.start ||
@@ -255,55 +285,11 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       diagnostics,
       issues,
       documents,
+      cssDocuments,
     });
+    this.published.add(result);
     this.currentResult = result;
     return result;
-  }
-
-  private documentFor(
-    record: TaggedTemplateRecord,
-    uncertainExpressionIndexes: readonly number[],
-    pendingDocuments: Map<string, LitTemplateDocument>
-  ): LitTemplateDocument {
-    const fingerprint = JSON.stringify(
-      {
-        record,
-        uncertainExpressionIndexes: [...uncertainExpressionIndexes].sort(
-          (first, second) => first - second
-        ),
-      },
-      (key, value) =>
-        key === 'projectId' || key === 'snapshotId' ? undefined : value
-    );
-    const key = `${record.fileName}:${fingerprint}`;
-    const cached =
-      this.documentHistory.get(key)?.document ?? pendingDocuments.get(key);
-    if (cached) {
-      pendingDocuments.set(key, cached);
-      return cached;
-    }
-
-    const document = parseLitTemplate(record, {uncertainExpressionIndexes});
-    pendingDocuments.set(key, document);
-    return document;
-  }
-
-  private publishDocuments(
-    snapshotId: string,
-    pendingDocuments: Map<string, LitTemplateDocument>
-  ): void {
-    this.retainedSnapshotIds = [
-      snapshotId,
-      ...this.retainedSnapshotIds.filter((id) => id !== snapshotId),
-    ].slice(0, this.retentionBound + 1);
-    for (const [key, document] of pendingDocuments) {
-      this.documentHistory.set(key, {snapshotId, document});
-    }
-    for (const [key, entry] of this.documentHistory) {
-      if (!this.retainedSnapshotIds.includes(entry.snapshotId)) {
-        this.documentHistory.delete(key);
-      }
-    }
   }
 
   private analysisForFile(
@@ -750,22 +736,6 @@ class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   }
 }
 
-function litTemplateKind(
-  declaration: DeclarationEvidence | undefined
-): 'html' | 'static-html' | undefined {
-  const fileName = declaration?.fileName.replaceAll('\\', '/');
-  if (
-    declaration?.package?.name !== 'lit-html' ||
-    declaration.exportName !== 'html' ||
-    !fileName
-  ) {
-    return undefined;
-  }
-  return fileName.endsWith('/static.d.ts') || fileName.endsWith('/static.js')
-    ? 'static-html'
-    : 'html';
-}
-
 function completionTarget(
   result: TemplateAnalysisResult,
   position: number
@@ -778,7 +748,11 @@ function completionTarget(
     }
   | undefined {
   for (const document of result.documents) {
-    if (document.hasStaticValueUncertainty) continue;
+    if (
+      document.hasStaticValueUncertainty ||
+      document.issues.some((issue) => issue.code === 'cooked-text-unavailable')
+    )
+      continue;
 
     const mapped = mapSourcePosition(document.mappings, position);
     const previous = mapped
@@ -820,6 +794,7 @@ function propertyBindingAt(
     const binding = document.bindings.find(
       (candidate) =>
         candidate.kind === 'property' &&
+        candidate.shape !== 'unknown' &&
         candidate.nameRange &&
         candidate.nameRange.start <= position &&
         position < candidate.nameRange.end
@@ -854,6 +829,12 @@ function addUnsupportedBindingIssues(
             range
           )
         );
+      } else if (
+        binding.elementTagName === 'style' &&
+        binding.name?.toLowerCase() === 'type' &&
+        binding.kind === 'attribute'
+      ) {
+        continue;
       } else if (binding.kind === 'attribute') {
         issues.push(
           issue(
@@ -863,6 +844,11 @@ function addUnsupportedBindingIssues(
             range
           )
         );
+      } else if (
+        binding.kind === 'child' &&
+        binding.elementTagName === 'style'
+      ) {
+        continue;
       } else if (binding.kind === 'child' || binding.kind === 'element') {
         issues.push(
           issue(

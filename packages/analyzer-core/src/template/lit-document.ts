@@ -6,12 +6,14 @@ import type {
   TaggedTemplateRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import {deepFreeze} from './deep-freeze.js';
+import {matchedNames} from './static-names.js';
+import {styleBody, type CssTemplateDocument} from './css-document.js';
 import {
   scanHtmlAttributeValues,
   type HtmlAttributeValueContext,
 } from './html-scanner.js';
 import {
-  buildVirtualTemplate,
+  mapTemplate,
   mapVirtualPosition,
   type SourceMapping,
 } from './source-map.js';
@@ -81,23 +83,48 @@ export function parseLitTemplate(
   record: TaggedTemplateRecord,
   options: LitDocumentOptions = {}
 ): LitTemplateDocument {
+  return parseHtml(record, options).document;
+}
+
+export function parseHtml(
+  record: TaggedTemplateRecord,
+  options: LitDocumentOptions,
+  names?: ReadonlyMap<number, string>
+): {document: LitTemplateDocument; styles: CssTemplateDocument[]} {
   const markers = createExpressionMarkers(record);
-  const virtual = buildVirtualTemplate(record, markers);
+  const virtual = mapTemplate(record, markers, 'html', names);
+  const styles: CssTemplateDocument[] = [];
   const issues = [...virtual.issues];
   const uncertain = new Set(options.uncertainExpressionIndexes ?? []);
 
   for (const expressionIndex of uncertain) {
     const expression = record.expressions[expressionIndex];
-    if (expression) {
+    if (expression && expression.range.start !== expression.range.end) {
       issues.push({
         code: 'static-value-uncertainty',
         message:
-          'A static value may affect the template markup; static literals are not expanded.',
+          'A possible static substitution leaves the template markup uncertain.',
         fileName: record.fileName,
         range: expression.interpolationRange,
       });
     }
   }
+
+  const elements: LitElementRecord[] = [];
+  const bindings: LitBindingRecord[] = [];
+  const document: LitTemplateDocument = {
+    fileName: record.fileName,
+    templateRange: record.range,
+    virtualText: virtual.text,
+    mappings: virtual.mappings,
+    elements,
+    bindings,
+    issues,
+    hasStaticValueUncertainty: uncertain.size > 0,
+  };
+  // A missing segment may have contained a comment or raw-text delimiter.
+  if (issues.some((issue) => issue.code === 'cooked-text-unavailable'))
+    return {styles, document: deepFreeze(document)};
 
   const fragment = parseFragment(virtual.text, {
     sourceCodeLocationInfo: true,
@@ -114,34 +141,28 @@ export function parseLitTemplate(
       });
     },
   });
-  const elements: LitElementRecord[] = [];
-  const bindings: LitBindingRecord[] = [];
   const interpolationMappings = virtual.mappings.filter(
     (mapping) => mapping.kind === 'interpolation'
   );
-  const attributeValueContexts = scanHtmlAttributeValues(virtual.text, markers);
+  const attributeValueContexts = scanHtmlAttributeValues(
+    virtual.text,
+    interpolationMappings
+  );
   visitElements(fragment, (element) => {
     const location = element.sourceCodeLocation;
     if (!location?.startTag) return;
 
     const elementId = `element-${elements.length}`;
-    elements.push({
-      elementId,
-      tagName: element.tagName,
-      range: {start: location.startOffset, end: location.endOffset},
-      startTagRange: {
-        start: location.startTag.startOffset,
-        end: location.startTag.endOffset,
-      },
-      ...(location.endTag
-        ? {
-            endTagRange: {
-              start: location.endTag.startOffset,
-              end: location.endTag.endOffset,
-            },
-          }
-        : {}),
-    });
+    if (
+      element.tagName === 'style' &&
+      !uncertain.size &&
+      !virtual.issues.length
+    ) {
+      const style = styleBody(element, elementId, record, virtual, issues);
+      if (style) styles.push(style);
+    }
+
+    elements.push(elementRecord(element, elementId));
 
     for (const attribute of element.attrs) {
       const attributeLocation = location.attrs?.[attribute.name];
@@ -167,6 +188,16 @@ export function parseLitTemplate(
     }
   });
 
+  if (
+    names?.size &&
+    (issues.some((issue) => issue.code === 'html-parse-error') ||
+      !matchedNames(elements, virtual.mappings, virtual.text))
+  ) {
+    return parseHtml(record, {
+      uncertainExpressionIndexes: [...uncertain, ...names.keys()],
+    });
+  }
+
   addFallbackAttributeBindings(
     record,
     virtual.text,
@@ -184,27 +215,47 @@ export function parseLitTemplate(
     elements,
     uncertain
   );
-  if (uncertain.size > 0) {
+  if (uncertain.size > 0 || virtual.issues.length) {
     for (const binding of bindings) {
-      if (binding.expressionIndexes.length > 0) {
+      if (
+        (uncertain.size > 0 && binding.expressionIndexes.length > 0) ||
+        binding.expressionRanges.some((range) => range.start === range.end)
+      ) {
         binding.shape = 'unknown';
       }
     }
   }
 
-  return deepFreeze({
-    fileName: record.fileName,
-    templateRange: record.range,
-    virtualText: virtual.text,
-    mappings: virtual.mappings,
-    elements,
-    bindings,
-    issues,
-    hasStaticValueUncertainty: uncertain.size > 0,
-  });
+  return {styles, document: deepFreeze(document)};
 }
 
-function visitElements(
+export function elementRecord(
+  element: DefaultTreeAdapterTypes.Element,
+  elementId: string
+): LitElementRecord {
+  const location = element.sourceCodeLocation!;
+  if (!location.startTag)
+    throw new Error('Expected a source-backed start tag.');
+  return {
+    elementId,
+    tagName: element.tagName,
+    range: {start: location.startOffset, end: location.endOffset},
+    startTagRange: {
+      start: location.startTag.startOffset,
+      end: location.startTag.endOffset,
+    },
+    ...(location.endTag
+      ? {
+          endTagRange: {
+            start: location.endTag.startOffset,
+            end: location.endTag.endOffset,
+          },
+        }
+      : {}),
+  };
+}
+
+export function visitElements(
   node: DefaultTreeAdapterTypes.ParentNode,
   visit: (element: DefaultTreeAdapterTypes.Element) => void
 ): void {

@@ -7,7 +7,7 @@ import type {
 import {HtmlScanner} from './html-scanner.js';
 
 export type SourceMappingKind =
-  'exact' | 'enclosing' | 'boundary' | 'interpolation';
+  'exact' | 'enclosing' | 'boundary' | 'interpolation' | 'static-name';
 
 export interface SourceMapping {
   kind: SourceMappingKind;
@@ -37,10 +37,19 @@ export function buildVirtualTemplate(
   record: TaggedTemplateRecord,
   markers: readonly string[]
 ): VirtualTemplate {
+  return mapTemplate(record, markers, 'html');
+}
+
+export function mapTemplate(
+  record: TaggedTemplateRecord,
+  markers: readonly string[],
+  language: 'html' | 'css',
+  names?: ReadonlyMap<number, string>
+): VirtualTemplate {
   let text = '';
   const mappings: SourceMapping[] = [];
   const issues: AnalysisIssue[] = [];
-  const scanner = new HtmlScanner();
+  const scanner = language === 'html' ? new HtmlScanner() : undefined;
 
   if (markers.length !== record.expressions.length) {
     issues.push({
@@ -53,7 +62,11 @@ export function buildVirtualTemplate(
 
   for (let index = 0; index < record.staticSegments.length; index++) {
     const segment = record.staticSegments[index]!;
-    if (segment.cookedText === undefined) {
+    if (
+      segment.cookedText === undefined ||
+      segment.cookedText.length > segment.rawText.length ||
+      hasInvalidEscape(segment.rawText)
+    ) {
       issues.push({
         code: 'cooked-text-unavailable',
         message: 'The cooked template segment is unavailable.',
@@ -63,24 +76,34 @@ export function buildVirtualTemplate(
     } else {
       const virtualStart = text.length;
       text += segment.cookedText;
-      scanner.write(segment.cookedText);
+      scanner?.write(segment.cookedText);
       mappings.push(...mapStaticSegment(segment, virtualStart));
     }
 
     const expression = record.expressions[index];
     const marker = markers[index];
     if (expression && marker !== undefined) {
+      if (expression.range.start === expression.range.end) {
+        issues.push({
+          code: 'incomplete-template-expression',
+          message: 'The interpolation requires an expression.',
+          fileName: record.fileName,
+          range: expression.interpolationRange,
+        });
+      }
+
       const nextSegment = record.staticSegments[index + 1];
-      const attribute = scanner.attributeValueContext();
+      const attribute = scanner?.attributeValueContext();
       const needsSeparator =
         nextSegment?.cookedText?.startsWith('/>') === true &&
         attribute !== undefined &&
         attribute.quote === undefined;
       const virtualStart = text.length;
-      text += marker;
-      scanner.write(marker);
+      const name = names?.get(index);
+      text += name ?? marker;
+      scanner?.write(name ?? marker);
       mappings.push({
-        kind: 'interpolation',
+        kind: name ? 'static-name' : 'interpolation',
         virtualRange: {start: virtualStart, end: text.length},
         sourceRange: expression.interpolationRange,
         expressionRange: expression.range,
@@ -90,7 +113,7 @@ export function buildVirtualTemplate(
       if (needsSeparator && nextSegment) {
         const separatorStart = text.length;
         text += ' ';
-        scanner.write(' ');
+        scanner?.write(' ');
         mappings.push({
           kind: 'boundary',
           sourceRange: {
@@ -104,6 +127,23 @@ export function buildVirtualTemplate(
   }
 
   return {text, mappings, issues};
+}
+
+// The TS7 preview can return the raw text as cooked text for invalid escapes.
+export function hasInvalidEscape(raw: string): boolean {
+  for (let i = raw.indexOf('\\'); i >= 0; i = raw.indexOf('\\', i + 1)) {
+    const code = raw[++i];
+    if (code === undefined || /[1-9]/.test(code)) return true;
+    if (code === '0' && /\d/.test(raw[i + 1] ?? '')) return true;
+    if (code === 'x' && !/^[\da-f]{2}/i.test(raw.slice(i + 1))) return true;
+    if (code === 'u') {
+      const match = /^(?:[\da-f]{4}|\{([\da-f]+)\})/i.exec(raw.slice(i + 1));
+      if (!match || (match[1] && Number.parseInt(match[1], 16) > 0x10ffff))
+        return true;
+    }
+  }
+
+  return false;
 }
 
 function mapStaticSegment(
@@ -243,7 +283,7 @@ function mapStaticSegment(
 
 function templateEscapeLength(raw: string): number {
   const match =
-    /^\\(?:\r\n|\r|\n|\u2028|\u2029|x[\dA-Fa-f]{2}|u\{[\dA-Fa-f]+\}|u[\dA-Fa-f]{4}|.)/.exec(
+    /^\\(?:\r\n|\r|\n|\u2028|\u2029|x[\dA-Fa-f]{2}|u\{[\dA-Fa-f]+\}|u[\dA-Fa-f]{4}|.)/u.exec(
       raw
     );
   return match?.[0].length ?? 1;
@@ -293,6 +333,22 @@ function pushMapping(mappings: SourceMapping[], mapping: SourceMapping): void {
     return;
   }
   mappings.push(mapping);
+}
+
+/** Find the segment containing a character, skipping zero-width boundaries at its offset. */
+export function virtualCharacterIndex(
+  mappings: readonly SourceMapping[],
+  offset: number
+) {
+  let low = 0;
+  let high = mappings.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (mappings[middle]!.virtualRange.end <= offset) low = middle + 1;
+    else high = middle;
+  }
+
+  return low;
 }
 
 export function mapVirtualPosition(
