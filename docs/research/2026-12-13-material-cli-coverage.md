@@ -1,6 +1,6 @@
 # Material Web binding coverage in the TS7 and legacy CLIs
 
-**Date:** 2026-12-13  
+**Date:** 2026-12-13
 **Status:** The tables record the original [#24](https://github.com/shining-mind/ts7-lit-analyzer/issues/24) run at [`25ce097`](https://github.com/shining-mind/ts7-lit-analyzer/commit/25ce097c3191411a03a235a304d6c440e4b5eb85). The 2026-12-14 update reports the results after the registry and template changes.
 
 ## Purpose and conclusions

@@ -1,6 +1,6 @@
 # How Material Web imports its own components
 
-**Date:** 2026-12-14  
+**Date:** 2026-12-14
 **Status:** Verified import structure for `@material/web@2.5.0` at [`25ce097`](https://github.com/shining-mind/ts7-lit-analyzer/commit/25ce097c3191411a03a235a304d6c440e4b5eb85). The proposed lookup strategy for [#54](https://github.com/shining-mind/ts7-lit-analyzer/issues/54) remains unmeasured.
 
 ## Purpose and conclusions
