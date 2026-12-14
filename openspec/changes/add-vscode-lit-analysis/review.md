@@ -202,3 +202,79 @@ The implementation addresses the three findings above. Independent re-review rem
 Three consecutive `test:providers` runs passed with VS Code 1.140.0, native-preview 1.0.2 and TypeScript 7.1.0-beta on macOS arm64. Both `probe:native-preview` and `test:providers` passed again in the final checks. See [commands and evidence](../../../docs/research/2026-12-13-native-preview.md). These are development-host results. Installed VSIX verification remains in PR 3.
 
 The full `pnpm test` run passed 555 tests including 46 Extension Development Host tests. Three existing legacy tests were skipped. Build, type checking, lint, formatting, strict OpenSpec validation and `git diff --check` passed. Tasks 4.1, 4.2 and 4.6 were checked again after the native scenarios passed.
+
+# VS Code vertical slice: PR 3 implementation review
+
+Date: 2026-12-14
+
+## Scope and verdict
+
+Reviewed tasks 5.1–6.2 against the working tree based on `636babc`: bundled production packaging, release-artifact verification, independent installed-host execution, integration with the named suites, final issue criteria, and performance comparison.
+
+**Pass. No PR 3 review findings.** The intentional change from a staged `pnpm deploy` closure to one Rolldown bundle is reflected consistently in the proposal, design, delta requirement, tasks, and user documentation. The recorded native-preview and installed-artifact runs cover the remaining #25 behavior. Independent native execution was not available in this review environment, as detailed below.
+
+## Verified implementation
+
+- Rolldown emits one ESM production entry containing the workspace analyzer/discovery code, the pinned TypeScript JavaScript client, and runtime dependencies. Only `vscode` and Node built-ins remain external. The native compiler is not copied into the product; the independently selected SDK supplies it to native-preview.
+- The manifest declares `TypeScriptTeam.native-preview`. The packager stages only the entry, license, notices, manifest, and guide; rejects links; checks the staged and extracted contents; and verifies the actual VSIX extension-dependency manifest entry.
+- Static and dynamic imports plus CommonJS require forms are parsed and restricted to host externals. Negative cases reject an external TypeScript import, missing vendored `vscode-jsonrpc` attribution, a missing native-preview declaration, and links in the deployment.
+- The installed test uses an independent driver outside the repository, installs the exact archive into a temporary extensions directory, copies the fixture and SDK to separate temporary roots, clears Node resolution overrides, and rejects links in the fixture, SDK, and installed extensions. The driver proves both extension paths, the copied SDK, CLI-matched diagnostics, hover, definition, completion, and unsaved diagnostic removal without exposing the development-only testing API.
+- Root smoke/preflight ordering preserves the accepted aggregator contract. Packaging and editor suites use independent temporary profiles; the packaging suite includes negative deployment checks and the installed product, while `test:e2e` includes orchestration, the native probe, and production providers. Missing or mismatched native-preview prerequisites fail explicitly.
+- The recorded installed run and the reviewed PR 1/2 evidence map to all six #25 acceptance criteria. No blocker is presented as a successful unsupported scenario.
+
+## Independent performance comparison
+
+Ran `pnpm perf template edit large large-edit large-member` serially on the same Node 26.12.1 / macOS arm64 machine, first in a detached clean worktree at the pre-runtime-change base `c835636`, then on the current tree. Both runs passed all semantic and cache assertions.
+
+Request counts were unchanged in every reported operation, transferred bytes did not increase, and source-file counters were stable. Cold/warm medians, variability, and available p95 values did not cross the guide's repeat/investigation thresholds; observed improvements are not treated as guaranteed budgets. Raw timing tables remain in terminal output rather than version control. The temporary baseline worktree was removed after the comparison.
+
+## Checks run during this review
+
+- `pnpm build` — passed as part of the performance command and the root smoke run.
+- `pnpm typecheck`, `pnpm lint`, and `pnpm format:check` — passed.
+- `pnpm exec openspec validate --all --strict` — 8 items passed.
+- `pnpm --filter ts7-lit-extension package:vsix` — passed; the resulting archive contained the expected seven files and one bundled production entry.
+- `node --test tests/packaging.test.ts` — the standalone offline consumer passed.
+- The `pnpm test` smoke phase passed 78 core, 15 CLI, and 4 workspace tests. The command then stopped at the explicit native-preview preflight because `NATIVE_PREVIEW_VSIX` was unavailable; the parallel baseline, discovery, registry, packaging, and e2e phases did not run in this review.
+- `git diff --check` — passed.
+
+## Verification limits
+
+Without `NATIVE_PREVIEW_VSIX`, the reviewer could not independently execute the new `test:vsix` installed case, `test:e2e`, or a complete root `pnpm test`. The final verdict relies on the executable drivers and the implementer's recorded successful native-preview and installed-VSIX runs for those environment-dependent scenarios. This is a verification limitation, not a passing local result for those commands.
+
+No implementation files were changed during this review; only this report was appended.
+
+## Reviewer re-review after the PR 3 rework — 2026-12-14
+
+**Pass. No findings in the substantially reworked PR 3 implementation.** This section supersedes the staging-specific details in the initial PR 3 review; the environment limitation remains.
+
+- **Direct packaging is intact.** The extension now uses `.vscodeignore` and `vsce package --no-dependencies` directly. An independently built default VSIX contained exactly the manifest, VSIX metadata, converted `LICENSE.txt`, README, bundled `dist/index.js`, and `dist/THIRD_PARTY_NOTICES.txt`. The original workspace dependency metadata may remain in the manifest because runtime imports are bundled and dependency traversal is disabled. The new `.npmignore` also keeps development sources and fixtures out of the packed extension.
+- **Negative verification remains effective.** The VSIX test successfully rejected an external `typescript/async` import, missing `vscode-jsonrpc` attribution, removal of the native-preview dependency, and a deployment link. It also checked the real extension-dependency entry in `extension.vsixmanifest`. These cases execute against the direct-vsce archive rather than the superseded custom staging helper.
+- **CLI independence and parity are now separated correctly.** Extension scripts build only the extension and its dependencies; provider and installed drivers assert the expected diagnostic directly and neither invokes nor reads the CLI. The root `tests/cli-vscode-parity.test.ts` owns the cross-product comparison, retains a caller-owned saved project and structured Problems report, invokes the declared CLI binary on that same project, and checks status, URI, position-base conversion, severity, rule, message, and exact summary output. Root `test:e2e` includes this comparison after the orchestration and native probe phases.
+- **Installed isolation remains intact.** The independent driver still proves temporary extension and SDK paths, absence of the testing API, the exact known Problems error, hover, definition, completion, and unsaved correction without any CLI setup. The harness continues to clear Node resolution overrides and reject external links.
+- The OpenSpec proposal, design, package-testing delta, VS Code delta, tasks, and guides consistently describe direct packaging and repository-owned parity. Moving the CLI comparison out of the extension does not weaken the overall comparison; it makes the package boundary explicit.
+
+Checks rerun against the reworked tree:
+
+- `pnpm build` and `pnpm --filter ts7-lit-extension package:vsix` — passed; archive contents were independently listed and matched the seven expected files.
+- `node --test packages/vscode-extension/.test-dist/packaging/vsix.test.js` — prerequisite and all four corruption checks passed; only the installed subtest failed because `NATIVE_PREVIEW_VSIX` was unavailable. The command is therefore not reported as passing overall.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, and `node --test tests/packaging.test.ts` — passed.
+- `pnpm exec openspec validate --all --strict` — 8 items passed.
+- Root `pnpm test` — smoke/build passed with 78 core, 15 CLI, and 4 workspace tests, then stopped at the required native-preview preflight. No complete-suite pass is claimed.
+- `git diff --check` — passed.
+
+The performance comparison in the preceding section remains applicable: this rework changes packaging, fixtures, test ownership, and documentation, not analyzer or server runtime code. No duplicate benchmark was run. Independent native-preview, installed-artifact, root parity, and complete-suite execution still require the pinned archive and are not certified by this local re-review; the implementer's recorded successful runs remain the evidence for those scenarios.
+
+No implementation files were changed during this follow-up; only this report was appended.
+
+## PR 3 implementation follow-up — 2026-12-14
+
+After the review, the packaging command was simplified to `vsce package --no-dependencies --out dist`. The [release file list](../../../packages/vscode-extension/.vscodeignore) selects the bundle, notices and license alongside the manifest and guide. There is no staging directory or manifest rewrite. The [archive tests](../../../packages/vscode-extension/test/packaging/vsix.test.ts) check the extracted files and imports, exercise the four broken deployments and install the original archive. The separate npm consumer test checks that the npm package includes declarations and excludes test infrastructure.
+
+The implementer reran `pnpm test` with the pinned Native Preview archive on macOS arm64. All 562 tests passed with three existing legacy skips. The provider and restart checks passed. A separate `package:vsix` followed by `test:installed` verified the final seven-file archive with the original workspace metadata present. The [installed driver](../../../packages/vscode-extension/test/packaging/installed-driver.ts) confirmed CLI diagnostic parity, hover, definition, completion and unsaved correction in an isolated profile. These results supplement the reviewer's findings above.
+
+## PR 3 follow-up — independent extension tests
+
+On 14 December 2026 the [root parity test](../../../tests/cli-vscode-parity.test.ts) took ownership of running the analyzer CLI and comparing its output with the development host's Problems report. The provider and installed drivers each verify the expected error directly. This supersedes the earlier description of the installed driver comparing against CLI output.
+
+The implementer created a temporary workspace containing only discovery, core and the extension, installed dependencies offline with the frozen lockfile and reused the pinned editor download and Lit fixture dependencies. With no `packages/analyzer-cli` directory, `pnpm --filter ts7-lit-extension test:providers` and `pnpm --filter ts7-lit-extension test:vsix` both passed. In the complete workspace, `pnpm test:parity` and `pnpm test` passed, as did a separate installation check of the final VSIX.

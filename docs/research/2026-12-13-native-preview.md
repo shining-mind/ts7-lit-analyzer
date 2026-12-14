@@ -45,7 +45,7 @@ The probe calls the router and registry directly.
 
 Updated 14 December 2026.
 
-From the same checkout and shell with `NATIVE_PREVIEW_VSIX` set as above, run `pnpm --filter ts7-lit-extension test:providers`. The [provider driver](../../packages/vscode-extension/fixtures/native-preview/providers.mjs) launches the product from its development directory. The [fixture](../../packages/vscode-extension/fixtures/native-preview/provider-fixture.mjs) also runs the built CLI on the same saved input.
+From the same checkout and shell with `NATIVE_PREVIEW_VSIX` set as above, run `pnpm --filter ts7-lit-extension test:providers`. The [provider driver](../../packages/vscode-extension/fixtures/native-preview/providers.mjs) launches the product from its development directory. The [fixture](../../packages/vscode-extension/fixtures/native-preview/provider-fixture.mjs) creates the configured project. The driver checks the expected diagnostic directly.
 
 Verified on the PR 2 branch based on `6f21ce5` with VS Code 1.140.0, Native Preview 1.0.2 and TypeScript 7.1.0-beta. The selected SDK package path and version matched before and after restart.
 
@@ -62,4 +62,18 @@ The [race scenarios](../../packages/vscode-extension/src/test/provider-races.ts)
 - An explicit VS Code cancellation token cancels a hover after the checker has computed the answer. A separate command receives a delayed response after a component change. Neither returns the old property.
 - The driver closes the extension's API connection with a project and hover pending, then verifies a new project key and correct results without another SDK initialization. It repeats the scenario with an actual server restart. Both pending hover responses are inspected.
 
-The separate `pnpm build && pnpm test:e2e` suite controls synchronization lag, cancellation and out-of-order work. These checks cover development activation. Installed product VSIX verification is still pending.
+After moving the comparison to [root tests](../../tests/cli-vscode-parity.test.ts), `pnpm build && pnpm test:parity` verified the same file, UTF-16 range, severity, rule and message with the CLI binary and a real Problems report. The integration test owns the temporary project and runs the CLI after the development host exits. `pnpm test:e2e` includes this run alongside the orchestration tests and compatibility probe.
+
+## Installed VSIX verification
+
+Updated 14 December 2026 on `feat/vscode-vsix-25` based on `636babc`, with the same pinned VS Code, Native Preview and SDK. Set `NATIVE_PREVIEW_VSIX` as above and run from the repository root.
+
+```sh
+pnpm --filter ts7-lit-extension... build
+pnpm --filter ts7-lit-extension package:vsix
+pnpm --filter ts7-lit-extension test:installed
+```
+
+`vsce` packages the extension directly using the [release file list](../../packages/vscode-extension/.vscodeignore). The [archive tests](../../packages/vscode-extension/test/packaging/vsix.test.ts) verify the extracted entry, dependency declaration and notices. The package manifest retains its workspace dependency metadata. The installed extension resolves all analyzer code from the bundle. The [installer](../../packages/vscode-extension/test/packaging/installed.ts) copies the Lit fixture and SDK under separate temporary roots and clears Node resolution overrides for the host. The SDK supplies the native executable for Native Preview. It is outside both the fixture and product.
+
+The [independent driver](../../packages/vscode-extension/test/packaging/installed-driver.ts) verified that both extensions came from the temporary extensions directory and that the running SDK used the copied 7.1.0-beta package. The driver checked the expected error on `count` at zero-based 5:3–5:8 directly in Problems. Hover returned `count: number`, definition opened the component, an unsaved correction cleared the diagnostic and completion replaced `co`. The development suite retains the cross-document, cancellation and restart checks. This run establishes compatibility only for the tested macOS arm64 combination.

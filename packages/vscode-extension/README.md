@@ -1,6 +1,6 @@
 # TypeScript 7 Lit Extension
 
-The development extension uses the TypeScript server already running in VS Code. It reports Lit property, boolean attribute and event binding errors in **Problems**. For property names it offers completion, hover with the current type and documentation, and Go to Definition, including inherited properties. These features cover the [core's supported Lit subset](../../docs/parity.md). CSS, fixes and full legacy rule parity remain outside this scope.
+The extension uses the TypeScript server already running in VS Code. It reports Lit property, boolean attribute and event binding errors in **Problems**. For property names it offers completion, hover with the current type and documentation, and Go to Definition, including inherited properties. These features cover the [core's supported Lit subset](../../docs/parity.md). CSS, fixes and full legacy rule parity remain outside this scope.
 
 ## Setup
 
@@ -44,6 +44,22 @@ pnpm --filter ts7-lit-extension probe:native-preview
 pnpm --filter ts7-lit-extension test:providers
 ```
 
-The probe checks SDK rejection, connection, routing and lifetime directly. The provider suite loads this development extension with Native Preview in isolated profiles, compares CLI and Problems, exercises the editor commands, then verifies edits, lagging snapshots, cancellation, stale replies, pipe loss, restart, revert, save and close. A missing or mismatched archive fails verification.
+The probe checks SDK rejection, connection, routing and lifetime directly. The provider suite loads this development extension with Native Preview in isolated profiles, checks the expected binding error in Problems, exercises the editor commands, then verifies edits, lagging snapshots, cancellation, stale replies, pipe loss, restart, revert, save and close. A missing or mismatched archive fails verification.
 
-`pnpm build && pnpm test:e2e` runs the separate host tests with external extensions disabled, including controlled races and synchronization lag. Run the two commands above explicitly for real server coverage. Installation of a self-contained product VSIX remains part of [#25](https://github.com/shining-mind/ts7-lit-analyzer/issues/25).
+The extension tests run independently of the analyzer CLI. After a workspace build, `pnpm test:e2e` runs the Mocha orchestration tests, connection probe and [root parity test](../../tests/cli-vscode-parity.test.ts). The parity test runs the provider suite once and compares its Problems report with CLI output on the same saved project.
+
+## Build and verify the installed VSIX
+
+From the repository root with the same archive setting, run the following commands. Building cleans `dist/`, so package after the last build.
+
+```sh
+pnpm --filter ts7-lit-extension... build
+pnpm --filter ts7-lit-extension package:vsix
+pnpm --filter ts7-lit-extension test:installed
+```
+
+The default artifact is `packages/vscode-extension/dist/ts7-lit-extension-0.0.0.vsix`. For a custom path, pass `--out /absolute/path/to/extension.vsix` to `package:vsix` and the same path as a positional argument to `test:installed`. Packaging calls `vsce package --no-dependencies` directly in the extension directory. `.vscodeignore` selects the release files. The archive tests use `unzip`. Rolldown bundles the analyzer, discovery, the TypeScript 7 JavaScript client and their runtime dependencies. The VSIX contains the licenses and one JavaScript entry. VS Code supplies `vscode` and Node built-ins. Native Preview provides the server using the selected SDK.
+
+The installed test copies the fixture and SDK into separate temporary directories and installs both extensions into a clean profile. Only an independent driver runs in development mode. It checks the installed paths and selected SDK, checks the exact diagnostic in Problems, exercises hover, definition and completion, and corrects the error without saving. The test removes its profile on exit.
+
+`pnpm test:packaging` after a build verifies offline npm consumers, builds a temporary VSIX, checks rejection of incomplete artifacts and runs the installed test. Root `pnpm test` includes both packaging and editor suites.

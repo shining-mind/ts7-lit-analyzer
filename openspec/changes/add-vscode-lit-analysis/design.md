@@ -71,9 +71,15 @@ Reassociate tracked documents and schedule initial reconciliation after recovery
 
 ### 6. Verify the installed extension independently
 
-Stage a production closure in a temporary directory with `pnpm deploy --prod` for `ts7-lit-extension` and the workspace's pinned pnpm layout. Verify the deploy mode against the actual workspace settings. Materialize runtime paths inside staging, include licenses and the required TS API modules, and reject links escaping staging. Preserve `vscode` and Node built-ins as host externals. Declare `TypeScriptTeam.native-preview` in `extensionDependencies`. Package only the staged contents with vsce, adjusting the current blanket `node_modules/` exclusion. Using `--no-dependencies` is safe only after explicitly staging and verifying that closure.
+Follow the [VS Code bundling guidance](https://code.visualstudio.com/api/working-with-extensions/bundling-extension). Produce a single desktop ESM entry with Rolldown. Include the workspace packages, the pinned TypeScript JavaScript client, AST and filesystem support, and their runtime dependencies. Preserve only `vscode` and Node built-ins as host externals. Native Preview supplies the server through the selected SDK. Declare `TypeScriptTeam.native-preview` in `extensionDependencies`. Loading a second set of TypeScript JavaScript modules from that SDK could mix incompatible runtime objects.
+
+Use `.vscodeignore` to select release files and run `vsce package --no-dependencies` directly in the extension directory. Exclude `node_modules`, source maps, the platform compiler and development fixtures. The packaging tests extract the archive into a temporary directory, reject links and verify the bundle imports, manifest, third-party notices and licenses. The original workspace dependency metadata is retained in the manifest. The installed entry must load with only host externals.
 
 Run the archive in an isolated installed-extension profile with a separate test driver, clean project and pinned external prerequisites. Confirm the activated extension path belongs to the installation. Do not load the target via `extensionDevelopmentPath` in this test. Clear workspace module lookup overrides and test with the checkout unavailable to runtime resolution. Keep the real development-host suite as a separate test. Preserve independently runnable packaging and editor commands with separate temporary directories for parallel execution.
+
+### 7. Compare diagnostics at the repository boundary
+
+Both extension drivers check the known saved binding directly against its expected error. The development driver can leave its generated project and a structured Problems report in a caller-owned temporary directory. The root [parity test](../../../tests/cli-vscode-parity.test.ts) runs the CLI through its declared binary on that same saved file and configuration. It checks the exit status and compares the file, UTF-16 span, severity, rule and message after converting the position base. Only the root test handles CLI formatting. The root editor suite reuses this provider run. The installed extension suite requires only the extension build, its fixture and the pinned editor prerequisites.
 
 ## Risks / Trade-offs
 
