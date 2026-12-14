@@ -7,6 +7,8 @@ import {
   AnalysisCapability,
   cemAnalyzerTs7PackageVersion,
   type DiscoveryResult,
+  type MemberConfiguration,
+  type MemberOptionEvidence,
   type WebComponentRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
@@ -87,6 +89,35 @@ test('exports CEM-composed records with separate semantic evidence', () => {
   assert.deepEqual(result.components[0].declaration.cssProperties, [
     {name: '--text-color', syntax: '<color>', default: 'black'},
   ]);
+});
+
+test('configuration evidence round trips independently of checker references', () => {
+  const source = '🌐 @property({converter: () => secret()})';
+  const option: MemberOptionEvidence = {
+    name: 'converter',
+    range: {start: source.indexOf('()'), end: source.indexOf('}')},
+    value: {kind: 'function'},
+  };
+  const configuration: MemberConfiguration = {
+    memberName: 'count',
+    strategy: 'lit',
+    origin: 'decorator',
+    fileName: component.declarationEvidence.fileName,
+    range: {start: source.indexOf('@'), end: source.length},
+    attribute: {kind: 'default', name: 'count'},
+    options: [option],
+  };
+  const record: WebComponentRecord = {
+    ...component,
+    memberConfigurations: [configuration],
+  };
+  const json = JSON.stringify(record);
+  assert.deepEqual(JSON.parse(json), record);
+  assert.equal(
+    source.slice(option.range.start, option.range.end),
+    '() => secret()'
+  );
+  assert.doesNotMatch(json, /secret|checker|nativeType/);
 });
 
 test('encodes capability completeness as mutually exclusive bit masks', () => {

@@ -351,3 +351,168 @@ export declare function property(options?: {attribute?: string | boolean; reflec
     }
   );
 });
+
+test('keeps attribute spelling, explicit defaults and conversion syntax across Lit forms', async () => {
+  const options = `{'attribute': 'readonly', reflect: true, type: String, converter: codecs.flag}`;
+  const source = dedent`
+    import {LitElement} from 'lit';
+    import {property, state} from 'lit/decorators';
+    const String = () => { throw Error('shadowed'); };
+    class Decorated extends LitElement {
+      @property(${options}) readOnly = true;
+      @property() someURL = '';
+      @state() noAttr = true;
+    }
+    class Static extends LitElement {
+      static properties = {'readOnly': ${options}, someURL: {attribute: true}, noAttr: {attribute:false}};
+    }
+    class Getter extends LitElement {
+      static get properties() {
+        return {readOnly: ${options}, someURL: {}, noAttr: {state: true, attribute:'ignored'}};
+      }
+    }
+    class Compiled extends LitElement {}
+    __decorate([property(${options})], Compiled.prototype, 'readOnly', void 0);
+    __decorate([property({})], Compiled.prototype, 'someURL', void 0);
+    __decorate([state()], Compiled.prototype, 'noAttr', void 0);
+  `;
+  await withProject(
+    {
+      '/virtual/index.ts': source,
+      [litPackage[0]]: litPackage[1],
+      [litDeclarations[0]]: litDeclarations[1],
+      [decoratorDeclarations[0]]: decoratorDeclarations[1],
+    },
+    async ({program, checker, sourceFile}) => {
+      const fragments = await collectFrameworkMetadata({
+        program,
+        checker,
+        sourceFiles: [sourceFile],
+      });
+      assert.equal(fragments.length, 4);
+      for (const fragment of fragments) {
+        assert.deepEqual(fragment.attributes, [
+          {name: 'readonly', fieldName: 'readOnly'},
+          {name: 'someurl', fieldName: 'someURL'},
+        ]);
+        assert.deepEqual(fragment.members[0], {
+          kind: 'field',
+          name: 'readOnly',
+          attribute: 'readonly',
+          reflects: true,
+        });
+        const [read, enabled, disabled] = fragment.memberConfigurations!;
+        assert.deepEqual(read.attribute, {kind: 'explicit', name: 'readonly'});
+        assert.deepEqual(enabled.attribute, {kind: 'default', name: 'someurl'});
+        assert.deepEqual(disabled.attribute, {kind: 'disabled'});
+        assert.deepEqual(
+          read.options.map(({name, range, value}) => [
+            name,
+            source.slice(range.start, range.end),
+            value,
+          ]),
+          [
+            ['attribute', "'readonly'", {kind: 'literal', value: 'readonly'}],
+            ['reflect', 'true', {kind: 'literal', value: true}],
+            ['type', 'String', {kind: 'reference', name: 'String'}],
+            [
+              'converter',
+              'codecs.flag',
+              {kind: 'reference', name: 'codecs.flag'},
+            ],
+          ]
+        );
+      }
+    }
+  );
+});
+
+test('retains converter forms without serializing source bodies or executing them', async () => {
+  const source = dedent`
+    import {LitElement} from 'lit';
+    class Example extends LitElement {
+      static properties = {
+        custom: {converter},
+        inline: {converter: () => {throw Error('secret');}},
+        method: {converter(value) {return value;}},
+        directions: {converter: {fromAttribute() {}, toAttribute: () => secret()}},
+        partial: {converter: {...more, fromAttribute}},
+        dynamic: {converter: choose(), attribute: 'dynamic-attr'},
+      };
+    }
+  `;
+  await withProject(
+    {
+      '/virtual/index.ts': source,
+      [litPackage[0]]: litPackage[1],
+      [litDeclarations[0]]: litDeclarations[1],
+    },
+    async ({program, checker, sourceFile}) => {
+      const [fragment] = await collectFrameworkMetadata({
+        program,
+        checker,
+        sourceFiles: [sourceFile],
+      });
+      const configs = fragment.memberConfigurations!;
+      assert.deepEqual(
+        configs.map((config) => config.options[0].value),
+        [
+          {kind: 'reference', name: 'converter'},
+          {kind: 'function'},
+          {kind: 'function'},
+          {
+            kind: 'object',
+            keys: ['fromAttribute', 'toAttribute'],
+            incomplete: false,
+          },
+          {kind: 'object', keys: ['fromAttribute'], incomplete: true},
+          {kind: 'unresolved'},
+        ]
+      );
+      assert.deepEqual(fragment.issues, []);
+      assert.equal(fragment.members.at(-1)?.attribute, 'dynamic-attr');
+      assert.doesNotMatch(JSON.stringify(configs), /secret|choose/);
+      assert.deepEqual(JSON.parse(JSON.stringify(configs)), configs);
+      const {start, end} = configs[1].options[0].range;
+      assert.equal(source.slice(start, end), "() => {throw Error('secret');}");
+    }
+  );
+});
+
+test('bounds unknown option writes by member and recovers only proven facts', async () => {
+  for (const write of ['...options', '[key]: true']) {
+    const source = dedent`
+      import {LitElement} from 'lit';
+      class Example extends LitElement {
+        static properties = {
+          readOnly: {attribute:'old', ${write}, attribute:'new'},
+          labelText: {${write}, state:false, attribute:'final-name'},
+          ignored: {${write}, attribute:false},
+          otherValue: {},
+        };
+      }
+    `;
+    await withProject(
+      {
+        '/virtual/index.ts': source,
+        [litPackage[0]]: litPackage[1],
+        [litDeclarations[0]]: litDeclarations[1],
+      },
+      async ({program, checker, sourceFile}) => {
+        const [fragment] = await collectFrameworkMetadata({
+          program,
+          checker,
+          sourceFiles: [sourceFile],
+        });
+        assert.deepEqual(fragment.attributes, [
+          {name: 'final-name', fieldName: 'labelText'},
+          {name: 'othervalue', fieldName: 'otherValue'},
+        ]);
+        assert.equal(fragment.issues.length, 1);
+        const {start, end} = fragment.issues[0].range!;
+        assert.equal(start, source.indexOf(write));
+        assert.equal(source.slice(start, end), write.split(':')[0]);
+      }
+    );
+  }
+});

@@ -35,6 +35,7 @@ import type {
   AnalysisIssue,
   DeclarationEvidence,
   FrameworkName,
+  MemberConfiguration,
   RegistrationEvidence,
   SourceRange,
 } from '../contracts.js';
@@ -62,6 +63,12 @@ export interface FrameworkEvidence {
   attributeName?: string;
 }
 
+export type ConfigurationWrite =
+  | {kind: 'member'; configuration: MemberConfiguration}
+  | {kind: 'map'}
+  | {kind: 'inherit'}
+  | {kind: 'unknown'; fileName: string; range: SourceRange};
+
 export interface ComponentFrameworkFragment {
   declaration: DeclarationEvidence;
   frameworks: FrameworkName[];
@@ -70,6 +77,12 @@ export interface ComponentFrameworkFragment {
   members: CustomElementField[];
   events: Event[];
   evidence: FrameworkEvidence[];
+  configurationWrites?: ConfigurationWrite[];
+  memberConfigurations?: MemberConfiguration[];
+  independent?: Pick<
+    ComponentFrameworkFragment,
+    'attributes' | 'members' | 'issues'
+  >;
   issues: AnalysisIssue[];
 }
 
@@ -376,6 +389,10 @@ export function mergeFragment(
   target: ComponentFrameworkFragment,
   source: ComponentFrameworkFragment
 ): void {
+  if (source.configurationWrites) {
+    (target.configurationWrites ??= []).push(...source.configurationWrites);
+  }
+
   for (const framework of source.frameworks) {
     addUnique(target.frameworks, framework);
   }

@@ -11,6 +11,8 @@ export type {
   DiscoveryScopeOptions,
   DocumentationEvidence,
   FrameworkName,
+  MemberConfiguration,
+  MemberOptionEvidence,
   MemberSemantics,
   MemberTypeQuery,
   PackageIdentity,

@@ -2687,3 +2687,109 @@ test('boolean bindings resolve Lit aliases before checking sources and targets',
     }
   }
 });
+
+for (const eagerness of ['eager', 'lazy'] as const) {
+  test(`${eagerness} checks Lit and JS-only literal unions independently of conversion options`, async (t) => {
+    const fileName = join(legacyDirectory, 'src/union-consumer.ts');
+    const jsPackage = join(legacyDirectory, 'node_modules/js-only');
+    const source = [
+      "import {html} from 'lit';",
+      "import './union-component.js';",
+      "import 'js-only';",
+      "html`<x-config .mode=${'compact'}></x-config><x-config .mode=${'other'}></x-config>`;",
+      "html`<x-js .mode=${'full'}></x-js><x-js .mode=${'other'}></x-js>`;",
+    ].join('\n');
+    const registry = await createRegistrySession({
+      mode: 'standalone',
+      currentDirectory: legacyDirectory,
+      eagerness,
+      rootFiles: [fileName],
+      compilerOptions,
+      files: [
+        {fileName, text: source},
+        {
+          fileName: join(legacyDirectory, 'src/union-component.ts'),
+          text: `
+          import {LitElement} from 'lit';
+          export class Config extends LitElement {
+            static properties = {mode: {type: String, converter: {fromAttribute() { throw Error('never'); }}}};
+            mode: 'compact' | 'full' = 'compact';
+          }
+          customElements.define('x-config',Config);
+        `,
+        },
+        {
+          fileName: join(jsPackage, 'package.json'),
+          text: JSON.stringify({name: 'js-only', exports: './index.js'}),
+        },
+        {
+          fileName: join(jsPackage, 'index.js'),
+          text: `
+          export class JsOnly extends HTMLElement {
+            /** @type {'compact' | 'full'} */
+            mode = 'full';
+          }
+          customElements.define('x-js',JsOnly);
+        `,
+        },
+      ],
+    });
+    t.after(() => registry.dispose());
+    const session = createTemplateAnalysisSession(registry);
+    const result = await session.analyzeFile(fileName);
+    assert.deepEqual(result.issues, []);
+    assert.deepEqual(
+      result.diagnostics.map((item) => [
+        item.source,
+        item.sourceTypeText,
+        item.range.start,
+      ]),
+      [
+        [
+          'no-incompatible-type-binding',
+          '"other"',
+          source.indexOf(".mode=${'other'}") + 1,
+        ],
+        [
+          'no-incompatible-type-binding',
+          '"other"',
+          source.lastIndexOf(".mode=${'other'}") + 1,
+        ],
+      ]
+    );
+    const view = registry.current()!;
+    const options = view
+      .byTagName('x-config')
+      ?.memberConfigurations?.find(
+        (config) => config.memberName === 'mode'
+      )?.options;
+    assert.deepEqual(
+      options?.map((option) => option.name),
+      ['type', 'converter']
+    );
+    for (const tag of ['x-config', 'x-js']) {
+      const componentId = view.byTagName(tag)!.declarationEvidence.id;
+      const read = await registry.memberType(componentId, 'mode');
+      const write = await registry.memberWriteType(componentId, 'mode');
+      assert.ok(read && write);
+      for (const query of [read, write]) {
+        assert.equal(query.reference.snapshotId, result.snapshotId);
+        assert.match(query.text, /compact/);
+        assert.match(query.text, /full/);
+      }
+
+      for (const value of ["'compact'", "'full'", "'other'"]) {
+        const start = source.indexOf(value);
+        const expression = await registry.getTypeAtRange(fileName, {
+          start,
+          end: start + value.length,
+        });
+        assert.ok(expression);
+        assert.equal(
+          await registry.isAssignable(expression, write.reference),
+          value !== "'other'"
+        );
+      }
+    }
+  });
+}

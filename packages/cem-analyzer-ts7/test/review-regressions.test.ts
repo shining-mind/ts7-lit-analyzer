@@ -259,3 +259,130 @@ test('does not collect inline event documentation from dependency render methods
     '/virtual/consumer.ts'
   );
 });
+
+test('property map uncertainty masks earlier and inherited names until explicitly replaced', async () => {
+  for (const write of ['...unknownOptions', '[key]: {}']) {
+    const source = dedent`
+      import {LitElement} from 'lit';
+      class Base extends LitElement {
+        static properties = {readOnly: {attribute: 'base-read-only'}};
+        readOnly = true;
+      }
+      export class Child extends Base {
+        labelText = '';
+        static properties = {
+          labelText: {attribute: 'old'},
+          ${write},
+          labelText: {attribute: 'final-label'},
+        };
+      }
+      customElements.define('x-child',Child);
+    `;
+    await withSession(
+      {...litFiles, '/virtual/index.ts': source},
+      async (_session, result) => {
+        const child = component(result, 'Child');
+        assert.deepEqual(child.declaration.attributes, [
+          {name: 'final-label', fieldName: 'labelText'},
+        ]);
+        assert.equal(field(result, 'Child', 'readOnly').attribute, undefined);
+        assert.equal(field(result, 'Child', 'readOnly').type?.text, 'boolean');
+        assert.equal(
+          field(result, 'Child', 'labelText').attribute,
+          'final-label'
+        );
+        const issue = child.analysis.issues.find(
+          (item) => item.code === 'unsupported-syntax'
+        );
+        assert.equal(issue?.fileName, '/virtual/index.ts');
+        assert.equal(issue?.range?.start, source.indexOf(write));
+        assert.equal(
+          issue?.range?.end,
+          source.indexOf(write) + write.split(':')[0].length
+        );
+      }
+    );
+  }
+});
+
+test('a conditional properties getter cannot prove a fallback alias', async () => {
+  const source = dedent`
+    import {LitElement} from 'lit';
+    export class Conditional extends LitElement {
+      readOnly = false;
+      static get properties() {
+        if (flag) return {readOnly: {attribute: false}};
+        return {readOnly: {attribute: 'fallback'}};
+      }
+    }
+    customElements.define('x-conditional', Conditional);
+  `;
+  await withSession(
+    {...litFiles, '/virtual/index.ts': source},
+    async (_session, result) => {
+      const record = component(result, 'Conditional');
+      assert.deepEqual(record.declaration.attributes, []);
+      assert.equal(
+        field(result, 'Conditional', 'readOnly').type?.text,
+        'boolean'
+      );
+      const issue = record.analysis.issues.find(
+        (item) => item.code === 'unsupported-syntax'
+      );
+      assert.equal(issue?.range?.start, source.indexOf('static get'));
+    }
+  );
+});
+
+test('applies super.properties in order and excludes decorator-only keys from the spread', async () => {
+  await withSession(
+    {
+      ...litFiles,
+      '/virtual/index.ts': dedent`
+        import {LitElement} from 'lit';
+        import {property} from 'lit/decorators.js';
+        class Base extends LitElement {
+          static properties = {readOnly: {attribute:'base-read-only'}};
+          readOnly = true;
+          @property({attribute:'base-label'}) labelText = '';
+        }
+        class Middle extends Base {
+          static properties = {...super.properties, readOnly: {attribute:'middle'}};
+        }
+        export class Child extends Middle {
+          static properties = {readOnly: {attribute:'child'}, labelText:{attribute:'local'}, ...super.properties};
+        }
+        export class Last extends Middle {
+          static properties = {...super.properties, readOnly: {attribute:'last'}};
+        }
+        export class Disabled extends Middle {
+          static properties = {readOnly: {attribute:false}, labelText: {state:true}};
+        }
+        class Empty extends Middle {
+          static properties = {};
+        }
+        export class AfterEmpty extends Empty {
+          static properties = {readOnly: {attribute:'local'}, ...super.properties};
+        }
+        customElements.define('x-child', Child);
+        customElements.define('x-last', Last);
+        customElements.define('x-disabled', Disabled);
+        customElements.define('x-after-empty', AfterEmpty);
+      `,
+    },
+    async (_session, result) => {
+      assert.equal(field(result, 'Child', 'readOnly').attribute, 'middle');
+      assert.equal(field(result, 'Child', 'labelText').attribute, 'local');
+      assert.equal(field(result, 'Last', 'readOnly').attribute, 'last');
+      assert.equal(field(result, 'Last', 'labelText').attribute, 'base-label');
+      assert.deepEqual(
+        component(result, 'Disabled').declaration.attributes,
+        []
+      );
+      assert.equal(field(result, 'AfterEmpty', 'readOnly').attribute, 'local');
+      for (const name of ['Child', 'Last', 'Disabled', 'AfterEmpty']) {
+        assert.deepEqual(component(result, name).analysis.issues, []);
+      }
+    }
+  );
+});
