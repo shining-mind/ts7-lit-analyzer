@@ -13,6 +13,7 @@ import {join, resolve} from 'node:path';
 import {runTests} from '@vscode/test-electron';
 import {
   nativePreview,
+  testHost,
   repository,
   configure,
   installExtensions,
@@ -118,7 +119,11 @@ try {
     const settingsPath = await configure(userData, bundled ? undefined : sdk);
     const before = await readFile(settingsPath, 'utf8');
     await runTests({
-      vscodeExecutablePath: native.executable,
+      ...testHost(native.executable, [
+        folders,
+        `--user-data-dir=${userData}`,
+        extensionsFlag,
+      ]),
       extensionDevelopmentPath: providers
         ? resolve(import.meta.dirname, '../..')
         : driver,
@@ -127,7 +132,6 @@ try {
         providers ? 'providers.mjs' : 'probe.mjs'
       ),
       extensionTestsEnv: {LIT_PROBE_BUNDLED: bundled ? '1' : '0'},
-      launchArgs: [folders, `--user-data-dir=${userData}`, extensionsFlag],
     });
     if (providers)
       assert.equal(

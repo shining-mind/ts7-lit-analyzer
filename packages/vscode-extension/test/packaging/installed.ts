@@ -20,6 +20,7 @@ import {
   installExtensions,
   nativePreview,
   repository,
+  testHost,
 } from '../helpers/native-preview.js';
 
 export async function assertContained(root: string) {
@@ -125,7 +126,7 @@ export async function verifyInstalled(archive: string) {
     await assertContained(join(root, 'extensions'));
     process.chdir(root);
     await runTests({
-      vscodeExecutablePath: native.executable,
+      ...testHost(native.executable, [workspace, ...flags]),
       extensionDevelopmentPath: driver,
       extensionTestsPath: tests,
       extensionTestsEnv: {
@@ -134,7 +135,6 @@ export async function verifyInstalled(archive: string) {
         INIT_CWD: root,
         PWD: root,
       },
-      launchArgs: [workspace, ...flags],
     });
   } finally {
     process.chdir(original);

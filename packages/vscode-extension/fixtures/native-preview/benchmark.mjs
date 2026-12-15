@@ -11,6 +11,7 @@ import {join} from 'node:path';
 import {runTests} from '@vscode/test-electron';
 import {
   nativePreview,
+  testHost,
   repository,
   extensionRoot,
   installExtensions,
@@ -59,10 +60,9 @@ try {
   const sdk = join(repository, 'node_modules/typescript');
   await configure(join(root, 'profile'), sdk);
   await runTests({
-    vscodeExecutablePath: native.executable,
+    ...testHost(native.executable, [workspace, ...flags]),
     extensionDevelopmentPath: extensionRoot,
     extensionTestsPath: join(import.meta.dirname, 'performance.mjs'),
-    launchArgs: [workspace, ...flags],
     extensionTestsEnv: {
       LIT_PERF_SDK: sdk,
       LIT_PERF_REPORT: process.argv[2],
