@@ -26,6 +26,12 @@ If there are no results, check Output for `server.unavailable`, `project.unavail
 | `ts7LitAnalyzer.analysis.maxResidentProjects` | 8        | Limit the extension's resident projects. Native Preview manages its own projects separately.                                               |
 | `ts7LitAnalyzer.logging.level`                | `normal` | Choose `normal`, `verbose` or `debug`. Changes take effect without restarting.                                                             |
 
+With `onType`, analysis becomes due when either the trailing debounce expires or the maximum wait from the first edit elapses. If another operation owns the queue, later edits update the pending input without restarting the wait. The next eligible turn uses the latest text. Queueing, project lookup and analysis can add time before Problems updates.
+
+Changing only the intervals preserves current results, active runs and timers already set. The next edit during a wait uses the new debounce. The new maximum wait applies to the next burst.
+
+A current hover, completion or definition request can bring pending `onType` work forward. Requests share the analysis. Cancelling one request discards its reply and lets the shared analysis continue. A stale or already cancelled request leaves the timers alone. Switching to `onSave` with unsaved edits withdraws old results and defers work until an open, save or close. Providers cannot override that deferral.
+
 Normal mode avoids timing, fallback counting and memory sampling. Verbose adds host analysis time, module resolution fallback counts, logical project data and shared Extension Host heap usage. Debug adds scheduling and rejection details. Shared heap measurements cover the whole process. The pinned pipe client lacks the spawned client's transport timing option. See [performance measurements](../../docs/performance.md) for standalone metrics.
 
 ### Coverage in Output

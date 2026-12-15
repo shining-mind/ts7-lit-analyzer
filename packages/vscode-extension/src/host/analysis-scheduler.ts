@@ -1,7 +1,7 @@
 import type {LazyRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
 
 import type {CoordinatorLogger} from './logging.js';
-import type {ProjectRuntime} from './project-runtime.js';
+import type {PendingAnalysis, ProjectRuntime} from './project-runtime.js';
 
 export interface AnalysisSchedulerSettings {
   trigger: 'onType' | 'onSave';
@@ -12,7 +12,7 @@ export interface AnalysisSchedulerSettings {
 export interface AnalysisSchedulerOptions {
   settings(): AnalysisSchedulerSettings;
   isDisposed(): boolean;
-  execute(runtime: ProjectRuntime): Promise<void>;
+  execute(runtime: ProjectRuntime, request: PendingAnalysis): Promise<void>;
   logger: CoordinatorLogger;
 }
 
@@ -27,7 +27,7 @@ export class AnalysisScheduler {
 
   private readonly settings: () => AnalysisSchedulerSettings;
   private readonly isDisposed: () => boolean;
-  private readonly execute: (runtime: ProjectRuntime) => Promise<void>;
+  private readonly execute: AnalysisSchedulerOptions['execute'];
   private readonly logger: CoordinatorLogger;
 
   constructor(options: AnalysisSchedulerOptions) {
@@ -41,46 +41,81 @@ export class AnalysisScheduler {
     if (this.isDisposed() || !runtime.resident) {
       return;
     }
+
     runtime.revision += 1;
     this.logger.debug('analysis.scheduled', {
       projectKey: runtime.association.key,
       revision: runtime.revision,
       immediate,
     });
+
     runtime.controller?.abort();
     runtime.stale = true;
-    runtime.pending = true;
-    runtime.due = immediate;
-    if (immediate || this.settings().trigger === 'onSave') {
-      this.clearTimers(runtime);
-      this.enqueue(runtime);
+    runtime.pending ??= {due: false};
+    const request = runtime.pending;
+    if (request.due) {
       return;
     }
-    if (!runtime.maxWaitTimer) {
-      runtime.maxWaitTimer = setTimeout(() => {
-        runtime.maxWaitTimer = undefined;
-        runtime.due = true;
-        this.enqueue(runtime);
-      }, this.settings().maxWaitMs);
+
+    const settings = this.settings();
+    if (immediate || settings.trigger === 'onSave') {
+      this.promote(runtime, request);
+      return;
     }
-    if (runtime.debounceTimer) {
-      clearTimeout(runtime.debounceTimer);
-    }
-    runtime.debounceTimer = setTimeout(() => {
-      runtime.debounceTimer = undefined;
-      runtime.due = true;
-      this.enqueue(runtime);
-    }, this.settings().debounceMs);
+
+    const promote = () => this.promote(runtime, request);
+    request.maxWaitTimer ??= setTimeout(promote, settings.maxWaitMs);
+    clearTimeout(request.debounceTimer);
+    request.debounceTimer = setTimeout(promote, settings.debounceMs);
   }
 
-  enqueue(runtime: ProjectRuntime): void {
-    if (this.isDisposed() || !runtime.resident) {
+  promote(runtime: ProjectRuntime, request = runtime.pending): void {
+    if (
+      !request ||
+      runtime.pending !== request ||
+      request.due ||
+      this.isDisposed() ||
+      !runtime.resident
+    ) {
       return;
     }
-    this.clearTimers(runtime);
-    this.appendMutation(() => this.execute(runtime), {
+
+    request.due = true;
+    this.clearTimers(request);
+    this.appendMutation(() => this.admit(runtime, request), {
       projectKey: runtime.association.key,
     });
+  }
+
+  cancel(runtime: ProjectRuntime): void {
+    if (runtime.pending) {
+      this.clearTimers(runtime.pending);
+      runtime.pending = undefined;
+    }
+  }
+
+  private async admit(
+    runtime: ProjectRuntime,
+    request: PendingAnalysis
+  ): Promise<void> {
+    try {
+      // An edit during an asynchronous lookup keeps its place in front of provider reads.
+      while (
+        runtime.pending === request &&
+        runtime.resident &&
+        !this.isDisposed()
+      ) {
+        const revision = runtime.revision;
+        await this.execute(runtime, request);
+        if (runtime.revision === revision) {
+          return;
+        }
+      }
+    } finally {
+      if (runtime.pending === request) {
+        runtime.pending = undefined;
+      }
+    }
   }
 
   disposeSession(session: LazyRegistrySession): void {
@@ -106,12 +141,9 @@ export class AnalysisScheduler {
       runtimes.values().some((runtime) => runtime.pending || runtime.controller)
     ) {
       for (const runtime of runtimes.values()) {
-        if (runtime.pending && runtime.resident) {
-          this.clearTimers(runtime);
-          runtime.due = true;
-          this.enqueue(runtime);
-        }
+        this.promote(runtime);
       }
+
       await this.settled();
     }
   }
@@ -128,14 +160,10 @@ export class AnalysisScheduler {
     });
   }
 
-  clearTimers(runtime: ProjectRuntime): void {
-    if (runtime.debounceTimer) {
-      clearTimeout(runtime.debounceTimer);
-      runtime.debounceTimer = undefined;
-    }
-    if (runtime.maxWaitTimer) {
-      clearTimeout(runtime.maxWaitTimer);
-      runtime.maxWaitTimer = undefined;
-    }
+  private clearTimers(request: PendingAnalysis): void {
+    clearTimeout(request.debounceTimer);
+    clearTimeout(request.maxWaitTimer);
+    delete request.debounceTimer;
+    delete request.maxWaitTimer;
   }
 }

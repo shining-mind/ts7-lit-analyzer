@@ -401,6 +401,12 @@ suite('Coordinator deferred races', () => {
         'eight accepted projects'
       );
 
+      assert.deepEqual(
+        [...sessions.keys()],
+        Array.from({length: 8}, (_, index) => `/virtual/project-${index}`),
+        'Repeated immediate requests must preserve the initial queue order'
+      );
+
       const ninthDocument = openFakeDocument(
         coordinator,
         '/virtual/project-8/index.ts'
@@ -453,7 +459,7 @@ suite('Coordinator deferred races', () => {
         edit.insert(new vscode.Position(0, 0), '// pending save\n');
       });
       await waitFor(
-        () => runtimeForFile(coordinator, appUri.fsPath)?.pending === true,
+        () => runtimeForFile(coordinator, appUri.fsPath)?.pending !== undefined,
         'pending debounce'
       );
 
@@ -720,10 +726,11 @@ suite('Coordinator deferred races', () => {
     const runtime = new ProjectRuntime(
       association(fixtureUri('app', 'index.ts').fsPath)
     );
-    runtime.pending = true;
+    const request = {due: false};
+    runtime.pending = request;
 
     await scheduler.idle(new Map([['app', runtime]]));
-    assert.equal(runtime.pending, true);
+    assert.equal(runtime.pending, request);
   });
 
   test('ignores an association that completes after its document closes', async () => {

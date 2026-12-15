@@ -15,6 +15,18 @@ export async function createFixture(root) {
       'html`<x-counter .count=${1}></x-counter>`;',
     ].join('\n')
   );
+  const intervals = join(root, 'intervals');
+  await mkdir(intervals);
+  await copyFile(join(root, 'app.ts'), join(intervals, 'consumer.ts'));
+  await mkdir(join(intervals, 'lib'));
+  await copyFile(join(root, 'counter.ts'), join(intervals, 'lib/element.ts'));
+  await writeFile(
+    join(intervals, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {target: 'ESNext', module: 'NodeNext'},
+      files: ['consumer.ts'],
+    })
+  );
   await mkdir(join(root, 'src'));
   await writeFile(
     join(root, 'registration.ts'),
