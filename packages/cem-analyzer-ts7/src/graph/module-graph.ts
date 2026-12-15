@@ -9,9 +9,12 @@ import {
   isImportEqualsDeclaration,
   isImportTypeNode,
   isLiteralTypeNode,
+  isModuleDeclaration,
   isSourceFile,
+  isStringLiteral,
   isStringLiteralLikeNode,
   SyntaxKind,
+  type ModuleDeclaration,
   type Node,
   type SourceFile,
   type StringLiteralLikeNode,
@@ -38,6 +41,7 @@ export interface ModuleDependency {
   moduleSpecifier: string;
   resolutionMode: ResolutionMode | undefined;
   resolvedFileName?: string;
+  ambient?: true;
   implementationFileName?: string;
   consumerFileName?: string;
   packageName?: string;
@@ -233,13 +237,23 @@ export async function buildModuleGraph(
           if (!resolvedFileName || !inProgram(resolvedFileName)) {
             if (options.collectModuleResolutionFallbackCount)
               moduleResolutionFallbackCount++;
-            resolvedFileName = await resolveModuleSourceFileName(
+            const declaration = await resolveModuleDeclaration(
               current.project,
               specifier
             );
+
+            if (!declaration) {
+              return dependency;
+            }
+
+            if (isModuleDeclaration(declaration)) {
+              dependency.ambient = true;
+              return dependency;
+            }
+
+            resolvedFileName = declaration.fileName;
           }
 
-          if (!resolvedFileName) return dependency;
           dependency.resolvedFileName = resolvedFileName;
           dependency.consumerFileName =
             resolved?.originalPath ?? resolvedFileName;
@@ -344,7 +358,10 @@ export async function buildModuleGraph(
         modules: [...modules.values()],
         unresolvedModules: [...modules.values()].flatMap((module) =>
           module.dependencies
-            .filter((dependency) => !dependency.resolvedFileName)
+            .filter(
+              (dependency) =>
+                !dependency.resolvedFileName && !dependency.ambient
+            )
             .map((dependency) => ({
               fileName: module.fileName,
               moduleSpecifier: dependency.moduleSpecifier,
@@ -513,18 +530,24 @@ export function getImplementationFileName(
   return `${declarationFileName.slice(0, -match[0].length)}${extension}`;
 }
 
-async function resolveModuleSourceFileName(
+async function resolveModuleDeclaration(
   project: Project,
   specifier: ModuleSpecifier
-): Promise<string | undefined> {
+): Promise<SourceFile | ModuleDeclaration | undefined> {
   const symbol = await project.checker.getSymbolAtLocation(specifier.node);
+  let ambient: ModuleDeclaration | undefined;
   for (const declaration of symbol?.declarations ?? []) {
     const node = await declaration.resolve();
     if (node && isSourceFile(node)) {
-      return node.fileName;
+      return node;
+    }
+
+    if (node && isModuleDeclaration(node) && isStringLiteral(node.name)) {
+      ambient = node;
     }
   }
-  return undefined;
+
+  return ambient;
 }
 
 function normalizeFiles(fileNames: readonly string[]): string[] {

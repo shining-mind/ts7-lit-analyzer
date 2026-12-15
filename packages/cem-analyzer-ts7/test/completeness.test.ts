@@ -3,7 +3,7 @@ import {test} from 'node:test';
 
 import dedent from 'ts-dedent';
 
-import {AnalysisCapability} from '../dist/contracts.js';
+import {AnalysisCapability, type DiscoveryResult} from '../dist/contracts.js';
 import {
   createDiscoverySession,
   type DiscoveryOptions,
@@ -47,6 +47,75 @@ test('reports unresolved semantic modules without relying on diagnostics', async
     await session.dispose();
   }
 });
+
+function assertMissing(result: DiscoveryResult, specifiers: string[]): void {
+  assert.equal(result.issues.length, specifiers.length);
+  for (const [index, specifier] of specifiers.entries()) {
+    const issue = result.issues[index];
+    assert.equal(issue.code, 'unresolved-module');
+    assert.ok(issue.message.includes(specifier), issue.message);
+  }
+}
+
+for (const eagerness of ['eager', 'lazy'] as const) {
+  test(`${eagerness} discovery tracks ambient modules without traversing their declaration file`, async (t) => {
+    const consumer = '/virtual/index.ts';
+    const declarations = '/virtual/assets.d.ts';
+    const element = '/virtual/element.ts';
+    const options = standalone(consumer, {
+      [consumer]: dedent`
+        /// <reference path="./assets.d.ts" />
+        import message from './message.txt';
+        import './missing.bin';
+        import './element.js';
+      `,
+      [declarations]: '',
+      [element]: dedent`
+        import 'virtual:settings';
+        export class RealElement extends HTMLElement {}
+        customElements.define('x-real', RealElement);
+      `,
+    });
+
+    const lazy =
+      eagerness === 'lazy'
+        ? await createDiscoverySession({...options, eagerness})
+        : undefined;
+    const session = lazy ?? (await createDiscoverySession(options));
+    t.after(() => session.dispose());
+
+    const initial = lazy
+      ? await lazy.collectScope([consumer])
+      : await session.collect();
+    const unresolved = ['./message.txt', './missing.bin', 'virtual:settings'];
+    assertMissing(initial, unresolved);
+
+    const added = await session.update([
+      {
+        fileName: declarations,
+        text: dedent`
+          declare module "*.txt" {
+            const text: string;
+            export default text;
+          }
+          declare module "virtual:settings";
+          type Unrelated = import('./outside.js').Value;
+        `,
+      },
+    ]);
+
+    assertMissing(added, ['./missing.bin']);
+    assert.ok(
+      added.components.some(
+        (component) => component.declaration.tagName === 'x-real'
+      )
+    );
+
+    const removed = await session.removeOverlays([declarations]);
+    assertMissing(removed, unresolved);
+    assertMissing(added, ['./missing.bin']);
+  });
+}
 
 test('rejects an explicitly missing semantic root', async () => {
   await assert.rejects(
