@@ -118,7 +118,7 @@ A completed run SHALL exit 1 if it reports an error diagnostic and 0 otherwise. 
 
 #### Scenario: Unsupported syntax alongside a checked binding
 
-- **WHEN** core reports an unsupported child interpolation and a checked numeric binding
+- **WHEN** core reports a child interpolation with unresolved rendering semantics and a checked numeric binding
 - **THEN** the report shows incomplete coverage and the issue separately, with exit 0 for no errors or 1 for an incompatible binding, and empty stderr
 - **AND** a missing issue range never produces an invented location
 
@@ -131,3 +131,14 @@ A completed run SHALL exit 1 if it reports an error diagnostic and 0 otherwise. 
 
 - **WHEN** a file cannot be read or the provider fails during the run
 - **THEN** the command identifies the failed operation on stderr, exits 2 and finishes cleanup before terminating
+
+#### Scenario: Warning-only report
+
+- **WHEN** a selected source produces only an unsuppressed `no-unclosed-tag` warning
+- **THEN** code, list and Markdown retain its ID, message, original range and warning severity, count one warning and zero errors, and exit 0
+
+#### Scenario: Errors, warnings and coverage issues
+
+- **WHEN** a selected source has one warning, one error and one incomplete check
+- **THEN** the CLI counts one warning and one error, lists the issue separately and exits 1
+- **AND** if HTML suppression hides only the error, the warning and issue remain and the exit status becomes 0

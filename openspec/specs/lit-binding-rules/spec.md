@@ -1,0 +1,304 @@
+# lit-binding-rules Specification
+
+## Purpose
+
+Define which Lit markup, component declarations and binding values the shared analyzer checks, how it reports missing evidence and how callers control diagnostics.
+
+## Requirements
+
+### Requirement: Shared rule policy
+
+The core SHALL preserve the legacy default and strict profiles for the built-in IDs below. Each session SHALL select the default profile unless `strict` is true, then apply its own optional `rules` overrides. Each override SHALL replace the selected level with `off`, `warn` or `error`, including for a rule initially off. The resolved policy SHALL remain immutable for that session. Disabled rules emit nothing. `warn` emits severity `warning`.
+
+#### Scenario: Errors in both profiles
+
+- **WHEN** either profile is selected without overrides
+- **THEN** `no-boolean-in-attribute-binding`, `no-complex-attribute-binding`, `no-expressionless-property-binding`, `no-incompatible-type-binding`, `no-invalid-attribute-name`, `no-invalid-boolean-binding`, `no-invalid-directive-binding`, `no-invalid-tag-name`, `no-noncallable-event-binding` and `no-nullable-attribute-binding` are errors
+
+#### Scenario: Warnings and CSS ownership
+
+- **WHEN** defaults change to strict
+- **THEN** `no-incompatible-property-type` and `no-unclosed-tag` change from warning to error and `no-unintended-mixed-binding` stays a warning
+- **AND** `no-invalid-css` reserves warning and error respectively for the CSS service, with no CSS verdict or claim of checked CSS from these rules
+
+#### Scenario: Opt-in checks
+
+- **WHEN** defaults change to strict
+- **THEN** `no-missing-import`, `no-property-visibility-mismatch`, `no-unknown-attribute`, `no-unknown-property`, `no-unknown-slot` and `no-unknown-tag-name` change from off to warning
+- **AND** `no-legacy-attribute`, `no-missing-element-type-definition` and `no-unknown-event` remain off until explicitly enabled
+
+#### Scenario: Enable a rule disabled by the default profile
+
+- **WHEN** a default session sets `no-missing-import` to `warn` and a consumer has no static path to a known registration in a complete graph
+- **THEN** it reports one warning while an unconfigured session analyzing the same input reports no missing-import diagnostic
+- **AND** setting that override to `error` in a third session reports an error without changing the other sessions or any unrelated level
+
+#### Scenario: Override and validation
+
+- **WHEN** a strict session disables `no-unclosed-tag` and sets `no-unknown-event` to `error`
+- **THEN** those levels take precedence even after the caller mutates its options, with no effect on a concurrent default session
+- **AND** an unregistered rule ID, invalid level or non-boolean strict setting rejects session creation with the offending option identified
+
+### Requirement: Common rule execution
+
+The core SHALL apply the same policy, diagnostic collection, suppression and snapshot guarantees to every active rule definition. The 23 legacy IDs define built-in coverage. The common execution path MUST NOT depend on a closed list of those IDs. This change requires no public custom-rule API.
+
+#### Scenario: Additional definition uses the same policy and collector
+
+- **WHEN** an internal test supplies a definition outside the built-in list and enables it with a session override
+- **THEN** its finding carries its own ID, resolved severity and original UTF-16 range and follows the same ordering, deduplication and HTML suppression as built-in findings
+- **AND** a session without that definition rejects its ID as an override
+
+#### Scenario: Additional definition finishes after supersession
+
+- **WHEN** an additional check is still reading the captured snapshot when analysis is cancelled or the current view is replaced
+- **THEN** its pending work retains the same snapshot until settled and no partial or stale findings are published
+
+### Requirement: Diagnostic identity and suppression
+
+Each diagnostic SHALL have one rule ID, original source file, half-open UTF-16 range, severity and message. Results SHALL be deterministic across eager and lazy analysis, ordered by position, end and rule ID. Suppression SHALL affect only diagnostics. It MUST NOT erase documents, features, independent findings or coverage issues.
+
+#### Scenario: Local HTML ignore
+
+- **WHEN** a static HTML comment containing the standalone token `@ts-ignore` precedes an element in the same sibling list
+- **THEN** diagnostics on the next explicit element and its HTML subtree are suppressed, across whitespace and comments, once
+- **AND** later siblings, a separately extracted nested template and declaration diagnostics remain eligible
+- **AND** a string in an expression, an interpolated comment, an unrelated TypeScript comment or a marker in CSS cannot introduce that suppression
+
+#### Scenario: Independent causes and precedence
+
+- **WHEN** several checks could describe the same malformed part
+- **THEN** report the structural failure before attempting a value verdict and prefer a placement or specialized attribute diagnostic over a generic mismatch for the same cause
+- **AND** disabling the responsible ID never rebrands its failure under a fallback ID
+- **AND** independent missing-import and value errors on an otherwise reliable element can coexist
+
+#### Scenario: Original source targets
+
+- **WHEN** a finding follows a CRLF, a non-BMP character or a template escape
+- **THEN** named bindings highlight the original name without its modifier, tag findings highlight the opening name and expression-only child or element findings highlight the expression
+- **AND** declaration findings identify the offending declaration token, with the original enclosing raw span for an escape and no guessed location for an uncertain node
+
+### Requirement: DOM and component target resolution
+
+The core SHALL resolve native HTML properties and inherited DOM members through the current project's TS7 types. It SHALL distinguish property names, HTML attributes and effective component aliases. Explicit component declarations take precedence. An unavailable write type, missing library or ambiguous target MUST NOT be replaced with a guessed type.
+
+#### Scenario: Native HTML writes
+
+- **WHEN** the current project includes the standard DOM declarations and an input binds `.value` to a string then a number and `?disabled` to a boolean then a number
+- **THEN** the two numbers each produce one `no-incompatible-type-binding` at the corresponding name and the valid alternatives produce none
+- **AND** a local type alias named `HTMLElementTagNameMap` cannot replace the global mapping
+
+#### Scenario: Inherited DOM member and override
+
+- **WHEN** a registered custom element inherits `HTMLElement.popover` as `string | null` and binds a number
+- **THEN** the binding fails using the actual inherited type even if discovery omitted platform members
+- **AND** an effective component override or setter wins, and an unavailable or readonly override cannot fall through to a writable base
+
+#### Scenario: Missing platform evidence
+
+- **WHEN** the project omits DOM declarations, or a scoped registration is ambiguous
+- **THEN** affected targets are incomplete without a fabricated error, a second program or a false unknown-name diagnostic
+- **AND** membership in a global tag type map alone cannot prove runtime registration
+
+#### Scenario: Exact alias and disabled mapping
+
+- **WHEN** `readOnly` maps to `is-read-only`, is subsequently disabled, or overrides a base mapping with unresolved options
+- **THEN** `.readOnly` keeps its checker type, while only a proven effective attribute can supply a component conversion target
+- **AND** neither `?readOnly` nor the superseded alias silently resolves through the property name
+- **AND** a genuinely independent platform attribute retains its own semantics
+
+### Requirement: Property assignments and boolean toggles
+
+The checker SHALL decide property writes against the effective write type. Boolean bindings SHALL check a boolean-capable target and the existing strict source policy independently. The target rule SHALL own a proven non-boolean target. A proven bad source for a valid target SHALL use `no-incompatible-type-binding`. One toggle MUST NOT produce duplicate type errors.
+
+#### Scenario: Literal union and generic property
+
+- **WHEN** a property declared as `'compact' | 'full'` has `type: String` or a converter
+- **THEN** `.mode` accepts `'compact'` and rejects `'other'` with the declared union intact
+- **AND** a generic member instantiated as `number` receives the same checker verdict as a direct assignment, while an unavailable generic setter substitution is incomplete
+
+#### Scenario: Invalid boolean target owns the diagnostic
+
+- **WHEN** an input binds `?type=${true}` or `?type=${123}`
+- **THEN** each produces only `no-invalid-boolean-binding` on `type`, and switching that rule off emits neither a target error nor a replacement source error for that invalid target
+- **AND** a valid `?disabled` target accepts boolean, null and undefined and rejects a numeric value under both profiles
+
+#### Scenario: Proven boolean conversion
+
+- **WHEN** an explicitly aliased reactive boolean property uses the built-in Boolean converter
+- **THEN** its alias is a valid toggle target and a string source fails at the alias
+- **AND** an unresolved custom conversion cannot establish toggle compatibility from a property's spelling alone
+
+### Requirement: Ordinary attributes and conversion
+
+The core SHALL check ordinary attribute values after accounting for serialization and the proven inbound conversion. A JS property alone MUST NOT imply a reactive attribute. Runtime conversion metadata MUST NOT widen declared types. The analyzer SHALL report incomplete evidence where conversion, a literal constraint or an inbound target cannot be established.
+
+#### Scenario: Numeric and string conversions
+
+- **WHEN** a reactive numeric attribute uses the built-in Number conversion
+- **THEN** numbers and proven numeric strings pass, while a general string, a non-numeric literal or a union containing one yields `no-incompatible-type-binding` under the numeric-input policy
+- **AND** the same number is valid on a string attribute through serialization but invalid as a direct write to a string property
+
+#### Scenario: Default string and finite values
+
+- **WHEN** a reactive string union uses default or explicit String conversion
+- **THEN** an allowed literal succeeds and a disallowed literal fails for both static text and an expression with a proven literal type
+- **AND** a literal union expression is checked across all alternatives, a broad string expression fails against the finite target and unavailable conversion evidence is reported separately
+
+#### Scenario: Presence, nullable values and removal
+
+- **WHEN** checking `disabled`, `disabled=""`, `disabled=${false}`, `aria-expanded=${false}` and `title=${possiblyNull}` where the last value is `string | null`
+- **THEN** static presence and the enumerated ARIA value pass, the ordinary boolean misuse gets `no-boolean-in-attribute-binding` and the nullable title gets `no-nullable-attribute-binding`
+- **AND** ordinary nullish interpolation commits empty text in this runtime, while `nothing` removes the attribute without a nullable, complex or type error
+
+#### Scenario: Complex value and unknown converter
+
+- **WHEN** an object is passed directly to a plain text attribute, or a primitive is passed to a proven complex-only target without suitable conversion
+- **THEN** `no-complex-attribute-binding` identifies the unsafe serialization
+- **AND** a custom or unresolved inbound converter, or unproven JSON shape for Object or Array conversion, produces incomplete conversion evidence instead of an assumed assignment
+- **AND** a proven converter with only `toAttribute` uses Lit's default inbound behavior and no user function runs
+
+#### Scenario: Mixed ordinary attribute
+
+- **WHEN** a text attribute contains static text and several primitive interpolations
+- **THEN** it is analyzed as one serialized value with expression identity preserved, and a definite `nothing` in any segment removes the entire attribute
+- **AND** a normally composed title does not receive a blanket unsupported issue, while an unprovable conversion remains incomplete
+
+### Requirement: Lit values and directive placement
+
+Canonical Lit values SHALL be identified by declaration provenance across imports, aliases, re-exports, constraints and unions. The core SHALL apply part-specific outcomes without executing directives. Only a proven placement or arity violation of an actual directive SHALL yield `no-invalid-directive-binding`. Ordinary incompatible element values SHALL yield `no-incompatible-type-binding`. Unknown results SHALL remain incomplete even for a directive with a familiar name.
+
+#### Scenario: Sentinel outcomes by part
+
+- **WHEN** canonical `noChange` is the only expression of a part
+- **THEN** no new write or listener is checked, and in a mixed value a retained segment is never invented
+- **AND** `nothing` clears child content, removes an ordinary or boolean attribute, removes a listener and writes `undefined` for a property
+- **AND** the property write fails exactly when the current checker rejects `undefined`, including under the project's nullability settings
+
+#### Scenario: Known alternatives survive a sentinel
+
+- **WHEN** a numeric property receives `number | typeof noChange` or `string | typeof noChange`
+- **THEN** the first is accepted and the second produces one incompatible write
+- **AND** adding an opaque directive branch retains its own incomplete evidence without hiding a proven bad alternative or comparing the wrapper itself
+
+#### Scenario: Attribute directives
+
+- **WHEN** canonical `classMap` and `styleMap` are the sole interpolation of their respective ordinary `class` and `style` attributes, including allowed static text
+- **THEN** placement succeeds, while a wrong name, property modifier or additional interpolation fails
+- **AND** `live` accepts only a single expression in an attribute, property or boolean part and passes its value through the corresponding binding check
+
+#### Scenario: Conditional and child directives
+
+- **WHEN** `ifDefined` wraps a nullable attribute value
+- **THEN** nullish alternatives follow `nothing` and present values remain checkable
+- **AND** outside an attribute the same helper follows the pinned Lit return semantics
+- **AND** canonical `repeat` and `unsafeHTML` in child position pass placement but the same directives in an attribute fail
+
+#### Scenario: Element and user directives
+
+- **WHEN** an element position contains canonical `ref`, a plain number or an opaque user directive
+- **THEN** `ref` is valid, the number produces only `no-incompatible-type-binding` on the expression and the opaque directive reports incomplete behavior
+- **AND** a user directive with a provable effective result is checked against its receiving part, while unknown updates, cycles and unmodeled built-ins never imply compatibility
+
+#### Scenario: Independent overrides for element values and directive placement
+
+- **WHEN** one element position contains `${42}` and another contains a canonical child-only `${repeat(items, renderItem)}`
+- **THEN** with both checks enabled the number gets only `no-incompatible-type-binding` and the misplaced directive gets only `no-invalid-directive-binding`
+- **AND** disabling the type rule leaves only the directive finding, while disabling the directive rule instead leaves only the number finding
+- **AND** disabling both yields neither finding
+
+#### Scenario: Valid placement with an incompatible value
+
+- **WHEN** an input's string property receives `.value=${live(42)}` through canonical `live` in a single expression
+- **THEN** the incompatible number yields only `no-incompatible-type-binding` even if the directive rule is off
+- **AND** disabling the type rule leaves no placement or arity finding
+
+#### Scenario: Content semantics
+
+- **WHEN** child positions contain text, a number, a template result, an iterable of renderable values, null or a DOM node
+- **THEN** these values are supported without a blanket unsupported-child issue
+- **AND** a proven element-only directive in content fails placement and a value with uncertain rendering is incomplete
+- **AND** markup inside style regions never receives HTML child rules
+
+### Requirement: Listener callability
+
+Event bindings SHALL accept functions, objects with callable `handleEvent` and Lit removal values. The core SHALL test every relevant union branch. Event documentation MUST NOT establish callback inference, parameter compatibility or `CustomEvent.detail` checking.
+
+#### Scenario: Independent event name and handler
+
+- **WHEN** a documented event is bound to a function, a callable listener object or a union of either with null
+- **THEN** callability succeeds without asserting a contextual payload type
+- **AND** a numeric branch yields `no-noncallable-event-binding` on the event name, an erroneous method type remains incomplete and missing event metadata does not block the listener check
+
+### Requirement: Structural and documented API diagnostics
+
+The core SHALL check reliable markup and names against the applicable HTML and component evidence. Undocumented or incomplete metadata MUST NOT be treated as proof of absence. Uncertain syntax MUST NOT cascade into speculative semantic errors.
+
+#### Scenario: Absent expressions and accidental text
+
+- **WHEN** a completed property, boolean or event binding has no expression
+- **THEN** `no-expressionless-property-binding` identifies its name
+- **AND** an accidental unmatched quote or brace appended to an interpolation gets `no-unintended-mixed-binding`, while an intentional percentage suffix and the separator in `<input .value=${text}/>` do not
+
+#### Scenario: HTML recovery and legacy syntax
+
+- **WHEN** a completed template has an unclosed non-void element requiring an end tag
+- **THEN** `no-unclosed-tag` identifies its opening name, respecting void elements and optional HTML end tags
+- **AND** if enabled, `no-legacy-attribute` detects Polymer suffixes and static double-brace bindings without matching Lit interpolations
+- **AND** unfinished input and uncertain static markup retain conservative recovery
+
+#### Scenario: Unknown public names
+
+- **WHEN** complete evidence excludes a requested tag, property, attribute or event and its rule is enabled
+- **THEN** the matching `no-unknown-tag-name`, `no-unknown-property`, `no-unknown-attribute` or `no-unknown-event` identifies the original name
+- **AND** a missing tag suppresses dependent unknown-member errors, while applicable global attributes, `data-*`, supported ARIA names and known DOM events are recognized
+- **AND** a required but unavailable semantic check stays incomplete even with the corresponding name rule off
+
+#### Scenario: Slots belong to the receiving component
+
+- **WHEN** a component documents only a named `header` slot and `no-unknown-slot` is enabled
+- **THEN** a direct child with `slot="header"` passes and a different literal name or missing default slot is reported on the slot value or child name respectively
+- **AND** grandchildren, dynamic names and absent slot documentation do not establish an unknown slot
+
+### Requirement: Source-local component checks
+
+The core SHALL diagnose proven declaration mistakes only in the requested eligible source, including files without templates. It MUST NOT publish declaration diagnostics on consumers or on dependencies. Option evidence SHALL stay separate from TS7 member types.
+
+#### Scenario: Registration and attribute names
+
+- **WHEN** a project declares a custom element name lacking the required hyphen or a reactive attribute name containing whitespace
+- **THEN** `no-invalid-tag-name` or `no-invalid-attribute-name` identifies the offending declaration even when discovery discarded it
+- **AND** valid names and unresolved computed names produce no invented violation
+
+#### Scenario: Configuration and visibility
+
+- **WHEN** a string property has `type: Number` or a numeric reactive property omits a needed conversion
+- **THEN** `no-incompatible-property-type` identifies the proven mismatch
+- **AND** a matching constructor, a string literal union using String, a disabled attribute or an uncertain custom converter does not trigger that mismatch
+- **AND** when enabled, `no-property-visibility-mismatch` flags a private public-facing property or publicly exposed internal state and accepts matching visibility
+
+#### Scenario: Global type registration
+
+- **WHEN** an enabled `no-missing-element-type-definition` checks a concrete global custom-element registration in an eligible TypeScript implementation
+- **THEN** a missing matching global `HTMLElementTagNameMap` entry is reported and an entry in another included declaration file satisfies the rule
+- **AND** JavaScript sources, scoped registrations and unavailable map evidence do not cause this diagnostic
+
+### Requirement: Import checks are independent of discovery
+
+When enabled, `no-missing-import` SHALL check static reachability of a known custom element's registration from the template file. This check SHALL leave project-wide visibility, semantic checks and editor features unchanged. It MUST NOT claim proof of execution or absence of runtime registration.
+
+#### Scenario: Direct and transitive paths
+
+- **WHEN** a registration is local, directly side-effect imported, or reachable through static runtime imports and re-exports including cycles
+- **THEN** the tag has no missing-import diagnostic
+
+#### Scenario: Registration in a sibling module
+
+- **WHEN** a different project entry registers the element and the complete consumer graph has no runtime path, including a consumer with only a type-only import
+- **THEN** the enabled rule identifies the opening tag once and binding diagnostics and property features still use the component
+- **AND** changing only an intermediary import in an overlay can clear and restore the finding
+
+#### Scenario: Inconclusive registration paths
+
+- **WHEN** only a declaration or type-map entry is known, registration conflicts, or resolution is incomplete or depends on a dynamic import
+- **THEN** no definitive missing-import warning is issued and relevant unresolved analysis is distinguished from a verified path
