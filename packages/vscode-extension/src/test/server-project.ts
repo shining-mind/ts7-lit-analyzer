@@ -1,0 +1,59 @@
+import {createRegistryView} from '@ts7-lit-analyzer/analyzer-core';
+import type {ServerProject} from '@ts7-lit-analyzer/analyzer-core/server';
+
+export const project = {id: 'app', currentDirectory: '/app'};
+
+export function view(generation = 1) {
+  return createRegistryView({
+    project,
+    snapshotId: 'snapshot',
+    generation,
+    components: [],
+    issues: [],
+    containsOverlays: false,
+    overlayFiles: [],
+  });
+}
+
+export function candidate(
+  sources = new Map<string, string>()
+): ServerProject & {disposed: number} {
+  const snapshot = view();
+  return {
+    disposed: 0,
+    current: () => snapshot,
+    async sourceText(file) {
+      return sources.get(file);
+    },
+    async dispose() {
+      this.disposed++;
+    },
+    templates: {
+      async projectEdits() {
+        throw new Error('Unexpected edit projection');
+      },
+      async analyzeFile(fileName) {
+        return {
+          fileName,
+          projectId: project.id,
+          snapshotId: snapshot.snapshotId,
+          generation: snapshot.generation,
+          diagnostics: [],
+          issues: [],
+          documents: [],
+          cssDocuments: [],
+        };
+      },
+      async hoverProperty() {
+        return undefined;
+      },
+      async definitionProperty() {
+        return undefined;
+      },
+      async completeProperties() {
+        return [];
+      },
+      current: () => undefined,
+    },
+  };
+}

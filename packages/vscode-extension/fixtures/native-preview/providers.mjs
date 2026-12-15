@@ -440,6 +440,284 @@ async function verifyTemplateRecovery() {
   console.log('Template recovery and protected completion passed');
 }
 
+async function verifyPromotion(document) {
+  const {logger, hover: provider} = host.testing;
+  const coordinator = host.testing.coordinator();
+  await host.orchestration.idle();
+  const gate = Promise.withResolvers();
+  const held = coordinator.scheduler.serialize(() => gate.promise);
+  const position = document.positionAt(
+    document.getText().indexOf('.count') + 2
+  );
+  const token = new vscode.CancellationTokenSource();
+  const debug = logger.debug;
+  const feature = coordinator.feature;
+  let reads = 0;
+  let starts = 0;
+  coordinator.feature = function (...args) {
+    if (args[0].fsPath === document.fileName) {
+      reads++;
+    }
+
+    return feature.apply(this, args);
+  };
+
+  logger.debug = function (event, fields) {
+    if (event === 'analysis.started') {
+      starts++;
+    }
+
+    debug.call(this, event, fields);
+  };
+
+  try {
+    await change(document, '${1}', "${'invalid'}");
+    const [runtime] = coordinator.runtimes.values();
+    const request = runtime.pending;
+    assert.ok(request);
+    const cancelled = provider.provideHover(document, position, token.token);
+    assert.equal(request.due, true);
+    token.cancel();
+    assert.equal(await cancelled, undefined);
+    assert.equal(runtime.pending, request);
+
+    const live = Promise.all([
+      execute('vscode.executeHoverProvider', document.uri, position),
+      execute(
+        'vscode.executeCompletionItemProvider',
+        document.uri,
+        document.positionAt(document.getText().lastIndexOf('.co') + 3)
+      ),
+      execute('vscode.executeDefinitionProvider', document.uri, position),
+    ]);
+
+    await until(
+      'three live requests queued behind one promotion',
+      () => reads >= 4
+    );
+
+    assert.equal(starts, 0);
+    gate.resolve();
+    const [hovers, list, links] = await live;
+    assert.ok(
+      hovers.some((item) =>
+        item.contents.some((value) => value.value?.includes('count: number'))
+      )
+    );
+    assert.ok(list.items.some((item) => item.label === 'count'));
+    assert.ok(
+      links.some((item) => item.targetUri?.fsPath === uri('base.ts').fsPath)
+    );
+
+    await until('shared diagnostic after cancellation', () =>
+      findings(document).some(
+        (item) =>
+          item.code === 'no-incompatible-type-binding' &&
+          item.message.includes('"invalid"')
+      )
+    );
+
+    await coordinator.scheduler.settled();
+    assert.equal(starts, 1);
+    console.log(
+      'Hover, completion and definition shared one promoted analysis'
+    );
+  } finally {
+    gate.resolve();
+    await held;
+    logger.debug = debug;
+    coordinator.feature = feature;
+    token.dispose();
+    await execute('workbench.action.revertAndCloseActiveEditor');
+  }
+}
+
+async function verifyIntervals(first) {
+  const second = await open('intervals/consumer.ts', vscode.ViewColumn.Two);
+  const documents = [first, second];
+  await until('two resident projects with diagnostics', () =>
+    documents.every((doc) => findings(doc).length === 1)
+  );
+  await host.orchestration.idle();
+  const {logger, coordinator} = host.testing;
+  const connection = host.testing.connection();
+  const original = connection.openProject.bind(connection);
+  const debug = logger.debug;
+  const configuration = vscode.workspace.getConfiguration('ts7LitAnalyzer');
+  const update = (key, value) =>
+    configuration.update(
+      'analysis.' + key,
+      value,
+      vscode.ConfigurationTarget.Workspace
+    );
+  const accepted = host.orchestration.snapshot();
+  assert.equal(
+    accepted.runtimes.filter((runtime) => runtime.resident).length,
+    2
+  );
+  let starts = 0;
+  let opens = 0;
+  logger.debug = function (event, fields) {
+    if (event === 'analysis.started') {
+      starts++;
+    }
+
+    debug.call(this, event, fields);
+  };
+
+  connection.openProject = (...args) => {
+    opens++;
+    return original(...args);
+  };
+
+  try {
+    for (const [key, value] of [
+      ['debounceMs', 260],
+      ['maxWaitMs', 620],
+    ]) {
+      await update(key, value);
+      await until(
+        'configured ' + key,
+        () => coordinator().settings[key] === value
+      );
+      assert.deepEqual(host.orchestration.snapshot(), accepted);
+      for (const document of documents) {
+        const [finding] = findings(document);
+        assert.equal(finding?.code, 'no-incompatible-type-binding');
+        assert.equal(document.getText(finding.range), 'count');
+        await hover(document, 'number');
+      }
+    }
+
+    await coordinator().scheduler.settled();
+    assert.equal(starts, 0);
+    assert.equal(opens, 0);
+    console.log(
+      'Live intervals retained Problems and hover in two projects without analysis'
+    );
+  } finally {
+    connection.openProject = original;
+    logger.debug = debug;
+    await update('debounceMs', undefined);
+    await update('maxWaitMs', undefined);
+    await execute('workbench.action.closeActiveEditor');
+  }
+}
+
+async function verifyScheduling(document) {
+  const {logger, coordinator} = host.testing;
+  const connection = host.testing.connection();
+  const scheduler = coordinator().scheduler;
+  const configuration = vscode.workspace.getConfiguration('ts7LitAnalyzer');
+  const update = (key, value) =>
+    configuration.update(
+      'analysis.' + key,
+      value,
+      vscode.ConfigurationTarget.Workspace
+    );
+  const original = connection.openProject.bind(connection);
+  const debug = logger.debug;
+  let previous = 'bad';
+
+  async function replace(text) {
+    await change(document, "'" + previous + "'", "'" + text + "'");
+    previous = text;
+  }
+
+  try {
+    await update('debounceMs', 400);
+    await until(
+      'configured debounce',
+      () => coordinator().settings.debounceMs === 400
+    );
+
+    await host.orchestration.idle();
+
+    for (const late of [false, true]) {
+      const events = [];
+      const gate = Promise.withResolvers();
+      let held = false;
+      logger.debug = function (event, fields) {
+        if (event === 'analysis.started' || event === 'analysis.finished') {
+          events.push(event);
+        }
+
+        debug.call(this, event, fields);
+      };
+
+      connection.openProject = async (...args) => {
+        const result = await original(...args);
+        if (!held) {
+          held = true;
+          await gate.promise;
+        }
+
+        return result;
+      };
+
+      try {
+        await replace('held');
+        await until('earlier analysis in flight', () => held);
+        const running = scheduler.mutationQueue;
+        const start = performance.now();
+        await replace('first');
+        await delay(Math.max(0, start + 190 - performance.now()));
+        await replace('second');
+        await delay(Math.max(0, start + 380 - performance.now()));
+        await replace('third');
+        assert.equal(scheduler.mutationQueue, running);
+        await until(
+          'timer queues successor',
+          () => scheduler.mutationQueue !== running
+        );
+
+        events.push('due');
+
+        if (late) {
+          await replace('fourth');
+          events.push('late edit');
+        }
+
+        const barrier = scheduler.serialize(async () => events.push('barrier'));
+        gate.resolve();
+        await barrier;
+        console.log('Scheduling trace', events.join(' -> '));
+        assert.deepEqual(events, [
+          'analysis.started',
+          'due',
+          ...(late ? ['late edit'] : []),
+          'analysis.finished',
+          'analysis.started',
+          'analysis.finished',
+          'barrier',
+        ]);
+
+        await until('latest scheduled diagnostic', () => {
+          const [finding] = findings(document);
+          return (
+            findings(document).length === 1 &&
+            finding.message ===
+              `Type '"${previous}"' is not assignable to 'number'.` &&
+            finding.code === 'no-incompatible-type-binding' &&
+            document.getText(finding.range) === 'count'
+          );
+        });
+
+        await delay(550);
+        await scheduler.settled();
+        assert.equal(events.at(-1), 'barrier');
+      } finally {
+        gate.resolve();
+      }
+    }
+  } finally {
+    connection.openProject = original;
+    logger.debug = debug;
+    await update('debounceMs', undefined);
+    await execute('workbench.action.revertAndCloseActiveEditor');
+  }
+}
+
 async function verifyProviders(events) {
   const extension = vscode.extensions.getExtension(
     'ts7-lit-analyzer.ts7-lit-extension'
@@ -449,6 +727,7 @@ async function verifyProviders(events) {
   await verifySeparateRegistration(consumer);
   await verifyCoverage();
   await verifyTemplateRecovery();
+  await verifyScheduling(await open('src/incompatible-type-binding.ts'));
   const legacy = await open('src/incompatible-type-binding.ts');
   await until('legacy diagnostics', () => findings(legacy).length === 1);
   await verifySdk(events, 0);
@@ -481,6 +760,7 @@ async function verifyProviders(events) {
   }
 
   await checkSaved(legacy, 'src/incompatible-type-binding.ts', 5, 3);
+  await verifyIntervals(legacy);
   for (const tag of ['decorated-counter', 'mapped-counter']) {
     const file = 'src/' + tag + '-consumer.ts';
     const doc = await open(file);
@@ -608,6 +888,7 @@ async function verifyProviders(events) {
   assert.equal(partial.getText(item.range.replacing ?? item.range), 'co');
   assert.ok(!list.some((entry) => entry.label === 'active'));
   console.log('Completion passed');
+  await verifyPromotion(partial);
   const unknown = await open('unknown.ts');
   await host.orchestration.idle();
   for (const [doc, pos] of [

@@ -184,7 +184,7 @@ async function checkEviction(
     },
     isDisposed: () => false,
     maxResidentProjects: () => 1,
-    clearTimers() {},
+    cancelPending() {},
     isDocumentOpen: () => true,
   });
   async function activate(document) {

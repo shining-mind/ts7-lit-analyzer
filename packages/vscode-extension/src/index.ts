@@ -136,6 +136,7 @@ export async function activate(
       testing: {
         logger,
         hover: providers.hover,
+        coordinator: () => coordinator,
         connection: () => owner?.current(),
       },
     }),
