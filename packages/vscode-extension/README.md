@@ -48,6 +48,8 @@ Repeated results stay quiet while Problems continues to refresh. If a document v
 
 From the repository root, [locate or download the pinned darwin-arm64 archive](../../.agents/docs/tooling.md#native-preview-archive). Other platforms need their own verified archive. The first run may download VS Code 1.140.0.
 
+On macOS, editor tests and `pnpm perf editor` hide each isolated VS Code instance at startup. A desktop session is still required, and macOS may briefly switch focus. For a visible run, set `LIT_TEST_SHOW_WINDOW=1`, for example `LIT_TEST_SHOW_WINDOW=1 pnpm test:vscode`.
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm --dir tests/fixtures/legacy install --frozen-lockfile

@@ -37,6 +37,22 @@ export async function nativePreview(archive = process.env.NATIVE_PREVIEW_VSIX) {
   return {bytes, executable};
 }
 
+export function testHost(
+  executable: string,
+  launchArgs: string[],
+  showWindow = process.env.LIT_TEST_SHOW_WINDOW === '1'
+) {
+  if (process.platform !== 'darwin' || showWindow) {
+    return {vscodeExecutablePath: executable, launchArgs};
+  }
+
+  const launcher = join(extensionRoot, 'test/helpers/background.sh');
+  return {
+    vscodeExecutablePath: '/bin/sh',
+    launchArgs: [launcher, executable, ...launchArgs],
+  };
+}
+
 export async function installExtensions(
   root: string,
   native: Awaited<ReturnType<typeof nativePreview>>,
@@ -96,7 +112,11 @@ if (import.meta.main) {
       execFileSync('vscode-test', [], {
         cwd: extensionRoot,
         stdio: 'inherit',
-        env: {...process.env, LIT_TEST_PROFILE: dir},
+        env: {
+          ...process.env,
+          LIT_TEST_PROFILE: dir,
+          LIT_TEST_VSCODE: native.executable,
+        },
       });
     } finally {
       await rm(dir, {recursive: true, force: true, maxRetries: 3});
