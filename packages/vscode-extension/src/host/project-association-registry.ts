@@ -9,7 +9,7 @@ export interface ProjectAssociationRegistryOptions {
   isDisposed(): boolean;
   maxResidentProjects(): number;
   invalidate?(runtime: ProjectRuntime): void;
-  clearTimers(runtime: ProjectRuntime): void;
+  cancelPending(runtime: ProjectRuntime): void;
   isDocumentOpen(document: TrackedDocument): boolean;
 }
 
@@ -29,7 +29,7 @@ export class ProjectAssociationRegistry {
   private readonly isDisposed: () => boolean;
   private readonly maxResidentProjects: () => number;
   private readonly invalidate: ProjectAssociationRegistryOptions['invalidate'];
-  private readonly clearTimers: (runtime: ProjectRuntime) => void;
+  private readonly cancelPending: (runtime: ProjectRuntime) => void;
   private readonly isDocumentOpen: (document: TrackedDocument) => boolean;
 
   constructor(options: ProjectAssociationRegistryOptions) {
@@ -38,7 +38,7 @@ export class ProjectAssociationRegistry {
     this.isDisposed = options.isDisposed;
     this.maxResidentProjects = options.maxResidentProjects;
     this.invalidate = options.invalidate;
-    this.clearTimers = options.clearTimers;
+    this.cancelPending = options.cancelPending;
     this.isDocumentOpen = options.isDocumentOpen;
   }
 
@@ -75,8 +75,7 @@ export class ProjectAssociationRegistry {
       this.invalidate?.(candidate);
       candidate.controller?.abort();
       candidate.stale = true;
-      candidate.pending = false;
-      this.clearTimers(candidate);
+      this.cancelPending(candidate);
     }
   }
 
@@ -104,8 +103,7 @@ export class ProjectAssociationRegistry {
       candidate.controller?.abort();
       candidate.resident = false;
       candidate.stale = true;
-      candidate.pending = false;
-      this.clearTimers(candidate);
+      this.cancelPending(candidate);
       this.invalidate?.(candidate);
       await candidate.release();
       candidate.appliedOverlays.clear();

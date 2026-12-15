@@ -11,6 +11,12 @@ import type {CoordinatorLogger} from './logging.js';
 import type {HostProjectAssociation} from './project-router.js';
 import type {AnalysisRun} from './run-acceptance.js';
 
+export interface PendingAnalysis {
+  due: boolean;
+  debounceTimer?: ReturnType<typeof setTimeout>;
+  maxWaitTimer?: ReturnType<typeof setTimeout>;
+}
+
 export interface AcceptedRunResult {
   view: RegistryView;
   saved: readonly TrackedDocument[];
@@ -65,11 +71,8 @@ export class ProjectRuntime {
   acceptedRevision = 0;
   resident = true;
   stale = true;
-  pending = false;
-  due = false;
+  pending: PendingAnalysis | undefined;
   lastUsed = Date.now();
-  debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  maxWaitTimer: ReturnType<typeof setTimeout> | undefined;
   controller: AbortController | undefined;
   error: string | undefined;
 

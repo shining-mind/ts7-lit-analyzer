@@ -23,7 +23,6 @@ export class ProjectRunExecutor {
     context: ProjectRuntimeExecutionContext
   ): Promise<void> {
     if (context.isDisposed() || !runtime.resident) {
-      runtime.pending = false;
       return;
     }
     const run: AnalysisRun = {
@@ -35,8 +34,7 @@ export class ProjectRunExecutor {
     };
     const {revision, controller} = run;
     runtime.controller = controller;
-    runtime.pending = false;
-    runtime.due = false;
+    runtime.pending = undefined;
     context.logger.debug('analysis.started', {
       projectKey: runtime.association.key,
       revision,
