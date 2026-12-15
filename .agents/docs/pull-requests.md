@@ -14,7 +14,7 @@ The PR description must be in English and follow `.github/PULL_REQUEST_TEMPLATE.
 
 1. **Summary** — the problem, the user-visible or architectural outcome, and the main implementation approach.
 2. **Changes** — the important behavior, API, configuration, and documentation changes, including intentional compatibility differences. Where applicable, explain the motivation for each change: what was changed and why.
-3. **Limitations** — unsupported cases, remaining API gaps, performance concerns, and follow-up work. Do not use this section as a manual test report; CI is responsible for reporting validation results.
+3. **Limitations** — unsupported cases, remaining API gaps, performance concerns, and follow-up work. Mention unverified behavior that affects review. Keep detailed local validation results in the handoff.
 4. **Links** — the GitHub issue, OpenSpec change where applicable, and other material references.
 
 Use a clear title following Conventional Commits, such as `feat(analyzer): add Lit property binding diagnostics`.

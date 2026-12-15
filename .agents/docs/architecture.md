@@ -11,6 +11,13 @@ Read this document before deciding where code should live or which package owns 
 
 The engine has no workspace dependency. The core owns one TS7 client per spawned registry session or per shared `analyzer-core/server` connection. Server-backed project sessions use independent leases. Keep the server entry point usable from Node.js without editor state. The extension checks readiness for open files. Core embeds discovery on the same project context. Keep the native integration contract in `cem-analyzer-ts7/embedded`. Keep native objects out of the root session interfaces, CEM records, registry views and host results.
 
+## Lit rules and hosts
+
+- Discovery describes a component's public API. The core checks its use. A selected template file can depend on registrations elsewhere in the configured TS7 program. Keep file selection, discovery scope and program membership distinct.
+- In the core's [template directory](../../packages/analyzer-core/src/template/), `semantics/` supplies reusable facts such as a resolved target or expression type. Each `rules/<rule-id>/rule.ts` decides applicability, failure, message and range. Avoid passing a precomputed rule verdict into a visitor.
+- Keep traversal, cancellation, policy and reporting in `rule-engine/`. Follow the [rule guide](../../packages/analyzer-core/README.md#adding-a-rule) for ordered checks. Test precedence with the winning rule disabled so another rule cannot relabel the same failure.
+- Put CLI and VS Code comparisons in root `tests/`. Keep the extension independent of the CLI. Check the installed VSIX separately from the development host and verify the SDK actually selected by Native Preview.
+
 ## Snapshot ownership
 
 - Context ownership is independent of root selection and eager or lazy collection. The direct discovery entry point owns its client. Embedded discovery borrows the core's context and only detaches on disposal.

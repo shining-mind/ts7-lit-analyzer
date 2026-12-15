@@ -38,7 +38,7 @@ Normal mode avoids timing, fallback counting and memory sampling. Verbose adds h
 
 ## Local verification
 
-From the repository root, use the [verified darwin-arm64 archive and digest](../../docs/research/2026-12-13-native-preview.md). Other platforms need their own verified archive. The first run may download VS Code 1.140.0.
+From the repository root, [locate or download the pinned darwin-arm64 archive](../../.agents/docs/tooling.md#native-preview-archive). Other platforms need their own verified archive. The first run may download VS Code 1.140.0.
 
 ```sh
 pnpm install --frozen-lockfile

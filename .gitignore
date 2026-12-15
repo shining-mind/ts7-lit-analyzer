@@ -4,4 +4,5 @@ dist/
 .vscode-test/
 *.tsbuildinfo
 .worktrees/
+/.upstream/
 .DS_Store
