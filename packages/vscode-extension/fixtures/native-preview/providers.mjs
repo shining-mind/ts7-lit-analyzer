@@ -195,6 +195,140 @@ async function verifySeparateRegistration(consumer) {
   );
 }
 
+async function verifyCoverage() {
+  const document = await open('recovery.ts');
+  await until('two initial diagnostics', () => findings(document).length === 2);
+  await host.orchestration.idle();
+  const {logger} = host.testing;
+  const entries = [];
+  const original = {normal: logger.normal, verbose: logger.verbose};
+  for (const [level, log] of Object.entries(original)) {
+    logger[level] = function (event, fields) {
+      entries.push({event, fields});
+      log.call(this, event, fields);
+    };
+  }
+
+  const logged = (name) =>
+    entries.filter(({event}) => event === name).map(({fields}) => fields);
+  const imports = () =>
+    logged('discovery.incomplete').filter(
+      ({code}) => code === 'unresolved-module'
+    );
+  const gaps = () =>
+    logged('analysis.incomplete').filter(
+      ({code}) => code === 'static-value-uncertainty'
+    );
+  const configuration = vscode.workspace.getConfiguration('ts7LitAnalyzer');
+  async function level(value) {
+    await configuration.update(
+      'logging.level',
+      value,
+      vscode.ConfigurationTarget.Workspace
+    );
+    await until(
+      'log level ' + value,
+      () =>
+        logger.instrumented === (value !== 'normal') &&
+        logger.debugEnabled === (value === 'debug')
+    );
+    await host.orchestration.idle();
+  }
+  async function edit(before, after, count) {
+    await change(document, before, after);
+    await until('accepted coverage after ' + before, () => {
+      const {documents, runtimes} = host.orchestration.snapshot();
+      const tracked = documents.find(
+        (doc) => doc.uri === document.uri.toString(true)
+      );
+      const runtime = runtimes.find(
+        (entry) => entry.key === tracked?.projectKey
+      );
+      return (
+        tracked?.version === document.version &&
+        runtime &&
+        !runtime.stale &&
+        runtime.acceptedRevision === runtime.revision &&
+        findings(document).length === count
+      );
+    });
+  }
+
+  try {
+    await edit('const tag', "import './first.js';\r\nlet tag", 1);
+    assert.deepEqual(
+      imports().map(({count}) => count),
+      [1]
+    );
+    assert.ok(gaps().length);
+    assert.doesNotMatch(JSON.stringify(imports()), /first\.js/);
+    entries.length = 0;
+    await edit("'other'", 'false', 0);
+    await edit('false', "'other'", 1);
+    assert.deepEqual(imports(), []);
+    assert.deepEqual(gaps(), []);
+
+    await edit('./first.js', './other.js', 1);
+    assert.deepEqual(
+      imports().map(({count}) => count),
+      [1]
+    );
+    entries.length = 0;
+    await level('verbose');
+    assert.deepEqual(imports(), []);
+    const details = logged('discovery.incomplete.details').flatMap(
+      ({issues}) => issues
+    );
+    assert.ok(
+      details.some(
+        ({file, moduleSpecifier}) =>
+          file === document.fileName && moduleSpecifier === './other.js'
+      )
+    );
+    assert.ok(
+      logged('analysis.incomplete.details').some(({issues}) =>
+        issues.some(({file, range}) => file === document.fileName && range)
+      )
+    );
+    const accepted = logged('analysis.accepted');
+    assert.ok(accepted.length && logged('analysis.resources').length);
+    assert.doesNotMatch(JSON.stringify(accepted), /other\.js/);
+    await level('debug');
+    await level('normal');
+    assert.deepEqual(imports(), []);
+
+    const connection = host.testing.connection();
+    await execute('typescript.native-preview.restart');
+    await until(
+      'coverage on replacement server',
+      () => host.testing.connection() !== connection && imports().length
+    );
+    assert.deepEqual(
+      imports().map(({count}) => count),
+      [1]
+    );
+    entries.length = 0;
+    await edit("import './other.js';\r\nlet tag", 'const tag', 2);
+    assert.deepEqual(
+      imports().map(({recovered}) => recovered),
+      [true]
+    );
+    assert.deepEqual(
+      gaps().map(({recovered}) => recovered),
+      [true]
+    );
+  } finally {
+    Object.assign(logger, original);
+    await configuration.update(
+      'logging.level',
+      undefined,
+      vscode.ConfigurationTarget.Workspace
+    );
+    await execute('workbench.action.revertAndCloseActiveEditor');
+  }
+  console.log('Coverage summaries, live logging changes and restart passed');
+}
+
 async function verifyTemplateRecovery() {
   const document = await open('recovery.ts');
   const position = () =>
@@ -313,6 +447,7 @@ async function verifyProviders(events) {
   const consumer = await open('unimported.ts');
   host = await extension.activate();
   await verifySeparateRegistration(consumer);
+  await verifyCoverage();
   await verifyTemplateRecovery();
   const legacy = await open('src/incompatible-type-binding.ts');
   await until('legacy diagnostics', () => findings(legacy).length === 1);

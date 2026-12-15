@@ -3,6 +3,7 @@ import {window, type Disposable, type LogOutputChannel} from 'vscode';
 export type LoggingLevel = 'normal' | 'verbose' | 'debug';
 
 export interface CoordinatorLogger {
+  readonly verboseSession?: symbol | undefined;
   normal(event: string, fields?: Readonly<Record<string, unknown>>): void;
   verbose(event: string, fields?: Readonly<Record<string, unknown>>): void;
   debug(event: string, fields?: Readonly<Record<string, unknown>>): void;
@@ -12,6 +13,7 @@ export interface CoordinatorLogger {
 export class ExtensionLogger implements CoordinatorLogger, Disposable {
   private readonly channel: LogOutputChannel;
   private level: LoggingLevel;
+  private session = Symbol();
 
   constructor(level: LoggingLevel, channel?: LogOutputChannel) {
     this.level = level;
@@ -28,7 +30,16 @@ export class ExtensionLogger implements CoordinatorLogger, Disposable {
     return this.level === 'debug';
   }
 
+  /** Re-emit current details when the user enables verbose output again. */
+  get verboseSession(): symbol | undefined {
+    return this.instrumented ? this.session : undefined;
+  }
+
   setLevel(level: LoggingLevel): void {
+    if (level === 'normal') {
+      this.session = Symbol();
+    }
+
     this.level = level;
   }
 

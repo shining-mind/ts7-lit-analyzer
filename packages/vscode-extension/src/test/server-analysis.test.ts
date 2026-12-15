@@ -10,6 +10,7 @@ import {ProjectRuntime} from '../host/project-runtime.js';
 import {RunAcceptance, type AnalysisRun} from '../host/run-acceptance.js';
 import {
   analyzeScope,
+  type Publication,
   ServerAnalysis,
   synchronizedProject,
 } from '../host/server-analysis.js';
@@ -73,7 +74,7 @@ function candidate(
   };
 }
 
-function fixture() {
+function fixture(output?: Publication) {
   const doc = {
     fileName: app,
     uri: 'file:///app/app.ts',
@@ -84,8 +85,11 @@ function fixture() {
   };
   const documents = [doc];
   const errors: string[] = [];
+  const events: string[] = [];
   const logger = {
-    normal() {},
+    normal(event: string) {
+      events.push(event);
+    },
     verbose() {},
     debug() {},
     error(event: string) {
@@ -134,12 +138,13 @@ function fixture() {
         },
         async dispose() {},
       },
-      output: {
+      output: output ?? {
         clear(uris) {
           cleared.push(...uris);
         },
         publish(results) {
           published.push(results);
+          return true;
         },
       },
     },
@@ -153,6 +158,7 @@ function fixture() {
     doc,
     documents,
     errors,
+    events,
     session,
     published,
     cleared,
@@ -167,57 +173,184 @@ function fixture() {
 }
 
 suite('Canonical server analysis', () => {
-  test('reports incomplete coverage in Output without inventing a diagnostic range', async () => {
-    const doc = await workspace.openTextDocument({
+  test('one rejected document preserves all accepted project coverage', async () => {
+    const first = await workspace.openTextDocument({
       language: 'typescript',
-      content: 'const value = 1;',
+      content: 'const a = 1;',
     });
-    const uri = doc.uri.toString(true);
-    const events: unknown[] = [];
-    const output = new LitProviders(() => undefined, {
-      normal(event, fields) {
-        events.push([event, fields]);
-      },
-      error() {},
-      debug() {},
-      verbose() {},
+    const second = await workspace.openTextDocument({
+      language: 'typescript',
+      content: 'const b = 2;',
     });
+    const output = new LitProviders(() => undefined);
+    const {analysis, run, documents, replace, acceptance, events} =
+      fixture(output);
+    const {runtime} = run;
+    documents.length = 0;
+    runtime.openFiles.clear();
+    for (const doc of [first, second]) {
+      const uri = doc.uri.toString(true);
+      documents.push({
+        uri,
+        version: doc.version,
+        fileName: doc.fileName,
+        text: doc.getText(),
+        isDirty: doc.isDirty,
+        lifetime: Symbol(),
+      });
+      runtime.openFiles.add(uri);
+    }
+
+    async function publish(specifier?: string) {
+      const sources = new Map(documents.map((doc) => [doc.fileName, doc.text]));
+      const next = candidate(sources);
+      const registry = view();
+      const current = {
+        ...registry,
+        issues: specifier
+          ? [
+              {
+                code: 'unresolved-module',
+                moduleSpecifier: specifier,
+                message: 'Missing import',
+              },
+            ]
+          : [],
+      };
+      next.current = () => current;
+      const analyze = next.templates.analyzeFile;
+      next.templates.analyzeFile = async (file) => ({
+        ...(await analyze(file)),
+        issues:
+          specifier && file === first.fileName
+            ? [
+                {
+                  code: 'unsupported',
+                  message: 'Uncertain markup',
+                  range: {start: 0, end: specifier.length},
+                },
+              ]
+            : [],
+      });
+      replace(async () => next);
+      await analysis.execute({
+        ...run,
+        revision: ++runtime.revision,
+        versions: acceptance.captureVersions(),
+      });
+      return next;
+    }
+
     try {
-      const result = await candidate().templates.analyzeFile(doc.fileName);
-      output.publish(
-        [
-          {
-            ...result,
-            issues: [{code: 'unsupported', message: 'Uncertain markup'}],
-          },
-        ],
-        new Map([
-          [
-            uri,
-            {
-              uri,
-              fileName: doc.fileName,
-              version: doc.version,
-              text: doc.getText(),
-              isDirty: doc.isDirty,
-            },
-          ],
-        ])
-      );
-      assert.deepEqual(events, [
-        [
-          'analysis.incomplete',
-          {file: doc.fileName, code: 'unsupported', range: undefined},
-        ],
+      await publish('first');
+      const original = runtime.coverage;
+      assert.ok(original);
+      assert.deepEqual(events.splice(0), [
+        'discovery.incomplete',
+        'analysis.incomplete',
       ]);
       assert.ok(
         !languages
-          .getDiagnostics(doc.uri)
+          .getDiagnostics(first.uri)
           .some((item) => item.source === 'ts7-lit-analyzer')
       );
+
+      documents[1].version++;
+      for (const rejected of ['changed', undefined]) {
+        const next = await publish(rejected);
+        assert.equal(next.disposed, 1);
+        assert.equal(runtime.coverage, original);
+        assert.deepEqual(events, []);
+      }
+
+      documents[1].version = second.version;
+      await publish('first');
+      assert.deepEqual(events, []);
+      await publish();
+      assert.deepEqual(events.splice(0), [
+        'discovery.incomplete',
+        'analysis.incomplete',
+      ]);
+      await publish();
+      assert.deepEqual(events, []);
     } finally {
+      await runtime.release();
       output.dispose();
     }
+  });
+
+  test('an interactive refresh shares coverage history until full release', async () => {
+    const {analysis, run, session, events, replace, doc} = fixture();
+    const {runtime} = run;
+    const issue = {code: 'unsupported', message: 'Uncertain markup'};
+    const enriched = {...view(2), issues: [issue]};
+    const analyze = session.templates.analyzeFile;
+    await analysis.execute(run);
+    const value = await analysis.feature(
+      runtime,
+      run.controller.signal,
+      async () => {
+        session.current = () => enriched;
+        session.templates.analyzeFile = async (file) => ({
+          ...(await analyze(file)),
+          generation: 2,
+        });
+        return 'feature';
+      }
+    );
+    assert.equal(value, 'feature');
+    assert.deepEqual(events.splice(0), ['discovery.incomplete']);
+
+    replace(async () => {
+      const next = candidate(new Map([[app, doc.text]]));
+      const current = {...view(), issues: [issue]};
+      next.current = () => current;
+      return next;
+    });
+    await analysis.execute({...run, revision: ++runtime.revision});
+    assert.deepEqual(events, []);
+    await runtime.release();
+    assert.equal(runtime.coverage, undefined);
+    await analysis.execute({...run, revision: ++runtime.revision});
+    assert.deepEqual(events, ['discovery.incomplete']);
+    await runtime.release();
+  });
+
+  test('a rejected interactive publication cannot report recovery or return a feature', async () => {
+    let accept = true;
+    const {analysis, run, session, events} = fixture({
+      clear() {},
+      publish: () => accept,
+    });
+    const {runtime} = run;
+    const current = {
+      ...view(),
+      issues: [{code: 'unsupported', message: 'Uncertain markup'}],
+    };
+    session.current = () => current;
+    await analysis.execute(run);
+    const original = runtime.coverage;
+    assert.deepEqual(events.splice(0), ['discovery.incomplete']);
+    accept = false;
+    const value = await analysis.feature(
+      runtime,
+      run.controller.signal,
+      async () => {
+        const clean = view(2);
+        session.current = () => clean;
+        const analyze = session.templates.analyzeFile;
+        session.templates.analyzeFile = async (file) => ({
+          ...(await analyze(file)),
+          generation: 2,
+        });
+        return 'stale feature';
+      }
+    );
+
+    assert.equal(value, undefined);
+    assert.equal(runtime.coverage, original);
+    assert.deepEqual(events, []);
+    await runtime.release();
   });
 
   test('waits for the component even when the consumer matches, releasing each stale candidate', async () => {
@@ -377,7 +510,9 @@ suite('Canonical server analysis', () => {
     const {runtime} = run;
     await analysis.execute(run);
     const accepted = runtime.view;
+    const coverage = runtime.coverage;
     assert.ok(accepted);
+    assert.ok(coverage);
     analysis.invalidate(runtime);
     const next = {
       ...run,
@@ -405,6 +540,7 @@ suite('Canonical server analysis', () => {
     assert.deepEqual(errors, ['analysis.failed']);
     assert.equal(runtime.view, accepted);
     assert.equal(runtime.serverProject, undefined);
+    assert.equal(runtime.coverage, coverage);
     assert.equal(runtime.acceptedRun, undefined);
     assert.ok(runtime.stale);
     assert.equal(replacement.disposed, 1);
@@ -465,6 +601,7 @@ suite('Canonical server analysis', () => {
     const {analysis, run, published, disconnect} = fixture();
     await analysis.execute(run);
     assert.equal(published.length, 1);
+    const coverage = run.runtime.coverage;
     const token = new AbortController();
     assert.equal(
       await analysis.feature(run.runtime, token.signal, async () => {
@@ -485,5 +622,6 @@ suite('Canonical server analysis', () => {
       undefined
     );
     assert.equal(published.length, 1);
+    assert.equal(run.runtime.coverage, coverage);
   });
 });

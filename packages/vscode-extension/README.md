@@ -28,6 +28,14 @@ If there are no results, check Output for `server.unavailable`, `project.unavail
 
 Normal mode avoids timing, fallback counting and memory sampling. Verbose adds host analysis time, module resolution fallback counts, logical project data and shared Extension Host heap usage. Debug adds scheduling and rejection details. Shared heap measurements cover the whole process. The pinned pipe client lacks the spawned client's transport timing option. See [performance measurements](../../docs/performance.md) for standalone metrics.
 
+### Coverage in Output
+
+At `normal`, `discovery.incomplete` and `analysis.incomplete` summarize component discovery and template issues separately by project and issue code. Each group reports its count when it first appears or changes. Replacing an unresolved import or moving an issue to a different file or range counts as a change even when the count stays the same. A group that clears reports `count: 0` and `recovered: true` once.
+
+Set `ts7LitAnalyzer.logging.level` to `verbose` or `debug` to see `discovery.incomplete.details` and `analysis.incomplete.details` on the next accepted analysis and subsequent changes. These entries can include file paths, source ranges and unresolved module specifiers. Check these details before sharing logs.
+
+Repeated results stay quiet while Problems continues to refresh. If a document version is stale, the whole project's coverage history stays unchanged. Evicting a project or restarting the server resets its history.
+
 ## Ownership and freshness
 
 - `NativeConnection` checks the selected SDK and owns the connection lifecycle. `NativeProjectRouter` obtains the default project from TypeScript. The CLI continues to use standalone analysis.

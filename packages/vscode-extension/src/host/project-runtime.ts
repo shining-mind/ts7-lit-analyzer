@@ -5,6 +5,7 @@ import {
 } from '@ts7-lit-analyzer/analyzer-core';
 
 import type {ServerProject} from '@ts7-lit-analyzer/analyzer-core/server';
+import type {CoverageSummary} from './coverage.js';
 import type {DocumentTracker, TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
 import type {HostProjectAssociation} from './project-router.js';
@@ -41,8 +42,10 @@ export class ProjectRuntime {
   serverProject: ServerProject | undefined;
   readonly restoreFiles = new Set<string>();
   acceptedRun: AnalysisRun | undefined;
+  coverage: CoverageSummary | undefined;
 
   async release(): Promise<void> {
+    this.coverage = undefined;
     this.view = undefined;
     await this.releaseSession();
   }

@@ -9,6 +9,7 @@ import type {
   ServerConnection,
   ServerProject,
 } from '@ts7-lit-analyzer/analyzer-core/server';
+import {reportCoverage} from './coverage.js';
 import type {TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
 import type {ProjectRuntime} from './project-runtime.js';
@@ -23,7 +24,7 @@ export interface Publication {
   publish(
     results: readonly TemplateAnalysisResult[],
     documents: DocumentVersions
-  ): void;
+  ): boolean;
 }
 
 export interface ServerHost {
@@ -179,6 +180,31 @@ export class ServerAnalysis {
     return this.request(() => this.analyze(run));
   }
 
+  private publish(
+    run: AnalysisRun,
+    view: RegistryView,
+    results: readonly TemplateAnalysisResult[]
+  ): boolean {
+    const {runtime, versions} = run;
+    if (!this.host.output.publish(results, versions)) {
+      this.logger.debug('analysis.publicationRejected', {
+        projectKey: runtime.association.key,
+        revision: run.revision,
+        generation: view.generation,
+      });
+      return false;
+    }
+
+    runtime.coverage = reportCoverage(
+      this.logger,
+      runtime.association.key,
+      runtime.coverage,
+      view.issues,
+      results
+    );
+    return true;
+  }
+
   private async analyze(run: AnalysisRun): Promise<void> {
     const {
       runtime,
@@ -227,7 +253,10 @@ export class ServerAnalysis {
         project.current() !== view
       )
         return;
-      this.host.output.publish(results, versions);
+      if (!this.publish(run, view, results)) {
+        return;
+      }
+
       runtime.restoreFiles.clear();
       runtime.serverProject = project;
       runtime.view = view;
@@ -235,13 +264,6 @@ export class ServerAnalysis {
       runtime.acceptedRevision = run.revision;
       runtime.error = undefined;
       runtime.stale = false;
-      for (const issue of view.issues) {
-        this.logger.normal('discovery.incomplete', {
-          file: issue.fileName,
-          code: issue.code,
-          range: issue.range,
-        });
-      }
       if (run.startedAt !== undefined) {
         this.logger.verbose('analysis.resources', {
           projectKey: runtime.association.key,
@@ -310,7 +332,10 @@ export class ServerAnalysis {
         refreshed.view !== updated
       )
         return;
-      this.host.output.publish(refreshed.results, run.versions);
+      if (!this.publish(run, updated, refreshed.results)) {
+        return;
+      }
+
       runtime.view = updated;
     }
     return result;

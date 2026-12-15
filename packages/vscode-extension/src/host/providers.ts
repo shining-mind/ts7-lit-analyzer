@@ -20,7 +20,6 @@ import {
   type TextDocument,
 } from 'vscode';
 import type {EditorAnalysisCoordinator} from './coordinator.js';
-import type {CoordinatorLogger} from './logging.js';
 import type {DocumentVersions} from './run-acceptance.js';
 import type {Feature, Publication} from './server-analysis.js';
 
@@ -48,13 +47,8 @@ export class LitProviders implements Publication, Disposable {
   readonly hover: HoverProvider;
   private readonly diagnostics = languages.createDiagnosticCollection(source);
   private readonly registrations: Disposable[];
-  private readonly logger: CoordinatorLogger;
 
-  constructor(
-    current: () => EditorAnalysisCoordinator | undefined,
-    logger: CoordinatorLogger
-  ) {
-    this.logger = logger;
+  constructor(current: () => EditorAnalysisCoordinator | undefined) {
     async function request<T>(
       document: TextDocument,
       token: CancellationToken,
@@ -181,7 +175,7 @@ export class LitProviders implements Publication, Disposable {
   publish(
     results: readonly TemplateAnalysisResult[],
     documents: DocumentVersions
-  ): void {
+  ): boolean {
     const entries: [Uri, Diagnostic[]][] = [];
     const open = new Map(
       workspace.textDocuments.map((doc) => [doc.fileName, doc])
@@ -191,8 +185,10 @@ export class LitProviders implements Publication, Disposable {
       if (
         !document ||
         documents.get(document.uri.toString(true))?.version !== document.version
-      )
-        return;
+      ) {
+        return false;
+      }
+
       const diagnostics = result.diagnostics.map((item) => {
         const diagnostic = new Diagnostic(
           range(document, item.range),
@@ -209,15 +205,7 @@ export class LitProviders implements Publication, Disposable {
     }
 
     this.diagnostics.set(entries);
-    for (const result of results) {
-      for (const issue of result.issues) {
-        this.logger.normal('analysis.incomplete', {
-          code: issue.code,
-          file: issue.fileName ?? result.fileName,
-          range: issue.range,
-        });
-      }
-    }
+    return true;
   }
 
   clear(uris: Iterable<string>): void {
