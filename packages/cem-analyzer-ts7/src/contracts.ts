@@ -90,6 +90,7 @@ export interface AnalysisIssue {
   code: string;
   message: string;
   fileName?: string;
+  moduleSpecifier?: string;
   range?: SourceRange;
 }
 

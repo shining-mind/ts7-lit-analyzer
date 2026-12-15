@@ -12,7 +12,11 @@ import {
   type MetadataContext,
 } from './metadata.js';
 import type {BaseDocumentationCache} from './base-documentation-cache.js';
-import type {ModuleGraph, ModuleRecord} from '../graph/module-graph.js';
+import type {
+  ModuleGraph,
+  ModuleRecord,
+  UnresolvedModule,
+} from '../graph/module-graph.js';
 import type {ComponentCollector} from '../semantics/collector.js';
 import type {SnapshotServices} from '../semantics/index.js';
 import {registerRecordSuccessors} from './successors.js';
@@ -21,6 +25,18 @@ import {collectFrameworkMetadata} from '../strategies/index.js';
 export interface DiscoveryResultOptions {
   filterCandidates?: boolean;
   baseDocumentationCache?: BaseDocumentationCache;
+}
+
+export function unresolvedModuleIssue({
+  fileName,
+  moduleSpecifier,
+}: UnresolvedModule): AnalysisIssue {
+  return {
+    code: 'unresolved-module',
+    message: `Cannot resolve '${moduleSpecifier}' from '${fileName}'.`,
+    fileName,
+    moduleSpecifier,
+  };
 }
 
 export async function createDiscoveryResult(
@@ -46,11 +62,7 @@ export async function createDiscoveryResult(
       filesToCollect.add(component.declarationEvidence.fileName);
     }
   }
-  const issues: AnalysisIssue[] = graph.unresolvedModules.map((module) => ({
-    code: 'unresolved-module',
-    message: `Cannot resolve '${module.moduleSpecifier}' from '${module.fileName}'.`,
-    fileName: module.fileName,
-  }));
+  const issues = graph.unresolvedModules.map(unresolvedModuleIssue);
   const modulesByFile = new Map(
     graph.modules.map((module) => [module.fileName, module])
   );

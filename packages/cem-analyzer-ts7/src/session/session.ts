@@ -24,6 +24,7 @@ import {
   collectConsumerProvenance,
   createDiscoveryResult,
   getPackageIdentity,
+  unresolvedModuleIssue,
 } from '../discovery/discovery.js';
 import {BaseDocumentationCache} from '../discovery/base-documentation-cache.js';
 import {InitialProgramCache} from './initial-program.js';
@@ -1038,11 +1039,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       ...(moduleResolutionFallbackCount !== undefined
         ? {moduleResolutionFallbackCount}
         : {}),
-      issues: state.graph.unresolvedModules.map((module) => ({
-        code: 'unresolved-module',
-        message: `Cannot resolve '${module.moduleSpecifier}' from '${module.fileName}'.`,
-        fileName: module.fileName,
-      })),
+      issues: state.graph.unresolvedModules.map(unresolvedModuleIssue),
     });
     state.result = result;
     this.context.commit(state, result);

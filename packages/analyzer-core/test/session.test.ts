@@ -63,6 +63,51 @@ test('registry session collects a single-project view and tracks it', async () =
   }
 });
 
+for (const eagerness of ['eager', 'lazy'] as const) {
+  test(`${eagerness} registry views retain each unresolved import across edits`, async (t) => {
+    const text = "import './missing.js';\nimport 'virtual:missing';";
+    const config = {
+      ...options(),
+      files: [{fileName, text}],
+      collectTiming: true,
+    };
+    const lazy =
+      eagerness === 'lazy'
+        ? await createRegistrySession({...config, eagerness})
+        : undefined;
+    const session = lazy ?? (await createRegistrySession(config));
+    t.after(() => session.dispose());
+
+    const missing = (moduleSpecifier: string) => ({
+      code: 'unresolved-module',
+      fileName,
+      moduleSpecifier,
+      message: `Cannot resolve '${moduleSpecifier}' from '${fileName}'.`,
+    });
+
+    const initial = lazy
+      ? await lazy.collectScope([fileName])
+      : await session.collect();
+    const replaced = await session.update([
+      {fileName, text: text.replace('./missing.js', './other.js')},
+    ]);
+    const removed = await session.update([
+      {fileName, text: "import 'virtual:missing';"},
+    ]);
+
+    assert.deepEqual(initial.issues, [
+      missing('./missing.js'),
+      missing('virtual:missing'),
+    ]);
+    assert.deepEqual(replaced.issues, [
+      missing('./other.js'),
+      missing('virtual:missing'),
+    ]);
+    assert.deepEqual(removed.issues, [missing('virtual:missing')]);
+    assert.ok(typeof initial.moduleResolutionFallbackCount === 'number');
+  });
+}
+
 test('overlay update produces a successor view while the old view is retained', async () => {
   const session = await createRegistrySession(options());
   try {
