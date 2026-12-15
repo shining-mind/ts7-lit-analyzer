@@ -216,7 +216,7 @@ Virtual-document and TypeScript source positions SHALL be related by explicit ma
 
 ### Requirement: Tolerant expression-only binding extraction
 
-The analyzer SHALL identify elements and expression-only property, boolean-attribute, and event-listener bindings with exact name and expression ranges. Incomplete markup MUST NOT crash analysis or invent a successful semantic result. Other binding kinds MAY remain structural, but MUST NOT receive unsupported semantic verdicts.
+The analyzer SHALL identify elements and expression-only property, boolean-attribute, and event-listener bindings with exact name and expression ranges. Incomplete markup MUST NOT crash analysis or invent a successful semantic result. Ordinary attributes, child and element parts SHALL retain the structure and original spans needed for supported rules. Unsupported shapes MUST NOT receive speculative verdicts.
 
 #### Scenario: Expression-only property binding
 
@@ -236,7 +236,7 @@ The analyzer SHALL identify elements and expression-only property, boolean-attri
 #### Scenario: Mixed or unsupported value
 
 - **WHEN** a supported binding combines static text and expressions, or a template uses an ordinary attribute, child, or element binding
-- **THEN** its structure is retained where reliably known, but no unsupported assignability or callability diagnostic is produced for it
+- **THEN** reliable structure, static text and interpolation order remain available for applicable rules, and unsupported mixed property, event or boolean values receive no fabricated assignment or callability verdict
 
 #### Scenario: Unquoted expression before self-closing tag end
 
@@ -265,7 +265,7 @@ The analyzer SHALL identify elements and expression-only property, boolean-attri
 
 ### Requirement: Local checker-backed binding diagnostics
 
-Property and boolean bindings SHALL compare real expression and member types from the current project and snapshot. Event bindings SHALL inspect the real expression type for callability or a callable `handleEvent`. Fixed local checks SHALL use `no-incompatible-type-binding` and `no-noncallable-event-binding` without claiming a configurable rule system. Display text, documentation types, synthetic AST nodes, and approximate assignability MUST NOT replace checker semantics.
+Property and boolean checks SHALL use real types in one project and snapshot. Events SHALL check callability or a callable `handleEvent`. Core rules SHALL preserve `no-incompatible-type-binding` for property and boolean source mismatches and ordinary incompatible element values and `no-noncallable-event-binding` for non-callable listeners. Invalid toggle targets SHALL use `no-invalid-boolean-binding`. Display text, synthetic nodes and approximations MUST NOT replace checker types.
 
 #### Scenario: Incompatible property expression
 
@@ -289,8 +289,8 @@ Property and boolean bindings SHALL compare real expression and member types fro
 
 #### Scenario: Unsupported Lit runtime value
 
-- **WHEN** a supported binding receives a canonical `DirectiveResult`, `noChange`, or `nothing`, including a union or type-parameter constraint containing one
-- **THEN** analysis records explicit unsupported or incomplete semantics and emits no fabricated assignability or callability diagnostic
+- **WHEN** a binding receives a canonical `DirectiveResult` with unknown behavior, including a union or type-parameter constraint containing one
+- **THEN** the core checks each proven part outcome and reports unresolved outcomes as incomplete, without comparing directive wrappers or sentinels as ordinary values
 
 #### Scenario: Erroneous event member type
 
@@ -300,7 +300,7 @@ Property and boolean bindings SHALL compare real expression and member types fro
 #### Scenario: Shared constraints are not cycles
 
 - **WHEN** sibling union or intersection branches share a type-parameter constraint
-- **THEN** each branch is classified independently without reporting a false cycle, while a genuine recursive constraint remains incomplete and a directive branch remains unsupported
+- **THEN** each branch is classified independently without reporting a false cycle, while a genuine recursive constraint remains incomplete and directive outcomes are checked only where proven
 
 #### Scenario: Unsaved member type change
 
@@ -324,11 +324,11 @@ Property and boolean bindings SHALL compare real expression and member types fro
 
 ### Requirement: Explicit template-analysis incompleteness
 
-Unknown components or members, unavailable expression types, incomplete member semantics, and unsupported binding shapes MUST NOT be presented as successful assignability checks. They SHALL produce explicit analysis issues or absent semantic results without fabricating incompatible-type diagnostics.
+Unknown targets after component and DOM resolution, unavailable expression types, incomplete member semantics, and unsupported binding shapes MUST NOT be presented as successful assignability checks. They SHALL produce explicit analysis issues or absent semantic results without fabricating incompatible-type diagnostics.
 
 #### Scenario: Unknown component
 
-- **WHEN** a property binding names a tag absent from the current registry
+- **WHEN** a property binding names a tag absent from both the current registry and the project's native HTML targets
 - **THEN** analysis reports that semantic checking is unavailable and emits no incompatible-type diagnostic
 
 #### Scenario: Unavailable expression type
@@ -475,7 +475,7 @@ The analyzer core SHALL classify binding values using the captured checker and c
 #### Scenario: Aliased directive or sentinel
 
 - **WHEN** a property, boolean or event binding receives a canonical `DirectiveResult`, `nothing` or `noChange` through an alias, re-export, constituent or constraint
-- **THEN** the core reports `unsupported-lit-binding-value` without attempting an ordinary comparison or issuing an incompatibility diagnostic
+- **THEN** the core applies the directive or sentinel rules for that part, including any resulting ordinary write, and reserves `unsupported-lit-binding-value` for unsupported outcomes
 
 #### Scenario: Same spelling from another declaration
 
@@ -485,7 +485,8 @@ The analyzer core SHALL classify binding values using the captured checker and c
 #### Scenario: Uncertainty and unsupported evidence
 
 - **WHEN** a compound type contains an uncertain branch and a proven Lit directive branch in either order
-- **THEN** unsupported evidence takes precedence, while a genuine unresolved constraint cycle alone yields `binding-type-unavailable` and shared non-recursive constraints remain usable
+- **THEN** classification is order-independent and preserves evidence of a proven invalid alternative alongside any distinct unresolved outcome
+- **AND** an opaque directive remains unsupported, a genuine unresolved constraint cycle yields `binding-type-unavailable` and shared non-recursive constraints remain usable
 
 #### Scenario: Possible static markup
 
@@ -558,7 +559,7 @@ The core SHALL project supported virtual edits onto exact original UTF-16 ranges
 
 ### Requirement: Core binding decisions from checker evidence
 
-For supported expression-only bindings the core SHALL choose the correct target and apply the existing local property, boolean and listener policies. It SHALL preserve the distinction between incompatible, unavailable and unsupported values. For a property write the captured checker SHALL decide assignability from the expression type to the member write type.
+For supported expression-only bindings the core SHALL choose the correct target and apply the configured property, boolean and listener rules. It SHALL preserve the distinction between incompatible, unavailable and unsupported values. For a property write the captured checker SHALL decide assignability from the expression type to the member write type.
 
 #### Scenario: Property assignment uses the setter and hover uses the getter
 
@@ -568,7 +569,7 @@ For supported expression-only bindings the core SHALL choose the correct target 
 #### Scenario: Boolean source and target are checked independently
 
 - **WHEN** a boolean attribute maps to a property through an alias
-- **THEN** a nullable boolean source is accepted for a boolean target, a string source fails the source check and a boolean source with a string target fails the target check
+- **THEN** a nullable boolean source is accepted for a boolean target, a string source fails the source check and a boolean source with a string target fails the target check with `no-invalid-boolean-binding`
 
 #### Scenario: Boolean combinations and constraints
 
@@ -579,7 +580,7 @@ For supported expression-only bindings the core SHALL choose the correct target 
 
 - **WHEN** an unconstrained type parameter is the source of a boolean binding
 - **THEN** the analysis reports incomplete evidence
-- **AND** a valid boolean source paired with an unconstrained target fails the target check
+- **AND** a valid boolean source paired with an unconstrained target fails the target check with `no-invalid-boolean-binding`
 
 #### Scenario: Event object with a named method
 
