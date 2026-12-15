@@ -5,6 +5,8 @@
 - Follow the [Google JavaScript Style Guide](https://google.github.io/styleguide/jsguide.html) where applicable, together with the surrounding code's naming conventions, structure, and established patterns.
 - Separate logical steps with blank lines. Insert one blank line after a multiline statement (a multiline object or array literal, a wrapped expression or call, a loop or conditional block) before the next statement, and between distinct steps such as consecutive loops. Keep closely related single-line statements together without blank lines. This is a local refinement of Google style §4.6.1 for readability; Prettier preserves author-inserted blank lines but never adds them, and no lint rule enforces this.
 - Prefer clear, simple, readable code and descriptive names over clever or compressed implementations. Do not shorten names merely to reduce source size.
+- Use braces for conditional bodies. Spell out two or three peer cases with `if`/`else` branches. Use early returns when they remove nesting or isolate an exceptional case. Give complex conditions meaningful names.
+- Defer conversions, allocations and checker queries until the branch that consumes their results. Reuse shared semantic facts within their snapshot.
 - Prefer if/else branching over `continue`/`break` when the loop logic folds into clean branching. Early `return` (such as search exits) and `break` in switch cases are unaffected.
 - Default to no comments. Add comments for non-obvious rationale or constraints, emphasizing why rather than what. If a comment would only narrate the code, improve its structure or names instead.
 - Write comments that document a declaration (class, interface, function, type alias) as JSDoc (`/** ... */`) above it. Comments about the file as a whole (such as file headers) and inline rationale inside bodies stay `//` comments.
@@ -51,6 +53,8 @@ Apply these conventions only where property minification, subclassing, or cross-
 ## Tests and validation
 
 - Add or update meaningful positive and negative tests for changed behavior when the applicable test workflow exists.
+- Give each rule example one behavior to check. Use separate `valid` and `invalid` entries in the rule's own `rule.test.ts`. Mark exactly one UTF-16 diagnostic range in each invalid example using [TypeScript FourSlash-style markers](../../packages/analyzer-core/README.md#adding-a-rule). The helper runs both discovery modes.
+- Keep interactions such as rule precedence, session isolation, suppression and multiple diagnostics in [integration tests](../../tests/lit-rules.test.ts). For legacy cases, preserve the original trigger and document intentional differences.
 - Follow existing test conventions. Run TypeScript tests directly with Node 26 type stripping and check them separately with `pnpm typecheck`.
 - Test source ranges, unsaved changes, invalidation, and incomplete inputs where relevant.
 - Run `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, and `pnpm test` when applicable.

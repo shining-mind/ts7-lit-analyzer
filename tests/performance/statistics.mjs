@@ -36,3 +36,34 @@ export function summarize(samples) {
 
   return summary;
 }
+
+/** One vote per pair, even for operations with many warm samples. */
+export function pairedDeltas(base, head) {
+  assert.ok(base.length > 0 && base.length === head.length);
+  const changes = {};
+  for (const [index, before] of base.entries()) {
+    const after = head[index];
+    assert.deepEqual(Object.keys(before), Object.keys(after));
+
+    for (const [operation, times] of Object.entries(before)) {
+      assert.equal(times.length, after[operation].length);
+      const a = median(times);
+      const b = median(after[operation]);
+      const {ms, percent} = (changes[operation] ??= {ms: [], percent: []});
+      ms.push(b - a);
+      if (a > 0) {
+        percent.push(((b - a) / a) * 100);
+      }
+    }
+  }
+
+  return Object.fromEntries(
+    Object.entries(changes).map(([name, {ms, percent}]) => [
+      name,
+      {
+        deltaMs: median(ms),
+        deltaPercent: percent.length === ms.length ? median(percent) : null,
+      },
+    ])
+  );
+}

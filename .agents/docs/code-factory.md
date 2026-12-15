@@ -26,7 +26,7 @@ Do not start another planning task while a review is pending. If an agent comple
 
 ## 2. Dispatch an isolated implementation
 
-Create a dedicated branch and worktree from the current approved base branch. Keep worktrees under the ignored `.worktrees/` directory and name both branch and directory after the change.
+Use a dedicated [worktree](./commit.md#worktrees) based on the approved branch. Tell the implementation agent whether the user authorized commits.
 
 Move the approved change directory from the main checkout into the same `openspec/changes/` location in the worktree. Do not leave a copy in the main checkout: the worktree becomes the single source of truth for that active change.
 
@@ -42,7 +42,9 @@ When another agent finishes, add its result to the review queue. Complete the cu
 
 ## 4. Stage one result for review
 
-Before review, ensure the agent's branch contains the current base-branch changes and its worktree is clean. Ask the agent to synchronize its branch if needed.
+If commits are unauthorized, review the tracked diff and new files in the agent's worktree. A branch comparison alone omits these changes. Keep rework in that checkout. For a requested uncommitted transfer, verify the result in the destination and skip the staging and reversal commands below.
+
+For a committed result, ensure the agent's branch contains the current base-branch changes and its worktree is clean. Ask the agent to synchronize its branch if needed.
 
 Review exactly one branch against the current base. Generate a binary-capable patch and apply it to the main session's index without merging or checking out the agent branch:
 

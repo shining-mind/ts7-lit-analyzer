@@ -5,6 +5,13 @@
 - Do not commit, push, publish, or change external services unless requested.
 - Preserve unrelated work and keep each commit focused on the requested change.
 
+## Worktrees
+
+- Keep all linked worktrees inside the primary checkout's `.worktrees/` directory. External directories and symlinks are prohibited.
+- Use a dedicated branch and worktree for each isolated task.
+- Preserve unrelated changes and uncommitted work.
+- Remove a worktree only after its changes have been safely transferred or the user has explicitly authorized discarding them.
+
 ## Conventional Commits
 
 Every commit message must follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):

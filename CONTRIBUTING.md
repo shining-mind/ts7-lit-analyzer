@@ -28,8 +28,8 @@ Pull requests are greatly appreciated! To ensure a smooth review process, please
 4. Try to create a set of descriptive commits that each do one focused change. Commit messages must follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 5. When addressing review comments, try to add new commits, rather than modifying previous commits. This makes it easier for reviewers to see what changed since the last review. `git commit --fixup {SHA}` is really useful for this. Requests to rebase require changing commits.
 6. If you [allow changes to be committed to your PR branches](https://help.github.com/articles/allowing-changes-to-a-pull-request-branch-created-from-a-fork/) we can fix some small things in the PR for you, speeding up the review process. This is especially useful if you're new to TypeScript and need help with type annotations.
-7. Please run `pnpm lint` and `pnpm format` before submitting PRs. PRs that don't lint and aren't formatted will fail continuous integration tests. Run the other applicable validation commands described below as well.
-8. Complete the pull request template, including the motivation for significant changes and any remaining implementation limitations. CI reports validation results; a manual test report is not required in the PR description.
+7. Please run `pnpm lint`, `pnpm format:check` and the other applicable validation commands below locally before submitting PRs. For runtime changes, follow the [performance guide](./.agents/docs/performance.md) before editing and after finishing.
+8. Complete the pull request template, including the motivation for significant changes, remaining limitations and any unverified behavior that affects review.
 
 ## Code Style
 
