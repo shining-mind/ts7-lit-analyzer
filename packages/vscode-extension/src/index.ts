@@ -39,7 +39,7 @@ export async function activate(
   let coordinator: EditorAnalysisCoordinator | undefined;
   let closing = false;
   const draining = new Set<Promise<void>>();
-  const providers = new LitProviders(() => coordinator, logger);
+  const providers = new LitProviders(() => coordinator);
 
   function stop() {
     const previous = coordinator;
@@ -134,6 +134,7 @@ export async function activate(
     analyzerVersion: analyzerPackageVersion,
     ...(context.extensionMode === ExtensionMode.Test && {
       testing: {
+        logger,
         hover: providers.hover,
         connection: () => owner?.current(),
       },

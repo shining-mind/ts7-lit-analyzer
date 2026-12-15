@@ -203,7 +203,14 @@ async function checkEviction(
   }
 
   const original = await activate(app);
+  const firstRuntime = registry.runtimeFor(app);
+  firstRuntime.coverage = {
+    discovery: new Map([['unresolved-module', './first.js']]),
+    analysis: new Map(),
+    verboseSession: undefined,
+  };
   const next = await activate(other);
+  assert.equal(firstRuntime.coverage, undefined);
   assert.equal(original.current(), undefined);
   assert.ok(next.current().byTagName('x-reference'));
   const restored = await activate(app);
