@@ -22,6 +22,15 @@ Run `pnpm perf` for all nine scenarios. Combine names for targeted checks. Use `
 
 The [large project](../../tests/performance/large.mjs) is synthetic and built in memory before timing. The `large` scenario measures analysis of one entry file in a large dependency graph. Editor queries exercise the core API. Run `pnpm test:e2e` separately for VS Code behavior. Run `node --test packages/cem-analyzer-ts7/test/template-session.test.ts` for deterministic checks on 200 repeated tags and one readonly query per field. For lifetime or cancellation changes, also run the relevant [correctness suites](./tooling.md) and check retention and cleanup separately.
 
+### Compare two revisions
+
+Use `pnpm perf:compare --base main template edit large` to compare local `main` with the working tree, including uncommitted changes. Omit scenario names to run all nine core and parser scenarios.
+
+- Use `--base HEAD` for local edits or the starting SHA if the branch moved. A commit excludes pre-existing local edits, so keep the pre-edit measurements.
+- Add `--head <ref>` to compare two commits. Only compare trusted revisions with the same lockfile as the current checkout.
+- The runner alternates execution order across six pairs of fresh processes. Use `--pairs 12` for noisy results and `--json` for raw samples and counters.
+- Report `pairedMs` and `paired%`, the median changes across pairs. Positive means slower. Subtracting overall medians loses the pairing. Check warm p95 and counters against the [repeat thresholds](#read-the-output) before calling a regression.
+
 ### Optional host and memory scenarios
 
 Run these separately from the nine default scenarios. Use `pnpm perf cli cli-scope memory editor` for a complete host series. For raw JSON on stdout use `node tests/performance/run.mjs cli cli-scope memory editor --json` after building. Leave `TS_API_TIMING_DIR` and `LIT_PERF_RESOURCES` unset. The runner sets them for isolated observations.
@@ -34,18 +43,20 @@ Run these separately from the nine default scenarios. Use `pnpm perf cli cli-sco
 | `pnpm perf memory`      | Separate instrumented trials for `template`, `edit`, `large` and `large-member` with their usual repeat counts.                                                                                              | Check correctness, inspect heap and RSS across work and disposal and require owned TS7 children to exit.                                                                                                                                                        |
 | `pnpm perf editor`      | Five fresh VS Code profiles with one counter consumer. Measure launch to test driver, launch to first correct Problems and open to first correct Problems, then warm provider commands and edits.            | Verify actual SDK, hover type, definition target, completion text and replacement range. Alternate the invalid literal and require a fresh diagnostic with matching text, rule, severity and range.                                                             |
 
-The comparison measures user-visible time for one input. Each variant uses the same tsconfig and dependencies. The controls preserve the relative paths of the test files and replace their contents with empty exports or a single import and re-export of `LitAnalyzer` in one file. Compare the separate TS7 client counters to distinguish file count from dependency work. Legacy uses the selected files as program roots and reads compiler options from the project. TS7 also indexes configured roots for discovery. A comparison on the same input cannot isolate compiler speed. To reproduce the [upstream checkout](https://github.com/runem/lit-analyzer/tree/a518bf7c84ac338a7e8ab3db9dad006c06144426) measurement from a sibling clone without modifying it, run from the repository root in a temporary shell:
+The comparison measures user-visible time for one input. Each variant uses the same tsconfig and dependencies. The controls preserve the relative paths of the test files and replace their contents with empty exports or a single import and re-export of `LitAnalyzer` in one file. Compare the separate TS7 client counters to distinguish file count from dependency work. Legacy uses the selected files as program roots and reads compiler options from the project. TS7 also indexes configured roots for discovery. A comparison on the same input cannot isolate compiler speed.
+
+To reproduce the [pinned revision](https://github.com/runem/lit-analyzer/tree/a518bf7c84ac338a7e8ab3db9dad006c06144426) measurement, prepare the [upstream checkout](./research.md#upstream-checkout) and run from the repository root in a temporary shell:
 
 ```sh
 set -e
 tmp=$(mktemp -d)
-git -C ../lit-analyzer archive a518bf7c84ac338a7e8ab3db9dad006c06144426 tsconfig.json packages/lit-analyzer | tar -xf - -C "$tmp"
+git -C .upstream/lit-analyzer archive a518bf7c84ac338a7e8ab3db9dad006c06144426 tsconfig.json packages/lit-analyzer | tar -xf - -C "$tmp"
 pkg="$tmp/packages/lit-analyzer"
 (cd "$pkg" && npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org && node node_modules/typescript/bin/tsc --build)
 LIT_LEGACY_CLI="$pkg/cli.js" pnpm perf cli-compare
 ```
 
-The editor needs a desktop session, `unzip` and `NATIVE_PREVIEW_VSIX` set to the absolute path of the [pinned macOS arm64 archive](../../docs/research/2026-12-13-native-preview.md#reproduce-the-compatibility-probe). Profile setup and installation precede launch. Open timing starts after Native Preview activation. The edit interval includes the default 100 ms debounce. Each warm command and edit gets a priming call followed by 20 samples. The end point is the command result or diagnostics event. Rendering is outside the measurement.
+The editor needs a desktop session, `unzip` and `NATIVE_PREVIEW_VSIX` set to the absolute path of the [pinned macOS arm64 archive](./tooling.md#native-preview-archive). Profile setup and installation precede launch. Open timing starts after Native Preview activation. The edit interval includes the default 100 ms debounce. Each warm command and edit gets a priming call followed by 20 samples. The end point is the command result or diagnostics event. Rendering is outside the measurement.
 
 CLI and editor counters cover one whole additional TS7 client session per case. Match its PID and transport. Payload bytes are serialization estimates. Source fetches may repeat. Missing server timing and shared server RSS are `null`. CLI memory uses a separate run. Core and CLI report process peak RSS and the largest sampled RSS of an owned native child (25 ms timer using `ps` on macOS/Linux, `null` if unavailable). Sampling can miss peaks. Editor checkpoints in the instrumented run cover the shared Extension Host through document close. No forced GC is performed. These observations cannot establish retained memory per project or a leak.
 

@@ -13,6 +13,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "perf:setup": "pnpm --dir tests/fixtures/legacy install --frozen-lockfile && pnpm --dir tests/fixtures/webcomponents install --frozen-lockfile",
+    "perf:compare": "node tests/performance/compare.mjs",
     "perf": "pnpm build && node tests/performance/run.mjs",
     "test": "pnpm run test:smoke && node packages/vscode-extension/.test-dist/helpers/native-preview.js && pnpm run --no-bail \"/^test:(baseline|discovery|registry|packaging|e2e)$/\"",
     "test:smoke": "pnpm build && pnpm --filter @ts7-lit-analyzer/analyzer-core test:smoke && pnpm --filter @ts7-lit-analyzer/analyzer-cli test:smoke && node --test tests/workspace.test.ts tests/performance/*.test.mjs",

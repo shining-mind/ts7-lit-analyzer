@@ -1,8 +1,5 @@
-import {execFileSync} from 'node:child_process';
-import {cpus} from 'node:os';
-import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {readFileSync} from 'node:fs';
+import {environment, scenarios, trial} from './trials.mjs';
 import {
   cliBenchmark,
   cliScope,
@@ -16,71 +13,17 @@ const {values, positionals} = parseArgs({
   allowPositionals: true,
   options: {json: {type: 'boolean'}},
 });
-const scenarios = [
-  'template',
-  'edit',
-  'eager',
-  'checker',
-  'lazy',
-  'large',
-  'large-edit',
-  'large-member',
-  'parser',
-];
 const selected = positionals.length ? [...new Set(positionals)] : scenarios;
-const trialPath = fileURLToPath(new URL('./trial.mjs', import.meta.url));
 const runs = 5;
-const repeats = 20;
-const largeEditRepeats = 4;
-
-function trial(scenario, collectTiming, index = 0) {
-  const count = ['large-edit', 'large-member'].includes(scenario)
-    ? largeEditRepeats
-    : repeats;
-  return JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        trialPath,
-        scenario,
-        collectTiming ? 'counters' : String(count),
-        String(index),
-      ],
-      {encoding: 'utf8'}
-    )
-  );
-}
-
-if (process.env.TS_API_TIMING_DIR || process.env.LIT_PERF_RESOURCES)
-  throw new Error(
-    'Clear TS_API_TIMING_DIR and LIT_PERF_RESOURCES before benchmarking'
-  );
 const results = {};
-const environment = {
-  revision: execFileSync('git', ['rev-parse', 'HEAD'], {
-    encoding: 'utf8',
-  }).trim(),
-  dirty: Boolean(
-    execFileSync('git', ['status', '--porcelain'], {encoding: 'utf8'}).trim()
-  ),
-  typescript: JSON.parse(
-    readFileSync('node_modules/typescript/package.json', 'utf8')
-  ).version,
-  node: process.version,
-  platform: process.platform,
-  arch: process.arch,
-  cpu: cpus()[0]?.model,
-  runs,
-  repeats,
-  largeEditRepeats,
-};
+const metadata = {...environment(), runs};
 
 const extra = new Map([
   ['cli', () => cliBenchmark(runs)],
   ['cli-scope', cliScope],
   ['cli-compare', () => compareCli(runs)],
   ['memory', coreMemory],
-  ['editor', () => editorBenchmark(runs, repeats)],
+  ['editor', () => editorBenchmark(runs, metadata.repeats)],
 ]);
 const supported = [...scenarios, ...extra.keys()];
 for (const scenario of selected) {
@@ -88,7 +31,7 @@ for (const scenario of selected) {
     throw new Error('Choose from ' + supported.join(', '));
 }
 
-if (!values.json) console.log(environment);
+if (!values.json) console.log(metadata);
 for (const scenario of selected) {
   if (!values.json) console.log(scenario);
   const measure = extra.get(scenario);
@@ -121,4 +64,4 @@ for (const scenario of selected) {
   }
 }
 
-if (values.json) console.log(JSON.stringify({environment, results}));
+if (values.json) console.log(JSON.stringify({environment: metadata, results}));
