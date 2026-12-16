@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {test, type TestContext} from 'node:test';
 import {API} from 'typescript/async';
+import type {LazyRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
+import {TemplateDocumentsCache} from '../dist/template/documents.js';
 import {createFileSystemLayer} from 'typescript/fs';
 import {
   connectToServer,
@@ -86,6 +88,12 @@ test('server scopes adopt the selected project, its references and imported decl
   assert.ok(view.byTagName('x-counter'));
   assert.equal(await one.sourceText(component), sources.get(component));
   assert.equal(await one.sourceText(second), undefined);
+  await assert.rejects(
+    one.templates.analyzeFiles([app, component]),
+    /scope|project source/i
+  );
+  assert.equal(one.current(), view);
+  assert.equal(one.templates.current(), undefined);
   const first = await one.templates.analyzeFile(app);
   const repeated = await one.templates.analyzeFile(app);
   assert.equal(repeated.generation, first.generation);
@@ -687,3 +695,79 @@ test('resident refresh commits the current logging level with the program', asyn
   assert.equal(normal.project.id, initial.project.id);
   assert.equal(normal.byTagName('x-counter'), initial.byTagName('x-counter'));
 });
+
+for (const operation of ['batch', 'completion']) {
+  test(`a queued ${operation} cannot adopt a competing enrichment of all its requested components`, async (t) => {
+    const {connection, sources} = await fixture(t);
+    sources.set(
+      '/app/node_modules/lit-html/package.json',
+      '{"name":"lit-html","types":"index.d.ts"}'
+    );
+    sources.set(
+      '/app/node_modules/lit-html/index.d.ts',
+      'export declare function html(strings: TemplateStringsArray, ...values: unknown[]): unknown;'
+    );
+    const source =
+      sources.get(app)! +
+      "import {html} from 'lit-html';" +
+      (operation === 'batch'
+        ? "html`<x-counter .count=${'bad'}></x-counter>`;"
+        : 'html`<x-counter . ></x-counter>`;');
+    sources.set(app, source);
+    const position = source.indexOf(' .') + 2;
+    const {signal} = new AbortController();
+    const association = await connection.defaultProject(app);
+    assert.ok(association);
+    const project = await connection.openProject(association, [app]);
+    const initial = project.current()!;
+    const registry = Reflect.get(
+      project.templates,
+      'registry'
+    ) as LazyRegistrySession;
+    const enrich = registry.enrich.bind(registry);
+    const previous =
+      operation === 'completion'
+        ? await project.templates.analyzeFile(app)
+        : undefined;
+    const publish = t.mock.method(TemplateDocumentsCache.prototype, 'publish');
+    const intercepted = t.mock.method(
+      registry,
+      'enrich',
+      async (...args: Parameters<typeof enrich>) => {
+        const [ids, options] = args;
+        assert.equal(options?.signal, signal);
+        assert.deepEqual(ids, [
+          initial.byTagName('x-counter')!.declarationEvidence.id,
+        ]);
+        // Queue both operations before the first can commit the very same IDs.
+        const competing = enrich(ids);
+        const original = enrich(...args);
+        await competing;
+        return original;
+      },
+      {times: 1}
+    );
+
+    const request =
+      operation === 'batch'
+        ? project.templates.analyzeFiles([app], {signal})
+        : project.templates.completeProperties(app, position, {signal});
+    await assert.rejects(request, /superseded/);
+    assert.equal(intercepted.mock.callCount(), 1);
+    assert.equal(project.current()!.generation, initial.generation + 1);
+    assert.equal(project.templates.current(), previous);
+    assert.equal(publish.mock.callCount(), 0);
+    if (operation === 'completion') {
+      const items = await project.templates.completeProperties(app, position);
+      assert.ok(items.some(({name}) => name === 'count'));
+      assert.equal(publish.mock.callCount(), 1);
+      return;
+    }
+
+    const [result] = await project.templates.analyzeFiles([app]);
+    assert.equal(result.generation, project.current()!.generation);
+    assert.equal(result.diagnostics[0].source, 'no-incompatible-type-binding');
+    assert.equal(project.templates.current(), result);
+    assert.equal(publish.mock.callCount(), 1);
+  });
+}

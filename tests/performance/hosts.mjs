@@ -51,7 +51,7 @@ export function summarizeTiming(dumps, pid, transport) {
   };
 }
 
-function timing(dir, pid, transport) {
+export function timing(dir, pid, transport) {
   return summarizeTiming(
     readdirSync(dir)
       .filter((name) => name.startsWith('timing-') && name.endsWith('.json'))
@@ -61,7 +61,7 @@ function timing(dir, pid, transport) {
   );
 }
 
-function isolated(action) {
+export function isolated(action) {
   const dir = mkdtempSync(join(tmpdir(), 'lit-perf-'));
   try {
     return action(dir);
@@ -70,7 +70,7 @@ function isolated(action) {
   }
 }
 
-function launch(args, cwd, env, expected = 0) {
+export function launch(args, cwd, env, expected = 0) {
   const options = {
     cwd,
     env,
@@ -90,14 +90,14 @@ function launch(args, cwd, env, expected = 0) {
   return {elapsed, result};
 }
 
-function resources(dir) {
+export function resources(dir) {
   const memory = json(join(dir, 'memory.json'));
   assert.ok(memory.spawned > 0, 'Missing TS7 child process');
   assert.equal(memory.remainingChildren, 0, 'Native client outlived its owner');
   return memory;
 }
 
-function instrument(dir) {
+export function instrument(dir) {
   return {...process.env, LIT_PERF_RESOURCES: join(dir, 'memory.json')};
 }
 

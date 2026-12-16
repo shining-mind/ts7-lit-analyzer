@@ -280,10 +280,18 @@ test('one session is disposed before publishing a result or reporting failure', 
     'views/b.ts': tag + valid,
   });
   const probe = new URL('./observe-session.ts', import.meta.url);
-  function run(failure: string) {
+  function run(failure: string, extra: string[] = []) {
     const result = spawnSync(
       process.execPath,
-      ['--import', probe.href, binPath],
+      [
+        '--import',
+        probe.href,
+        binPath,
+        'views/b.ts',
+        'views',
+        'views/*.ts',
+        ...extra,
+      ],
       {
         cwd,
         encoding: 'utf8',
@@ -299,17 +307,36 @@ test('one session is disposed before publishing a result or reporting failure', 
   assert.equal(success.status, 1, success.stderr);
   assert.deepEqual(success.stderr.trim().split('\n'), [
     'opened',
+    'batch a.ts,b.ts',
     'a.ts: 1 findings',
     'b.ts: 0 findings',
     'disposed',
   ]);
+
+  const issues = run('issues');
+  assert.equal(issues.status, 1, issues.stderr);
+  assert.match(
+    issues.stdout,
+    /views\/a\.ts  issue  File omitted  \(fallback\)/
+  );
+  assert.match(
+    issues.stdout,
+    /views\/b\.ts  issue  Explicit source  \(origin\)/
+  );
+  assert.match(issues.stdout, /Checked 2 files\. 1 error/);
+
+  const invalidInput = run('', [component]);
+  assert.equal(invalidInput.status, 2);
+  assert.equal(invalidInput.stdout, '');
+  assert.match(invalidInput.stderr, /^opened\ndisposed\n/);
+  assert.doesNotMatch(invalidInput.stderr, /batch/);
 
   const failure = run('b.ts');
   assert.equal(failure.status, 2, failure.stderr);
   assert.equal(failure.stdout, '');
   assert.match(
     failure.stderr,
-    /^opened\na\.ts: 1 findings\ndisposed\nCannot analyze .*b\.ts\n$/
+    /^opened\nbatch a\.ts,b\.ts\na\.ts: 1 findings\ndisposed\nCannot analyze .*b\.ts\n$/
   );
 
   const unopened = run('open');
@@ -333,5 +360,71 @@ test('warnings, errors and independent incomplete coverage in all formats', asyn
     assert.match(warning, /binding-type-unavailable/);
     assert.doesNotMatch(warning, /no-incompatible-type-binding/);
     assert.match(check(cwd, 1, '--format', format), /1 error\. 1 warning/);
+  }
+});
+
+test('ordered batches reproduce sequential reports including CRLF, emoji and imported metadata', async (t) => {
+  const cwd = await fixture(t, {
+    'views/a.ts': (tag + invalid.replace('html`', 'html`🙂')).replaceAll(
+      '\n',
+      '\r\n'
+    ),
+    'views/b.ts': tag + 'html`<div>${missing}`;',
+    'views/c.ts': tag + valid,
+    'views/d.ts':
+      tag +
+      "import '../helper.js';\n" +
+      invalid.replaceAll('counter-element', 'other-element'),
+    'helper.ts':
+      tag +
+      "export class Other extends HTMLElement { count = 0; } customElements.define('other-element', Other);" +
+      invalid,
+  });
+
+  const registry = await createRegistrySession({
+    mode: 'consumer',
+    eagerness: 'lazy',
+    configFileName: join(cwd, 'tsconfig.json'),
+    currentDirectory: cwd,
+  });
+
+  t.after(() => registry.dispose());
+  const inputs = ['views/d.ts', 'views', 'views/**/*.ts'];
+  const files = await selectFiles(cwd, inputs, registry);
+  assert.equal(files.length, 4);
+  await registry.collectScope(files, {projectSourcesOnly: true});
+  const session = createTemplateAnalysisSession(registry);
+  const sequential = [];
+  for (const file of files) {
+    sequential.push(await session.analyzeFile(file));
+  }
+
+  const report = {
+    fileCount: files.length,
+    diagnostics: sequential.flatMap((result) => result.diagnostics),
+    issues: sequential.flatMap((result) =>
+      result.issues.map((issue) => ({
+        ...issue,
+        fileName: issue.fileName ?? result.fileName,
+      }))
+    ),
+  };
+
+  assert.equal(
+    report.diagnostics.filter(({severity}) => severity === 'error').length,
+    2
+  );
+  assert.equal(
+    report.diagnostics.filter(({severity}) => severity === 'warning').length,
+    1
+  );
+  assert.equal(report.issues.length, 1);
+  assert.deepEqual(await analyzeProject(cwd, inputs), report);
+  for (const format of ['code', 'list', 'markdown'] as const) {
+    const expected = await renderReport(report, cwd, {format, color: false});
+    assert.equal(
+      check(cwd, 1, '--format', format, '--no-color', ...inputs),
+      expected + '\n'
+    );
   }
 });

@@ -23,6 +23,7 @@ import type {
   WebComponentRecord,
 } from '../contracts.js';
 import type {ClassTargets, ClassTarget} from './class-targets.js';
+import {createDeclarationSelector} from './declaration.js';
 import {resolveMemberWriteType} from './member-types.js';
 import {
   collectParameters,
@@ -33,7 +34,6 @@ import {
   isMethod,
   isPrivateOrProtected,
   memberOrigin,
-  selectDeclaration,
 } from './collection.js';
 import type {SnapshotSemantics} from './snapshot-semantics.js';
 
@@ -54,6 +54,7 @@ export class ComponentCollector {
   private readonly handles: Pick<SnapshotSemantics['handles'], 'storeHandle'>;
 
   private readonly targets: ClassTargets;
+  private readonly selectDeclaration = createDeclarationSelector();
   private readonly defaultLibraries = new Map<PathKey, Promise<boolean>>();
 
   constructor(context: CollectionContext, targets: ClassTargets) {
@@ -199,7 +200,7 @@ export class ComponentCollector {
   ): Promise<Reference> {
     if (await this.onlyDefaultLibrary(baseSymbol))
       return {name: baseSymbol.name};
-    const baseDeclaration = await selectDeclaration(baseSymbol);
+    const baseDeclaration = await this.selectDeclaration(baseSymbol);
     if (!baseDeclaration) {
       return {name: baseSymbol.name};
     }
@@ -252,7 +253,7 @@ export class ComponentCollector {
     | undefined
   > {
     if (await this.onlyDefaultLibrary(memberSymbol)) return undefined;
-    const declaration = await selectDeclaration(memberSymbol);
+    const declaration = await this.selectDeclaration(memberSymbol);
     if (!declaration || memberSymbol.name.startsWith('#')) {
       return undefined;
     }

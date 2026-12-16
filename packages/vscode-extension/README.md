@@ -66,6 +66,8 @@ pnpm --filter ts7-lit-extension test:providers
 
 The probe checks SDK rejection, connection, routing and lifetime directly. The provider suite loads this development extension with Native Preview in isolated profiles, checks the expected binding error in Problems, exercises the editor commands, then verifies edits, lagging snapshots, cancellation, stale replies, pipe loss, restart, revert, save and close. A missing or mismatched archive fails verification.
 
+For a separate functional check of the core batch API, build the workspace, install the frozen dependencies in `tests/fixtures/webcomponents` and run `node packages/vscode-extension/fixtures/native-preview/batch-run.mjs --verify` from the repository root with the same Native Preview prerequisite. The driver opens four consumers in a clean host. It compares ordered results and actual rule passes before and after a single edit. Each path refreshes its own resident project and verifies that the new snapshot retains all four enriched component records. The test cancels one pending batch and supersedes another through a synchronized refresh. Production scheduling and provider adoption remain under [#8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8).
+
 The extension tests run independently of the analyzer CLI. After a workspace build, `pnpm test:e2e` runs the Mocha orchestration tests, connection probe and [root parity test](../../tests/cli-vscode-parity.test.ts). The parity test runs the provider suite once and compares its Problems report with CLI output on the same saved project.
 
 ## Build and verify the installed VSIX

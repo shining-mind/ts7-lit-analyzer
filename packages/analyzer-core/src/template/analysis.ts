@@ -1,11 +1,16 @@
 import {contextFor} from '../project-context.js';
-import {BindingContext, settleAll} from './binding-context.js';
+import {
+  BindingContext,
+  type ExpressionTypes,
+  settleAll,
+} from './binding-context.js';
 import {RulePolicy} from './rule-engine/policy.js';
 import type {RuleDefinition} from './rule-engine/context.js';
 import {evidence} from './semantics/evidence.js';
 import {builtins} from './rules/builtins.js';
 import {runRules} from './rule-engine/runner.js';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {forEnrichment} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {
   AnalysisIssue,
   DeclarationEvidence,
@@ -33,6 +38,7 @@ import type {CssTemplateDocument} from './css-document.js';
 import {mapSourcePosition} from './source-map.js';
 import {
   TemplateDocumentsCache,
+  type PreparedTemplates,
   type TemplateAnalysisOptions,
 } from './documents.js';
 export type {TemplateAnalysisOptions} from './documents.js';
@@ -74,6 +80,11 @@ export interface TemplateAnalysisSession {
     edits: readonly TemplateEdit[],
     options?: DiscoveryOperationOptions
   ): Promise<EditProjection>;
+  /** Check distinct sources once on one final view, preserving input positions. */
+  analyzeFiles(
+    fileNames: readonly string[],
+    options?: DiscoveryOperationOptions
+  ): Promise<readonly TemplateAnalysisResult[]>;
   analyzeFile(
     fileName: string,
     options?: DiscoveryOperationOptions
@@ -101,6 +112,29 @@ export function createTemplateAnalysisSession(
   options: TemplateAnalysisOptions = {}
 ): TemplateAnalysisSession {
   return new TemplateAnalysisSessionImpl(registry, options);
+}
+
+interface PreparedFile extends PreparedTemplates {
+  fileName: string;
+  components: readonly string[];
+  expressions: ExpressionTypes | undefined;
+}
+
+const fileGroupSize = 4;
+
+/** Settle the whole group under the same lease before dispatching more work. */
+async function mapFiles<Input, Output>(
+  inputs: readonly Input[],
+  operation: (input: Input) => Promise<Output>
+): Promise<Output[]> {
+  const results: Output[] = [];
+  for (let start = 0; start < inputs.length; start += fileGroupSize) {
+    const group = inputs.slice(start, start + fileGroupSize);
+    const completed = await settleAll(group.map(operation));
+    results.push(...completed);
+  }
+
+  return results;
 }
 
 export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
@@ -177,86 +211,182 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     fileName: string,
     options?: DiscoveryOperationOptions
   ): Promise<TemplateAnalysisResult> {
+    return (await this.analyzeFiles([fileName], options))[0]!;
+  }
+
+  async analyzeFiles(
+    fileNames: readonly string[],
+    options?: DiscoveryOperationOptions
+  ): Promise<readonly TemplateAnalysisResult[]> {
     throwIfCancelled(options);
-    if (
-      this.registry.eagerness !== 'lazy' &&
-      !(await this.registry.validateProjectSourceFile(fileName, options))
-    ) {
-      throw new Error('Template analysis requires a project source file.');
+    const selection = [...fileNames];
+    if (!selection.length) {
+      return Object.freeze([]);
     }
-    let view: RegistryView;
-    if (this.registry.eagerness === 'lazy') {
-      view = await (this.registry as LazyRegistrySession).collectScope(
-        [fileName],
-        {...options, projectSourcesOnly: true}
-      );
-    } else {
-      view = await this.registry.collect(options);
-    }
+
+    const files = [...new Set(selection)];
+    const initial = await this.admit(files, options);
     throwIfCancelled(options);
-    assertCurrentView(this.registry, view);
-    return contextFor(this.registry).read(view, (access) => {
-      const checks = new BindingContext(
-        access,
-        view.project.currentDirectory,
-        fileName,
-        options
+    assertCurrentView(this.registry, initial);
+
+    return contextFor(this.registry).read(initial, async (access) => {
+      const ensureCurrent = (view: RegistryView) => {
+        throwIfCancelled(options);
+        access.assertCurrent();
+        assertCurrentView(this.registry, view);
+      };
+
+      const checksFor = (file: string, expressions?: ExpressionTypes) =>
+        new BindingContext(
+          access,
+          initial.project.currentDirectory,
+          file,
+          options,
+          expressions
+        );
+
+      const prepared = await mapFiles(files, (fileName) =>
+        this.prepareFile(fileName, initial, checksFor(fileName), options)
       );
-      return this.analyzeSnapshot(fileName, view, checks, options);
+
+      ensureCurrent(initial);
+      const required = new Set<string>();
+      for (const {components} of prepared) {
+        for (const id of components) {
+          required.add(id);
+        }
+      }
+
+      let view = initial;
+      if (required.size) {
+        view = await (this.registry as LazyRegistrySession).enrich(
+          [...required],
+          forEnrichment(initial.generation, options)
+        );
+
+        ensureCurrent(view);
+        if (
+          view.snapshotId !== initial.snapshotId ||
+          view.project.id !== initial.project.id ||
+          view.generation <= initial.generation
+        ) {
+          throw new Error(
+            'Template analysis was superseded by a newer registry view.'
+          );
+        }
+      }
+
+      const results = await mapFiles(prepared, (file) => {
+        const checks = checksFor(file.fileName, file.expressions);
+        file.expressions = undefined;
+        return this.checkFile(file, view, checks, options);
+      });
+
+      const ordered =
+        files.length === selection.length
+          ? results
+          : reorder(results, selection);
+
+      ensureCurrent(view);
+      this.cache.publish(view.snapshotId, prepared);
+      for (const result of results) {
+        this.published.add(result);
+      }
+
+      this.currentResult = ordered.at(-1);
+      return Object.freeze(ordered);
     });
   }
 
-  private async analyzeSnapshot(
+  private async admit(
+    files: readonly string[],
+    options?: DiscoveryOperationOptions
+  ): Promise<RegistryView> {
+    if (this.registry.eagerness === 'lazy') {
+      return (this.registry as LazyRegistrySession).collectScope(files, {
+        ...options,
+        projectSourcesOnly: true,
+      });
+    }
+
+    for (const file of files) {
+      throwIfCancelled(options);
+      if (!(await this.registry.validateProjectSourceFile(file, options))) {
+        throw new Error('Template analysis requires a project source file.');
+      }
+    }
+
+    return this.registry.collect(options);
+  }
+
+  private async prepareFile(
     fileName: string,
     view: RegistryView,
     checks: BindingContext,
     options?: DiscoveryOperationOptions
-  ): Promise<TemplateAnalysisResult> {
+  ): Promise<PreparedFile> {
+    checks.assertCurrent();
+    assertCurrentView(this.registry, view);
     const records = await this.registry.extractTaggedTemplates(
       fileName,
       options
     );
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
-    const {documents, cssDocuments, pendingDocuments} =
-      await this.cache.prepare(records, checks);
-
+    const parsed = await this.cache.prepare(records, checks);
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
-    const declarationSource = await checks.source();
-    checks.assertCurrent();
-    assertCurrentView(this.registry, view);
-    const requiredComponents = requiredComponentIds(
-      view,
-      documents,
-      this.policy,
-      declarationSource
-    );
-    if (this.registry.eagerness === 'lazy' && requiredComponents.length > 0) {
-      view = await (this.registry as LazyRegistrySession).enrich(
-        requiredComponents,
-        options
+    let components: string[] = [];
+    if (this.registry.eagerness === 'lazy') {
+      const source = this.policy.needs('configurations')
+        ? await checks.source()
+        : undefined;
+      checks.assertCurrent();
+      assertCurrentView(this.registry, view);
+      components = requiredComponentIds(
+        view,
+        parsed.documents,
+        this.policy,
+        source
       );
     }
+
+    return {
+      fileName,
+      components,
+      expressions: checks.preparedExpressions(),
+      ...parsed,
+    };
+  }
+
+  private async checkFile(
+    {fileName, documents, cssDocuments}: PreparedFile,
+    view: RegistryView,
+    checks: BindingContext,
+    options?: DiscoveryOperationOptions
+  ): Promise<TemplateAnalysisResult> {
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
-
     const issues = documents.flatMap((doc) => [...doc.issues]);
-    for (const style of cssDocuments) issues.push(...style.issues);
+    for (const style of cssDocuments) {
+      issues.push(...style.issues);
+    }
+
     const diagnostics = await runRules(
       this.policy,
       {fileName, view, registry: this.registry, checks, documents, options},
       issues
     );
+
+    checks.assertCurrent();
+    assertCurrentView(this.registry, view);
     issues.sort(
       (a, b) =>
         (a.range?.start ?? 0) - (b.range?.start ?? 0) ||
         a.code.localeCompare(b.code)
     );
-    checks.assertCurrent();
-    assertCurrentView(this.registry, view);
-    this.cache.publish(view.snapshotId, pendingDocuments);
-    const result = deepFreeze({
+
+    return deepFreeze({
       projectId: view.project.id,
       snapshotId: view.snapshotId,
       generation: view.generation,
@@ -266,9 +396,6 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       documents,
       cssDocuments,
     });
-    this.published.add(result);
-    this.currentResult = result;
-    return result;
   }
 
   private analysisForFile(
@@ -307,7 +434,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     ) {
       const enrichedView = await (this.registry as LazyRegistrySession).enrich(
         [component.declarationEvidence.id],
-        options
+        forEnrichment(view.generation, options)
       );
       throwIfCancelled(options);
       if (
@@ -539,6 +666,11 @@ function requiredComponentIds(
     }
   }
   return [...ids];
+}
+
+function reorder(results: TemplateAnalysisResult[], selection: string[]) {
+  const byName = new Map(results.map((result) => [result.fileName, result]));
+  return selection.map((file) => byName.get(file)!);
 }
 
 function throwIfCancelled(options?: DiscoveryOperationOptions): void {

@@ -1,3 +1,4 @@
+export {forEnrichment} from './session/operations.js';
 export {createEmbeddedDiscovery} from './session/session.js';
 export {
   ProjectContext,

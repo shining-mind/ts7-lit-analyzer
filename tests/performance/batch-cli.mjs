@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import {basename} from 'node:path';
+import {
+  createRegistrySession,
+  createTemplateAnalysisSession,
+} from '../../packages/analyzer-core/dist/index.js';
+import {
+  findConfig,
+  selectFiles,
+} from '../../packages/analyzer-cli/dist/selection.js';
+import {renderReport} from '../../packages/analyzer-cli/dist/report.js';
+import {analyze, consumers, traceRules, verify} from './batch-fixture.mjs';
+
+const [, , arm, size, mode] = process.argv;
+const inputs = consumers('cli').slice(0, Number(size));
+const collectTiming = mode === 'counters';
+const cwd = process.cwd();
+const samples = {coldTotal: [], first: [], warm: []};
+const work = {};
+const start = performance.now();
+const registry = await createRegistrySession({
+  mode: 'consumer',
+  eagerness: 'lazy',
+  configFileName: findConfig(cwd),
+  currentDirectory: cwd,
+  collectTiming,
+});
+try {
+  const names = inputs.map(({name}) => name);
+  const files = await selectFiles(cwd, names, registry);
+  const session = createTemplateAnalysisSession(registry);
+  const trace = collectTiming ? traceRules(session) : undefined;
+  async function check(phase) {
+    const before = collectTiming && (await registry.getTimingInfo()).totals;
+    const begin = performance.now();
+    if (arm === 'sequential' && phase === 'first') {
+      await registry.collectScope(files, {projectSourcesOnly: true});
+    }
+    const results = await analyze(session, files, arm);
+    const end = performance.now();
+    const view = registry.current();
+    if (collectTiming) {
+      const after = await registry.getTimingInfo();
+      assert.ok(after.enabled);
+      const keys = [
+        'requestCount',
+        'bytesSent',
+        'bytesReceived',
+        'sourceFilesFetched',
+        'nodesMaterialized',
+      ];
+      const client = Object.fromEntries(
+        keys.map((key) => [key, after.totals[key] - before[key]])
+      );
+      assert.deepEqual(
+        trace.map(({file}) => file),
+        names
+      );
+      if (arm === 'batch')
+        assert.ok(
+          trace.every(({generation}) => generation === view.generation)
+        );
+      work[phase] = {
+        client,
+        trace: trace.splice(0),
+        finalGeneration: view.generation,
+      };
+    } else {
+      samples[phase].push(end - begin);
+      if (phase === 'first') samples.coldTotal.push(end - start);
+    }
+    verify(results, inputs, view, arm === 'batch');
+    return results;
+  }
+  const first = await check('first');
+  assert.deepEqual(
+    files.map((file) => basename(file)),
+    names
+  );
+  for (let i = 0; i < (collectTiming ? 1 : 20); i++) await check('warm');
+  const output = await renderReport(
+    {
+      fileCount: files.length,
+      diagnostics: first.flatMap(({diagnostics}) => diagnostics),
+      issues: first.flatMap(({issues}) => issues),
+    },
+    cwd,
+    {format: 'list', color: false}
+  );
+  console.log(JSON.stringify({samples, work, output}));
+} finally {
+  await registry.dispose();
+}
