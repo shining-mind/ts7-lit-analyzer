@@ -16,12 +16,14 @@ export async function settleAll<T>(operations: Promise<T>[]): Promise<T[]> {
   });
 }
 
+export type ExpressionTypes = Map<string, Promise<Type | undefined>>;
+
 /** One file in one captured program. Native types never enter document history. */
 export class BindingContext {
   private readonly access: SnapshotAccess;
   private readonly fileName: string;
   private readonly options: DiscoveryOperationOptions | undefined;
-  private readonly expressions = new Map<string, Promise<Type | undefined>>();
+  private readonly expressions: ExpressionTypes;
   private file?: ReturnType<SnapshotAccess['program']['getSourceFile']>;
   private readonly nodes = new Map<
     string,
@@ -32,11 +34,19 @@ export class BindingContext {
     access: SnapshotAccess,
     directory: string,
     fileName: string,
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryOperationOptions,
+    expressions?: ExpressionTypes
   ) {
     this.access = access;
     this.fileName = resolve(directory, fileName);
     this.options = options;
+    this.expressions = expressions ?? new Map();
+  }
+
+  /** Static HTML can resolve values before enrichment. Retain only those
+   * lookups for the same file's rule pass under the current lease. */
+  preparedExpressions(): ExpressionTypes | undefined {
+    return this.expressions.size ? this.expressions : undefined;
   }
 
   get program() {

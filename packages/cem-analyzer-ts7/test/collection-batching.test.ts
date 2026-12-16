@@ -445,3 +445,50 @@ test('default-library checks share one lookup per path, evict failures and respe
     for (const [key, count] of calls) assert.equal(count, key === path ? 2 : 1);
   });
 });
+
+test('a failed shared source read can retry and each member resolves its own declaration', async (t) => {
+  const file = '/virtual/index.ts';
+  const augmentation = '/virtual/members.d.ts';
+  const files = {
+    [file]: 'export class Card extends HTMLElement {}',
+    [augmentation]: `import './index.js';
+      declare module './index.js' { interface Card { alpha: string; beta: number; } }`,
+  };
+  await withSemanticTestProgram(files, async ({program, snapshotId}) => {
+    const {collector} = createSnapshotServices({
+      program,
+      snapshotId,
+      project: {id: 'shared-source', currentDirectory: '/virtual'},
+    });
+    const read = program.getSourceFileByPath.bind(program);
+    let failing = true;
+    let attempts = 0;
+    t.mock.method(program, 'getSourceFileByPath', async (path: PathKey) => {
+      if (path === augmentation && failing) {
+        attempts++;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        throw new Error('injected shared source failure');
+      }
+
+      return read(path);
+    });
+
+    await assert.rejects(
+      collector.collectSourceFile(file),
+      /injected shared source failure/
+    );
+    assert.equal(attempts, 1);
+    failing = false;
+    const [record] = await collector.collectSourceFile(file);
+    for (const name of ['alpha', 'beta']) {
+      const field = record.members.find(
+        (member) => member.memberName === name
+      )!;
+      const {fileName, range} = field.declaration;
+      assert.equal(fileName, augmentation);
+      assert.ok(
+        files[augmentation].slice(range.start, range.end).includes(name)
+      );
+    }
+  });
+});

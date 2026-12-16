@@ -26,6 +26,12 @@ interface TemplateDocuments {
   styles: readonly CssTemplateDocument[];
 }
 
+export interface PreparedTemplates {
+  documents: LitTemplateDocument[];
+  cssDocuments: CssTemplateDocument[];
+  pendingDocuments: Map<string, TemplateDocuments>;
+}
+
 interface DocumentHistoryEntry {
   snapshotId: string;
   document: TemplateDocuments;
@@ -51,7 +57,7 @@ export class TemplateDocumentsCache {
   async prepare(
     records: readonly TaggedTemplateRecord[],
     checks: BindingContext
-  ) {
+  ): Promise<PreparedTemplates> {
     const documents: LitTemplateDocument[] = [];
     const cssDocuments: CssTemplateDocument[] = [];
     const pendingDocuments = new Map<string, TemplateDocuments>();
@@ -118,17 +124,16 @@ export class TemplateDocumentsCache {
     return document;
   }
 
-  publish(
-    snapshotId: string,
-    pendingDocuments: Map<string, TemplateDocuments>
-  ): void {
+  publish(snapshotId: string, batches: readonly PreparedTemplates[]): void {
     this.retainedSnapshotIds = [
       snapshotId,
       ...this.retainedSnapshotIds.filter((id) => id !== snapshotId),
     ].slice(0, this.retentionBound + 1);
 
-    for (const [key, document] of pendingDocuments) {
-      this.documentHistory.set(key, {snapshotId, document});
+    for (const {pendingDocuments} of batches) {
+      for (const [key, document] of pendingDocuments) {
+        this.documentHistory.set(key, {snapshotId, document});
+      }
     }
 
     for (const [key, entry] of this.documentHistory) {

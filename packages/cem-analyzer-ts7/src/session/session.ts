@@ -47,7 +47,7 @@ import {SnapshotFactory, type DiscoverySnapshot} from './snapshot-factory.js';
 import {ProjectContext, type SuppliedProgram} from './project-context.js';
 import {changedInputs, graphChanges, retainRecords} from './supplied.js';
 import {SnapshotRetention} from './snapshot-retention.js';
-import {assertNotCancelled} from './operations.js';
+import {assertEnrichmentCurrent, assertNotCancelled} from './operations.js';
 import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
 import {
   collectFrameworkMetadata,
@@ -576,6 +576,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     this.ensureLazy();
     assertNotCancelled(options);
     const state = this.ensureActive();
+    // Check after queue admission, before an overlapping winner can turn
+    // this request into a successful no-op on its own newer view.
+    assertEnrichmentCurrent(this.generation, options);
     return this.retention.run(state.snapshot, async () => {
       const requested = [...new Set(componentIds)].filter(
         (id) => !this.registry.getEnriched(id)
@@ -636,6 +639,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
       assertNotCancelled(options);
       this.assertCurrent(state);
+      assertEnrichmentCurrent(this.generation, options);
       state.fullFragments = fullFragments;
       for (const record of records) {
         this.registry.setEnriched(record);

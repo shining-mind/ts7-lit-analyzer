@@ -32,6 +32,9 @@ export function candidate(
       async projectEdits() {
         throw new Error('Unexpected edit projection');
       },
+      async analyzeFiles() {
+        throw new Error('Unexpected batch analysis');
+      },
       async analyzeFile(fileName) {
         return {
           fileName,

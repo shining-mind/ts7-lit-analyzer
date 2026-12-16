@@ -2532,6 +2532,43 @@ test('static HTML shares one full expression lookup across lazy enrichment', asy
   }
 });
 
+test('static HTML shares lookups within a batch file and isolates equal source offsets', async (t) => {
+  const {options} = bindingFixture('');
+  const files = ['/virtual/first.ts', '/virtual/second.ts'].map(
+    (fileName, i) => ({
+      fileName,
+      text: [
+        "import {html} from 'lit/static-html.js';",
+        "import './main.js';",
+        'const value = ' + (i ? 'true' : '1234') + ';',
+        'html`<x-example .active=${value}></x-example>`;',
+      ].join('\n'),
+    })
+  );
+
+  const registry = await createRegistrySession({
+    ...options,
+    eagerness: 'lazy',
+    rootFiles: [...options.rootFiles, ...files.map(({fileName}) => fileName)],
+    files: [...options.files, ...files],
+  });
+
+  t.after(() => registry.dispose());
+  const lookup = t.mock.method(BindingContext.prototype, 'expression');
+  const session = createTemplateAnalysisSession(registry);
+  const [first, second] = await session.analyzeFiles(
+    files.map(({fileName}) => fileName)
+  );
+  assert.equal(first.diagnostics[0].source, 'no-incompatible-type-binding');
+  assert.equal(second.diagnostics.length, 0);
+  const promises = lookup.mock.calls.map(({result}) => result);
+  assert.equal(promises.length, 4);
+  assert.equal(new Set(promises).size, 2);
+  for (const promise of new Set(promises)) {
+    assert.equal(promises.filter((other) => promise === other).length, 2);
+  }
+});
+
 test('local Lit names, listener unions and incomplete values use declaration and checker evidence', async () => {
   const {fileName, text, options} = bindingFixture(
     [
@@ -2790,3 +2827,50 @@ for (const eagerness of ['eager', 'lazy'] as const) {
     }
   });
 }
+
+test('cold batch enrichment fetches a shared declaration source only once', async (t) => {
+  const files = Array.from({length: 5}, (_, i) => ({
+    fileName: join(legacyDirectory, 'src/batch-' + i + '.ts'),
+    text: [
+      "import {html, LitElement} from 'lit';",
+      `export class Card${i} extends LitElement { count = 0; }`,
+      `customElements.define("x-card-${i}", Card${i});`,
+      'html`<x-card-' + i + " .count=${'bad'}></x-card-" + i + '>`;',
+    ].join('\n'),
+  }));
+  const rootFiles = files.map(({fileName}) => fileName);
+  // A merged member must be resolved to decide which declaration wins.
+  const augmentation = {
+    fileName: join(legacyDirectory, 'src/batch-augmentation.ts'),
+    text: 'export {}; declare global {interface HTMLElement { click(): void; focus(options?: FocusOptions): void; }}',
+  };
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    eagerness: 'lazy',
+    currentDirectory: legacyDirectory,
+    rootFiles: [...rootFiles, augmentation.fileName],
+    files: [...files, augmentation],
+    compilerOptions,
+  });
+  t.after(() => registry.dispose());
+  const api = Reflect.get(contextFor(registry), 'client');
+  const wire = Reflect.get(api, 'client') as {
+    apiRequestBinary(method: string, params: {file: string}): Promise<unknown>;
+  };
+  // Count actual TS7 source requests, not calls satisfied from its local cache.
+  const requests = t.mock.method(wire, 'apiRequestBinary');
+  const enrich = t.mock.method(registry, 'enrich');
+  const results =
+    await createTemplateAnalysisSession(registry).analyzeFiles(rootFiles);
+  assert.equal(enrich.mock.callCount(), 1);
+  assert.equal(enrich.mock.calls[0].arguments[0].length, files.length);
+  for (const result of results) {
+    assert.equal(result.generation, registry.current()!.generation);
+    assert.equal(result.diagnostics[0].source, 'no-incompatible-type-binding');
+  }
+  const transfers = requests.mock.calls.filter(
+    ({arguments: [method, params]}) =>
+      method === 'getSourceFile' && /lib\.dom\.d\.ts$/i.test(params.file)
+  );
+  assert.equal(transfers.length, 1);
+});

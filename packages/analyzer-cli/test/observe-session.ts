@@ -41,13 +41,37 @@ export async function createRegistrySession(
 export function createTemplateAnalysisSession(registry: LazyRegistrySession) {
   const session = analyze(registry);
   return {
-    async analyzeFile(file: string) {
-      if (process.env.CLI_TEST_FAILURE === basename(file)) {
-        throw new Error(`Cannot analyze ${file}`);
+    async analyzeFiles(files: readonly string[]) {
+      console.error('batch', files.map((file) => basename(file)).join(','));
+      const results = await session.analyzeFiles(files);
+      for (const result of results) {
+        const name = basename(result.fileName);
+        if (process.env.CLI_TEST_FAILURE === name) {
+          throw new Error(`Cannot analyze ${result.fileName}`);
+        }
+
+        console.error(`${name}: ${result.diagnostics.length} findings`);
       }
-      const result = await session.analyzeFile(file);
-      console.error(`${basename(file)}: ${result.diagnostics.length} findings`);
-      return result;
+
+      if (process.env.CLI_TEST_FAILURE === 'issues') {
+        return results.map((result, index) =>
+          index
+            ? result
+            : {
+                ...result,
+                issues: [
+                  {code: 'fallback', message: 'File omitted'},
+                  {
+                    code: 'origin',
+                    message: 'Explicit source',
+                    fileName: files[1],
+                  },
+                ],
+              }
+        );
+      }
+
+      return results;
     },
   };
 }

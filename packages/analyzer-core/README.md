@@ -42,6 +42,10 @@ try {
 }
 ```
 
+Use `templates.analyzeFiles(['src/main.ts', 'src/detail.ts'], {signal})` for several consumers in the same project. Both entry points accept an optional abort signal. The batch validates the whole selection before template extraction, prepares the union of lazy component requirements and checks all files against one final generation. A server-backed selection must fit the supplied project scope. File work is bounded during preparation and checking.
+
+Results are immutable and ordered by input. Repeated identical paths share a result. An empty selection leaves the session unchanged. On success, `current()` returns the last input's result and each result can project edits for its own documents. Cancellation, failure and supersession leave prior template publication intact. Registry changes can still make earlier results stale.
+
 Keep the registry open while using the template session. Each analysis holds a read lease through its last checker request. Enrichment can advance the generation on the same snapshot. A result reports the generation used for checking. A competing refresh or replacement prevents publication. Retry against the current view. Disposal rejects new operations and waits for pending readers.
 
 For standalone component discovery, keep using `createDiscoverySession(options)` from the engine root. An owner that already manages a TS7 client can import `ProjectContext` and `createEmbeddedDiscovery(options, context)` from `@ts7-lit-analyzer/cem-analyzer-ts7/embedded`. Detaching discovery leaves cleanup to `context.dispose()`. Input mode and eagerness are independent of ownership.

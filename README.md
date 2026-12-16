@@ -55,7 +55,7 @@ Checked 1 file. 1 error.
 
 The default `code` format marks the source span. Use `--format list` for compact output, `--format markdown` for tables, `--no-color` to disable terminal styling and `--version` for the installed version.
 
-Directory scans include project-owned JS and TS sources, including JSX, TSX, CommonJS and ES module extensions. They include dotfiles and hidden directories but skip `node_modules` and version control directories. Explicit glob patterns follow Node.js matching rules. Declaration files and dependency sources can supply component types. Selecting either explicitly as a template input fails the run. Overlapping inputs are checked once.
+Directory scans include project-owned JS and TS sources, including JSX, TSX, CommonJS and ES module extensions. They include dotfiles and hidden directories but skip `node_modules` and version control directories. Explicit glob patterns follow Node.js matching rules. Declaration files and dependency sources can supply component types. Selecting either explicitly as a template input fails the run. Overlapping inputs are checked once. The CLI submits the selected files in sorted order as one project batch. Imported, unselected sources can provide metadata without contributing template findings or increasing the checked file count. A failed batch emits no partial report.
 
 | Exit | Meaning                                                                                                                                              |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |

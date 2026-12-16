@@ -28,7 +28,6 @@ export async function analyzeProject(
 
   try {
     const files = await selectFiles(cwd, inputs, registry);
-    await registry.collectScope(files, {projectSourcesOnly: true});
     const session = createTemplateAnalysisSession(registry);
     const report: Report = {
       fileCount: files.length,
@@ -36,13 +35,17 @@ export async function analyzeProject(
       issues: [],
     };
 
-    for (const file of files) {
-      const result = await session.analyzeFile(file);
+    const results = await session.analyzeFiles(files);
+    for (const result of results) {
       report.diagnostics.push(...result.diagnostics);
       for (const issue of result.issues) {
-        report.issues.push({...issue, fileName: issue.fileName ?? file});
+        report.issues.push({
+          ...issue,
+          fileName: issue.fileName ?? result.fileName,
+        });
       }
     }
+
     return report;
   } finally {
     await registry.dispose();
