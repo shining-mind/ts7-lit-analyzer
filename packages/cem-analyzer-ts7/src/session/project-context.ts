@@ -10,12 +10,29 @@ import type {ProjectSnapshot} from '../graph/module-graph.js';
 import type {Node} from 'typescript/ast';
 import type {
   DiscoveryResult,
+  DiscoveryOperationOptions,
   SemanticReference,
   SourceRange,
 } from '../contracts.js';
 import type {SnapshotSemantics} from '../semantics/snapshot-semantics.js';
 import {OperationQueue} from './operation-queue.js';
 import {SnapshotRetention} from './snapshot-retention.js';
+
+/** The owner acquires and validates a canonical program on the mutation queue. */
+export interface SuppliedProgram extends ProjectSnapshot {
+  scope: readonly string[];
+  collectTiming?: boolean;
+  validate?(
+    result: DiscoveryResult,
+    requiresSource: (fileName: string) => boolean
+  ): Promise<void>;
+  assertCurrent?(): void;
+}
+
+type Replace = (
+  candidate: SuppliedProgram,
+  options?: DiscoveryOperationOptions
+) => Promise<void>;
 
 interface PublishedSnapshot {
   snapshot: Snapshot;
@@ -42,8 +59,13 @@ export interface SnapshotAccess {
 /** One client, one ordered update stream and one lifetime for every final program. */
 export class ProjectContext {
   private readonly client: API<boolean>;
-  /** A server-owned program is immutable for the lifetime of this context. */
-  readonly supplied: (ProjectSnapshot & {scope: readonly string[]}) | undefined;
+  private lease: SuppliedProgram | undefined;
+  private replace: Replace | undefined;
+
+  get supplied(): SuppliedProgram | undefined {
+    return this.lease;
+  }
+
   private published: DiscoveryResult | undefined;
   // The graph builder and a cold program lease can both unwind the same failed build.
   private readonly retired = new WeakMap<Snapshot, Promise<void>>();
@@ -60,9 +82,9 @@ export class ProjectContext {
   constructor(
     client: API<boolean>,
     retentionBound?: number,
-    supplied?: ProjectSnapshot & {scope: readonly string[]}
+    supplied?: SuppliedProgram
   ) {
-    this.supplied = supplied;
+    this.lease = supplied;
     this.client = client;
     if (
       retentionBound !== undefined &&
@@ -74,18 +96,53 @@ export class ProjectContext {
   }
 
   /** @internal */
-  attach(detach: () => Promise<void>): API<boolean> {
+  attach(detach: () => Promise<void>, replace: Replace): API<boolean> {
     if (this.detach || this.active || this.closing) {
       throw new Error('Project context is already attached or disposed.');
     }
 
     this.detach = detach;
+    this.replace = replace;
     return this.client;
   }
 
   /** @internal */
   detached(): void {
     this.detach = undefined;
+    this.replace = undefined;
+  }
+
+  /** Only the supplying owner can replace the fixed scope and its lease. */
+  refresh(
+    acquire: (base: Snapshot) => Promise<SuppliedProgram>,
+    options?: DiscoveryOperationOptions
+  ): Promise<void> {
+    return this.mutations.run(async () => {
+      const previous = this.lease;
+      if (!previous || !this.active || !this.replace || this.closing) {
+        throw new Error('Expected an active supplied program.');
+      }
+      const candidate = await acquire(previous.snapshot);
+      if (candidate.snapshot === previous.snapshot) {
+        throw new Error('A replacement requires an independent lease.');
+      }
+      try {
+        if (
+          previous.project.id !== candidate.project.id ||
+          previous.project.configFileName !==
+            candidate.project.configFileName ||
+          previous.project.currentDirectory !==
+            candidate.project.currentDirectory
+        ) {
+          throw new Error('Server project association changed.');
+        }
+        await this.replace(candidate, options);
+      } catch (error) {
+        await this.retireTemporary(candidate.snapshot);
+        throw error;
+      }
+      await this.retention.retain(previous.snapshot);
+    }, options);
   }
 
   /** @internal */
@@ -108,7 +165,15 @@ export class ProjectContext {
   }
 
   /** @internal */
-  commit(state: PublishedSnapshot | undefined, result?: DiscoveryResult): void {
+  commit(
+    state: PublishedSnapshot | undefined,
+    result?: DiscoveryResult,
+    supplied?: SuppliedProgram
+  ): void {
+    if (supplied) {
+      const {snapshot, project, scope} = supplied;
+      this.lease = {snapshot, project, scope};
+    }
     if (state?.semantics !== this.active?.semantics) {
       this.active = state && {
         snapshot: state.snapshot,
@@ -193,7 +258,8 @@ export class ProjectContext {
         this.published = undefined;
         await this.retention.disposeAll();
       } finally {
-        if (!this.supplied) await this.client.close();
+        if (this.lease) this.lease = undefined;
+        else await this.client.close();
       }
     }
   }

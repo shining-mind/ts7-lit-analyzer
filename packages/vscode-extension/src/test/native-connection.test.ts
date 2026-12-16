@@ -46,6 +46,9 @@ function client(): ServerConnection & {closed: number} {
     async defaultProject() {
       return {id: 'inferred', currentDirectory: '/workspace'};
     },
+    async refreshProject() {
+      throw new Error('No refresh expected');
+    },
     async openProject() {
       throw new Error('No project expected');
     },

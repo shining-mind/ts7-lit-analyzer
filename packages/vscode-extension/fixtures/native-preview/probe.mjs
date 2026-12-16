@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import * as vscode from 'vscode';
 import {API} from 'typescript/async';
+import {compareCanonicalReads} from './canonical.mjs';
 import {ProjectAssociationRegistry} from '../../.test-dist/host/project-association-registry.js';
 import {NativeConnection} from '../../.test-dist/host/native-connection.js';
 import {NativeProjectRouter} from '../../.test-dist/host/native-project-router.js';
@@ -192,17 +193,17 @@ async function checkEviction(
     const runtime = registry.runtimeFor(document);
     registry.activate(runtime);
     await registry.makeResident(runtime);
-    assert.equal(runtime.session, undefined);
-    // Exercise only the registry's disposal contract. The production executor
-    // continues to manage spawned sessions until the editor integration step.
-    runtime.session = await connection.openProject(
+    assert.equal(runtime.serverProject, undefined);
+    runtime.serverProject = await connection.openProject(
       runtime.association.project,
       [document.fileName]
     );
-    return runtime.session;
+    return runtime.serverProject;
   }
 
   const original = await activate(app);
+  await connection.refreshProject(original, [app.fileName]);
+  const originalView = original.current();
   const firstRuntime = registry.runtimeFor(app);
   firstRuntime.coverage = {
     discovery: new Map([['unresolved-module', './first.js']]),
@@ -216,6 +217,11 @@ async function checkEviction(
   const restored = await activate(app);
   assert.equal(next.current(), undefined);
   assert.notEqual(original, restored);
+  assert.notEqual(originalView.project.id, restored.current().project.id);
+  await assert.rejects(
+    connection.refreshProject(original, [app.fileName]),
+    /inactive/
+  );
   assert.deepEqual(evictions, [firstKey, secondKey]);
   assert.equal(
     (await restored.templates.analyzeFile(app.fileName)).diagnostics.length,
@@ -235,6 +241,10 @@ async function checkReassociation(
   const inferred = await router.associate(loose);
   assert.equal(inferred.kind, 'inferred');
   assert.equal(inferred.configFileName, undefined);
+  const prior = await connection.openProject(inferred.project, [
+    loose.fileName,
+  ]);
+  const before = prior.current();
   const file = vscode.Uri.file(configured.configFileName);
   const settings = JSON.parse(await readFile(file.fsPath, 'utf8'));
   settings.files.push('loose.ts');
@@ -253,6 +263,12 @@ async function checkReassociation(
     connection.openProject(inferred.project, [loose.fileName]),
     /association changed/
   );
+  await assert.rejects(
+    connection.refreshProject(prior, [loose.fileName]),
+    /association changed/
+  );
+  assert.equal(prior.current(), before);
+  await prior.dispose();
   const current = await connection.openProject(changed.project, [
     loose.fileName,
   ]);
@@ -332,6 +348,11 @@ export async function run() {
     api = await connect(0);
     await evidence(api, consumer, component, 'number');
     await checkCore(owner, consumer, 'number');
+    await compareCanonicalReads(
+      api,
+      await open('response.ts', vscode.ViewColumn.One),
+      eventually
+    );
     await checkRouting(owner, api, open, consumer);
     await vscode.window.showTextDocument(component, vscode.ViewColumn.Two);
     const original = consumer.version;
@@ -368,6 +389,14 @@ export async function run() {
     assert.deepEqual(retained.issues, []);
     assert.deepEqual(retained.diagnostics, []);
     await vscode.commands.executeCommand('typescript.native-preview.restart');
+    await eventually(
+      'ready replacement connection',
+      () =>
+        events.length > before &&
+        owner.current() &&
+        owner.current() !== previous &&
+        events.at(-1).isCurrent()
+    );
     api = await connect(before);
     await evidence(api, consumer, component, 'string');
     await checkCore(owner, consumer, 'string');

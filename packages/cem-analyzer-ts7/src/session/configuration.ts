@@ -48,6 +48,15 @@ export class SessionConfiguration {
     return this.projectReferences;
   }
 
+  async successor(
+    api: API<boolean>,
+    project: Project
+  ): Promise<SessionConfiguration> {
+    const next = new SessionConfiguration(this.options, this.currentDirectory);
+    await next.read(api, project);
+    return next;
+  }
+
   async read(api: API<boolean>, supplied?: Project): Promise<void> {
     if (supplied) {
       this.rootFiles = supplied.parsedCommandLine.fileNames.map((name) =>

@@ -1,7 +1,9 @@
+import {discoveryFixture} from './discovery-fixture.mjs';
 import {copyFile, mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 
 export async function createFixture(root) {
+  await discoveryFixture(root);
   const repository = resolve(import.meta.dirname, '../../../..');
   const legacy = join(repository, 'tests/fixtures/legacy');
   // Keep the component in a separate referenced project throughout the edit and restart tests.

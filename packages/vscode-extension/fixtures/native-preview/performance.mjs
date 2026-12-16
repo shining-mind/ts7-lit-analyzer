@@ -13,7 +13,12 @@ function checkpoint(name) {
 }
 
 // Subscribe before the action. Clearing the previous error is not completion.
-async function untilDiagnostic(uri, literal, action) {
+export async function untilDiagnostic(
+  uri,
+  literal,
+  action,
+  expected = new vscode.Range(2, 23, 2, 28)
+) {
   const done = Promise.withResolvers();
   const subscription = vscode.languages.onDidChangeDiagnostics((event) => {
     if (!event.uris.some((item) => item.fsPath === uri.fsPath)) return;
@@ -50,7 +55,7 @@ async function untilDiagnostic(uri, literal, action) {
     }
     assert.equal(error.code, 'no-incompatible-type-binding');
     assert.equal(error.severity, vscode.DiagnosticSeverity.Error);
-    assert.ok(error.range.isEqual(new vscode.Range(2, 23, 2, 28)));
+    assert.ok(error.range.isEqual(expected));
     return {elapsed: end - start, end};
   } finally {
     clearTimeout(timer);

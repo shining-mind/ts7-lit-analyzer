@@ -71,6 +71,13 @@ async function scheduling() {
           starts.push(document.text);
           return candidate(new Map([[document.fileName, document.text]]));
         },
+        async refreshProject(resident, files, _signal, options) {
+          assert.equal(resident.current()?.project, project);
+          assert.deepEqual(files, [document.fileName]);
+          const text = options?.expected?.get(document.fileName);
+          assert.equal(text, document.text);
+          starts.push(text);
+        },
         async dispose() {},
       },
       output: {
@@ -176,12 +183,11 @@ suite('Editor scheduling with a controlled clock', () => {
 
     const gate = pause();
     const connection = coordinator['host']!.connection;
-    const open = connection.openProject;
+    const refresh = connection.refreshProject;
 
-    connection.openProject = async (...args) => {
-      const session = await open(...args);
+    connection.refreshProject = async (...args) => {
+      await refresh(...args);
       await gate.wait();
-      return session;
     };
 
     try {
@@ -451,10 +457,10 @@ suite('Editor scheduling with a controlled clock', () => {
       const queue = pause();
       const run = pause();
       const connection = coordinator['host']!.connection;
-      const open = connection.openProject;
-      connection.openProject = async (...args) => {
+      const refresh = connection.refreshProject;
+      connection.refreshProject = async (...args) => {
         await run.wait();
-        return open(...args);
+        return refresh(...args);
       };
 
       try {

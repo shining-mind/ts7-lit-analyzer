@@ -330,7 +330,7 @@ export function compareCli(runs) {
   });
 }
 
-export function editorBenchmark(runs, repeats) {
+export function editorBenchmark(runs, repeats, fixture = 'counter') {
   assert.ok(
     process.env.NATIVE_PREVIEW_VSIX,
     'Set NATIVE_PREVIEW_VSIX to the pinned Native Preview archive.'
@@ -343,7 +343,7 @@ export function editorBenchmark(runs, repeats) {
     return isolated((dir) => {
       const file = join(dir, 'report.json');
       launch(
-        [launcher, file, String(repeats)],
+        [launcher, file, String(repeats), fixture],
         root,
         collect ? {...process.env, TS_API_TIMING_DIR: dir} : process.env
       );
@@ -353,16 +353,21 @@ export function editorBenchmark(runs, repeats) {
     });
   }
   const samples = Array.from({length: runs}, () => trial(false).samples);
-  const {client, memory, vscode, nativePreview, sdk} = trial(true);
+  const {client, memory, vscode, nativePreview, sdk, work} = trial(true);
   return {
-    fixture: 'counter',
-    openFiles: 1,
+    fixture,
+    openFiles: fixture === 'discovery' ? 2 : 1,
     debounceMs: 100,
     vscode,
     nativePreview,
     sdk,
     summary: summarize(samples),
     samples,
-    observations: {client, sharedExtensionHost: memory, nativeRssBytes: null},
+    observations: {
+      client,
+      sharedExtensionHost: memory,
+      nativeRssBytes: null,
+      ...(work && {work}),
+    },
   };
 }

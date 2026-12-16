@@ -1,4 +1,5 @@
 import {dirname, resolve} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 
 import {
   isCallExpression,
@@ -95,6 +96,8 @@ interface ModuleGraphOptions {
     base: ProjectSnapshot
   ): Promise<ProjectSnapshot>;
   previous?: PreviousModuleGraph;
+  /** A canonical successor must check even unchanged importers against TS7. */
+  verifyResolutions?: boolean;
   createResolver?(): Promise<ModuleResolver>;
   collectModuleResolutionFallbackCount?: boolean;
 }
@@ -160,7 +163,11 @@ export async function buildModuleGraph(
       const nextPending: string[] = [];
       const fresh = pending.filter((fileName) => {
         const previous = previousModules.get(fileName);
-        return !previous || !canReuseModuleResolutions(previous, changedFiles);
+        return (
+          !previous ||
+          (options.verifyResolutions && previous.dependencies.length > 0) ||
+          !canReuseModuleResolutions(previous, changedFiles)
+        );
       });
 
       // Replaying known edges requires no native work. Expand only before
@@ -184,12 +191,19 @@ export async function buildModuleGraph(
         return {sourceFile, dependencies: [] as ModuleDependency[]};
       });
 
-      const lookups = sources.flatMap((source) =>
-        getModuleSpecifiers(source.sourceFile).map((specifier) => ({
-          source,
-          specifier,
-        }))
-      );
+      const lookups = sources.flatMap((source) => {
+        const {fileName} = source.sourceFile;
+        const previous =
+          options.verifyResolutions && !changedFiles.has(fileName)
+            ? previousModules.get(fileName)
+            : undefined;
+        const specifiers = previous
+          ? verifiedSpecifiers(source.sourceFile, previous)
+          : getModuleSpecifiers(source.sourceFile);
+
+        return specifiers.map((specifier) => ({source, specifier}));
+      });
+
       // The resolver is directory-based. Only coalesce identical inputs
       // within this native snapshot. Checker fallbacks remain file-specific.
       const resolutions = new Map<
@@ -287,7 +301,12 @@ export async function buildModuleGraph(
         const previous = previousModules.get(fileName);
         if (fresh[cursor] === fileName) {
           const {sourceFile, dependencies} = sources[cursor++];
-          const hint = packageHints.get(fileName) ?? previous;
+          const hint =
+            packageHints.get(fileName) ??
+            (options.programFiles ? undefined : previous);
+          // Keep the verified edges themselves, including target and package
+          // metadata. Reachability and provenance always belong to this graph.
+          const prior = previous?.dependencies;
           modules.set(fileName, {
             fileName: sourceFile.fileName,
             ...(hint?.packageName ? {packageName: hint.packageName} : {}),
@@ -295,10 +314,25 @@ export async function buildModuleGraph(
               ? {packageVersion: hint.packageVersion}
               : {}),
             provenance: [],
-            dependencies,
+            dependencies:
+              prior &&
+              options.verifyResolutions &&
+              isDeepStrictEqual(prior, dependencies)
+                ? prior
+                : dependencies,
           });
         } else {
-          modules.set(fileName, {...previous!, provenance: []});
+          modules.set(
+            fileName,
+            options.programFiles
+              ? {
+                  fileName,
+                  ...packageHints.get(fileName),
+                  dependencies: previous!.dependencies,
+                  provenance: [],
+                }
+              : {...previous!, provenance: []}
+          );
         }
 
         for (const dependency of modules.get(fileName)!.dependencies) {
@@ -473,6 +507,40 @@ function dependencyFiles(dependency: ModuleDependency): string[] {
   ].filter((fileName): fileName is string => fileName !== undefined);
 }
 
+/**
+ * A failed resolution can erase a target and its entire dependency chain.
+ * Recover only paths behind imports that are still present but unresolved.
+ * Removed and redirected imports no longer require their previous targets.
+ */
+export function requiredModuleFiles(
+  graph: ModuleGraph,
+  previous?: ModuleGraph
+): ReadonlySet<string> {
+  const required = new Set(graph.modules.map((module) => module.fileName));
+  if (!previous || !graph.unresolvedModules.length) return required;
+
+  const old = new Map(
+    previous.modules.map((module) => [module.fileName, module])
+  );
+  const pending = new Set<string>();
+  for (const {fileName, moduleSpecifier} of graph.unresolvedModules) {
+    for (const edge of old.get(fileName)?.dependencies ?? []) {
+      if (edge.moduleSpecifier === moduleSpecifier) {
+        for (const target of dependencyFiles(edge)) pending.add(target);
+      }
+    }
+  }
+
+  for (const file of pending) {
+    if (required.has(file)) continue;
+    required.add(file);
+    for (const edge of old.get(file)?.dependencies ?? []) {
+      for (const target of dependencyFiles(edge)) pending.add(target);
+    }
+  }
+  return required;
+}
+
 function addProvenance(
   rootFiles: readonly string[],
   modules: Map<string, ModuleRecord>
@@ -556,6 +624,22 @@ function normalizeFiles(fileNames: readonly string[]): string[] {
 
 function normalizeFileName(fileName: string): string {
   return resolve(fileName);
+}
+
+/** Replay verified import syntax. Only a checker fallback needs the current AST node. */
+function verifiedSpecifiers(
+  file: SourceFile,
+  previous: ModuleRecord
+): ModuleSpecifier[] {
+  let nodes: ModuleSpecifier[] | undefined;
+  return previous.dependencies.map((edge, index) => ({
+    text: edge.moduleSpecifier,
+    resolutionMode: edge.resolutionMode,
+    get node() {
+      nodes ??= getModuleSpecifiers(file);
+      return nodes[index].node;
+    },
+  }));
 }
 
 function getModuleSpecifiers(sourceFile: SourceFile): ModuleSpecifier[] {

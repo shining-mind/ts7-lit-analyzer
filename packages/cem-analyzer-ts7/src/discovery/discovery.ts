@@ -187,7 +187,8 @@ export async function createDiscoveryResult(
 
 export function isUnaffected(
   component: WebComponentRecord,
-  affectedFiles: ReadonlySet<string>
+  affectedFiles: ReadonlySet<string>,
+  registrationChanges: ReadonlySet<string> = affectedFiles
 ): boolean {
   return (
     !affectedFiles.has(component.declarationEvidence.fileName) &&
@@ -198,7 +199,7 @@ export function isUnaffected(
       (member) => !affectedFiles.has(member.declaration.fileName)
     ) &&
     component.registrations.every(
-      (registration) => !affectedFiles.has(registration.fileName)
+      (registration) => !registrationChanges.has(registration.fileName)
     )
   );
 }
