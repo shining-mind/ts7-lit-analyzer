@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import type {ProjectContext} from './project-context.js';
 import type {API} from 'typescript/async';
 
@@ -126,6 +127,33 @@ export class SnapshotFactory {
       const programFiles = this.context.supplied
         ? new Set<string>(await initial.project.program.getSourceFileNames())
         : undefined;
+      // For a supplied successor, verify project edges once before deriving
+      // the narrower consumer graph from the same authoritative program.
+      let verified: ModuleGraph | undefined;
+      if (programFiles && options.previous && options.indexGraphRoots) {
+        const {snapshot, changedFiles} = options.previous;
+        const project = await buildModuleGraph({
+          api: this.api,
+          programFiles,
+          initial,
+          rootFiles: options.indexGraphRoots,
+          compilerOptions: this.configuration.compiler,
+          collectModuleResolutionFallbackCount:
+            this.collectModuleResolutionFallbackCount,
+          retire: (snapshot) => this.context.retireTemporary(snapshot),
+          fileExists: (name) =>
+            this.configuration.fileExists(name, options.overlays),
+          reload: (roots, base) =>
+            this.createProgramSnapshot(roots, options.overlays, base),
+          previous: {
+            graph: snapshot.indexGraph ?? snapshot.graph,
+            changedFiles,
+          },
+          verifyResolutions: true,
+        });
+        verified = project.graph;
+        assertNotCancelled(options.operation);
+      }
       const built = await buildModuleGraph({
         api: this.api,
         programFiles,
@@ -146,8 +174,8 @@ export class SnapshotFactory {
         ...(options.previous
           ? {
               previous: {
-                graph: options.previous.snapshot.graph,
-                changedFiles: options.previous.changedFiles,
+                graph: verified ?? options.previous.snapshot.graph,
+                changedFiles: verified ? [] : options.previous.changedFiles,
               },
             }
           : {}),
@@ -155,10 +183,11 @@ export class SnapshotFactory {
       current = built;
       assertNotCancelled(options.operation);
       let final = built;
-      let indexGraph: ModuleGraph | undefined;
+      let indexGraph = verified;
       // If the active roots already match the project in order, the closure,
       // provenance and resolution failures are identical.
       if (
+        !verified &&
         options.indexGraphRoots &&
         (options.indexGraphRoots.length !== built.graph.rootFiles.length ||
           options.indexGraphRoots.some(
@@ -209,7 +238,7 @@ export class SnapshotFactory {
         };
       }
       assertNotCancelled(options.operation);
-      const snapshotId = `snapshot-${final.snapshot.id}`;
+      const snapshotId = `snapshot-${programFiles ? randomUUID() : final.snapshot.id}`;
       return {
         ...final,
         graph: built.graph,

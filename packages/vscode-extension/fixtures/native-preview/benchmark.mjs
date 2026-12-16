@@ -1,4 +1,6 @@
+import {discoveryFixture} from './discovery-fixture.mjs';
 import {
+  appendFile,
   copyFile,
   mkdir,
   mkdtemp,
@@ -31,6 +33,49 @@ try {
     join(workspace, 'node_modules/lit'),
     'dir'
   );
+  const discovery = process.argv[4] === 'discovery';
+  const files = discovery
+    ? await discoveryFixture(workspace)
+    : await counterFixture(workspace, legacy);
+
+  await writeFile(
+    join(workspace, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        target: 'ESNext',
+        module: 'NodeNext',
+        types: [],
+      },
+      files,
+    })
+  );
+  const flags = await installExtensions(root, native);
+  const sdk = join(repository, 'node_modules/typescript');
+  await configure(join(root, 'profile'), sdk);
+  await runTests({
+    ...testHost(native.executable, [workspace, ...flags]),
+    extensionDevelopmentPath:
+      discovery && process.env.TS_API_TIMING_DIR
+        ? await instrumentedExtension(root)
+        : extensionRoot,
+    extensionTestsPath: join(
+      import.meta.dirname,
+      discovery ? 'discovery.mjs' : 'performance.mjs'
+    ),
+    extensionTestsEnv: {
+      LIT_PERF_SDK: sdk,
+      LIT_PERF_REPORT: process.argv[2],
+      LIT_PERF_REPEATS: process.argv[3],
+      TS_API_TIMING_DIR: process.env.TS_API_TIMING_DIR ?? '',
+      LIT_PERF_LAUNCH: String(performance.timeOrigin + performance.now()),
+    },
+  });
+} finally {
+  await rm(root, {recursive: true, force: true, maxRetries: 3});
+}
+
+async function counterFixture(workspace, legacy) {
   await copyFile(
     join(legacy, 'src/counter-element.ts'),
     join(workspace, 'counter-element.ts')
@@ -44,33 +89,27 @@ try {
       'html`<counter-element .co></counter-element>`;',
     ].join('\n')
   );
-  await writeFile(
-    join(workspace, 'tsconfig.json'),
-    JSON.stringify({
-      compilerOptions: {
-        strict: true,
-        target: 'ESNext',
-        module: 'NodeNext',
-        types: [],
-      },
-      files: ['app.ts', 'counter-element.ts'],
-    })
+  return ['app.ts', 'counter-element.ts'];
+}
+
+// Only the counter trial loads this disposable copy. The timed extension and VSIX stay untouched.
+async function instrumentedExtension(root) {
+  const copy = join(root, 'instrumented');
+  await mkdir(join(copy, 'dist'), {recursive: true});
+  for (const file of ['package.json', 'dist/index.js']) {
+    await copyFile(join(extensionRoot, file), join(copy, file));
+  }
+
+  await copyFile(
+    join(import.meta.dirname, 'discovery-counters.mjs'),
+    join(copy, 'dist/discovery-counters.mjs')
   );
-  const flags = await installExtensions(root, native);
-  const sdk = join(repository, 'node_modules/typescript');
-  await configure(join(root, 'profile'), sdk);
-  await runTests({
-    ...testHost(native.executable, [workspace, ...flags]),
-    extensionDevelopmentPath: extensionRoot,
-    extensionTestsPath: join(import.meta.dirname, 'performance.mjs'),
-    extensionTestsEnv: {
-      LIT_PERF_SDK: sdk,
-      LIT_PERF_REPORT: process.argv[2],
-      LIT_PERF_REPEATS: process.argv[3],
-      TS_API_TIMING_DIR: process.env.TS_API_TIMING_DIR ?? '',
-      LIT_PERF_LAUNCH: String(performance.timeOrigin + performance.now()),
-    },
-  });
-} finally {
-  await rm(root, {recursive: true, force: true, maxRetries: 3});
+  await appendFile(
+    join(copy, 'dist/index.js'),
+    `
+import {observeDiscovery} from './discovery-counters.mjs';
+observeDiscovery({ServerAnalysis, SnapshotFactory, RegistrationIndex, ComponentCollector, Program, API, TimingCollector});
+`
+  );
+  return copy;
 }

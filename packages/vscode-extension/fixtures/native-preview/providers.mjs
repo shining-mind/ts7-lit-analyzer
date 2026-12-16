@@ -195,6 +195,91 @@ async function verifySeparateRegistration(consumer) {
   );
 }
 
+async function verifyDiscovery() {
+  await host.orchestration.idle();
+  const connection = host.testing.connection();
+  const acquire = connection.openProject.bind(connection);
+  const scopes = [];
+  let resident;
+  connection.openProject = async (...args) => {
+    const project = await acquire(...args);
+    if (args[1].includes(uri('a.ts').fsPath)) {
+      assert.equal(
+        resident,
+        undefined,
+        'Opening B must keep the original registry'
+      );
+      resident = project;
+      const analyze = project.templates.analyzeFile.bind(project.templates);
+      project.templates.analyzeFile = async (...parameters) => {
+        scopes.push(parameters[0]);
+        return analyze(...parameters);
+      };
+    }
+    return project;
+  };
+  async function check(document, message) {
+    await until('current binding ' + message, () =>
+      findings(document).some((item) => item.message.includes(message))
+    );
+    await hover(document, 'number');
+    await host.orchestration.idle();
+    return resident.current();
+  }
+  try {
+    const a = await open('a.ts');
+    const initial = await check(a, 'bad');
+    const b = await open('b.ts');
+    const version = b.version;
+    const extended = await check(b, 'two');
+    for (const tag of ['x-button', 'x-input']) {
+      const component = initial.byTagName(tag);
+      assert.ok(component.members.some((item) => item.memberName === 'count'));
+      assert.equal(extended.byTagName(tag), component);
+    }
+    assert.ok(
+      extended
+        .byTagName('x-table')
+        .members.some((item) => item.memberName === 'count')
+    );
+    function retained(view) {
+      assert.equal(view.project.id, initial.project.id);
+      assert.ok(view.generation > extended.generation);
+      for (const tag of ['x-button', 'x-table', 'x-input'])
+        assert.equal(view.byTagName(tag), extended.byTagName(tag));
+    }
+    await change(a, "'bad'", "'new'");
+    retained(await check(a, 'new'));
+    scopes.length = 0;
+    await execute('workbench.action.closeActiveEditor');
+    await until(
+      'B closed',
+      () =>
+        !host.orchestration
+          .snapshot()
+          .documents.some((doc) => doc.uri === b.uri.toString(true)) &&
+        !findings(b).length
+    );
+    retained(await check(a, 'new'));
+    assert.ok(scopes.includes(a.fileName) && !scopes.includes(b.fileName));
+    await assert.rejects(resident.templates.analyzeFile(b.fileName), /scope/);
+    const reopened = await open('b.ts');
+    assert.equal(reopened.version, version);
+    retained(await check(reopened, 'two'));
+    await change(reopened, "'two'", "'again'");
+    retained(await check(reopened, 'again'));
+    await execute('workbench.action.revertAndCloseActiveEditor');
+    await execute('workbench.action.revertAndCloseActiveEditor');
+    await host.orchestration.idle();
+    await until('last consumer retired', () => !resident.current());
+    console.log(
+      'Resident record identity, current Problems, hover and repeated document versions passed'
+    );
+  } finally {
+    connection.openProject = acquire;
+  }
+}
+
 async function verifyCoverage() {
   const document = await open('recovery.ts');
   await until('two initial diagnostics', () => findings(document).length === 2);
@@ -274,7 +359,15 @@ async function verifyCoverage() {
       [1]
     );
     entries.length = 0;
+    const [runtime] = host.testing.coordinator().runtimes.values();
+    const resident = runtime.serverProject;
+    assert.ok(resident);
+    const normal = resident.current();
+    assert.equal(normal.moduleResolutionFallbackCount, undefined);
+
     await level('verbose');
+    assert.equal(runtime.serverProject, resident);
+    assert.equal(resident.current().project.id, normal.project.id);
     assert.deepEqual(imports(), []);
     const details = logged('discovery.incomplete.details').flatMap(
       ({issues}) => issues
@@ -292,9 +385,15 @@ async function verifyCoverage() {
     );
     const accepted = logged('analysis.accepted');
     assert.ok(accepted.length && logged('analysis.resources').length);
+    const count = accepted.at(-1).moduleResolutionFallbackCount;
+    assert.equal(typeof count, 'number');
+    assert.equal(count, resident.current().moduleResolutionFallbackCount);
     assert.doesNotMatch(JSON.stringify(accepted), /other\.js/);
     await level('debug');
     await level('normal');
+    assert.equal(runtime.serverProject, resident);
+    assert.equal(resident.current().project.id, normal.project.id);
+    assert.equal(resident.current().moduleResolutionFallbackCount, undefined);
     assert.deepEqual(imports(), []);
 
     const connection = host.testing.connection();
@@ -400,14 +499,17 @@ async function verifyTemplateRecovery() {
 
   // Hold a real analysis until the editor has already repaired the input.
   const connection = host.testing.connection();
-  const openProject = connection.openProject.bind(connection);
+  const refreshProject = connection.refreshProject.bind(connection);
+  let restore;
   let entered = false;
   let release;
   const pause = new Promise((resolve) => {
     release = resolve;
   });
-  connection.openProject = async (...args) => {
-    const project = await openProject(...args);
+  connection.refreshProject = async (...args) => {
+    await refreshProject(...args);
+    if (!args[1].includes(document.fileName) || restore) return;
+    const [project] = args;
     const analyze = project.templates.analyzeFile.bind(project.templates);
     project.templates.analyzeFile = async (...parameters) => {
       const analysis = await analyze(...parameters);
@@ -423,7 +525,9 @@ async function verifyTemplateRecovery() {
       }
       return analysis;
     };
-    return project;
+    restore = () => {
+      project.templates.analyzeFile = analyze;
+    };
   };
 
   try {
@@ -431,7 +535,8 @@ async function verifyTemplateRecovery() {
     await until('uncertain analysis in flight', () => entered);
     await change(document, 'let tag', 'const tag');
   } finally {
-    connection.openProject = openProject;
+    connection.refreshProject = refreshProject;
+    restore?.();
     release();
   }
   await host.orchestration.idle();
@@ -542,6 +647,7 @@ async function verifyIntervals(first) {
   const {logger, coordinator} = host.testing;
   const connection = host.testing.connection();
   const original = connection.openProject.bind(connection);
+  const refresh = connection.refreshProject.bind(connection);
   const debug = logger.debug;
   const configuration = vscode.workspace.getConfiguration('ts7LitAnalyzer');
   const update = (key, value) =>
@@ -556,7 +662,7 @@ async function verifyIntervals(first) {
     2
   );
   let starts = 0;
-  let opens = 0;
+  let acquisitions = 0;
   logger.debug = function (event, fields) {
     if (event === 'analysis.started') {
       starts++;
@@ -566,8 +672,12 @@ async function verifyIntervals(first) {
   };
 
   connection.openProject = (...args) => {
-    opens++;
+    acquisitions++;
     return original(...args);
+  };
+  connection.refreshProject = (...args) => {
+    acquisitions++;
+    return refresh(...args);
   };
 
   try {
@@ -591,12 +701,13 @@ async function verifyIntervals(first) {
 
     await coordinator().scheduler.settled();
     assert.equal(starts, 0);
-    assert.equal(opens, 0);
+    assert.equal(acquisitions, 0);
     console.log(
       'Live intervals retained Problems and hover in two projects without analysis'
     );
   } finally {
     connection.openProject = original;
+    connection.refreshProject = refresh;
     logger.debug = debug;
     await update('debounceMs', undefined);
     await update('maxWaitMs', undefined);
@@ -615,7 +726,7 @@ async function verifyScheduling(document) {
       value,
       vscode.ConfigurationTarget.Workspace
     );
-  const original = connection.openProject.bind(connection);
+  const original = connection.refreshProject.bind(connection);
   const debug = logger.debug;
   let previous = 'bad';
 
@@ -632,6 +743,9 @@ async function verifyScheduling(document) {
     );
 
     await host.orchestration.idle();
+    const [runtime] = coordinator().runtimes.values();
+    const resident = runtime.serverProject;
+    assert.ok(resident);
 
     for (const late of [false, true]) {
       const events = [];
@@ -645,14 +759,13 @@ async function verifyScheduling(document) {
         debug.call(this, event, fields);
       };
 
-      connection.openProject = async (...args) => {
-        const result = await original(...args);
+      connection.refreshProject = async (...args) => {
+        assert.equal(args[0], resident);
+        await original(...args);
         if (!held) {
           held = true;
           await gate.promise;
         }
-
-        return result;
       };
 
       try {
@@ -711,7 +824,7 @@ async function verifyScheduling(document) {
       }
     }
   } finally {
-    connection.openProject = original;
+    connection.refreshProject = original;
     logger.debug = debug;
     await update('debounceMs', undefined);
     await execute('workbench.action.revertAndCloseActiveEditor');
@@ -725,6 +838,7 @@ async function verifyProviders(events) {
   const consumer = await open('unimported.ts');
   host = await extension.activate();
   await verifySeparateRegistration(consumer);
+  await verifyDiscovery();
   await verifyCoverage();
   await verifyTemplateRecovery();
   await verifyScheduling(await open('src/incompatible-type-binding.ts'));
@@ -938,6 +1052,14 @@ async function verifyProviders(events) {
   }
   await verifyReferencedDefinition();
   await hover(app, 'number');
+  await change(component, 'count: number', 'count: string');
+  await component.save();
+  await hover(app, 'string');
+  assert.ok(errorOn(3));
+  await change(component, 'count: string', 'count: number');
+  await component.save();
+  await hover(app, 'number');
+  assert.ok(errorOn(2));
   const changeType = (from, to) =>
     change(component, 'count: ' + from, 'count: ' + to);
   await verifyRaces(
@@ -1020,6 +1142,14 @@ async function verifyProviders(events) {
   await change(reopened, 'count: string', 'count: number');
   await reopened.save();
   await until('saved consumer', () => errorOn(2));
+  await hover(app, 'number');
+  await change(reopened, 'count: number', 'count: string');
+  await until(
+    'deferred discard clears stale errors',
+    () => !findings(app).length
+  );
+  await execute('workbench.action.revertAndCloseActiveEditor');
+  await until('discarded deferred edit', () => errorOn(2));
   await hover(app, 'number');
   console.log('Save-triggered analysis and stale result suppression passed');
   await execute('workbench.action.closeAllEditors');

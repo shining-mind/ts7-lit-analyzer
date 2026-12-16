@@ -74,32 +74,37 @@ export async function verifyRaces(
     .find((r) => r.key === key)
     ?.openFiles.map((uri) => Uri.parse(uri).fsPath);
   assert.ok(scope && scope.includes(app.fileName));
-  const open = connection.openProject.bind(connection);
-  const lagging = await open(association, scope);
-  assert.equal(await lagging.sourceText(app.fileName), app.getText());
-  assert.equal(
-    await lagging.sourceText(component.fileName),
-    component.getText()
-  );
+  const refresh = connection.refreshProject.bind(connection);
   const retry = pause();
   let attempts = 0;
   let accepted: ServerProject | undefined;
-  connection.openProject = async (...args) => {
-    if (!args[1].includes(app.fileName)) return open(...args);
+  connection.refreshProject = async (resident, files, signal, options) => {
+    if (!files.includes(app.fileName))
+      return refresh(resident, files, signal, options);
     attempts++;
-    if (attempts === 1) return lagging;
+    if (attempts === 1) {
+      // Force one lagging comparison on a real canonical lease while keeping
+      // the previous resident view available for the retry.
+      const expected = new Map(options?.expected);
+      expected.set(
+        component.fileName,
+        component.getText() + ' // newer editor revision'
+      );
+      const previous = resident.current();
+      try {
+        await refresh(resident, files, signal, {...options, expected});
+        assert.fail('Expected a synchronization mismatch');
+      } finally {
+        assert.equal(resident.current(), previous);
+      }
+    }
     if (attempts === 2) await retry.wait();
-    accepted = await open(...args);
-    return accepted;
+    await refresh(resident, files, signal, options);
+    accepted = resident;
   };
   try {
     await changeType('number', 'string');
     await retry.entered;
-    assert.equal(
-      lagging.current(),
-      undefined,
-      'The stale snapshot was not released'
-    );
     assert.ok(noFindings(), 'Stale diagnostics survived synchronization lag');
     retry.release();
     await checkFresh('string');
@@ -107,8 +112,7 @@ export async function verifyRaces(
     assert.ok(attempts >= 2);
   } finally {
     retry.release();
-    connection.openProject = open;
-    await lagging.dispose();
+    connection.refreshProject = refresh;
   }
 
   assert.ok(accepted);
@@ -161,9 +165,9 @@ export async function interruptRequest(
   await orchestration.idle();
   const connection = testing.connection();
   assert.ok(connection);
-  const original = connection.openProject.bind(connection);
+  const original = connection.refreshProject.bind(connection);
   const gate = pause();
-  connection.openProject = async (...args) => {
+  connection.refreshProject = async (...args) => {
     const candidate = await original(...args);
     if (args[1].includes(app.fileName)) await gate.wait();
     return candidate;
@@ -193,6 +197,6 @@ export async function interruptRequest(
   } finally {
     gate.release();
     provider.provideHover = provide;
-    connection.openProject = original;
+    connection.refreshProject = original;
   }
 }

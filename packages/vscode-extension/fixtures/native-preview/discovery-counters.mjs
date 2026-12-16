@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+
+function emptyWork() {
+  return {
+    snapshotRequests: 0,
+    resolutionChecks: 0,
+    indexPasses: 0,
+    indexFiles: 0,
+    classCollections: 0,
+    recollections: 0,
+    publications: 0,
+  };
+}
+
+function before(type, method, count) {
+  const operation = type.prototype[method];
+  assert.equal(
+    typeof operation,
+    'function',
+    'Missing benchmark hook ' + method
+  );
+  type.prototype[method] = function (...args) {
+    count.call(this, ...args);
+    return operation.apply(this, args);
+  };
+}
+
+/** Only installed in a disposable copy of the development extension. */
+export function observeDiscovery({
+  ServerAnalysis,
+  SnapshotFactory,
+  RegistrationIndex,
+  ComponentCollector,
+  Program,
+  API,
+  TimingCollector,
+}) {
+  let work = emptyWork();
+  let collector;
+  let previousTotals = {};
+  let previousEdges = new WeakSet();
+  let previousRecords = new WeakSet();
+  let enriched = new Set();
+  let edges;
+  let published;
+
+  before(TimingCollector, 'record', function () {
+    collector ??= this;
+    assert.equal(this, collector, 'Unexpected second TypeScript client');
+  });
+  before(
+    API,
+    'getCurrentLanguageServerSnapshot',
+    () => work.snapshotRequests++
+  );
+  before(Program, 'getResolvedModule', () => work.resolutionChecks++);
+  before(RegistrationIndex, 'refresh', (context) => {
+    work.indexPasses++;
+    work.indexFiles += context.sourceFiles.length;
+  });
+  before(ComponentCollector, 'collectClass', (target) => {
+    work.classCollections++;
+    if (enriched.has(target.declarationEvidence.id)) {
+      work.recollections++;
+    }
+  });
+
+  const build = SnapshotFactory.prototype.build;
+  SnapshotFactory.prototype.build = async function (...args) {
+    const snapshot = await build.apply(this, args);
+    const graph = snapshot.indexGraph ?? snapshot.graph;
+    edges = graph.modules.flatMap((module) => module.dependencies);
+    return snapshot;
+  };
+
+  const publish = ServerAnalysis.prototype.publish;
+  ServerAnalysis.prototype.publish = function (run, view, results) {
+    const accepted = publish.call(this, run, view, results);
+    if (accepted) {
+      work.publications++;
+      published = view;
+      this.host.connection.discoveryCheckpoint = checkpoint;
+    }
+    return accepted;
+  };
+
+  function checkpoint() {
+    assert.ok(
+      published && edges && collector,
+      'Incomplete discovery observation'
+    );
+    const {totals} = collector.getInfo();
+    const client = {};
+    for (const key of [
+      'requestCount',
+      'bytesSent',
+      'bytesReceived',
+      'sourceFilesFetched',
+      'nodesMaterialized',
+    ]) {
+      client[key] = totals[key] - (previousTotals[key] ?? 0);
+    }
+
+    const records = {};
+    const current = [];
+    for (const tag of ['x-button', 'x-input', 'x-table']) {
+      const record = published.byTagName(tag);
+      assert.ok(record, 'Missing registration for ' + tag);
+      current.push(record);
+      records[tag] = {
+        reused: previousRecords.has(record),
+        enriched: record.members.some(
+          (member) => member.memberName === 'count'
+        ),
+      };
+    }
+
+    const result = {
+      ...work,
+      records,
+      reusedRecords: current.filter((record) => previousRecords.has(record))
+        .length,
+      projectEdges: edges.length,
+      reusedProjectEdges: edges.filter((edge) => previousEdges.has(edge))
+        .length,
+      client,
+    };
+    enriched = new Set(
+      current
+        .filter((record) => record.members.length)
+        .map((record) => record.declarationEvidence.id)
+    );
+    previousTotals = totals;
+    previousRecords = new WeakSet(current);
+    previousEdges = new WeakSet(edges);
+    published = undefined;
+    edges = undefined;
+    work = emptyWork();
+    return result;
+  }
+}

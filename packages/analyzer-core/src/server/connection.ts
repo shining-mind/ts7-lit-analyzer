@@ -1,17 +1,26 @@
 import {randomUUID} from 'node:crypto';
-import type {API, Project} from 'typescript/async';
-import {ProjectContext} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import type {API, Project, Snapshot} from 'typescript/async';
+import {
+  ProjectContext,
+  type SuppliedProgram,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {
   ServerProjectAssociation,
   ServerConnection,
   ServerProject,
+  ServerProjectOptions,
 } from './types.js';
+import {ServerSynchronizationError} from './types.js';
+import {createSourceValidator} from './synchronization.js';
 import {openPipe} from './pipe.js';
 import {prepareProject} from './project.js';
+
+export {ServerSynchronizationError} from './types.js';
 
 export type {
   ServerConnection,
   ServerProject,
+  ServerProjectOptions,
   ServerProjectAssociation,
 } from './types.js';
 
@@ -29,7 +38,10 @@ export async function connectToServer(pipe: string): Promise<ServerConnection> {
 class ServerConnectionImpl implements ServerConnection {
   private readonly client: API<true>;
   private readonly epoch = randomUUID();
-  private readonly projects = new Set<ServerProject>();
+  private readonly projects = new Map<
+    ServerProject,
+    {context: ProjectContext; association: ServerProjectAssociation}
+  >();
   private readonly pending = new Set<Promise<unknown>>();
   private closing: Promise<void> | undefined;
 
@@ -60,50 +72,123 @@ class ServerConnectionImpl implements ServerConnection {
     association: ServerProjectAssociation,
     files: readonly string[],
     signal?: AbortSignal,
-    options?: {collectTiming: boolean}
+    options?: ServerProjectOptions
   ): Promise<ServerProject> {
-    const scope = [...new Set(files)];
+    const owner = {...association};
+    const acquire = this.acquisition(owner, files, signal, options);
     return this.track(async () => {
-      this.check(signal);
-      const [first] = scope;
-      if (!first) throw new Error('A server project requires a source file.');
-      const snapshot = await this.client.getCurrentLanguageServerSnapshot();
-      let context: ProjectContext | undefined;
+      const supplied = await acquire();
+      const context = new ProjectContext(this.client, 0, supplied);
       try {
-        const project = await snapshot.getDefaultProjectForFile(first);
-        if (!project || this.association(project).id !== association.id) {
-          throw new Error('Server project association changed.');
-        }
-        for (const file of scope.slice(1)) {
-          this.check(signal);
-          if (
-            (await snapshot.getDefaultProjectForFile(file))?.id !== project.id
-          ) {
-            throw new Error('Server project association changed.');
-          }
-        }
-        this.check(signal);
-        context = new ProjectContext(this.client, 0, {
-          snapshot,
-          project,
-          scope,
-        });
         const result = await prepareProject(
           context,
-          project,
-          scope,
+          supplied.project,
+          supplied.scope,
           options?.collectTiming ?? false,
           (released) => this.projects.delete(released)
         );
-        this.check(signal);
-        this.projects.add(result);
+        supplied.assertCurrent?.();
+        this.projects.set(result, {context, association: owner});
         return result;
       } catch (error) {
-        if (context) await context.dispose();
-        else await snapshot.dispose();
+        await context.dispose();
         throw error;
       }
     });
+  }
+
+  refreshProject(
+    project: ServerProject,
+    files: readonly string[],
+    signal?: AbortSignal,
+    options?: ServerProjectOptions
+  ): Promise<void> {
+    return this.track(async () => {
+      this.check(signal);
+      const owner = this.projects.get(project);
+      if (!owner)
+        throw new Error(
+          'Server project is inactive or belongs to a different connection.'
+        );
+      const acquire = this.acquisition(
+        owner.association,
+        files,
+        signal,
+        options
+      );
+      return owner.context.refresh(acquire, signal ? {signal} : undefined);
+    });
+  }
+
+  private acquisition(
+    association: ServerProjectAssociation,
+    files: readonly string[],
+    signal?: AbortSignal,
+    options?: ServerProjectOptions
+  ): (base?: Snapshot) => Promise<SuppliedProgram> {
+    const scope = [...new Set(files)];
+    const expected = new Map(options?.expected);
+    const collectTiming = options?.collectTiming;
+    const assertCurrent = () => {
+      this.check(signal);
+      if (options?.isCurrent && !options.isCurrent()) {
+        throw new DOMException(
+          'Server project request was superseded.',
+          'AbortError'
+        );
+      }
+    };
+    return async (base) => {
+      assertCurrent();
+      const [first] = scope;
+      if (!first) throw new Error('A server project requires a source file.');
+      const snapshot = await this.client.getCurrentLanguageServerSnapshot(
+        undefined,
+        base
+      );
+      try {
+        assertCurrent();
+        const project = await snapshot.getDefaultProjectForFile(first);
+        if (!project && expected.has(first))
+          throw new ServerSynchronizationError();
+        if (
+          !project ||
+          this.association(project).id !== association.id ||
+          project.configFileName !== association.configFileName ||
+          project.currentDirectory !== association.currentDirectory
+        ) {
+          throw new Error('Server project association changed.');
+        }
+        for (const file of scope.slice(1)) {
+          assertCurrent();
+          const other = await snapshot.getDefaultProjectForFile(file);
+          if (!other && expected.has(file))
+            throw new ServerSynchronizationError();
+          if (other?.id !== project.id)
+            throw new Error('Server project association changed.');
+        }
+        const validate = createSourceValidator(
+          project,
+          base?.getProject(project.id),
+          scope,
+          expected,
+          assertCurrent
+        );
+        await validate();
+        assertCurrent();
+        return {
+          snapshot,
+          project,
+          scope,
+          ...(collectTiming !== undefined ? {collectTiming} : {}),
+          assertCurrent,
+          validate,
+        };
+      } catch (error) {
+        await snapshot.dispose();
+        throw error;
+      }
+    };
   }
 
   private association(project: Project): ServerProjectAssociation {
@@ -127,7 +212,9 @@ class ServerConnectionImpl implements ServerConnection {
 
   private check(signal?: AbortSignal) {
     signal?.throwIfAborted();
-    if (this.closing) throw new Error('Server connection is closing.');
+    if (this.closing || this.disconnected.aborted) {
+      throw new Error('Server connection is closing.');
+    }
   }
 
   private async track<T>(operation: () => Promise<T>): Promise<T> {
@@ -151,7 +238,9 @@ class ServerConnectionImpl implements ServerConnection {
     const interrupted = disconnected
       ? Promise.allSettled([this.client.close()])
       : undefined;
-    const draining = [...this.projects].map((project) => project.dispose());
+    const draining = [...this.projects.keys()].map((project) =>
+      project.dispose()
+    );
     try {
       const [, results] = await Promise.all([
         Promise.allSettled(this.pending),

@@ -30,7 +30,11 @@ async function analyze(pipe: string, fileName: string) {
 }
 ```
 
-Closing the connection also disposes its projects. A long-lived host can instead retain the connection and release individual projects with `project.dispose()`. A connection epoch distinguishes otherwise identical native project IDs across restarts. Multiple registries can share the client. They have independent views, semantic references and reader lifetimes. Acquire a new project for a changed scope or server snapshot, and dispose the prior lease when it is superseded. Only the connection owner closes the pipe. A successful acquisition alone does not establish that VS Code edits have reached the server.
+Closing the connection also disposes its projects. A long-lived host can instead retain the connection and release individual projects with `project.dispose()`. A connection epoch distinguishes otherwise identical native project IDs across restarts. Multiple registries can share the client. They have independent views, semantic references and reader lifetimes. Only the connection owner closes the pipe.
+
+To keep the same logical project, call `await connection.refreshProject(project, files, signal, {expected})` with the complete next scope. A different default project or connection requires an independent open. The optional fourth argument to both operations accepts `expected`, a map of absolute source paths to text, and a synchronous `isCurrent` callback. Include every open consumer and any tracked or restored dependencies. Acquisition alone cannot confirm editor synchronization. A `ServerSynchronizationError` means the host can retry after allowing TS7 to catch up. A missing unrelated file is allowed. Set `collectTiming` to enable or disable module-resolution fallback counts. Omitting it on refresh preserves the last committed setting.
+
+Refresh and enrichment share one queue. A successful refresh replaces the program and view together, advances the generation and retains eligible records. Rejection before commit leaves the previous pair active. Readers already in progress keep their lease until they finish, but cannot publish obsolete checks. The host still needs to reject stale diagnostics and run all open consumers against the final generation. Closing an individual file removes it from the next template scope. Its declarations can remain in the project index.
 
 The CLI continues to use `createRegistrySession` and its own spawned context. Standalone CEM discovery retains independent ownership. Neither path requires the editor or native-preview.
 

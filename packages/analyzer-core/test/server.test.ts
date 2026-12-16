@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import {test, type TestContext} from 'node:test';
 import {API} from 'typescript/async';
 import {createFileSystemLayer} from 'typescript/fs';
-import {connectToServer} from '@ts7-lit-analyzer/analyzer-core/server';
+import {
+  connectToServer,
+  ServerSynchronizationError,
+} from '@ts7-lit-analyzer/analyzer-core/server';
 
 const app = '/app/app.ts';
 const component = '/lib/counter.ts';
@@ -49,7 +52,9 @@ async function fixture(t: TestContext) {
     api.createSnapshot({
       fileSystem: createFileSystemLayer([...sources]),
       openProjects: [appConfig, '/second/tsconfig.json', '/lib/tsconfig.json'],
-      openFiles: [app, component, second, loose],
+      openFiles: [app, component, second, loose].filter((file) =>
+        sources.has(file)
+      ),
       ensurePrograms: true,
     });
   const reads = t.mock.method(api, 'getCurrentLanguageServerSnapshot', acquire);
@@ -296,3 +301,389 @@ for (const [failure, lookup] of [
     assert.equal(close.mock.callCount(), 1);
   });
 }
+
+test('cold opens and refreshes reject lag before graph work and verify late contributors before commit', async (t) => {
+  const {connection, acquire, reads, sources} = await fixture(t);
+  const association = (await connection.defaultProject(app))!;
+  const expected = new Map([
+    [app, '\uFEFF' + sources.get(app)!],
+    [component, sources.get(component)!],
+    [second, 'unrelated'],
+  ]);
+  async function candidate() {
+    const snapshot = await acquire();
+    reads.mock.mockImplementationOnce(async () => snapshot);
+    const program = (await snapshot.getDefaultProjectForFile(app))!.program;
+    const resolution = t.mock.method(program, 'getResolvedModule');
+    const dispose = t.mock.method(snapshot, 'dispose');
+    return {program, resolution, dispose};
+  }
+  const lagging = new Map([[app, 'older']]);
+  const cold = await candidate();
+  await assert.rejects(
+    connection.openProject(association, [app], undefined, {expected: lagging}),
+    /synchronized/
+  );
+  assert.equal(cold.resolution.mock.callCount(), 0);
+  assert.equal(cold.dispose.mock.callCount(), 1);
+  const project = await connection.openProject(association, [app], undefined, {
+    expected,
+  });
+  const previous = project.current();
+  const early = await candidate();
+  await assert.rejects(
+    connection.refreshProject(project, [app], undefined, {expected: lagging}),
+    /synchronized/
+  );
+  assert.equal(early.resolution.mock.callCount(), 0);
+  assert.equal(early.dispose.mock.callCount(), 1);
+  assert.equal(project.current(), previous);
+
+  const late = await candidate();
+  const source = late.program.getSourceFile.bind(late.program);
+  let discovered = false;
+  t.mock.method(late.program, 'getSourceFile', async (file: string) => {
+    if (file === component && !discovered) {
+      discovered = true;
+      return undefined;
+    }
+    return source(file);
+  });
+  const stale = new Map(expected).set(component, 'new overlay');
+  await assert.rejects(
+    connection.refreshProject(project, [app], undefined, {expected: stale}),
+    /synchronized/
+  );
+  assert.ok(late.resolution.mock.callCount() > 0);
+  assert.equal(late.dispose.mock.callCount(), 1);
+  assert.equal(project.current(), previous);
+  await connection.refreshProject(project, [app], undefined, {expected});
+  assert.ok(project.current()!.generation > previous!.generation);
+});
+
+for (const missing of [
+  component,
+  '/lib/base.ts',
+  '/app/globals.ts',
+  '/app/barrel.ts',
+]) {
+  test(`refresh preserves the committed scope when a tracked contributor disappears: ${missing}`, async (t) => {
+    const {connection, acquire, reads, sources} = await fixture(t);
+    const extra = '/app/extra.ts';
+    sources.set(extra, 'export {};');
+    sources.set(
+      appConfig,
+      JSON.stringify({
+        files: ['app.ts', 'extra.ts'],
+        references: [{path: '../lib'}],
+      })
+    );
+    sources.set(
+      '/lib/tsconfig.json',
+      JSON.stringify({
+        compilerOptions: {composite: true},
+        files: ['counter.ts', 'base.ts'],
+      })
+    );
+    sources.set(
+      '/lib/base.ts',
+      'export class Base extends HTMLElement { count=1; }'
+    );
+    sources.set(
+      component,
+      "import {Base} from './base.js'; export class Counter extends Base {} customElements.define('x-counter',Counter);"
+    );
+    sources.set(
+      '/app/globals.ts',
+      'export {}; declare global { interface HTMLElement { customFlag: boolean } }'
+    );
+    const barrel = '/app/barrel.ts';
+    if (missing === barrel) {
+      sources.set(barrel, "export * from '../lib/counter.js';");
+      sources.set(app, "import './barrel.js';");
+    } else {
+      sources.set(app, sources.get(app)! + "import './globals.js';");
+    }
+    const association = (await connection.defaultProject(app))!;
+    const project = await connection.openProject(association, [app]);
+    const before = project.current()!;
+    const generation = before.generation;
+    assert.ok(before.byTagName('x-counter'));
+    // Losing an untracked barrel must still protect its tracked transitive target.
+    const tracked = missing === barrel ? component : missing;
+    const text = sources.get(tracked)!;
+    assert.equal(await project.sourceText(tracked), text);
+    const expected = new Map([
+      [app, sources.get(app)!],
+      [extra, sources.get(extra)!],
+      [tracked, text],
+      [second, 'unrelated'],
+    ]);
+
+    const removed = sources.get(missing)!;
+    sources.delete(missing);
+    const candidate = await acquire();
+    reads.mock.mockImplementationOnce(async () => candidate);
+    const dispose = t.mock.method(candidate, 'dispose');
+    const refresh = () =>
+      connection.refreshProject(project, [app, extra], undefined, {expected});
+    await assert.rejects(refresh(), ServerSynchronizationError);
+    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(project.current(), before);
+    assert.equal(project.current()!.generation, generation);
+    assert.equal(await project.sourceText(tracked), text);
+    await assert.rejects(project.templates.analyzeFile(extra), /scope/);
+
+    sources.set(missing, removed);
+    await refresh();
+    assert.ok(project.current()!.generation > generation);
+    assert.ok(project.current()!.byTagName('x-counter'));
+    assert.equal((await project.templates.analyzeFile(extra)).fileName, extra);
+    assert.equal(dispose.mock.callCount(), 1);
+  });
+}
+
+test('a tracked global root cannot silently disappear from an unchanged include pattern', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const global = '/app/augment.d.ts';
+  const text = 'interface HTMLElement { customFlag: boolean }';
+  sources.set(global, text);
+  sources.set(appConfig, JSON.stringify({include: ['*.ts']}));
+  const association = (await connection.defaultProject(app))!;
+  const project = await connection.openProject(association, [app]);
+  const before = project.current();
+  assert.equal(await project.sourceText(global), text);
+  const expected = new Map([[global, text]]);
+  sources.delete(global);
+  sources.set(
+    appConfig,
+    JSON.stringify({
+      include: ['*.ts'],
+      compilerOptions: {strict: true},
+    })
+  );
+  await assert.rejects(
+    connection.refreshProject(project, [app], undefined, {expected}),
+    ServerSynchronizationError
+  );
+  assert.equal(project.current(), before);
+
+  sources.set(global, text);
+  sources.set(appConfig, JSON.stringify({files: ['app.ts']}));
+  await connection.refreshProject(project, [app], undefined, {expected});
+  assert.equal(await project.sourceText(global), undefined);
+});
+
+test('removing the last import allows a tracked file to leave the project', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const association = (await connection.defaultProject(app))!;
+  const project = await connection.openProject(association, [app]);
+  assert.ok(project.current()!.byTagName('x-counter'));
+  sources.set(app, "import 'widget'; import 'unrelated-missing';");
+  await connection.refreshProject(project, [app], undefined, {
+    expected: new Map([
+      [app, sources.get(app)!],
+      [component, sources.get(component)!],
+    ]),
+  });
+  assert.equal(await project.sourceText(component), undefined);
+  assert.equal(project.current()!.byTagName('x-counter'), undefined);
+});
+
+test('one project refreshes referenced sources while an independent registry stays on its own lease', async (t) => {
+  const {connection, sources, close} = await fixture(t);
+  sources.set(
+    '/app/local.ts',
+    "export class Local extends HTMLElement { ok=true; } customElements.define('x-local', Local);"
+  );
+  sources.set(app, sources.get(app)! + "import './local.js';");
+  const association = (await connection.defaultProject(app))!;
+  const first = await connection.openProject(association, [app]);
+  const independent = await connection.openProject(association, [app]);
+  const original = first.current()!;
+  const other = independent.current()!;
+  assert.notEqual(original.project.id, other.project.id);
+  const old = original.byTagName('x-counter');
+  assert.ok(old);
+  sources.set(
+    component,
+    sources.get(component)!.replace('count=1', "count='value'")
+  );
+  await connection.refreshProject(first, [app], undefined, {
+    expected: new Map([[component, sources.get(component)!]]),
+  });
+  const updated = first.current()!;
+  assert.equal(updated.project.id, original.project.id);
+  assert.notEqual(updated.snapshotId, original.snapshotId);
+  assert.equal(updated.byTagName('x-local'), original.byTagName('x-local'));
+  assert.notEqual(updated.byTagName('x-counter'), old);
+  assert.equal(await first.sourceText(component), sources.get(component));
+  assert.equal(independent.current(), other);
+  assert.notEqual(
+    await independent.sourceText(component),
+    sources.get(component)
+  );
+  const fresh = await connection.openProject(association, [app]);
+  function normalize(view: typeof original) {
+    return JSON.parse(
+      JSON.stringify([view.components(), view.issues], (key, value) =>
+        value === view.project.id || key === 'snapshotId' ? undefined : value
+      )
+    );
+  }
+  assert.deepEqual(normalize(updated), normalize(fresh.current()!));
+  const foreign = await fixture(t);
+  await assert.rejects(
+    foreign.connection.refreshProject(first, [app]),
+    /different connection/
+  );
+  await first.dispose();
+  await assert.rejects(connection.refreshProject(first, [app]), /inactive/);
+  assert.equal(close.mock.callCount(), 0);
+  await connection.refreshProject(independent, [app]);
+  assert.equal(await independent.sourceText(component), sources.get(component));
+});
+
+test('readers retain the old program until stale work exits and cancellation cannot undo commit', async (t) => {
+  const {connection, acquire, reads, sources} = await fixture(t);
+  const owner = (await connection.defaultProject(app))!;
+  async function lease() {
+    const snapshot = await acquire();
+    const retire = t.mock.method(snapshot, 'dispose');
+    reads.mock.mockImplementationOnce(async () => snapshot);
+    return {snapshot, retire};
+  }
+  const initial = await lease();
+  const project = await connection.openProject(owner, [app]);
+  const old = project.current()!;
+  const program = (await initial.snapshot.getDefaultProjectForFile(app))!
+    .program;
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const source = program.getSourceFile.bind(program);
+  const hold = t.mock.method(program, 'getSourceFile');
+  // The first read validates the scope on the mutation queue. Pause the following template read.
+  hold.mock.mockImplementationOnce(async (file: string) => {
+    entered.resolve();
+    await resume.promise;
+    return source(file);
+  }, 1);
+  const reading = project.templates.analyzeFile(app);
+  await Promise.race([
+    entered.promise,
+    reading.then(() => assert.fail('expected a reader')),
+  ]);
+  sources.set(app, sources.get(app)! + '\nexport {};');
+  const second = await lease();
+  try {
+    await connection.refreshProject(project, [app]);
+    assert.notEqual(project.current(), old);
+    assert.equal(initial.retire.mock.callCount(), 0);
+    assert.equal(await project.sourceText(app), sources.get(app));
+  } finally {
+    resume.resolve();
+  }
+  await assert.rejects(reading, /superseded|stale|current/);
+  assert.equal(project.templates.current(), undefined);
+  assert.equal(initial.retire.mock.callCount(), 1);
+  const previous = project.current();
+  const rejected = await lease();
+  const controller = new AbortController();
+  const candidate = (await rejected.snapshot.getDefaultProjectForFile(app))!
+    .program;
+  const resolveModule = candidate.getResolvedModule.bind(candidate);
+  t.mock.method(
+    candidate,
+    'getResolvedModule',
+    (...args: Parameters<typeof resolveModule>) => {
+      assert.equal(project.current(), previous);
+      controller.abort();
+      return resolveModule(...args);
+    }
+  );
+  await assert.rejects(
+    connection.refreshProject(project, [app], controller.signal),
+    {name: 'AbortError'}
+  );
+  assert.equal(project.current(), previous);
+  assert.equal(rejected.retire.mock.callCount(), 1);
+
+  const late = new AbortController();
+  const third = await lease();
+  const dispose = second.snapshot.dispose.bind(second.snapshot);
+  const retiring = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.mock.method(second.snapshot, 'dispose', async () => {
+    retiring.resolve();
+    await release.promise;
+    await dispose();
+  });
+  const pending = connection.refreshProject(project, [app], late.signal);
+  await Promise.race([
+    retiring.promise,
+    pending.then(() => assert.fail('expected retirement')),
+  ]);
+  try {
+    late.abort();
+    assert.notEqual(project.current(), previous);
+    assert.equal(await project.sourceText(app), sources.get(app));
+  } finally {
+    release.resolve();
+  }
+  await pending;
+  assert.equal(second.retire.mock.callCount(), 1);
+  await Promise.all([project.dispose(), project.dispose()]);
+  assert.equal(third.retire.mock.callCount(), 1);
+});
+
+test('resident refresh commits the current logging level with the program', async (t) => {
+  const {connection, acquire, reads} = await fixture(t);
+  const association = (await connection.defaultProject(app))!;
+  const project = await connection.openProject(association, [app]);
+  const initial = project.current()!;
+  assert.equal(initial.moduleResolutionFallbackCount, undefined);
+
+  await connection.refreshProject(project, [app], undefined, {
+    collectTiming: true,
+  });
+  const verbose = project.current()!;
+  assert.equal(typeof verbose.moduleResolutionFallbackCount, 'number');
+  assert.equal(verbose.project.id, initial.project.id);
+  assert.equal(verbose.byTagName('x-counter'), initial.byTagName('x-counter'));
+
+  const candidate = await acquire();
+  reads.mock.mockImplementationOnce(async () => candidate);
+  const program = (await candidate.getDefaultProjectForFile(app))!.program;
+  const resolveModule = program.getResolvedModule.bind(program);
+  let current = true;
+  t.mock.method(
+    program,
+    'getResolvedModule',
+    (...args: Parameters<typeof resolveModule>) => {
+      current = false;
+      return resolveModule(...args);
+    }
+  );
+  await assert.rejects(
+    connection.refreshProject(project, [app], undefined, {
+      collectTiming: false,
+      isCurrent: () => current,
+    }),
+    {name: 'AbortError'}
+  );
+  assert.equal(project.current(), verbose);
+
+  await connection.refreshProject(project, [app]);
+  assert.equal(
+    project.current()!.moduleResolutionFallbackCount,
+    verbose.moduleResolutionFallbackCount
+  );
+
+  await connection.refreshProject(project, [app], undefined, {
+    collectTiming: false,
+  });
+  const normal = project.current()!;
+  assert.equal(normal.moduleResolutionFallbackCount, undefined);
+  assert.equal(normal.project.id, initial.project.id);
+  assert.equal(normal.byTagName('x-counter'), initial.byTagName('x-counter'));
+});

@@ -98,7 +98,7 @@ try {
         module: 'NodeNext',
         types: [],
       },
-      files: ['app.ts', 'counter.ts', 'shared.ts'],
+      files: ['app.ts', 'counter.ts', 'shared.ts', 'response.ts'],
     })
   );
   await writeFile(
@@ -109,6 +109,17 @@ try {
     join(workspace, 'app.ts'),
     "import {html} from 'lit';\nimport type {Counter} from './counter.js';\ndeclare const counter: Counter;\nhtml`<x-counter .count=${'bad'}></x-counter>`;\ncounter.count = 'bad';\n"
   );
+  if (!providers) {
+    await writeFile(
+      join(workspace, 'response.ts'),
+      "import './unopened.js';\nexport const version = 1;"
+    );
+    await writeFile(
+      join(workspace, 'unopened.ts'),
+      'export const original = true;'
+    );
+  }
+
   if (providers) {
     const {createFixture} = await import('./provider-fixture.mjs');
     await createFixture(workspace);
@@ -131,7 +142,10 @@ try {
         import.meta.dirname,
         providers ? 'providers.mjs' : 'probe.mjs'
       ),
-      extensionTestsEnv: {LIT_PROBE_BUNDLED: bundled ? '1' : '0'},
+      extensionTestsEnv: {
+        LIT_PROBE_BUNDLED: bundled ? '1' : '0',
+        ...(!providers && !bundled ? {TS_API_TIMING_DIR: root} : {}),
+      },
     });
     if (providers)
       assert.equal(

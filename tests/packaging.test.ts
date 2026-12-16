@@ -158,7 +158,11 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
     "export * from '@ts7-lit-analyzer/analyzer-core/server';"
   );
   const server = await import(pathToFileURL(serverProbe).href);
-  assert.deepEqual(Object.keys(server), ['connectToServer']);
+  assert.deepEqual(Object.keys(server), [
+    'ServerSynchronizationError',
+    'connectToServer',
+  ]);
+  assert.ok(new server.ServerSynchronizationError() instanceof Error);
   assert.equal(coreManifest.exports['./editor'], undefined);
   assert.equal(coreManifest.dependencies.vscode, undefined);
 

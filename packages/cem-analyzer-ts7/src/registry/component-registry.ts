@@ -70,6 +70,25 @@ export class ComponentRegistry {
     return new Set(this.enriched.keys());
   }
 
+  retainFrom(
+    previous: ComponentRegistry,
+    eligible: ReadonlySet<string>,
+    affected: ReadonlySet<string>,
+    directChanges: ReadonlySet<string>
+  ): void {
+    for (const [id, record] of previous.indexed) {
+      if (eligible.has(id) && isUnaffected(record, affected, directChanges)) {
+        this.indexed.set(id, record);
+      }
+    }
+
+    for (const [id, record] of previous.enriched) {
+      if (eligible.has(id) && isUnaffected(record, affected, directChanges)) {
+        this.enriched.set(id, record);
+      }
+    }
+  }
+
   invalidateAffected(affectedFiles: ReadonlySet<string>): void {
     for (const records of [this.enriched, this.indexed]) {
       for (const [id, record] of records) {

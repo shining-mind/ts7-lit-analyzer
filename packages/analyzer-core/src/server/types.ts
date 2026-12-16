@@ -7,13 +7,30 @@ export interface ServerProjectAssociation {
   readonly configFileName?: string;
 }
 
-/** One fully prepared scope. A changed program or scope needs a new session. */
+/** An independent registry lifetime with one committed scope at a time. */
 export interface ServerProject {
   readonly templates: TemplateAnalysisSession;
   /** Read canonical text from this project's leased program, including dependencies. */
   sourceText(fileName: string): Promise<string | undefined>;
   current(): RegistryView | undefined;
   dispose(): Promise<void>;
+}
+
+export interface ServerProjectOptions {
+  /** Collect resolution fallback counts. Refresh preserves the committed setting when omitted. */
+  readonly collectTiming?: boolean;
+  /** Open consumers are required. Other tracked files may belong to a different project. */
+  readonly expected?: ReadonlyMap<string, string>;
+  /** A synchronous ownership guard checked again immediately before commit. */
+  isCurrent?(): boolean;
+}
+
+export class ServerSynchronizationError extends Error {
+  constructor() {
+    super(
+      'TypeScript has not synchronized the project sources. Save or restart the TypeScript server.'
+    );
+  }
 }
 
 export interface ServerConnection {
@@ -27,8 +44,15 @@ export interface ServerConnection {
     association: ServerProjectAssociation,
     files: readonly string[],
     signal?: AbortSignal,
-    options?: {collectTiming: boolean}
+    options?: ServerProjectOptions
   ): Promise<ServerProject>;
+  /** Replace the canonical program and scope together, retaining verified discovery. */
+  refreshProject(
+    project: ServerProject,
+    files: readonly string[],
+    signal?: AbortSignal,
+    options?: ServerProjectOptions
+  ): Promise<void>;
   /** A disconnected pipe cannot complete pending reads. Close its client before draining. */
   dispose(options?: {disconnected: boolean}): Promise<void>;
 }

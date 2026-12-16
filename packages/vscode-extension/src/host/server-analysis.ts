@@ -5,9 +5,10 @@ import type {
   RegistryView,
   TemplateAnalysisResult,
 } from '@ts7-lit-analyzer/analyzer-core';
-import type {
-  ServerConnection,
-  ServerProject,
+import {
+  ServerSynchronizationError,
+  type ServerConnection,
+  type ServerProject,
 } from '@ts7-lit-analyzer/analyzer-core/server';
 import {reportCoverage} from './coverage.js';
 import type {TrackedDocument} from './documents.js';
@@ -79,58 +80,21 @@ export async function analyzeScope(
   return {view, results};
 }
 
-function contributingFiles(view: RegistryView | undefined) {
-  const files = new Set<string>();
-  for (const component of view?.components() ?? []) {
-    files.add(component.declarationEvidence.fileName);
-    for (const registration of component.registrations)
-      files.add(registration.fileName);
-    for (const member of component.members)
-      files.add(member.declaration.fileName);
-  }
-  return files;
-}
-
 export async function synchronizedProject(
   acquire: () => Promise<ServerProject>,
-  expected: ReadonlyMap<string, string>,
-  required: ReadonlySet<string>,
   signal: AbortSignal
 ): Promise<ServerProject> {
   for (const wait of [0, 25, 75, 150, 300]) {
     if (wait) await delay(wait, undefined, {signal});
     signal.throwIfAborted();
-    const candidate = await acquire();
-    let accepted = false;
     try {
-      let contributors: Set<string> | undefined;
-      let matches = true;
-      for (const [file, text] of expected) {
-        signal.throwIfAborted();
-        const actual = await candidate.sourceText(file);
-        if (actual === undefined && !required.has(file)) {
-          // Unrelated tabs can belong to another project. Require text for
-          // tracked sources identified by discovery even across projects.
-          contributors ??= contributingFiles(candidate.current());
-          if (!contributors.has(file)) continue;
-        }
-        if (actual !== text) {
-          matches = false;
-          break;
-        }
-      }
+      return await acquire();
+    } catch (error) {
       signal.throwIfAborted();
-      if (matches) {
-        accepted = true;
-        return candidate;
-      }
-    } finally {
-      if (!accepted) await candidate.dispose();
+      if (!(error instanceof ServerSynchronizationError)) throw error;
     }
   }
-  throw new Error(
-    'TypeScript has not synchronized the project sources. Save or restart the TypeScript server.'
-  );
+  throw new ServerSynchronizationError();
 }
 
 export class ServerAnalysis {
@@ -214,7 +178,7 @@ export class ServerAnalysis {
     const association = runtime.association.project;
     if (!association || !this.current(run)) return;
 
-    await runtime.releaseSession();
+    runtime.acceptedRun = undefined;
     const files = [...versions.values()]
       .filter((doc) => runtime.openFiles.has(doc.uri))
       .map((doc) => doc.fileName);
@@ -236,15 +200,30 @@ export class ServerAnalysis {
       }
     }
 
-    const project = await synchronizedProject(
-      () =>
-        this.host.connection.openProject(association, files, signal, {
-          collectTiming: run.startedAt !== undefined,
-        }),
+    const resident = runtime.serverProject;
+    const options = {
       expected,
-      new Set(files),
-      signal
-    );
+      collectTiming: run.startedAt !== undefined,
+      isCurrent: () => this.current(run),
+    };
+
+    const project = await synchronizedProject(async () => {
+      if (resident) {
+        await this.host.connection.refreshProject(
+          resident,
+          files,
+          signal,
+          options
+        );
+        return resident;
+      }
+      return this.host.connection.openProject(
+        association,
+        files,
+        signal,
+        options
+      );
+    }, signal);
     try {
       const {view, results} = await analyzeScope(project, files, signal);
       if (
@@ -281,7 +260,8 @@ export class ServerAnalysis {
         });
       }
     } finally {
-      if (runtime.serverProject !== project) await project.dispose();
+      if (!resident && runtime.serverProject !== project)
+        await project.dispose();
     }
   }
 

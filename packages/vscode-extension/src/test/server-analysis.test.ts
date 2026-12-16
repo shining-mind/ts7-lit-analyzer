@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import {workspace, languages} from 'vscode';
 import {LitProviders} from '../host/providers.js';
 import type {TemplateAnalysisResult} from '@ts7-lit-analyzer/analyzer-core';
+import {
+  ServerSynchronizationError,
+  type ServerProject,
+} from '@ts7-lit-analyzer/analyzer-core/server';
 import {project, candidate, view} from './server-project.js';
 import {ProjectRuntime} from '../host/project-runtime.js';
 import {RunAcceptance, type AnalysisRun} from '../host/run-acceptance.js';
@@ -60,6 +64,7 @@ function fixture(output?: Publication) {
   const session = candidate(new Map([[app, doc.text]]));
   const published: (readonly TemplateAnalysisResult[])[] = [];
   let active = true;
+  const refreshes: ServerProject[] = [];
   let replacement: () => Promise<typeof session> = async () => session;
   const cleared: string[] = [];
   const analysis = new ServerAnalysis(
@@ -76,6 +81,23 @@ function fixture(output?: Publication) {
         async openProject(_association, _files, _signal, options) {
           assert.equal(options?.collectTiming, false);
           return replacement();
+        },
+        async refreshProject(resident, files, _signal, options) {
+          refreshes.push(resident);
+          assert.deepEqual(
+            files,
+            documents
+              .filter((doc) => runtime.openFiles.has(doc.uri))
+              .map((doc) => doc.fileName)
+          );
+          assert.deepEqual(
+            options?.expected,
+            new Map(documents.map((doc) => [doc.fileName, doc.text]))
+          );
+          assert.ok(options?.isCurrent?.());
+          const next = await replacement();
+          resident.current = next.current;
+          resident.templates.analyzeFile = next.templates.analyzeFile;
         },
         async dispose() {},
       },
@@ -94,6 +116,7 @@ function fixture(output?: Publication) {
   );
   return {
     analysis,
+    refreshes,
     acceptance,
     run,
     doc,
@@ -199,7 +222,7 @@ suite('Canonical server analysis', () => {
       documents[1].version++;
       for (const rejected of ['changed', undefined]) {
         const next = await publish(rejected);
-        assert.equal(next.disposed, 1);
+        assert.equal(next.disposed, 0);
         assert.equal(runtime.coverage, original);
         assert.deepEqual(events, []);
       }
@@ -294,108 +317,76 @@ suite('Canonical server analysis', () => {
     await runtime.release();
   });
 
-  test('waits for the component even when the consumer matches, releasing each stale candidate', async () => {
-    const expected = new Map([
-      [app, 'consumer'],
-      [lib, 'string'],
-    ]);
-    const old = candidate(
-      new Map([
-        [app, 'consumer'],
-        [lib, 'number'],
-      ])
-    );
-    const fresh = candidate(expected);
-    let count = 0;
-    const result = await synchronizedProject(
-      async () => (count++ ? fresh : old),
-      expected,
-      new Set([app]),
-      new AbortController().signal
-    );
-    assert.equal(result, fresh);
-    assert.equal(old.disposed, 1);
-    assert.equal(fresh.disposed, 0);
-    await result.dispose();
-  });
-
-  test('requires contributing sources across projects while allowing unrelated tabs', async () => {
-    const expected = new Map([
-      [app, 'consumer'],
-      [lib, 'value'],
-      ['/other/unrelated.ts', 'other project'],
-    ]);
-    const old = candidate(new Map([[app, 'consumer']]));
-    const contributing = view();
-    old.current = () => ({
-      ...contributing,
-      components: () => [
-        {
-          project,
-          declaration: {kind: 'class', name: 'Counter', customElement: true},
-          declarationEvidence: {
-            id: 'counter',
-            fileName: lib,
-            range: {start: 0, end: 1},
-          },
-          members: [],
-          registrations: [],
-          analysis: {complete: 0, incomplete: 0, issues: []},
-        },
-      ],
+  test('retries synchronization failures on the resident owner and keeps coverage on persistent lag', async () => {
+    const {analysis, run, replace, session, refreshes, published} = fixture();
+    const {runtime} = run;
+    await analysis.execute(run);
+    replace(async () => {
+      if (refreshes.length === 1) throw new ServerSynchronizationError();
+      return session;
     });
-    const fresh = candidate(
-      new Map([
-        [app, 'consumer'],
-        [lib, 'value'],
-      ])
-    );
-    let attempts = 0;
-    const result = await synchronizedProject(
-      async () => (attempts++ ? fresh : old),
-      expected,
-      new Set([app]),
-      new AbortController().signal
-    );
-    assert.equal(result, fresh);
-    assert.equal(old.disposed, 1);
-    await result.dispose();
-  });
-
-  test('bounds retries for missing required sources and cancels an outstanding read', async () => {
-    const expected = new Map([[app, 'consumer']]);
-    const attempts: ReturnType<typeof candidate>[] = [];
-    const controller = new AbortController();
+    await analysis.execute({...run, revision: ++runtime.revision});
+    assert.deepEqual(refreshes, [session, session]);
+    const coverage = runtime.coverage;
+    analysis.invalidate(runtime);
+    replace(async () => {
+      throw new ServerSynchronizationError();
+    });
     await assert.rejects(
-      synchronizedProject(
-        async () => {
-          const session = candidate();
-          attempts.push(session);
-          return session;
-        },
-        expected,
-        new Set([app]),
-        controller.signal
-      ),
+      analysis.execute({
+        ...run,
+        revision: ++runtime.revision,
+        controller: new AbortController(),
+      }),
       /synchronized/
     );
-    assert.equal(attempts.length, 5);
-    assert.ok(attempts.every((item) => item.disposed === 1));
-    const last = candidate();
-    last.sourceText = async () => {
-      controller.abort();
-      return 'consumer';
-    };
+    assert.equal(refreshes.length, 7);
+    assert.equal(published.length, 2);
+    assert.equal(runtime.coverage, coverage);
+    assert.equal(runtime.serverProject, session);
+    assert.equal(session.disposed, 0);
+    assert.ok(runtime.stale);
+    await runtime.release();
+    assert.equal(session.disposed, 1);
+  });
+
+  test('cancellation stops synchronization retries', async () => {
+    const controller = new AbortController();
     await assert.rejects(
-      synchronizedProject(
-        async () => last,
-        expected,
-        new Set([app]),
-        controller.signal
-      ),
+      synchronizedProject(async () => {
+        controller.abort();
+        throw new ServerSynchronizationError();
+      }, controller.signal),
       {name: 'AbortError'}
     );
-    assert.equal(last.disposed, 1);
+  });
+
+  test('a superseding edit after refresh prevents publication and coverage changes', async () => {
+    const {analysis, run, doc, published, replace, session} = fixture();
+    const {runtime} = run;
+    await analysis.execute(run);
+    const coverage = runtime.coverage;
+    analysis.invalidate(runtime);
+    const next = candidate();
+    const analyze = next.templates.analyzeFile;
+    next.templates.analyzeFile = async (file) => {
+      doc.version++;
+      return {
+        ...(await analyze(file)),
+        issues: [{code: 'unsupported', message: 'Uncertain markup'}],
+      };
+    };
+    replace(async () => next);
+    await analysis.execute({
+      ...run,
+      revision: ++runtime.revision,
+      controller: new AbortController(),
+    });
+    assert.equal(runtime.serverProject, session);
+    assert.equal(published.length, 1);
+    assert.equal(runtime.coverage, coverage);
+    assert.ok(runtime.stale);
+    await runtime.release();
   });
 
   test('a removed, reopened, clean or text-changed document invalidates late work', () => {
@@ -472,7 +463,7 @@ suite('Canonical server analysis', () => {
       .execute(next)
       .catch((error) => acceptance.handleFailure(next, error));
     await started.promise;
-    assert.equal(session.disposed, 1);
+    assert.equal(session.disposed, 0);
     assert.equal(runtime.view, accepted);
     pending.reject(new Error('analysis failed'));
     await result;
@@ -480,11 +471,11 @@ suite('Canonical server analysis', () => {
     assert.equal(runtime.error, 'analysis failed');
     assert.deepEqual(errors, ['analysis.failed']);
     assert.equal(runtime.view, accepted);
-    assert.equal(runtime.serverProject, undefined);
+    assert.equal(runtime.serverProject, session);
     assert.equal(runtime.coverage, coverage);
     assert.equal(runtime.acceptedRun, undefined);
     assert.ok(runtime.stale);
-    assert.equal(replacement.disposed, 1);
+    assert.equal(replacement.disposed, 0);
     assert.equal(published.length, 1);
     assert.deepEqual(cleared, [doc.uri]);
     assert.equal(
@@ -499,7 +490,7 @@ suite('Canonical server analysis', () => {
     assert.equal(runtime.view, undefined);
   });
 
-  for (const stage of ['open', 'read', 'analysis', 'feature']) {
+  for (const stage of ['open', 'refresh', 'analysis', 'feature']) {
     test(
       'reports a pipe failure during ' + stage + ' to the active owner',
       async () => {
@@ -508,7 +499,11 @@ suite('Canonical server analysis', () => {
           throw Object.assign(new Error('broken pipe'), {code: 'EPIPE'});
         };
         if (stage === 'open') replace(fail);
-        if (stage === 'read') session.sourceText = fail;
+        if (stage === 'refresh') {
+          await analysis.execute(run);
+          run.revision = ++run.runtime.revision;
+          replace(fail);
+        }
         if (stage === 'analysis') session.templates.analyzeFile = fail;
         if (stage === 'feature') {
           await analysis.execute(run);
