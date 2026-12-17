@@ -63,7 +63,97 @@
           "description": "Diagnostic Output verbosity. Timing and memory instrumentation is enabled only in verbose or debug mode."
         }
       }
-    }
+    },
+    "grammars": [
+      {
+        "scopeName": "lit.templates.ts",
+        "path": "./dist/lit.templates.ts.json",
+        "injectTo": [
+          "source.ts"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.css.lit": "css",
+          "source.css": "css"
+        }
+      },
+      {
+        "scopeName": "lit.substitutions.ts",
+        "path": "./dist/lit.substitutions.ts.json",
+        "injectTo": [
+          "source.ts"
+        ],
+        "embeddedLanguages": {
+          "meta.template.expression.ts": "typescript"
+        }
+      },
+      {
+        "scopeName": "lit.templates.tsx",
+        "path": "./dist/lit.templates.tsx.json",
+        "injectTo": [
+          "source.tsx"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.css.lit": "css",
+          "source.css": "css"
+        }
+      },
+      {
+        "scopeName": "lit.substitutions.tsx",
+        "path": "./dist/lit.substitutions.tsx.json",
+        "injectTo": [
+          "source.tsx"
+        ],
+        "embeddedLanguages": {
+          "meta.template.expression.tsx": "typescriptreact"
+        }
+      },
+      {
+        "scopeName": "lit.templates.js",
+        "path": "./dist/lit.templates.js.json",
+        "injectTo": [
+          "source.js"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.css.lit": "css",
+          "source.css": "css"
+        }
+      },
+      {
+        "scopeName": "lit.substitutions.js",
+        "path": "./dist/lit.substitutions.js.json",
+        "injectTo": [
+          "source.js"
+        ],
+        "embeddedLanguages": {
+          "meta.template.expression.js": "javascript"
+        }
+      },
+      {
+        "scopeName": "lit.templates.js.jsx",
+        "path": "./dist/lit.templates.js.jsx.json",
+        "injectTo": [
+          "source.js.jsx"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.css.lit": "css",
+          "source.css": "css"
+        }
+      },
+      {
+        "scopeName": "lit.substitutions.js.jsx",
+        "path": "./dist/lit.substitutions.js.jsx.json",
+        "injectTo": [
+          "source.js.jsx"
+        ],
+        "embeddedLanguages": {
+          "meta.template.expression.js.jsx": "javascriptreact"
+        }
+      }
+    ]
   },
   "main": "./dist/index.js",
   "scripts": {

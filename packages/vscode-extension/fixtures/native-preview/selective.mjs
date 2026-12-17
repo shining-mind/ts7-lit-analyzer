@@ -128,7 +128,7 @@ export async function run() {
     if (i >= 0) work[i].attempts++;
   });
   residents.forEach((r, i) => {
-    intercept(r.serverProject.templates, 'analyzeFile', () => work[i].checks++);
+    intercept(r.serverProject.templates, 'checkFile', () => work[i].checks++);
   });
   const output = owner.host.output;
   intercept(output, 'clear', (uris) => {

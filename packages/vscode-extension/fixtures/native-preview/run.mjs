@@ -21,19 +21,23 @@ import {
   ensureLitFixture,
 } from '../../.test-dist/helpers/native-preview.js';
 
+const markup = process.argv.includes('--markup');
+const matrix = process.argv.includes('--matrix');
+const consumers = matrix || process.argv.includes('--consumers');
 const selective = process.argv.includes('--selective');
-const providers = selective || process.argv.includes('--providers');
+const providers =
+  markup || consumers || selective || process.argv.includes('--providers');
 const native = await nativePreview();
 ensureLitFixture();
 const sdk = join(repository, 'node_modules/typescript');
 const root = await mkdtemp(join(tmpdir(), 'lit-native-probe-'));
 // The caller can own the saved project and diagnostic report after the host exits.
 const target =
-  providers && !selective && process.argv[3]
+  providers && !consumers && !selective && process.argv[3]
     ? resolve(process.argv[3])
     : join(root, 'workspace');
 // Keep macOS from coalescing creation at the test path with the first edit.
-const workspace = selective ? join(root, 'prepared') : target;
+const workspace = selective || consumers ? join(root, 'prepared') : target;
 const second = join(root, 'second');
 const folders = join(root, 'routing.code-workspace');
 const driver = join(root, 'driver');
@@ -127,6 +131,43 @@ try {
   if (providers) {
     const {createFixture} = await import('./provider-fixture.mjs');
     await createFixture(workspace);
+    if (markup) {
+      const {markupFixture} = await import('./markup-fixture.mjs');
+      await markupFixture(workspace);
+    }
+    if (consumers) {
+      const declarations = matrix
+        ? [
+            "export class Late extends HTMLElement {declare extra: string;} customElements.define('x-late',Late);",
+          ]
+        : [];
+      for (let index = 0; index < 4; index++) {
+        declarations.push(
+          `export class Item${index} extends HTMLElement {declare count: 1;}\ncustomElements.define('x-item-${index}',Item${index});`
+        );
+        await writeFile(
+          join(workspace, `item${index}.ts`),
+          [
+            "import {html} from 'lit';",
+            "import './lib/element.js';",
+            'html`<x-item-' +
+              index +
+              " .count=${'bad" +
+              index +
+              "'}></x-item-" +
+              index +
+              '>`;',
+            'html`<x-item-' + index + ' .co`;',
+            ...(matrix && index === 0 ? ['html`<x-late .ex`;'] : []),
+          ].join('\n')
+        );
+      }
+      await writeFile(
+        join(workspace, 'lib/element.ts'),
+        declarations.join('\n')
+      );
+      await rename(workspace, target);
+    }
     if (selective) {
       const observer = join(workspace, 'observer');
       await mkdir(observer);
@@ -161,6 +202,17 @@ try {
   for (const bundled of providers ? [false] : [true, false]) {
     const userData = bundled ? join(root, 'bundled') : profile;
     const settingsPath = await configure(userData, bundled ? undefined : sdk);
+    if (markup) {
+      const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+      await writeFile(
+        settingsPath,
+        JSON.stringify({
+          ...settings,
+          'editor.wordBasedSuggestions': 'off',
+          'editor.suggestSelection': 'first',
+        })
+      );
+    }
     const before = await readFile(settingsPath, 'utf8');
     await runTests({
       ...testHost(native.executable, [
@@ -173,9 +225,25 @@ try {
         : driver,
       extensionTestsPath: join(
         import.meta.dirname,
-        selective ? 'selective.mjs' : providers ? 'providers.mjs' : 'probe.mjs'
+        markup
+          ? 'markup.mjs'
+          : consumers
+            ? 'consumers.mjs'
+            : selective
+              ? 'selective.mjs'
+              : providers
+                ? 'providers.mjs'
+                : 'probe.mjs'
       ),
       extensionTestsEnv: {
+        ...(consumers
+          ? {
+              LIT_SELECTION: process.argv[3],
+              LIT_MATRIX: matrix ? '1' : '0',
+              LIT_REPORT: process.argv[4] ?? '',
+              TS_API_TIMING_DIR: process.env.TS_API_TIMING_DIR ?? '',
+            }
+          : {}),
         LIT_SELECTIVE_BASELINE:
           selective && process.argv.includes('--baseline') ? '1' : '0',
         LIT_PROBE_BUNDLED: bundled ? '1' : '0',

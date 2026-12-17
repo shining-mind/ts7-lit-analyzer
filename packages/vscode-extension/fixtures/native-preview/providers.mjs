@@ -210,9 +210,9 @@ async function verifyDiscovery() {
         'Opening B must keep the original registry'
       );
       resident = project;
-      const analyze = project.templates.analyzeFile.bind(project.templates);
-      project.templates.analyzeFile = async (...parameters) => {
-        scopes.push(parameters[0]);
+      const analyze = project.templates.analyzeFiles.bind(project.templates);
+      project.templates.analyzeFiles = async (...parameters) => {
+        scopes.push(...parameters[0]);
         return analyze(...parameters);
       };
     }
@@ -510,15 +510,14 @@ async function verifyTemplateRecovery() {
     await refreshProject(...args);
     if (!args[1].includes(document.fileName) || restore) return;
     const [project] = args;
-    const analyze = project.templates.analyzeFile.bind(project.templates);
-    project.templates.analyzeFile = async (...parameters) => {
+    const analyze = project.templates.analyzeFiles.bind(project.templates);
+    project.templates.analyzeFiles = async (...parameters) => {
       const analysis = await analyze(...parameters);
       if (
         !entered &&
-        parameters[0] === document.fileName &&
-        analysis.issues.some(
-          (issue) => issue.code === 'static-value-uncertainty'
-        )
+        analysis
+          .find((result) => result.fileName === document.fileName)
+          ?.issues.some((issue) => issue.code === 'static-value-uncertainty')
       ) {
         entered = true;
         await pause;
@@ -526,7 +525,7 @@ async function verifyTemplateRecovery() {
       return analysis;
     };
     restore = () => {
-      project.templates.analyzeFile = analyze;
+      project.templates.analyzeFiles = analyze;
     };
   };
 

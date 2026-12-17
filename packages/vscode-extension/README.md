@@ -1,10 +1,10 @@
 # TypeScript 7 Lit Extension
 
-The extension uses the TypeScript server already running in VS Code. It displays the core's default errors and warnings in **Problems**. A static `<!-- @ts-ignore -->` suppresses findings on the next element subtree. Unsaved edits refresh both severities. Rule settings are currently available through the core API only. For property names it offers completion, hover with the current type and documentation, and Go to Definition, including inherited properties. These features cover the [core's supported Lit subset](../../docs/parity.md). CSS, fixes and full legacy rule parity remain outside this scope.
+The extension uses the TypeScript server already running in VS Code. It displays the core's default errors and warnings in **Problems**. A static `<!-- @ts-ignore -->` suppresses findings on the next element subtree. Unsaved edits refresh both severities. Rule settings are currently available through the core API only. It offers completion, hover and Go to Definition for Lit markup. These features cover the [core's supported Lit subset](../../docs/parity.md). CSS language services, fixes and full legacy rule parity remain outside this scope.
 
 Property completion and hover also work when another file in the same project registers the component. The consumer can import only Lit. The registry describes known components and cannot guarantee that registration runs at runtime.
 
-The [provider suite](fixtures/native-preview/providers.mjs) verifies that an uncertain static element or missing expression clears affected property results while another template stays usable. Repair restores diagnostics and hover without reopening the file. Completion after a style body and multiline expression replaces just the typed property prefix. Formatting and fix providers remain future work.
+The [provider suite](fixtures/native-preview/providers.mjs) verifies that an uncertain static element or missing expression clears affected property results while another template stays usable. Repair restores diagnostics and hover without reopening the file. Completion after a style body and multiline expression replaces the edited property name and keeps its modifier. Formatting and fix providers remain future work.
 
 ## Setup
 
@@ -26,7 +26,7 @@ If there are no results, check Output for `server.unavailable`, `project.unavail
 | `ts7LitAnalyzer.analysis.maxResidentProjects` | 8        | Limit the extension's resident projects. Native Preview manages its own projects separately.                                               |
 | `ts7LitAnalyzer.logging.level`                | `normal` | Choose `normal`, `verbose` or `debug`. Changes take effect without restarting.                                                             |
 
-Typing withdraws obsolete Problems and property features in projects that may use the edited file. A separate configured project keeps its current results, pending deadlines and interactive features when its program and references establish independence. Shared declarations, registrations and referenced sources can affect a consumer even if it has no direct import. Uncertain membership can trigger a broader refresh.
+Typing withdraws obsolete Problems and markup features in projects that may use the edited file. A separate configured project keeps its current results, pending deadlines and interactive features when its program and references establish independence. Shared declarations, registrations and referenced sources can affect a consumer even if it has no direct import. Uncertain membership can trigger a broader refresh.
 
 With `onSave`, an eligible tab open, save or close reconciles all deferred inputs together. A disk event by itself cannot release a deferred edit. Dirty tabs take precedence until saved or discarded.
 
@@ -93,3 +93,21 @@ The default artifact is `packages/vscode-extension/dist/ts7-lit-extension-0.0.0.
 The installed test copies the fixture and SDK into separate temporary directories and installs both extensions into a clean profile. Only an independent driver runs in development mode. It checks the installed paths and selected SDK, checks the exact diagnostic in Problems, exercises hover, definition and completion, and corrects the error without saving. The test removes its profile on exit.
 
 `pnpm test:packaging` after a build verifies offline npm consumers, builds a temporary VSIX, checks rejection of incomplete artifacts and runs the installed test. Root `pnpm test` includes both packaging and editor suites.
+
+### Embedded syntax
+
+The VSIX includes [attributed TextMate injections](syntaxes/NOTICE.md) for `html` and `css` templates in TS, TSX, JS and JSX, including qualified spellings and style bodies. They work before a compatible SDK connects. The lexical match can color unrelated functions with the same spelling and miss renamed imports. It grants no semantic authority. Expressions use the surrounding language.
+
+Run `pnpm test:packaging` after building to check scopes through the pinned editor's token capture command in two isolated profiles, first with the incompatible bundled SDK and then with the selected SDK. To inspect manually, use **Developer: Inspect Editor Tokens and Scopes** on a tag, a CSS property and an interpolation.
+
+### Markup features
+
+Invoke completion inside a start tag for component or native tags, writable properties (`.`), attributes, boolean toggles (`?`), events (`@`), supported literal values and direct child slot names. Assigning an attribute also excludes its toggle on the same element. Static values use proven conversion and safe source edits. A Boolean property tests presence, so `enabled="false"` would enable it. Use `?enabled=${condition}` for dynamic toggling. Textual `draggable` accepts either spelling. Unresolved converters, mixed expressions and unsafe replacements produce no literal edit.
+
+Hover shows the binding syntax, available type and offline documentation. Short string-union aliases have a separate expansion. Go to Definition selects the identifier within its full source declaration. A declaration-backed package can navigate to a declaration file. Documentation alone creates no link.
+
+The editor analyzes open consumers together and reuses up to 16 current analyses per session. A changed owner, project view or dependency invalidates obsolete answers. See the [production measurement guide](../../.agents/docs/performance.md#production-editor-consumers).
+
+After building and running `pnpm --filter ts7-lit-extension build:test`, run `node packages/vscode-extension/fixtures/native-preview/run.mjs --markup` for provider results before and after restart. For the editor's focus-dependent suggestion acceptance commands, set `LIT_TEST_SHOW_WINDOW=1` and keep the isolated window focused. Hidden runs report this portion as skipped.
+
+Run the same driver with `--matrix 1` and `--matrix 4` for the functional consumer checks. They exercise interactive enrichment, disk edits, both analysis triggers, eviction and restart. These checks are independent of timing samples.

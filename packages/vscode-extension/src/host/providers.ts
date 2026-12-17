@@ -23,6 +23,16 @@ import type {EditorAnalysisCoordinator} from './coordinator.js';
 import type {DocumentVersions} from './run-acceptance.js';
 import type {Feature, Publication} from './server-analysis.js';
 
+const kinds = {
+  property: CompletionItemKind.Property,
+  tag: CompletionItemKind.Class,
+  event: CompletionItemKind.Event,
+  attribute: CompletionItemKind.Field,
+  toggle: CompletionItemKind.Field,
+  literal: CompletionItemKind.EnumMember,
+  slot: CompletionItemKind.Value,
+};
+
 const source = 'ts7-lit-analyzer';
 const selector = [
   'typescript',
@@ -92,16 +102,19 @@ export class LitProviders implements Publication, Disposable {
       provideHover(document, position, token) {
         const offset = document.offsetAt(position);
         return request(document, token, async (project, signal) => {
-          const hover = await project.templates.hoverProperty(
+          const hover = await project.templates.hover(
             document.fileName,
             offset,
             {signal}
           );
           if (!hover) return;
           const body = new MarkdownString().appendCodeblock(
-            `${hover.name}: ${hover.typeText}`,
+            hover.signature,
             'typescript'
           );
+          if (hover.detail) {
+            body.appendCodeblock(hover.detail, 'typescript');
+          }
           if (hover.documentation)
             body.appendText('\n\n' + hover.documentation);
           return new Hover(body, range(document, hover.range));
@@ -115,50 +128,67 @@ export class LitProviders implements Publication, Disposable {
         {
           provideCompletionItems(document, position, token) {
             const offset = document.offsetAt(position);
-            const prefix = /\.([^\s.="'<>]*)$/u.exec(
-              document.lineAt(position).text.slice(0, position.character)
-            )?.[1];
-            if (prefix === undefined) return;
-            const replace = new Range(
-              document.positionAt(offset - prefix.length),
-              position
-            );
+            if (!current()?.mayContainTemplate(document.uri, offset)) return;
             return request(document, token, async (project, signal) => {
-              const items = await project.templates.completeProperties(
+              const items = await project.templates.complete(
                 document.fileName,
                 offset,
                 {signal}
               );
               return items.map((item) => {
+                // VS Code discards suggestions with a blank label.
                 const completion = new CompletionItem(
-                  item.name,
-                  CompletionItemKind.Property
+                  item.label || '""',
+                  kinds[item.kind]
                 );
-                completion.range = replace;
-                if (item.typeText) completion.detail = item.typeText;
-                if (item.documentation)
+                completion.range = range(document, item.range);
+                completion.insertText = item.insertText;
+                if (item.typeText) {
+                  completion.detail = item.typeText;
+                }
+                if (item.documentation) {
                   completion.documentation = new MarkdownString().appendText(
                     item.documentation
                   );
+                }
                 return completion;
               });
             });
           },
         },
-        '.'
+        '<',
+        '.',
+        '?',
+        '@',
+        ' ',
+        '=',
+        '"',
+        "'"
       ),
       languages.registerHoverProvider(selector, this.hover),
       languages.registerDefinitionProvider(selector, {
         provideDefinition(document, position, token) {
           const offset = document.offsetAt(position);
           return request(document, token, async (project, signal) => {
-            const definition = await project.templates.definitionProperty(
+            const definition = await project.templates.definition(
               document.fileName,
               offset,
               {signal}
             );
             if (!definition) return;
-            const {fileName, range: span} = definition.target;
+            const {
+              fileName,
+              range: span,
+              identifierRange: selection,
+            } = definition.target;
+            if (
+              !selection ||
+              selection.start < span.start ||
+              selection.end > span.end ||
+              selection.end <= selection.start
+            ) {
+              return;
+            }
             const text = await project.sourceText(fileName);
             if (text === undefined || span.start < 0 || span.end > text.length)
               return;
@@ -171,7 +201,10 @@ export class LitProviders implements Publication, Disposable {
                 originSelectionRange: range(document, definition.originRange),
                 targetUri: Uri.file(fileName),
                 targetRange,
-                targetSelectionRange: targetRange,
+                targetSelectionRange: new Range(
+                  targetPosition(text, selection.start),
+                  targetPosition(text, selection.end)
+                ),
               },
             ];
           });

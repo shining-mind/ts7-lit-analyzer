@@ -408,27 +408,39 @@ suite('Canonical server analysis', () => {
     assert.deepEqual(errors, []);
   });
 
-  test('reruns earlier consumers after enrichment instead of changing their generation labels', async () => {
+  test('checks one ordered batch and rejects missing, reordered or stale results', async () => {
     const session = candidate();
-    const analyze = session.templates.analyzeFile;
-    let current = view();
-    session.current = () => current;
-    const calls: string[] = [];
-    session.templates.analyzeFile = async (file) => {
-      calls.push(file);
-      if (file === lib) current = view(2);
-      return {...(await analyze(file)), generation: current.generation};
+    const files = [app, lib];
+    const signal = new AbortController().signal;
+    const final = view(2);
+    const batch = await session.templates.analyzeFiles(files);
+    const expected = batch.map((item) => ({...item, generation: 2}));
+    let calls = 0;
+    session.templates.analyzeFiles = async (selection, options) => {
+      calls++;
+      assert.deepEqual(selection, files);
+      assert.equal(options?.signal, signal);
+      session.current = () => final;
+      return expected;
     };
-    const {results} = await analyzeScope(
-      session,
-      [app, lib],
-      new AbortController().signal
-    );
-    assert.deepEqual(calls, [app, lib, app]);
     assert.deepEqual(
-      results.map((r) => r.generation),
-      [2, 2]
+      (await analyzeScope(session, files, signal)).results,
+      expected
     );
+    assert.equal(calls, 1);
+    for (const invalid of [
+      batch,
+      expected.slice(1),
+      expected.toReversed(),
+      expected.map((item) => ({...item, projectId: 'other'})),
+      expected.map((item) => ({...item, snapshotId: 'other'})),
+    ]) {
+      session.templates.analyzeFiles = async () => invalid;
+      await assert.rejects(
+        analyzeScope(session, files, signal),
+        /final generation/
+      );
+    }
   });
 
   test('a delayed analyzer failure retains only the stale status view', async () => {

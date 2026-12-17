@@ -56,32 +56,24 @@ function matches(view: RegistryView, result: TemplateAnalysisResult) {
   );
 }
 
-/** Later consumers may enrich new tags. Recheck earlier consumers on that final view. */
+/** The core enriches all receivers before running any consumer's rules. */
 export async function analyzeScope(
   project: ServerProject,
   files: readonly string[],
   signal: AbortSignal
 ) {
-  const results: TemplateAnalysisResult[] = [];
-  for (const file of files) {
-    signal.throwIfAborted();
-    results.push(await project.templates.analyzeFile(file, {signal}));
-  }
-
+  signal.throwIfAborted();
+  const results = await project.templates.analyzeFiles(files, {signal});
+  signal.throwIfAborted();
   const view = project.current();
-  if (!view) throw new Error('Project closed during analysis.');
-  for (const [index, result] of results.entries()) {
-    if (!matches(view, result)) {
-      signal.throwIfAborted();
-      results[index] = await project.templates.analyzeFile(result.fileName, {
-        signal,
-      });
-    }
-  }
-
   if (
-    view !== project.current() ||
-    results.some((result) => !matches(view, result))
+    !view ||
+    results.length !== files.length ||
+    results.some(
+      (result, index) =>
+        result.fileName !== files[index] || !matches(view, result)
+    ) ||
+    project.current() !== view
   ) {
     throw new Error('Template results do not share a final generation.');
   }

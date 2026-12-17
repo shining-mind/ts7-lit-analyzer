@@ -536,6 +536,14 @@ export class EditorAnalysisCoordinator implements Disposable {
       !!this.host?.current();
   }
 
+  // Avoid promoting scheduled analysis on common triggers in ordinary source.
+  mayContainTemplate(uri: Uri, offset: number) {
+    const text = this.tracker.get(uri)?.text;
+    if (!text) return false;
+    const first = text.indexOf('`');
+    return first >= 0 && first < offset;
+  }
+
   async feature<T>(
     uri: Uri,
     version: number,
