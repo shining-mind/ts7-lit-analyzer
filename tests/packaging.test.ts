@@ -196,6 +196,15 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
     );
   }
 
+  const data = await readFile(
+    join(
+      consumerDirectory,
+      'node_modules/@ts7-lit-analyzer/analyzer-core/dist/template/html-data.js'
+    ),
+    'utf8'
+  );
+  assert.match(data, /@vscode\/web-custom-data@0\.4\.13/);
+  assert.match(data, /A space-separated list of the classes/);
   const extension = join(consumerDirectory, 'node_modules/ts7-lit-extension');
   for (const file of ['index.js', 'index.d.ts', 'THIRD_PARTY_NOTICES.txt']) {
     await readFile(join(extension, 'dist', file));
@@ -258,6 +267,15 @@ customElements.define('packed-element', PackedElement);`,
     ).href
   );
   assert.equal(corePackage.analyzerPackageVersion, '0.0.0');
+  const packedMarkup = [
+    'export class PackedElement extends HTMLElement {',
+    '  static properties={mode:{attribute:"draggable",type:String}};',
+    '  declare mode: "freeze"|"move";',
+    '  value:number=0;',
+    '}',
+    "customElements.define('packed-element', PackedElement);",
+    'html`<button class="action" type="submit"></button><packed-element draggable="move"></packed-element>`;',
+  ].join('\n');
   const registrySession = await corePackage.createRegistrySession({
     mode: 'standalone',
     currentDirectory: '/virtual',
@@ -265,8 +283,7 @@ customElements.define('packed-element', PackedElement);`,
     files: [
       {
         fileName: '/virtual/index.ts',
-        text: `export class PackedElement extends HTMLElement { value: number = 0; }
-customElements.define('packed-element', PackedElement);`,
+        text: packedMarkup,
       },
     ],
   });
@@ -274,11 +291,34 @@ customElements.define('packed-element', PackedElement);`,
     assert.ok(!('getTemplateBindingSemantics' in registrySession));
     assert.ok(!('contextFor' in corePackage));
     const view = await registrySession.collect();
-    const analysis = corePackage.createTemplateAnalysisSession(registrySession);
+    const analysis = corePackage.createTemplateAnalysisSession(
+      registrySession,
+      {htmlTemplateTags: ['html']}
+    );
     assert.deepEqual(
       (await analysis.analyzeFile('/virtual/index.ts')).diagnostics,
       []
     );
+    const prefix = (name: string) => packedMarkup.indexOf(name) + name.length;
+    const file = '/virtual/index.ts';
+    assert.match(
+      (await analysis.hover(file, prefix('<bu'))).documentation,
+      /button element/
+    );
+    assert.match(
+      (await analysis.hover(file, prefix('<button cl'))).documentation,
+      /classes/
+    );
+    for (const [name, expected] of [
+      ['type="su', ['button', 'reset', 'submit']],
+      ['draggable="mo', ['freeze', 'move']],
+    ] as const) {
+      const values = await analysis.complete(file, prefix(name));
+      assert.deepEqual(
+        values.map((item: {label: string}) => item.label),
+        expected
+      );
+    }
     const declarations = async (path: string) =>
       readFile(
         join(
