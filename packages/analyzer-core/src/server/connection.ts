@@ -209,6 +209,10 @@ class ServerConnectionImpl implements ServerConnection {
           project,
           scope,
           ...(collectTiming !== undefined ? {collectTiming} : {}),
+          metadataOverlays: new Map(options?.expected),
+          metadataChanged() {
+            throw new ServerSynchronizationError();
+          },
           assertCurrent,
           validate,
         };

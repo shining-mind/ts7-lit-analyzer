@@ -34,7 +34,7 @@ export function compare(scenario, pairs, run) {
   return {summary, changes, counters, samples};
 }
 
-function print({summary, changes, counters}) {
+export function print({summary, changes, counters}) {
   const round = (n) => (n == null ? null : +n.toFixed(4));
   console.table(
     Object.entries(changes).map(([operation, change]) => {

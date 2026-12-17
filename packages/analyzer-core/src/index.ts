@@ -11,6 +11,8 @@ export type {
 export {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 export type {
   AnalysisIssue,
+  BindingEvidence,
+  MetadataOptions,
   ComponentAnalysis,
   ConsumerDiscoveryOptions,
   ConsumerProvenance,

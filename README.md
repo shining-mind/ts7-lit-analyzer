@@ -63,6 +63,8 @@ Directory scans include project-owned JS and TS sources, including JSX, TSX, Com
 | `1`  | Analysis finished and found binding errors.                                                                                                          |
 | `2`  | The command failed, for example due to invalid arguments, an unmatched glob, an empty selection, a project TS7 could not open or a provider failure. |
 
+For declaration-backed dependencies, the CLI uses the [same metadata evidence](docs/component-registry.md#declaration-backed-dependencies) as the editor. A confirmed name can lack a usable inbound converter. Such checks appear under incomplete coverage. They do not add dependency templates to the selection or suppress independent errors.
+
 Completed reports go to stdout. **Incomplete coverage** lists checks the core could not perform, including unresolved expression types, separately from errors and warnings. Warning-only runs exit 0. These issues can occur even with exit 0. Invocation and execution failures go to stderr. See [CLI parity](docs/parity.md#cli-compatibility) for differences from the legacy analyzer.
 
 ## Development

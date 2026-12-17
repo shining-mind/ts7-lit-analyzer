@@ -64,7 +64,10 @@ export async function prepareProject(
     current: () => registry.current(),
     inputs() {
       const current = context.supplied?.project;
-      return current && registry.current() ? inputs.get(current) : undefined;
+      const base =
+        current && registry.current() ? inputs.get(current) : undefined;
+      const metadataFiles = context.committedResult?.metadataFiles;
+      return base && metadataFiles ? {...base, metadataFiles} : base;
     },
     async sourceText(fileName) {
       const view = registry.current();

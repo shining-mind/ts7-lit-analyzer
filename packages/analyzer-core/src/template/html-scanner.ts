@@ -149,7 +149,7 @@ export class HtmlScanner {
       return {
         kind: 'value',
         tagName: value.tagName.toLowerCase(),
-        name: value.name.toLowerCase(),
+        name: value.name,
         modifier: '',
         startTagStart: value.startTagStart,
         start: value.valueStart,
@@ -197,7 +197,7 @@ export class HtmlScanner {
       startTagStart,
       start: start + modifier.length,
       end,
-      name: modifier === '.' || modifier === '@' ? name : name.toLowerCase(),
+      name,
       modifier,
       assigned,
     };

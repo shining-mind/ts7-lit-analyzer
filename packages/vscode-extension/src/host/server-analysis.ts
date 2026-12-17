@@ -379,6 +379,17 @@ export class ServerAnalysis {
         if (!this.current(run)) {
           return;
         }
+        const committed = project.inputs();
+        if (committed?.metadataFiles?.length) {
+          const watches = this.watches?.retain(committed, [
+            ...runtime.removedSources,
+            ...runtime.externalSources,
+            ...committed.metadataFiles,
+          ]);
+          pendingWatches?.dispose();
+          pendingWatches = watches;
+          runtime.candidateInputs = committed;
+        }
         const {view, results} = await analyzeScope(project, files, signal);
         if (
           !this.current(run) ||

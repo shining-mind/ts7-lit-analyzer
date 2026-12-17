@@ -82,6 +82,11 @@ export async function collectFrameworkMetadata(
     }
   }
 
+  await context.recovery?.supplement(
+    context.sourceFiles,
+    canonicalFragments,
+    strategies
+  );
   // Project once after pairing JS with declarations. Inheritance can replace
   // these mappings without losing independent facts such as observed names.
   for (const fragment of canonicalFragments.values()) {

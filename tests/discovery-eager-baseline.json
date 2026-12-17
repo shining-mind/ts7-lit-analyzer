@@ -76,9 +76,19 @@
         }
       ],
       "analysis": {
-        "complete": 63,
-        "incomplete": 0,
-        "issues": []
+        "complete": 59,
+        "incomplete": 4,
+        "issues": [
+          {
+            "code": "attribute-metadata-unavailable",
+            "message": "Cannot verify all attribute mappings for DeclarationOnlyElement.",
+            "fileName": "<fixture>/node_modules/@fixture/declaration-only/index.d.ts",
+            "range": {
+              "start": 0,
+              "end": 76
+            }
+          }
+        ]
       }
     },
     {

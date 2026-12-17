@@ -168,3 +168,14 @@ The [adapted HTML and CSS injections](../packages/vscode-extension/syntaxes/NOTI
 The [legacy value provider](https://github.com/runem/lit-analyzer/blob/a518bf7c84ac338a7e8ab3db9dad006c06144426/packages/lit-analyzer/src/lib/analyze/document-analyzer/html/completion/completions-for-html-attr-values.ts) stringifies union and enum values. The [core tests](../packages/analyzer-core/test/markup.test.ts) exercise direct and aliased literals, string and numeric enums, named slots, and source encoding. Two corrections are deliberate. The inbound conversion must preserve the choice, so a present Boolean attribute cannot suggest false and unresolved converters supply no choices. Encoded insertion preserves literal text through template cooking and HTML decoding. Unsafe ranges and unrepresentable values are omitted.
 
 The [VS Code fixture](../packages/vscode-extension/fixtures/native-preview/markup.mjs) checks binding signatures, short alias details, exact class and member selections and restart. A native click uses the SDK's `PointerEvent`. A component that dispatches `new MouseEvent('click')` supplies `MouseEvent` through the checker. A standalone `@fires` tag supplies documentation only. The focused run also checks suggestion acceptance. Markdown from project or platform descriptions is rendered as untrusted text.
+
+## Declaration-backed HTML bindings
+
+The [built dependency cases](../tests/declaration-metadata.test.mjs) and
+[real host checks](./research/2026-12-17-declaration-metadata-recovery-probes/host-driver.mjs)
+exercise inherited aliases, JS source and compiled decorators, renamed exports,
+negative evidence and converter uncertainty. The core suite also checks
+bootstrap and manifest registrations, standalone names and incomplete coverage. The installed VSIX suite repeats the inherited binding without a
+manifest. A field in a declaration alone supplies no ordinary attribute.
+The [research comparison](./research/2026-12-17-declaration-metadata-recovery.md)
+explains the difference from the legacy same-name heuristic.

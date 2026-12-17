@@ -36,6 +36,7 @@ export async function conversion(
     name !== 'Object'
   )
     return;
+  if (config.supplemental) return name;
   const source = await checks.program.getSourceFile(config.fileName);
   const node = source && nodeAt(source, option.range);
   if (!node) return;

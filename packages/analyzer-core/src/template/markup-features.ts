@@ -402,7 +402,10 @@ export async function markupHover(
   } else {
     const attribute =
       component && modifier !== '.'
-        ? resolveAttribute(component, name)?.attribute
+        ? (
+            resolveAttribute(component, name) ??
+            resolveAttribute(component, name.toLowerCase())
+          )?.attribute
         : undefined;
     const field = modifier === '.' ? name : attribute?.fieldName;
     if (modifier === '.') {
@@ -426,6 +429,18 @@ export async function markupHover(
         const alias = await aliasDisplay(type, input);
         detail = alias?.detail;
         typeText = alias?.display ?? read.text;
+        if (
+          attribute &&
+          component.bindingEvidence?.some(
+            (e) => e.status === 'confirmed' && e.name === attribute.name
+          ) &&
+          !(await targets.attribute(tag, attribute.name)).conversion
+        ) {
+          detail = ['Property .' + field + ': ' + typeText, detail]
+            .filter(Boolean)
+            .join('\n');
+          typeText = undefined;
+        }
       } else if (member.kind === 'method') {
         const instance = await targets.instance(tag);
         const method =

@@ -23,6 +23,10 @@ import type {DiscoveryOptions} from '../contracts.js';
 export class SessionConfiguration {
   readonly currentDirectory: string;
   private readonly options: DiscoveryOptions;
+
+  get metadata() {
+    return this.options.metadata;
+  }
   private readonly files = new Map<string, string>();
   private rootFiles: string[] = [];
   private compilerOptions: RawCompilerOptions = {};
@@ -89,6 +93,10 @@ export class SessionConfiguration {
 
   isStandaloneRoot(fileName: string): boolean {
     return this.options.mode === 'standalone' && this.includesRoot(fileName);
+  }
+
+  isVirtualFile(path: string): boolean {
+    return this.files.has(path);
   }
 
   fileExists(fileName: string, overlays: ReadonlyMap<string, string>): boolean {

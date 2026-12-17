@@ -86,6 +86,7 @@ export function mayContribute(
 
   const key = pathKey(file);
   if (
+    inputs.metadataFiles?.some((name) => pathKey(name) === key) ||
     key === pathKey(inputs.configFileName) ||
     inputs.extendedConfigs.some((name) => pathKey(name) === key)
   ) {
