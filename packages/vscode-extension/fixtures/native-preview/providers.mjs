@@ -10,12 +10,12 @@ import * as vscode from 'vscode';
 const execute = vscode.commands.executeCommand;
 const root = () => vscode.workspace.workspaceFolders[0].uri;
 const uri = (name) => vscode.Uri.joinPath(root(), name);
-const findings = (document) =>
+export const findings = (document) =>
   vscode.languages
     .getDiagnostics(document.uri)
     .filter((d) => d.source === 'ts7-lit-analyzer');
 let host;
-async function until(label, read) {
+export async function until(label, read) {
   const deadline = Date.now() + 14000;
   do {
     const value = await read();
@@ -25,7 +25,7 @@ async function until(label, read) {
   console.log('Host state', JSON.stringify(host?.orchestration.snapshot()));
   throw new Error('Timed out waiting for ' + label);
 }
-async function open(name, viewColumn = vscode.ViewColumn.One) {
+export async function open(name, viewColumn = vscode.ViewColumn.One) {
   const document = await vscode.workspace.openTextDocument(uri(name));
   await vscode.window.showTextDocument(document, {preview: false, viewColumn});
   return document;
@@ -45,7 +45,7 @@ async function hover(document, type) {
     );
   });
 }
-async function change(document, before, after) {
+export async function change(document, before, after) {
   const index = document.getText().indexOf(before);
   assert.ok(index >= 0);
   const edit = new vscode.WorkspaceEdit();

@@ -21,6 +21,7 @@ export function candidate(
   const snapshot = view();
   return {
     disposed: 0,
+    inputs: () => undefined,
     current: () => snapshot,
     async sourceText(file) {
       return sources.get(file);

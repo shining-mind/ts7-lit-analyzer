@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
-import type {Project} from 'typescript/async';
+import type {API, Project} from 'typescript/async';
 import type {DiscoveryResult} from '@ts7-lit-analyzer/cem-analyzer-ts7';
-import {ServerSynchronizationError} from './types.js';
+import {ServerSynchronizationError, type ServerProjectInputs} from './types.js';
 
 function addContributors(files: Set<string>, result: DiscoveryResult) {
   for (const record of result.components) {
@@ -36,10 +36,18 @@ export function createSourceValidator(
   previous: Project | undefined,
   scope: readonly string[],
   expected: ReadonlyMap<string, string>,
-  assertCurrent: () => void
+  absent: ReadonlySet<string>,
+  inputs: ServerProjectInputs,
+  assertCurrent: () => void,
+  rootCheck?: {files: ReadonlySet<string>; client: API<true>}
 ) {
   const required = new Set(scope);
+  const sourceFor = (file: string) =>
+    file === inputs.configFileName || inputs.extendedConfigs.includes(file)
+      ? project.program.getConfigSourceFile(file)
+      : project.program.getSourceFile(file);
   let roots: Set<string> | undefined;
+  let configuredRoots: Set<string> | undefined;
 
   function requiredRoot(file: string): boolean {
     if (!roots) {
@@ -60,16 +68,21 @@ export function createSourceValidator(
     result?: DiscoveryResult,
     requiresSource?: (fileName: string) => boolean
   ): Promise<void> => {
+    for (const file of absent) {
+      assertCurrent();
+      if (expected.has(file) || (await sourceFor(file)))
+        throw new ServerSynchronizationError();
+    }
     if (!expected.size) return;
     if (result) addContributors(required, result);
     for (const [file, text] of expected) {
       assertCurrent();
-      const source = await project.program.getSourceFile(file);
+      const source = await sourceFor(file);
       if (source) {
         if (
           source.text.replace(/^\uFEFF/, '') !== text.replace(/^\uFEFF/, '')
         ) {
-          throw new ServerSynchronizationError();
+          throw new ServerSynchronizationError(file);
         }
         required.add(file);
       } else if (
@@ -77,7 +90,24 @@ export function createSourceValidator(
         requiresSource?.(file) ||
         requiredRoot(file)
       ) {
-        throw new ServerSynchronizationError();
+        throw new ServerSynchronizationError(file);
+      } else if (project.configFileName && rootCheck?.files.has(file)) {
+        // A new glob match can be missing from both the program and its
+        // cached roots. A fresh parse can veto the snapshot. Only the
+        // canonical program can supply the source for analysis.
+        const canonical = (name: string) =>
+          project.program.getCanonicalFileName(name);
+        if (!configuredRoots) {
+          const config = await rootCheck.client.parseConfigFile(
+            project.configFileName
+          );
+          assertCurrent();
+          configuredRoots = new Set(config.fileNames.map(canonical));
+        }
+
+        if (configuredRoots.has(canonical(file))) {
+          throw new ServerSynchronizationError(file);
+        }
       }
     }
   };

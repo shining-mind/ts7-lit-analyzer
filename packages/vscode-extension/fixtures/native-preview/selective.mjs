@@ -1,0 +1,427 @@
+import assert from 'node:assert/strict';
+import {readFile, writeFile, unlink, rename} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
+import * as vscode from 'vscode';
+import {open, change, findings, until} from './providers.mjs';
+
+const execute = vscode.commands.executeCommand;
+const errorLine = (doc) =>
+  findings(doc).find(
+    (d) =>
+      d.code === 'no-incompatible-type-binding' ||
+      d.code?.value === 'no-incompatible-type-binding'
+  )?.range.start.line;
+const baseline = process.env.LIT_SELECTIVE_BASELINE === '1';
+
+async function features(doc, type) {
+  const text = doc.getText();
+  const pos = doc.positionAt(text.indexOf('.count') + 2);
+  const hovers = await execute('vscode.executeHoverProvider', doc.uri, pos);
+  const hover = hovers
+    .flatMap((h) => h.contents)
+    .find((x) => x.value?.includes('count: '));
+  const list = await execute(
+    'vscode.executeCompletionItemProvider',
+    doc.uri,
+    doc.positionAt(text.lastIndexOf('.co') + 3)
+  );
+  const item = list.items.find(
+    (i) => i.label === 'count' && i.kind === vscode.CompletionItemKind.Property
+  );
+  const definitions = await execute(
+    'vscode.executeDefinitionProvider',
+    doc.uri,
+    pos
+  );
+  const link = definitions.find((l) =>
+    l.targetUri?.fsPath.endsWith('/lib/element.ts')
+  );
+  if (type) {
+    assert.ok(hover?.value.includes('count: ' + type), JSON.stringify(hover));
+    assert.equal(item?.detail, type);
+    assert.ok(link);
+  } else {
+    assert.ok(!hover && !item && !link, JSON.stringify({hover, item, link}));
+  }
+}
+
+async function canonical(api, consumer, path, text) {
+  let reads = 0;
+  await until('canonical change', async () => {
+    const snapshot = await api.getCurrentLanguageServerSnapshot();
+    try {
+      reads++;
+      const project = await snapshot.getDefaultProjectForFile(
+        consumer.fileName
+      );
+      return (await project?.program.getSourceFile(path))?.text === text;
+    } finally {
+      await snapshot.dispose();
+    }
+  });
+  console.log('Canonical reads until match', reads);
+}
+
+export async function run() {
+  const app = await open('app.ts');
+  const host = await vscode.extensions
+    .getExtension('ts7-lit-analyzer.ts7-lit-extension')
+    .activate();
+  const independent = await open(
+    'intervals/consumer.ts',
+    vscode.ViewColumn.Two
+  );
+  const path = vscode.Uri.joinPath(
+    vscode.workspace.workspaceFolders[0].uri,
+    'lib/element.ts'
+  ).fsPath;
+  const initial = await readFile(path, 'utf8');
+  const changed = initial.replace('count: number', 'count: string');
+  assert.notEqual(changed, initial);
+  assert.equal(Buffer.byteLength(initial), Buffer.byteLength(changed));
+  const ready = async () => {
+    await until('both consumers', () =>
+      [app, independent].every((d) => errorLine(d) === 2)
+    ).catch((error) => {
+      console.log('State', JSON.stringify(host.orchestration.snapshot()));
+      throw error;
+    });
+    await host.orchestration.idle();
+  };
+  await ready();
+  const {coordinator, connection, logger} = host.testing;
+  const owner = coordinator();
+  const residents = [app, independent].map((d) =>
+    owner.runtimes.get(owner.associations.get(d.uri.toString(true)))
+  );
+  assert.notEqual(residents[0], residents[1]);
+  const work = residents.map(() => ({
+    starts: 0,
+    checks: 0,
+    accepted: 0,
+    attempts: 0,
+    clears: 0,
+  }));
+  function reset() {
+    for (const w of work) for (const k of Object.keys(w)) w[k] = 0;
+  }
+  const restore = [];
+  function intercept(object, key, before) {
+    const original = object[key];
+    object[key] = function (...args) {
+      before(...args);
+      return original.apply(this, args);
+    };
+    restore.push(() => {
+      object[key] = original;
+    });
+  }
+  const server = connection();
+  intercept(logger, 'debug', (event, fields) => {
+    const i = residents.findIndex(
+      (r) => r.association.key === fields?.projectKey
+    );
+    if (i >= 0 && event === 'analysis.started') work[i].starts++;
+  });
+  intercept(server, 'refreshProject', (project) => {
+    const i = residents.findIndex((r) => r.serverProject === project);
+    if (i >= 0) work[i].attempts++;
+  });
+  residents.forEach((r, i) => {
+    intercept(r.serverProject.templates, 'analyzeFile', () => work[i].checks++);
+  });
+  const output = owner.host.output;
+  intercept(output, 'clear', (uris) => {
+    for (const uri of uris)
+      residents.forEach((r, i) => {
+        if (r.openFiles.has(uri)) work[i].clears++;
+      });
+  });
+  const publish = output.publish.bind(output);
+  output.publish = (results, versions) => {
+    const accepted = publish(results, versions);
+    if (accepted)
+      [app, independent].forEach((d, i) => {
+        if (results.some((r) => r.fileName === d.fileName)) work[i].accepted++;
+      });
+    return accepted;
+  };
+  const empty = {starts: 0, checks: 0, accepted: 0, attempts: 0, clears: 0};
+  try {
+    if (!baseline) {
+      // No tab has ever been opened for the component. Do not query any
+      // language provider or take a probe snapshot before Problems changes.
+      assert.ok(
+        !vscode.workspace.textDocuments.some((doc) => doc.fileName === path)
+      );
+      for (const [text, line] of [
+        [changed, 3],
+        [initial, 2],
+      ]) {
+        reset();
+        await writeFile(path, text, {flag: 'r+'});
+        await until(
+          'never opened dependency',
+          () => errorLine(app) === line || residents[0].error
+        );
+        assert.equal(residents[0].error, undefined);
+        assert.ok(
+          !host.orchestration
+            .snapshot()
+            .documents.some((doc) => doc.uri.endsWith('/lib/element.ts'))
+        );
+        assert.deepEqual(work[1], empty);
+        assert.equal(work[0].accepted, 1);
+      }
+    }
+    for (const trigger of ['onType', 'onSave']) {
+      await vscode.workspace
+        .getConfiguration('ts7LitAnalyzer')
+        .update(
+          'analysis.trigger',
+          trigger,
+          vscode.ConfigurationTarget.Workspace
+        );
+      await delay(250);
+      await ready();
+      const lib = await open('lib/element.ts', vscode.ViewColumn.Three);
+      await ready();
+      await features(independent, 'number');
+      await features(app, 'number');
+      reset();
+      const background = await vscode.workspace.openTextDocument(
+        vscode.Uri.joinPath(
+          vscode.workspace.workspaceFolders[0].uri,
+          'loose.ts'
+        )
+      );
+      await delay(240);
+      assert.ok(
+        !host.orchestration
+          .snapshot()
+          .documents.some((d) => d.uri === background.uri.toString(true))
+      );
+      assert.deepEqual(work, [empty, empty]);
+      for (const type of ['string', 'number']) {
+        reset();
+        const line = type === 'string' ? 3 : 2;
+        await change(
+          lib,
+          'count: ' + (type === 'number' ? 'string' : 'number'),
+          'count: ' + type
+        );
+        if (trigger === 'onSave') {
+          await until('deferred consumer', () => !findings(app).length);
+          await delay(300);
+          assert.equal(work[0].starts, 0);
+          if (!baseline) {
+            await features(app, undefined);
+            await features(independent, 'number');
+          }
+          console.log('Deferred', JSON.stringify(work));
+          assert.ok(await lib.save());
+        }
+        await until(
+          'referenced consumer ' + type,
+          () => errorLine(app) === line
+        );
+        await host.orchestration.idle();
+        console.log('Selective', trigger, type, JSON.stringify(work));
+        if (!baseline) {
+          assert.deepEqual(work[1], empty);
+          assert.equal(work[0].accepted, 1);
+          assert.equal(work[0].checks, 1);
+          await features(independent, 'number');
+          await features(app, type);
+        }
+      }
+      if (!baseline && trigger === 'onSave') {
+        reset();
+        await change(lib, 'count: number', 'count: string');
+        await until('deferred before discard', () => !findings(app).length);
+        await features(app, undefined);
+        assert.equal(work[0].starts, 0);
+      }
+      await execute('workbench.action.revertAndCloseActiveEditor');
+      await until(
+        'component closed',
+        () =>
+          !host.orchestration
+            .snapshot()
+            .documents.some((doc) => doc.uri === lib.uri.toString(true))
+      );
+      await ready();
+      if (!baseline) {
+        await features(app, 'number');
+        assert.deepEqual(work[1], empty);
+      }
+      for (const probe of [true, false]) {
+        for (const [text, line] of [
+          [changed, 3],
+          [initial, 2],
+        ]) {
+          reset();
+          await writeFile(path, text, {flag: 'r+'});
+          if (probe) await canonical(server.client, app, path, text);
+          if (baseline) await delay(1200);
+          else
+            await until(
+              'automatic external refresh',
+              () => errorLine(app) === line
+            );
+          await host.orchestration.idle();
+          console.log(
+            'External',
+            trigger,
+            probe,
+            line,
+            errorLine(app),
+            JSON.stringify(work)
+          );
+          if (!baseline) {
+            assert.deepEqual(work[1], empty);
+            assert.equal(work[0].accepted, 1);
+            await features(app, line === 3 ? 'string' : 'number');
+          }
+        }
+      }
+      if (baseline) await canonical(server.client, app, path, initial);
+    }
+    if (!baseline) await verifyNonImports(host, residents[0]);
+  } finally {
+    output.publish = publish;
+    for (const undo of restore.reverse()) undo();
+  }
+}
+
+async function verifyNonImports(host, runtime) {
+  const doc = await open('unimported.ts');
+  const root = vscode.workspace.workspaceFolders[0].uri;
+  const path = (name) => vscode.Uri.joinPath(root, name).fsPath;
+  const registration = path('registration.ts');
+  const initial = await readFile(registration, 'utf8');
+  const config = path('tsconfig.json');
+  const originalConfig = await readFile(config, 'utf8');
+  const hasError = () => errorLine(doc) !== undefined;
+  await until('unimported diagnostic', hasError);
+  await host.orchestration.idle();
+  assert.ok(
+    runtime.serverProject.inputs().sources.includes(path('global.d.ts'))
+  );
+  async function verify(label, action, type) {
+    const before = runtime.revision;
+    await action();
+    await until(
+      label,
+      () =>
+        runtime.revision > before &&
+        !runtime.controller &&
+        !runtime.pending &&
+        (runtime.error ||
+          (runtime.acceptedRevision > before &&
+            !runtime.stale &&
+            hasError() === (type === 'boolean')))
+    );
+    assert.equal(runtime.error, undefined, label);
+    await host.orchestration.idle();
+    const hovers = await execute(
+      'vscode.executeHoverProvider',
+      doc.uri,
+      doc.positionAt(doc.getText().indexOf('.readOnly') + 2)
+    );
+    const value = hovers
+      .flatMap((h) => h.contents)
+      .find((x) => x.value?.includes('readOnly: '));
+    if (type)
+      assert.ok(
+        value?.value.includes('readOnly: ' + type),
+        label + JSON.stringify(value)
+      );
+    else assert.ok(!value, label);
+    console.log('Verified', label);
+  }
+
+  // A subsequent replacement can leave the program dirty even after
+  // VS Code has refreshed the background model.
+  for (let turn = 0; turn < 2; turn++) {
+    await verify(
+      'ambient change',
+      () =>
+        vscode.workspace.fs.writeFile(
+          vscode.Uri.file(path('global.d.ts')),
+          Buffer.from('type SharedFlag = string;')
+        ),
+      'string'
+    );
+    await verify(
+      'atomic replacement',
+      async () => {
+        await writeFile(path('pending.tmp'), 'type SharedFlag = boolean;');
+        await rename(path('pending.tmp'), path('global.d.ts'));
+      },
+      'boolean'
+    );
+  }
+  await verify('registration deletion', () => unlink(registration));
+  await verify(
+    'registration recreation',
+    () => writeFile(registration, initial),
+    'boolean'
+  );
+  const configWithout = JSON.parse(originalConfig);
+  configWithout.exclude.push('registration.ts');
+  await verify('configuration exclusion', () =>
+    writeFile(config, JSON.stringify(configWithout))
+  );
+
+  const added = path('new-registration.ts');
+  const version = doc.version;
+  await verify(
+    'registration already listed by another project',
+    () => createSharedRegistration(host, runtime, added, initial),
+    'boolean'
+  );
+  assert.equal(doc.version, version);
+  assert.ok(runtime.serverProject.inputs().sources.includes(added));
+  await verify('new registration deletion', () => unlink(added));
+
+  await verify(
+    'configuration restoration',
+    () => writeFile(config, originalConfig),
+    'boolean'
+  );
+}
+
+async function createSharedRegistration(host, consumer, file, text) {
+  // Hold real notifications until a second project has committed the new file.
+  const owner = host.testing.coordinator();
+  const external = owner.external;
+  const notifications = [];
+  owner.external = (path, structural) => {
+    if (path === file) notifications.push(structural);
+    else external.call(owner, path, structural);
+  };
+
+  try {
+    await writeFile(file, text);
+    await until('registration creation event', () =>
+      notifications.includes(true)
+    );
+    const observer = await open('observer/index.ts', vscode.ViewColumn.Three);
+    const other = await until('observer project', () => {
+      const key = owner.associations.get(observer.uri.toString(true));
+      const resident = owner.runtimes.get(key);
+      return resident?.acceptedRun && resident;
+    });
+    await host.orchestration.idle();
+    assert.notEqual(other, consumer);
+    assert.ok(other.serverProject.inputs().sources.includes(file));
+    assert.ok(!consumer.serverProject.inputs().roots.includes(file));
+    assert.ok(!consumer.serverProject.inputs().sources.includes(file));
+  } finally {
+    owner.external = external;
+  }
+
+  for (const structural of notifications) owner.external(file, structural);
+  assert.ok(consumer.stale);
+}

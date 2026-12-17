@@ -37,7 +37,11 @@ export class AnalysisScheduler {
     this.logger = options.logger;
   }
 
-  schedule(runtime: ProjectRuntime, immediate: boolean): void {
+  schedule(
+    runtime: ProjectRuntime,
+    immediate: boolean,
+    source: 'editor' | 'disk' = 'editor'
+  ): void {
     if (this.isDisposed() || !runtime.resident) {
       return;
     }
@@ -58,15 +62,20 @@ export class AnalysisScheduler {
     }
 
     const settings = this.settings();
-    if (immediate || settings.trigger === 'onSave') {
+    if (immediate || (source === 'editor' && settings.trigger === 'onSave')) {
       this.promote(runtime, request);
       return;
     }
 
     const promote = () => this.promote(runtime, request);
-    request.maxWaitTimer ??= setTimeout(promote, settings.maxWaitMs);
-    clearTimeout(request.debounceTimer);
-    request.debounceTimer = setTimeout(promote, settings.debounceMs);
+    request.cancelMaxWait ??= this.arm(promote, settings.maxWaitMs);
+    request.cancelDebounce?.();
+    // A disk replacement can emit several events even under onSave.
+    // Share the due request and its original maximum wait with editor work.
+    request.cancelDebounce = this.arm(
+      promote,
+      source === 'disk' ? 75 : settings.debounceMs
+    );
   }
 
   promote(runtime: ProjectRuntime, request = runtime.pending): void {
@@ -160,10 +169,15 @@ export class AnalysisScheduler {
     });
   }
 
+  private arm(callback: () => void, delay: number): () => void {
+    const timer = setTimeout(callback, delay);
+    return () => clearTimeout(timer);
+  }
+
   private clearTimers(request: PendingAnalysis): void {
-    clearTimeout(request.debounceTimer);
-    clearTimeout(request.maxWaitTimer);
-    delete request.debounceTimer;
-    delete request.maxWaitTimer;
+    request.cancelDebounce?.();
+    request.cancelMaxWait?.();
+    delete request.cancelDebounce;
+    delete request.cancelMaxWait;
   }
 }

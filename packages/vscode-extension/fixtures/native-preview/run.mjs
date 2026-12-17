@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -20,16 +21,19 @@ import {
   ensureLitFixture,
 } from '../../.test-dist/helpers/native-preview.js';
 
-const providers = process.argv.includes('--providers');
+const selective = process.argv.includes('--selective');
+const providers = selective || process.argv.includes('--providers');
 const native = await nativePreview();
 ensureLitFixture();
 const sdk = join(repository, 'node_modules/typescript');
 const root = await mkdtemp(join(tmpdir(), 'lit-native-probe-'));
 // The caller can own the saved project and diagnostic report after the host exits.
-const workspace =
-  providers && process.argv[3]
+const target =
+  providers && !selective && process.argv[3]
     ? resolve(process.argv[3])
     : join(root, 'workspace');
+// Keep macOS from coalescing creation at the test path with the first edit.
+const workspace = selective ? join(root, 'prepared') : target;
 const second = join(root, 'second');
 const folders = join(root, 'routing.code-workspace');
 const driver = join(root, 'driver');
@@ -44,7 +48,7 @@ try {
   await writeFile(
     folders,
     JSON.stringify({
-      folders: [{path: workspace}, {path: 'second'}],
+      folders: [{path: target}, {path: 'second'}],
     })
   );
   await writeFile(join(workspace, 'shared.ts'), 'export const shared = true;');
@@ -123,6 +127,35 @@ try {
   if (providers) {
     const {createFixture} = await import('./provider-fixture.mjs');
     await createFixture(workspace);
+    if (selective) {
+      const observer = join(workspace, 'observer');
+      await mkdir(observer);
+      await writeFile(join(observer, 'index.ts'), 'export {};');
+      await writeFile(
+        join(observer, 'tsconfig.json'),
+        JSON.stringify({include: ['index.ts', '../new-registration.ts']})
+      );
+      const registration = join(workspace, 'registration.ts');
+      await writeFile(
+        registration,
+        (await readFile(registration, 'utf8')).replace(
+          'readOnly = false',
+          'declare readOnly: SharedFlag'
+        )
+      );
+      await writeFile(
+        join(workspace, 'global.d.ts'),
+        'type SharedFlag = boolean;'
+      );
+      for (const name of ['app.ts', 'intervals/consumer.ts']) {
+        const path = join(workspace, name);
+        await writeFile(
+          path,
+          (await readFile(path, 'utf8')) + '\nhtml`<x-counter .co`;\n'
+        );
+      }
+      await rename(workspace, target);
+    }
   }
   await installExtensions(root, native);
   for (const bundled of providers ? [false] : [true, false]) {
@@ -140,9 +173,11 @@ try {
         : driver,
       extensionTestsPath: join(
         import.meta.dirname,
-        providers ? 'providers.mjs' : 'probe.mjs'
+        selective ? 'selective.mjs' : providers ? 'providers.mjs' : 'probe.mjs'
       ),
       extensionTestsEnv: {
+        LIT_SELECTIVE_BASELINE:
+          selective && process.argv.includes('--baseline') ? '1' : '0',
         LIT_PROBE_BUNDLED: bundled ? '1' : '0',
         ...(!providers && !bundled ? {TS_API_TIMING_DIR: root} : {}),
       },

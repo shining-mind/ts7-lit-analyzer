@@ -1,8 +1,43 @@
 import type {Project} from 'typescript/async';
-import type {ProjectContext} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {
+  suppliedSourceNames,
+  type ProjectContext,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {openRegistry} from '../session.js';
 import {createTemplateAnalysisSession} from '../template/analysis.js';
-import type {ServerProject} from './types.js';
+import type {ServerProject, ServerProjectInputs} from './types.js';
+
+// The committed context selects the project synchronously, including while its
+// predecessor is retiring. Never key evidence by a reusable native project ID.
+const inputs = new WeakMap<Project, ServerProjectInputs>();
+
+export async function captureInputs(
+  project: Project
+): Promise<ServerProjectInputs> {
+  const cached = inputs.get(project);
+  if (cached) return cached;
+  const {configFileName, parsedCommandLine: config} = project;
+  const parents =
+    configFileName &&
+    config.raw &&
+    typeof config.raw === 'object' &&
+    'extends' in config.raw
+      ? (await project.program.getConfigFileNames()).filter(
+          (file) => file !== configFileName
+        )
+      : [];
+  const evidence = Object.freeze({
+    sources: await suppliedSourceNames(project.program),
+    roots: Object.freeze([...config.fileNames]),
+    references: Object.freeze(
+      (config.projectReferences ?? []).map((ref) => ref.path)
+    ),
+    extendedConfigs: Object.freeze(parents),
+    ...(configFileName ? {configFileName} : {}),
+  });
+  inputs.set(project, evidence);
+  return evidence;
+}
 
 export async function prepareProject(
   context: ProjectContext,
@@ -27,6 +62,10 @@ export async function prepareProject(
   const session: ServerProject = {
     templates: createTemplateAnalysisSession(registry),
     current: () => registry.current(),
+    inputs() {
+      const current = context.supplied?.project;
+      return current && registry.current() ? inputs.get(current) : undefined;
+    },
     async sourceText(fileName) {
       const view = registry.current();
       if (!view) throw new Error('Server project is inactive.');

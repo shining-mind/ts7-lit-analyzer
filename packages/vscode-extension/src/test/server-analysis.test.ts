@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import {workspace, languages} from 'vscode';
+import {mkdtemp, writeFile, rm, symlink, realpath} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {sourceName} from '../host/project-inputs.js';
+import {ProjectWatches} from '../host/project-watches.js';
 import {LitProviders} from '../host/providers.js';
 import type {TemplateAnalysisResult} from '@ts7-lit-analyzer/analyzer-core';
 import {
@@ -559,5 +564,228 @@ suite('Canonical server analysis', () => {
     );
     assert.equal(published.length, 1);
     assert.equal(run.runtime.coverage, coverage);
+  });
+});
+
+suite('Contributor validation', () => {
+  test('an exclusion cannot outlive a change of program membership', async () => {
+    const {analysis, run, acceptance, session, documents, doc} = fixture();
+    const inputs = {
+      configFileName: '/app/tsconfig.json',
+      sources: [app],
+      roots: [app],
+      references: [],
+      extendedConfigs: [],
+    };
+    session.inputs = () => inputs;
+    await analysis.execute(run);
+    const shared = {
+      ...doc,
+      fileName: lib,
+      uri: 'file://' + lib,
+      lifetime: Symbol(),
+    };
+    documents.push(shared);
+    assert.ok(acceptance.isCurrent(run));
+    run.runtime.candidateInputs = {...inputs, sources: [app, lib]};
+    assert.ok(!acceptance.isCurrent(run));
+    run.runtime.candidateInputs = undefined;
+    session.inputs = () => ({...inputs, references: ['/lib']});
+    assert.ok(!acceptance.isCurrent(run));
+    session.inputs = () => ({...inputs, roots: [app, lib]});
+    assert.ok(!acceptance.isCurrent(run));
+    session.inputs = () => undefined;
+    assert.ok(!acceptance.isCurrent(run));
+    await run.runtime.release();
+  });
+  test('a late dependency failure and provider cannot replace a newer accepted result', async () => {
+    const {analysis, run, acceptance, errors, session, published} = fixture();
+    const {runtime} = run;
+    await analysis.execute(run);
+    const old = runtime.acceptedRun!;
+    const gate = Promise.withResolvers<string>();
+    const entered = Promise.withResolvers<void>();
+    const pending = analysis.feature(
+      runtime,
+      new AbortController().signal,
+      () => {
+        entered.resolve();
+        return gate.promise;
+      }
+    );
+    await entered.promise;
+    analysis.invalidate(runtime);
+    await analysis.execute({
+      ...run,
+      revision: ++runtime.revision,
+      controller: new AbortController(),
+    });
+    const latest = runtime.acceptedRun;
+    assert.ok(latest && latest !== old);
+    acceptance.handleFailure(old, new Error('late'));
+    gate.resolve('obsolete hover');
+    assert.equal(await pending, undefined);
+    assert.equal(runtime.acceptedRun, latest);
+    assert.equal(runtime.serverProject, session);
+    assert.equal(published.length, 2);
+    assert.deepEqual(errors, []);
+    await runtime.release();
+  });
+});
+
+suite('External contributor lifecycle', () => {
+  let root: string;
+  setup(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'lit-inputs-')));
+  });
+  teardown(async () => {
+    await rm(root, {recursive: true, force: true});
+  });
+
+  test('one directory watch survives replacement, link aliases and the last deletion', async () => {
+    const source = join(root, 'external.ts');
+    const alias = join(root, 'alias.ts');
+    await writeFile(source, 'original');
+    await symlink(source, alias);
+    const inputs = {
+      sources: [source],
+      roots: [],
+      references: [],
+      extendedConfigs: [],
+    };
+    assert.equal(sourceName(inputs, alias), source);
+    assert.equal(sourceName(inputs, source.toUpperCase()), source);
+    const watches = new ProjectWatches(() => {});
+    try {
+      const first = watches.retain(inputs, []);
+      const second = watches.retain(inputs, []);
+      const owners = watches['directories'];
+      assert.equal(owners.size, 1);
+      assert.equal(owners.get(root)?.owners, 2);
+      first.dispose();
+      assert.equal(owners.get(root)?.owners, 1);
+      const replacement = watches.retain({...inputs, sources: []}, [source]);
+      second.dispose();
+      assert.equal(owners.get(root)?.owners, 1);
+      replacement.dispose();
+      assert.equal(owners.size, 0);
+    } finally {
+      watches.dispose();
+    }
+  });
+
+  test('reactivation checks current disk text and preserves tracked overlays', async () => {
+    const {analysis, session, run, doc, published} = fixture();
+    const source = join(root, 'external.ts');
+    await writeFile(source, '\uFEFFlatest');
+    await run.runtime.release();
+    const inputs = {
+      sources: [source, app],
+      roots: [app],
+      references: [],
+      extendedConfigs: [],
+    };
+    analysis['host'].connection.openProject = async (
+      _owner,
+      _files,
+      _signal,
+      options
+    ) => {
+      const extra = await options!.inspectInputs!(inputs);
+      assert.equal(options!.expected!.get(app), doc.text);
+      assert.deepEqual(extra, new Map([[source, 'latest']]));
+      return session;
+    };
+    await analysis.execute(run);
+    assert.equal(published.length, 1);
+    assert.ok(!run.runtime.reactivating);
+    await run.runtime.release();
+  });
+
+  test('a disk I/O error cannot masquerade as deletion and a subsequent edit can recover', async () => {
+    const {analysis, session, run, published} = fixture();
+    const {runtime} = run;
+    runtime.restoreFiles.add(root);
+    await assert.rejects(analysis.execute(run), {code: 'EISDIR'});
+    assert.equal(published.length, 0);
+    assert.ok(runtime.restoreFiles.has(root));
+    runtime.restoreFiles.clear();
+    const source = join(root, 'latest.ts');
+    runtime.restoreFiles.add(source);
+    await writeFile(source, 'latest');
+    analysis['host'].connection.openProject = async (
+      _owner,
+      _files,
+      _signal,
+      options
+    ) => {
+      assert.equal(options!.expected!.get(source), 'latest');
+      assert.ok(!options!.absent!.has(source));
+      return session;
+    };
+    await analysis.execute({...run, revision: ++runtime.revision});
+    assert.equal(published.length, 1);
+    assert.equal(runtime.restoreFiles.size, 0);
+    await runtime.release();
+  });
+
+  test('a superseded acquisition cannot publish its older disk read or release the replacement watch', async () => {
+    const {analysis, session, run, published, cleared} = fixture();
+    const {runtime} = run;
+    const source = join(root, 'shared.ts');
+    const inputs = {
+      sources: [source],
+      roots: [],
+      references: [],
+      extendedConfigs: [],
+    };
+    const first = candidate();
+    const held = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const watches = new ProjectWatches(() => {});
+    analysis.watches = watches;
+    analysis['host'].connection.openProject = async (
+      _owner,
+      _files,
+      _signal,
+      options
+    ) => {
+      await options!.inspectInputs!(inputs);
+      if (options!.expected!.get(source) === 'first') {
+        entered.resolve();
+        await held.promise;
+        return first;
+      }
+      assert.equal(options!.expected!.get(source), 'replacement');
+      return session;
+    };
+    try {
+      runtime.restoreFiles.add(source);
+      await writeFile(source, 'first');
+      const pending = analysis.execute(run);
+      await entered.promise;
+      run.controller.abort();
+      await writeFile(source, 'replacement');
+      await analysis.execute({
+        ...run,
+        revision: ++runtime.revision,
+        controller: new AbortController(),
+      });
+      const accepted = runtime.acceptedRun;
+      assert.ok(accepted);
+      held.resolve();
+      await pending;
+      assert.equal(first.disposed, 1);
+      assert.equal(runtime.acceptedRun, accepted);
+      assert.equal(runtime.serverProject, session);
+      assert.equal(watches['directories'].get(root)?.owners, 1);
+      assert.deepEqual(cleared, []);
+      assert.equal(published.length, 1);
+      await runtime.release();
+      assert.equal(watches['directories'].size, 0);
+    } finally {
+      held.resolve();
+      watches.dispose();
+    }
   });
 });

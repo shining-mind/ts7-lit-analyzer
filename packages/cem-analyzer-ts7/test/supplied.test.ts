@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import {test, type TestContext} from 'node:test';
 import {API, type Signature} from 'typescript/async';
 import {createFileSystemLayer} from 'typescript/fs';
-import {createEmbeddedDiscovery, ProjectContext} from '../dist/embedded.js';
+import {
+  createEmbeddedDiscovery,
+  ProjectContext,
+  suppliedSourceNames,
+} from '../dist/embedded.js';
 import type {DiscoveryResult, LazyDiscoverySession} from '../dist/index.js';
 import {ComponentCollector} from '../dist/semantics/collector.js';
 import {RegistrationIndex} from '../dist/registry/registration-index.js';
@@ -382,4 +386,23 @@ test('failed staging preserves lazy eligibility and serializes subsequent enrich
   const next = await refresh([a, b]);
   assert.equal(byTag(next, 'x-table'), byTag(enriched, 'x-table'));
   assert.equal(await session.getTypeText(read.reference), 'number');
+});
+
+test('admission and discovery share membership only within the same supplied program', async (t) => {
+  const {context, acquire} = await setup(t);
+  const old = context.supplied!.project.program;
+  const previous = await suppliedSourceNames(old);
+  const next = await acquire([a, b]);
+  const {program} = next.project;
+  const calls = t.mock.method(program, 'getSourceFileNames');
+  const current = await suppliedSourceNames(program);
+  assert.ok(Object.isFrozen(current));
+  assert.notEqual(current, previous);
+
+  await context.refresh(async () => next);
+  assert.equal(
+    await suppliedSourceNames(context.supplied!.project.program),
+    current
+  );
+  assert.equal(calls.mock.callCount(), 1);
 });

@@ -2,6 +2,7 @@ import type {RegistryView} from '@ts7-lit-analyzer/analyzer-core';
 
 import type {DocumentTracker, TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
+import {affected} from './project-inputs.js';
 import type {ProjectRuntime} from './project-runtime.js';
 
 export type DocumentVersions = ReadonlyMap<string, TrackedDocument>;
@@ -91,19 +92,35 @@ export class RunAcceptance {
       this.owns(runtime) &&
       runtime.revision === revision &&
       !controller.signal.aborted &&
-      versions.size === this.tracker.documents().length &&
-      this.tracker.documents().every((document) => {
-        const captured = versions.get(document.uri);
-        if (!captured || captured.isDirty !== document.isDirty) {
-          return false;
-        }
-        return (
-          captured.lifetime === document.lifetime &&
-          captured.version === document.version &&
-          captured.text === document.text
-        );
-      })
+      this.inputsCurrent(runtime, versions)
     );
+  }
+
+  private inputsCurrent(
+    runtime: ProjectRuntime,
+    versions: DocumentVersions
+  ): boolean {
+    const current = this.tracker.documents();
+    const seen = new Set<string>();
+    const relevant = (doc: TrackedDocument) =>
+      runtime.openFiles.has(doc.uri) || affected(runtime, doc.fileName);
+    for (const doc of current) {
+      seen.add(doc.uri);
+      const old = versions.get(doc.uri);
+      if (
+        old &&
+        old.lifetime === doc.lifetime &&
+        old.version === doc.version &&
+        old.isDirty === doc.isDirty &&
+        old.text === doc.text &&
+        old.fileName === doc.fileName
+      )
+        continue;
+      if (relevant(doc) || (old && relevant(old))) return false;
+    }
+    for (const old of versions.values())
+      if (!seen.has(old.uri) && relevant(old)) return false;
+    return true;
   }
 
   handleFailure(run: AnalysisRun, error: unknown): void {

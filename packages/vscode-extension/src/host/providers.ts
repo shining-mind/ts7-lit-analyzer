@@ -57,6 +57,7 @@ export class LitProviders implements Publication, Disposable {
       const owner = current();
       if (!owner || token.isCancellationRequested) return;
       const version = document.version;
+      let valid: (() => boolean) | undefined;
       const controller = new AbortController();
       const subscription = token.onCancellationRequested(() =>
         controller.abort()
@@ -66,10 +67,17 @@ export class LitProviders implements Publication, Disposable {
           document.uri,
           version,
           controller.signal,
-          feature
+          async (project, signal) => {
+            const value = await feature(project, signal);
+            // Capture the view after possible lazy enrichment, before a
+            // queued successor can replace the result of this request.
+            valid = owner.featureGuard(document.uri);
+            return value;
+          }
         );
         if (
           owner === current() &&
+          valid?.() &&
           !token.isCancellationRequested &&
           document.version === version
         )

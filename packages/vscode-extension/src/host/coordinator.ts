@@ -9,6 +9,13 @@ import {
 } from './server-analysis.js';
 import {Uri, window, type Disposable} from 'vscode';
 
+import {
+  affected,
+  diskVersion,
+  includesSource,
+  pathKey,
+} from './project-inputs.js';
+import {ProjectWatches} from './project-watches.js';
 import {AnalysisScheduler} from './analysis-scheduler.js';
 import {DocumentTracker, type TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
@@ -86,7 +93,7 @@ export class EditorAnalysisCoordinator implements Disposable {
   private readonly server: ServerAnalysis | undefined;
   private readonly host: ServerHost | undefined;
   private readonly router: ProjectRouter;
-  private deferred = false;
+  private readonly deferredInputs = new Set<string>();
   private readonly lifetime = new AbortController();
   private readonly createSession: (
     options: DiscoveryOptions & {eagerness: 'lazy'}
@@ -138,6 +145,13 @@ export class EditorAnalysisCoordinator implements Disposable {
     this.server =
       options.server &&
       new ServerAnalysis(options.server, acceptance, this.logger);
+    if (this.server)
+      this.server.reconsider = (runtime) => {
+        this.invalidate(runtime, true);
+        runtime.structuralChange = true;
+        runtime.deferred = this.hasDeferred(runtime);
+        if (!runtime.deferred) this.scheduler.schedule(runtime, true);
+      };
     this.registry = new ProjectAssociationRegistry({
       invalidate: (runtime) => this.server?.invalidate(runtime),
       router: options.router,
@@ -170,6 +184,10 @@ export class EditorAnalysisCoordinator implements Disposable {
   }
 
   initialize(): void {
+    if (this.server)
+      this.server.watches = new ProjectWatches((file, structural) =>
+        this.external(file, structural)
+      );
     this.tracker.initialize();
     const active = window.activeTextEditor;
     if (active) {
@@ -193,10 +211,13 @@ export class EditorAnalysisCoordinator implements Disposable {
 
     if (this.server) {
       this.invalidateResidents(true);
-      this.deferred =
-        settings.trigger === 'onSave' &&
-        this.tracker.dirtyDocuments().length > 0;
-      if (!this.deferred) this.scheduleResidents(true);
+      this.deferredInputs.clear();
+      if (settings.trigger === 'onSave')
+        for (const doc of this.tracker.dirtyDocuments())
+          this.deferredInputs.add(doc.uri);
+      for (const runtime of this.runtimes.values())
+        runtime.deferred = this.hasDeferred(runtime);
+      this.scheduleResidents(true);
       return;
     }
     if (
@@ -278,6 +299,7 @@ export class EditorAnalysisCoordinator implements Disposable {
     }
     this.disposed = true;
     this.lifetime.abort();
+    this.server?.watches?.dispose();
     this.activeSubscription.dispose();
     this.tracker.dispose();
     this.invalidateResidents(true);
@@ -296,12 +318,11 @@ export class EditorAnalysisCoordinator implements Disposable {
   private opened(document: TrackedDocument): void {
     this.logger.verbose('document.opened', this.documentFields(document));
     if (this.server) {
-      this.deferred = false;
-      this.invalidateResidents(true);
+      this.reconcile(document);
+      return;
     }
     void this.associate(document).then(() => {
       if (
-        this.deferred ||
         this.disposed ||
         this.tracker.get(Uri.parse(document.uri))?.lifetime !==
           document.lifetime
@@ -316,14 +337,25 @@ export class EditorAnalysisCoordinator implements Disposable {
   private changed(document: TrackedDocument): void {
     this.logger.verbose('document.changed', this.documentFields(document));
     if (this.server) {
-      this.deferred = this.settings.trigger === 'onSave';
-      this.invalidateResidents(this.deferred);
-      if (!this.deferred) {
-        if (this.associations.has(document.uri)) this.scheduleResidents(false);
-        else
-          void this.associate(document).then(() => {
-            if (!this.deferred && !this.disposed) this.scheduleResidents(false);
-          });
+      const defer = this.settings.trigger === 'onSave';
+      if (defer) this.deferredInputs.add(document.uri);
+      for (const runtime of this.runtimes.values()) {
+        if (!runtime.resident || !this.contributes(runtime, document)) continue;
+        this.invalidate(runtime, defer);
+        runtime.deferred = defer;
+        if (!defer) this.scheduler.schedule(runtime, false);
+      }
+      if (!defer && !this.associations.has(document.uri) && isInput(document)) {
+        void this.associate(document).then(() => {
+          const runtime = this.registry.runtimeFor(document);
+          if (
+            runtime &&
+            !runtime.deferred &&
+            !runtime.pending &&
+            !this.disposed
+          )
+            this.scheduler.schedule(runtime, false);
+        });
       }
       return;
     }
@@ -344,14 +376,11 @@ export class EditorAnalysisCoordinator implements Disposable {
 
   private saved(document: TrackedDocument): void {
     this.logger.verbose('document.saved', this.documentFields(document));
-    this.invalidateResidents(true);
     if (this.server) {
-      this.deferred = false;
-      void this.associate(document).then(() => {
-        if (!this.deferred) this.scheduleResidents(true);
-      });
+      this.reconcile(document);
       return;
     }
+    this.invalidateResidents(true);
     this.savedDocuments.set(document.uri, document);
     void this.registry
       .associate(document)
@@ -365,23 +394,76 @@ export class EditorAnalysisCoordinator implements Disposable {
     this.registry.forget(document.uri);
     this.server?.close(document, this.runtimes.values());
     if (previous) previous.stale = true;
-    this.invalidateResidents(true);
     if (this.server) {
-      this.deferred = false;
       if (previous && !previous.openFiles.size) {
+        this.invalidate(previous, true);
         previous.resident = false;
         this.runtimes.delete(previous.association.key);
         void this.scheduler.serialize(() => previous.release()).catch(() => {});
       }
+      this.reconcile(document, true);
+      return;
     }
+    this.invalidateResidents(true);
     this.scheduleResidents(true);
+  }
+
+  private contributes(runtime: ProjectRuntime, doc: TrackedDocument): boolean {
+    return runtime.openFiles.has(doc.uri) || affected(runtime, doc.fileName);
+  }
+
+  /** A tracked open, save or close admits all outstanding deferred changes. */
+  private reconcile(doc: TrackedDocument, closed = false): void {
+    this.deferredInputs.clear();
+    const scheduled = new Set<ProjectRuntime>();
+    for (const runtime of this.runtimes.values()) {
+      const deferred = runtime.deferred;
+      runtime.deferred = false;
+      if (!runtime.resident || (!deferred && !this.contributes(runtime, doc)))
+        continue;
+      this.invalidate(runtime, true);
+      scheduled.add(runtime);
+    }
+    const admit = () => {
+      if (this.disposed) return;
+      if (
+        !closed &&
+        this.tracker.get(Uri.parse(doc.uri))?.lifetime === doc.lifetime
+      ) {
+        const owner = this.registry.runtimeFor(doc);
+        if (owner && !scheduled.has(owner)) {
+          this.invalidate(owner, true);
+          scheduled.add(owner);
+        }
+      }
+      for (const runtime of scheduled) {
+        if (
+          !runtime.resident ||
+          this.runtimes.get(runtime.association.key) !== runtime
+        )
+          continue;
+        if (this.hasDeferred(runtime)) runtime.deferred = true;
+        if (!runtime.deferred && runtime.openFiles.size)
+          this.scheduler.schedule(runtime, true);
+      }
+    };
+    if (closed) admit();
+    else void this.associate(doc).then(admit);
+  }
+
+  private hasDeferred(runtime: ProjectRuntime): boolean {
+    return this.tracker
+      .documents()
+      .some(
+        (doc) =>
+          this.deferredInputs.has(doc.uri) && this.contributes(runtime, doc)
+      );
   }
 
   private async activate(document: TrackedDocument): Promise<void> {
     await this.associate(document);
     if (
       this.disposed ||
-      this.deferred ||
       this.tracker.get(Uri.parse(document.uri))?.lifetime !== document.lifetime
     )
       return;
@@ -389,6 +471,8 @@ export class EditorAnalysisCoordinator implements Disposable {
     if (key) {
       const runtime = this.runtimes.get(key);
       if (runtime) {
+        if (this.server && (runtime.deferred || this.hasDeferred(runtime)))
+          return;
         this.registry.activate(runtime);
         if (!this.server || runtime.stale || !runtime.serverProject) {
           this.scheduler.schedule(runtime, true);
@@ -415,16 +499,41 @@ export class EditorAnalysisCoordinator implements Disposable {
     }
   }
 
+  private invalidate(runtime: ProjectRuntime, stopTimers: boolean): void {
+    runtime.controller?.abort();
+    this.server?.invalidate(runtime);
+    runtime.revision++;
+    if (stopTimers) this.scheduler.cancel(runtime);
+  }
+
   private invalidateResidents(stopTimers: boolean): void {
-    for (const runtime of this.runtimes.values()) {
-      if (!runtime.resident) continue;
-      runtime.controller?.abort();
-      this.server?.invalidate(runtime);
-      runtime.revision++;
-      if (stopTimers) {
-        this.scheduler.cancel(runtime);
-      }
-    }
+    for (const runtime of this.runtimes.values())
+      if (runtime.resident) this.invalidate(runtime, stopTimers);
+  }
+
+  featureGuard(uri: Uri): () => boolean {
+    const doc = this.tracker.get(uri);
+    const runtime = doc && this.registry.runtimeFor(doc);
+    const run = runtime?.acceptedRun;
+    const view = runtime?.serverProject?.current();
+    const revision = runtime?.revision;
+    return () =>
+      !!runtime &&
+      !!doc &&
+      !this.disposed &&
+      runtime.resident &&
+      !runtime.stale &&
+      !runtime.deferred &&
+      runtime.revision === revision &&
+      this.registry.runtimeFor(doc) === runtime &&
+      this.tracker.get(uri)?.lifetime === doc.lifetime &&
+      !!run &&
+      runtime.acceptedRun === run &&
+      !run.controller.signal.aborted &&
+      !!view &&
+      runtime.view === view &&
+      runtime.serverProject?.current() === view &&
+      !!this.host?.current();
   }
 
   async feature<T>(
@@ -439,19 +548,19 @@ export class EditorAnalysisCoordinator implements Disposable {
       !document ||
       !server ||
       this.disposed ||
-      this.deferred ||
       signal.aborted ||
       document.version !== version
     )
       return;
     const runtime = this.registry.runtimeFor(document);
-    if (!runtime?.resident || !isInput(document)) return;
+    if (!runtime?.resident || runtime.deferred || !isInput(document)) return;
+    let valid: (() => boolean) | undefined;
     const revision = runtime.revision;
     this.scheduler.promote(runtime);
     signal = AbortSignal.any([signal, this.lifetime.signal]);
     const work = this.scheduler.serialize(async () => {
       if (
-        this.deferred ||
+        runtime.deferred ||
         this.disposed ||
         signal.aborted ||
         runtime.revision !== revision ||
@@ -460,7 +569,9 @@ export class EditorAnalysisCoordinator implements Disposable {
       )
         return;
       try {
-        return await server.feature(runtime, signal, operation);
+        const value = await server.feature(runtime, signal, operation);
+        valid = this.featureGuard(uri);
+        return value;
       } catch (error) {
         if (
           !signal.aborted &&
@@ -493,7 +604,8 @@ export class EditorAnalysisCoordinator implements Disposable {
     const cancel = () => cancelled.resolve(undefined);
     signal.addEventListener('abort', cancel, {once: true});
     try {
-      return await Promise.race([work, cancelled.promise]);
+      const result = await Promise.race([work, cancelled.promise]);
+      return !signal.aborted && valid?.() ? result : undefined;
     } finally {
       signal.removeEventListener('abort', cancel);
     }
@@ -529,7 +641,7 @@ export class EditorAnalysisCoordinator implements Disposable {
 
   private scheduleResidents(immediate: boolean): void {
     for (const runtime of this.runtimes.values()) {
-      if (runtime.resident) {
+      if (runtime.resident && !runtime.deferred) {
         this.scheduler.schedule(runtime, immediate);
       }
     }
@@ -545,7 +657,7 @@ export class EditorAnalysisCoordinator implements Disposable {
       runtime.revision === revision &&
       runtime.resident &&
       !this.disposed &&
-      !this.deferred &&
+      !runtime.deferred &&
       (!this.host || this.host.current());
 
     await this.registry.makeResident(runtime);
@@ -567,14 +679,14 @@ export class EditorAnalysisCoordinator implements Disposable {
           }
 
           if (selected.key !== runtime.association.key) {
+            this.host.output.clear([uri]);
             this.registry.forget(uri);
             if (!runtime.openFiles.size) {
               runtime.resident = false;
               this.scheduler.cancel(runtime);
               this.runtimes.delete(runtime.association.key);
               await runtime.release();
-            }
-
+            } else this.scheduler.schedule(runtime, true);
             this.opened(document);
             return;
           }
@@ -595,10 +707,57 @@ export class EditorAnalysisCoordinator implements Disposable {
     await this.executor.execute(runtime, this.executionContext());
   }
 
-  refreshProjects(): void {
+  private external(file: string, structural: boolean): void {
     if (!this.server || this.disposed) return;
-    this.invalidateResidents(true);
-    if (!this.deferred) this.scheduleResidents(true);
+    const key = pathKey(file);
+    const tracked = this.tracker
+      .documents()
+      .find((doc) => doc.fileName === file);
+    // Tracked text is synchronized by editor events. Save notifications
+    // must not dispatch another analysis or release deferred edits.
+    if (tracked) return;
+
+    const config = /(^|[\\/])(?:(?:ts|js)config[^\\/]*|package)\.json$/i.test(
+      file
+    );
+    for (const runtime of this.runtimes.values()) {
+      if (!runtime.resident || !runtime.openFiles.size) continue;
+      const inputs = runtime.serverProject?.inputs();
+      const known = inputs && includesSource(inputs, file);
+      const removed = runtime.removedSources.has(file);
+      const parent = inputs?.extendedConfigs.some(
+        (path) => key === pathKey(path) || key === pathKey(path + '.json')
+      );
+      if (key.endsWith('.json') && !known && !parent && !config) continue;
+      // Creation or deletion can change this project's membership even
+      // when another project already includes the path.
+      if (
+        !structural &&
+        !known &&
+        !removed &&
+        !config &&
+        !parent &&
+        !affected(runtime, file)
+      )
+        continue;
+      const accepted = runtime.diskVersions.get(file);
+      if (!runtime.stale && accepted && diskVersion(file) === accepted) {
+        continue;
+      }
+
+      this.invalidate(runtime, false);
+      if (structural || config || parent) runtime.structuralChange = true;
+      if (!config || parent || key === pathKey(inputs?.configFileName ?? '')) {
+        runtime.restoreFiles.add(file);
+        if (known || removed) runtime.externalSources.add(file);
+      }
+      runtime.deferred = this.hasDeferred(runtime);
+      if (runtime.deferred) {
+        this.scheduler.cancel(runtime);
+      } else {
+        this.scheduler.schedule(runtime, false, 'disk');
+      }
+    }
   }
 
   private executionContext(): ProjectRuntimeExecutionContext {

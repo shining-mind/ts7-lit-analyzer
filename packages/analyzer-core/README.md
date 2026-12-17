@@ -42,6 +42,10 @@ try {
 }
 ```
 
+On the server entry point, `ServerProject.inputs()` describes the committed program's source names, roots, configuration and project references. These identities include files outside the template selection. Recheck them after refresh. Inferred projects and ambiguous paths require conservative handling. Pass current contributing text in `expected` and deleted paths in `absent` when opening or refreshing. A synchronization mismatch leaves the committed view and its input evidence intact.
+
+For newly created files, also pass their paths in `verifyRoots`. If an expected path is missing from a configured program, the server client parses its configuration once per candidate to check for new root matches. A match blocks publication until the canonical program contains the expected text.
+
 Use `templates.analyzeFiles(['src/main.ts', 'src/detail.ts'], {signal})` for several consumers in the same project. Both entry points accept an optional abort signal. The batch validates the whole selection before template extraction, prepares the union of lazy component requirements and checks all files against one final generation. A server-backed selection must fit the supplied project scope. File work is bounded during preparation and checking.
 
 Results are immutable and ordered by input. Repeated identical paths share a result. An empty selection leaves the session unchanged. On success, `current()` returns the last input's result and each result can project edits for its own documents. Cancellation, failure and supersession leave prior template publication intact. Registry changes can still make earlier results stale.

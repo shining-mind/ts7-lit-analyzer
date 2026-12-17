@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import type {ProjectContext} from './project-context.js';
+import {suppliedSourceNames, type ProjectContext} from './project-context.js';
 import type {API} from 'typescript/async';
 
 import {mapInBatches} from '../batches.js';
@@ -117,16 +117,16 @@ export class SnapshotFactory {
       }
       assertNotCancelled(options.operation);
       let graphRoots = options.graphRoots;
+      const programFiles = this.context.supplied
+        ? new Set(await suppliedSourceNames(initial.project.program))
+        : undefined;
       if (options.reconcileScope) {
-        const included = new Set<string>(
-          await initial.project.program.getSourceFileNames()
-        );
+        const included =
+          programFiles ??
+          new Set<string>(await initial.project.program.getSourceFileNames());
         graphRoots = graphRoots.filter((fileName) => included.has(fileName));
       }
 
-      const programFiles = this.context.supplied
-        ? new Set<string>(await initial.project.program.getSourceFileNames())
-        : undefined;
       // For a supplied successor, verify project edges once before deriving
       // the narrower consumer graph from the same authoritative program.
       let verified: ModuleGraph | undefined;
@@ -261,7 +261,9 @@ export class SnapshotFactory {
 
   async sourceFiles(snapshot: ProjectSnapshot): Promise<ReadonlySet<string>> {
     const {program} = snapshot.project;
-    const names = await program.getSourceFileNames();
+    const names = this.context.supplied
+      ? await suppliedSourceNames(program)
+      : await program.getSourceFileNames();
     const candidates = names.filter(
       (name) => !name.replaceAll('\\', '/').includes('/node_modules/')
     );

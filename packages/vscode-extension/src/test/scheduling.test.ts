@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {mock} from 'node:test';
 import {Uri} from 'vscode';
 import {
   EditorAnalysisCoordinator,
@@ -16,6 +15,36 @@ const settings: CoordinatorSettings = {
   maxResidentProjects: 1,
   collectTiming: false,
 };
+
+// The Extension Host also owns timers. Replacing global setTimeout can
+// let an unrelated cancellation consume a test timer with the same ID.
+class TestClock {
+  private now = 0;
+  private readonly pending = new Set<{due: number; callback: () => void}>();
+
+  arm(callback: () => void, delay: number) {
+    const entry = {due: this.now + delay, callback};
+    this.pending.add(entry);
+    return () => {
+      this.pending.delete(entry);
+    };
+  }
+
+  tick(elapsed: number) {
+    const end = this.now + elapsed;
+    while (this.pending.size) {
+      const next = [...this.pending].sort((a, b) => a.due - b.due)[0]!;
+      if (next.due > end) {
+        break;
+      }
+      this.now = next.due;
+      this.pending.delete(next);
+      next.callback();
+    }
+    this.now = end;
+  }
+}
+let clock: TestClock;
 
 function pause() {
   const started = Promise.withResolvers<void>();
@@ -90,6 +119,7 @@ async function scheduling() {
     },
   });
 
+  coordinator['scheduler']['arm'] = clock.arm.bind(clock);
   const tracker = coordinator['tracker'];
   tracker['open'].set(document.uri, document);
   coordinator['opened'](document);
@@ -138,8 +168,9 @@ async function scheduling() {
 }
 
 suite('Editor scheduling with a controlled clock', () => {
-  setup(() => mock.timers.enable({apis: ['setTimeout']}));
-  teardown(() => mock.timers.reset());
+  setup(() => {
+    clock = new TestClock();
+  });
 
   for (const late of [[], ['fourth'], ['fourth', 'fifth']]) {
     test(`maximum wait with a blocked queue and ${late.length} late edits`, async () => {
@@ -151,11 +182,11 @@ suite('Editor scheduling with a controlled clock', () => {
 
       try {
         edit('first');
-        mock.timers.tick(190);
+        clock.tick(190);
         edit('second');
-        mock.timers.tick(190);
+        clock.tick(190);
         edit('third');
-        mock.timers.tick(121);
+        clock.tick(121);
         for (const text of late) {
           edit(text);
         }
@@ -165,7 +196,7 @@ suite('Editor scheduling with a controlled clock', () => {
         await scheduler.settled();
         const expected = [late.at(-1) ?? 'third'];
         assert.deepEqual(starts, expected);
-        mock.timers.tick(1000);
+        clock.tick(1000);
         await scheduler.settled();
         assert.deepEqual(starts, expected);
         assert.deepEqual(publications, expected);
@@ -192,22 +223,22 @@ suite('Editor scheduling with a controlled clock', () => {
 
     try {
       edit('first');
-      mock.timers.tick(399);
+      clock.tick(399);
       await scheduler.settled();
       assert.deepEqual(starts, []);
-      mock.timers.tick(1);
+      clock.tick(1);
       await gate.entered;
       edit('next');
-      mock.timers.tick(300);
+      clock.tick(300);
       edit('last');
       gate.release();
       await scheduler.settled();
-      mock.timers.tick(199);
+      clock.tick(199);
       await scheduler.settled();
       assert.deepEqual(starts, ['first']);
       assert.deepEqual(publications, []);
 
-      mock.timers.tick(1);
+      clock.tick(1);
       await scheduler.settled();
       assert.deepEqual(starts, ['first', 'last']);
       assert.deepEqual(publications, ['last']);
@@ -254,7 +285,7 @@ suite('Editor scheduling with a controlled clock', () => {
 
       try {
         edit('obsolete');
-        mock.timers.tick(400);
+        clock.tick(400);
         await gate.entered;
         edit('latest');
         gate.release();
@@ -262,7 +293,7 @@ suite('Editor scheduling with a controlled clock', () => {
         assert.equal(attempts, 2);
         assert.equal(coordinator.snapshot().runtimes[0].error, undefined);
         assert.deepEqual(starts, ['latest']);
-        mock.timers.tick(1000);
+        clock.tick(1000);
         await scheduler.settled();
         assert.deepEqual(publications, ['latest']);
       } finally {
@@ -282,9 +313,9 @@ suite('Editor scheduling with a controlled clock', () => {
 
     try {
       edit('current');
-      mock.timers.tick(400);
+      clock.tick(400);
       await scheduler.settled();
-      mock.timers.tick(1000);
+      clock.tick(1000);
       await scheduler.settled();
       assert.equal(attempts, 1);
       assert.deepEqual(starts, []);
@@ -319,7 +350,7 @@ suite('Editor scheduling with a controlled clock', () => {
         try {
           edit('pending');
           if (state === 'due') {
-            mock.timers.tick(400);
+            clock.tick(400);
           }
 
           if (action === 'save') {
@@ -359,7 +390,7 @@ suite('Editor scheduling with a controlled clock', () => {
             assert.deepEqual(starts, []);
           }
 
-          mock.timers.tick(1000);
+          clock.tick(1000);
           await scheduler.settled();
           if (action === 'onSave') {
             assert.equal(
@@ -405,10 +436,10 @@ suite('Editor scheduling with a controlled clock', () => {
         await scheduling();
 
       async function expectAfter(delay: number, text: string) {
-        mock.timers.tick(delay - 1);
+        clock.tick(delay - 1);
         await scheduler.settled();
         assert.deepEqual(starts, []);
-        mock.timers.tick(1);
+        clock.tick(1);
         await scheduler.settled();
         assert.deepEqual(starts.splice(0), [text]);
         assert.deepEqual(publications.splice(0), [text]);
@@ -422,20 +453,20 @@ suite('Editor scheduling with a controlled clock', () => {
 
         coordinator.updateSettings(settings);
         edit('original debounce');
-        mock.timers.tick(50);
+        clock.tick(50);
         coordinator.updateSettings(next);
         await expectAfter(350, 'original debounce');
 
         coordinator.updateSettings(settings);
         edit('first');
-        mock.timers.tick(250);
+        clock.tick(250);
         coordinator.updateSettings(next);
         edit('original maximum');
         await expectAfter(250, 'original maximum');
 
         coordinator.updateSettings(settings);
         edit('second');
-        mock.timers.tick(50);
+        clock.tick(50);
         coordinator.updateSettings(next);
         edit('new debounce');
         await expectAfter(next.debounceMs, 'new debounce');
@@ -466,7 +497,7 @@ suite('Editor scheduling with a controlled clock', () => {
       try {
         void scheduler.serialize(queue.wait);
         edit('current');
-        mock.timers.tick(400);
+        clock.tick(400);
         const before = coordinator.snapshot();
         coordinator.updateSettings(next);
         assert.deepEqual(coordinator.snapshot(), before);
@@ -475,7 +506,7 @@ suite('Editor scheduling with a controlled clock', () => {
         coordinator.updateSettings(settings);
         run.release();
         await scheduler.settled();
-        mock.timers.tick(1000);
+        clock.tick(1000);
         await scheduler.settled();
         assert.deepEqual(starts, ['current']);
         assert.deepEqual(publications, ['current']);
@@ -511,7 +542,7 @@ suite('Editor scheduling with a controlled clock', () => {
         trigger: 'onSave',
       });
 
-      mock.timers.tick(1000);
+      clock.tick(1000);
       await coordinator.idle();
       assert.deepEqual(starts, []);
 
@@ -551,9 +582,9 @@ suite('Editor scheduling with a controlled clock', () => {
 
     try {
       edit('first');
-      mock.timers.tick(250);
+      clock.tick(250);
       edit('current');
-      mock.timers.tick(100);
+      clock.tick(100);
       assert.equal(
         await coordinator.feature(uri, 2, new AbortController().signal, read),
         undefined
@@ -562,10 +593,10 @@ suite('Editor scheduling with a controlled clock', () => {
         await coordinator.feature(uri, 3, AbortSignal.abort(), read),
         undefined
       );
-      mock.timers.tick(149);
+      clock.tick(149);
       await scheduler.settled();
       assert.deepEqual(starts, []);
-      mock.timers.tick(1);
+      clock.tick(1);
       await scheduler.settled();
       assert.deepEqual(starts, ['current']);
     } finally {
@@ -586,7 +617,7 @@ suite('Editor scheduling with a controlled clock', () => {
       try {
         edit('current');
         if (due) {
-          mock.timers.tick(400);
+          clock.tick(400);
         }
 
         const runtime = coordinator['registry'].runtimes.get(project.id)!;
@@ -606,7 +637,7 @@ suite('Editor scheduling with a controlled clock', () => {
         assert.deepEqual(starts, []);
         gate.release();
         assert.equal(await live, 'current');
-        mock.timers.tick(1000);
+        clock.tick(1000);
         await scheduler.settled();
         assert.deepEqual(starts, ['current']);
         assert.deepEqual(publications, ['current']);
@@ -617,4 +648,223 @@ suite('Editor scheduling with a controlled clock', () => {
       }
     });
   }
+});
+
+suite('Selective editor invalidation', () => {
+  setup(() => {
+    clock = new TestClock();
+  });
+
+  const shared = '/shared/registration.ts';
+  const other = '/independent/b.ts';
+  const inputs = {
+    configFileName: '/app/tsconfig.json',
+    sources: ['/app/app.ts', shared, '/ambient/global.d.ts'],
+    roots: ['/app/app.ts', shared],
+    references: ['/lib'],
+    extendedConfigs: ['/config/base.json'],
+  };
+
+  async function isolated() {
+    const controls = await scheduling();
+    const {coordinator} = controls;
+    const runtime = coordinator['registry'].runtimes.get(project.id)!;
+    runtime.serverProject!.inputs = () => inputs;
+    function change(fileName: string) {
+      const tracker = coordinator['tracker'];
+      const uri = Uri.file(fileName).toString(true);
+      const previous = tracker['open'].get(uri);
+      const doc = {
+        fileName,
+        uri,
+        text: 'changed',
+        version: (previous?.version ?? 0) + 1,
+        lifetime: previous?.lifetime ?? Symbol(),
+        isDirty: true,
+      };
+      tracker['open'].set(uri, doc);
+      tracker['dirty'].set(uri, doc);
+      coordinator['changed'](doc);
+      return doc;
+    }
+    return {...controls, runtime, change};
+  }
+
+  test('an excluded edit preserves the deadline, an admitted run and its feature guard', async () => {
+    const {coordinator, runtime, edit, starts, publications, scheduler, uri} =
+      await isolated();
+    const tracker = coordinator['tracker'];
+    const otherDoc = {
+      uri: Uri.file(other).toString(true),
+      fileName: other,
+      text: 'other',
+      isDirty: true,
+      version: 1,
+      lifetime: Symbol(),
+    };
+    const key = 'independent';
+    const separate = new ProjectRuntime({
+      key,
+      kind: 'configured',
+      currentDirectory: '/independent',
+    });
+    separate.resident = false;
+    coordinator['registry'].runtimes.set(key, separate);
+    coordinator['registry'].associations.set(otherDoc.uri, key);
+    function change() {
+      const doc = {...otherDoc, version: ++otherDoc.version};
+      tracker['open'].set(doc.uri, doc);
+      coordinator['changed'](doc);
+    }
+    const gate = pause();
+    try {
+      edit('due');
+      clock.tick(250);
+      const pending = runtime.pending;
+      change();
+      assert.equal(runtime.pending, pending);
+      const check = runtime.serverProject!.templates.analyzeFile;
+      runtime.serverProject!.templates.analyzeFile = async (...args) => {
+        await gate.wait();
+        return check(...args);
+      };
+      clock.tick(150);
+      await gate.entered;
+      const run = runtime.controller!;
+      change();
+      assert.ok(!run.signal.aborted);
+      gate.release();
+      await scheduler.settled();
+      assert.deepEqual(starts, ['due']);
+      assert.deepEqual(publications, ['due']);
+      const valid = coordinator.featureGuard(uri);
+      change();
+      assert.ok(valid());
+      edit('newer');
+      assert.ok(!valid());
+      assert.equal(separate.resident, false);
+    } finally {
+      gate.release();
+      await coordinator.dispose();
+    }
+  });
+
+  test('onSave defers possible contributors and a disk event cannot promote them', async () => {
+    const {coordinator, runtime, change, starts, uri} = await isolated();
+    try {
+      coordinator.updateSettings({...settings, trigger: 'onSave'});
+      await coordinator.idle();
+      starts.length = 0;
+      const current = runtime.acceptedRun;
+      change(other);
+      assert.equal(runtime.acceptedRun, current);
+      assert.equal(
+        await coordinator.feature(
+          uri,
+          1,
+          new AbortController().signal,
+          async () => 42
+        ),
+        42
+      );
+      change(shared);
+      change('/ambient/global.d.ts');
+      coordinator['external']('/lib/counter.ts', false);
+      assert.ok(runtime.stale && runtime.deferred);
+      clock.tick(1000);
+      await coordinator.idle();
+      assert.equal(
+        await coordinator.feature(
+          uri,
+          1,
+          new AbortController().signal,
+          async () => 42
+        ),
+        undefined
+      );
+      assert.deepEqual(starts, []);
+      coordinator['saved'](coordinator['tracker'].get(uri)!);
+      await coordinator.idle();
+      assert.deepEqual(starts, ['initial']);
+      assert.ok(!runtime.deferred);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  test('a creation known to another resident revalidates the old exclusion', async () => {
+    const {coordinator, runtime, uri} = await isolated();
+    const file = '/app/new-registration.ts';
+    const second = new ProjectRuntime({
+      key: 'second',
+      kind: 'configured',
+      currentDirectory: '/independent',
+    });
+    second.openFiles.add(Uri.file(other).toString(true));
+    second.serverProject = candidate();
+    second.serverProject.inputs = () => ({
+      configFileName: '/independent/tsconfig.json',
+      roots: [other, file],
+      sources: [other, file],
+      references: [],
+      extendedConfigs: [],
+    });
+    coordinator['registry'].runtimes.set(second.association.key, second);
+
+    try {
+      const current = coordinator.featureGuard(uri);
+      coordinator['external'](file, false);
+      assert.ok(current());
+      assert.equal(runtime.pending, undefined);
+      assert.ok(second.pending);
+
+      coordinator['external'](file, true);
+      assert.ok(runtime.stale);
+      assert.ok(!current());
+      assert.ok(runtime.structuralChange);
+      assert.ok(runtime.restoreFiles.has(file));
+      assert.ok(runtime.pending);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  test('coalesces repeated disk notifications and drops callbacks on eviction', async () => {
+    const {coordinator, runtime, starts} = await isolated();
+    try {
+      coordinator['external'](other, false);
+      assert.equal(runtime.pending, undefined);
+      coordinator['external'](shared, false);
+      const request = runtime.pending;
+      assert.ok(request);
+      coordinator['external'](shared, true);
+      assert.equal(runtime.pending, request);
+      assert.ok(runtime.stale);
+      clock.tick(74);
+      assert.deepEqual(starts, []);
+      clock.tick(1);
+      await coordinator.idle();
+      assert.deepEqual(starts, ['initial']);
+      let releases = 0;
+      runtime.watches = {
+        dispose() {
+          releases++;
+        },
+      };
+      coordinator['external']('/config/base.json', false);
+      assert.ok(runtime.structuralChange);
+      runtime.resident = false;
+      coordinator['scheduler'].cancel(runtime);
+      await runtime.release();
+      coordinator['external'](shared, true);
+      clock.tick(500);
+      await coordinator.idle();
+      assert.equal(releases, 1);
+      assert.deepEqual(starts, ['initial']);
+      assert.equal(runtime.restoreFiles.size, 0);
+      assert.ok(runtime.reactivating);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
 });
