@@ -99,15 +99,7 @@ export async function activate(
     });
   }
 
-  const configs = workspace.createFileSystemWatcher(
-    '**/{tsconfig,jsconfig}*.json'
-  );
-  const refresh = () => coordinator?.refreshProjects();
   const subscriptions = [
-    configs,
-    configs.onDidChange(refresh),
-    configs.onDidCreate(refresh),
-    configs.onDidDelete(refresh),
     window.onDidChangeActiveTextEditor(() => owner?.resume()),
     workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('ts7LitAnalyzer')) {

@@ -22,7 +22,7 @@
     "test:discovery": "pnpm --dir tests/fixtures/webcomponents install --frozen-lockfile && pnpm --filter @ts7-lit-analyzer/cem-analyzer-ts7 test && node --test tests/discovery-integration.test.ts tests/discovery-eager-compatibility.test.ts tests/discovery-prefilter-equivalence.test.ts tests/discovery-lazy-integration.test.ts",
     "test:registry": "pnpm --dir tests/fixtures/webcomponents install --frozen-lockfile && pnpm --filter @ts7-lit-analyzer/analyzer-core... build && node --test tests/registry-integration.test.ts",
     "test:packaging": "node --test tests/packaging.test.ts && pnpm --filter ts7-lit-extension test:vsix",
-    "test:e2e": "pnpm test:vscode && pnpm --filter ts7-lit-extension test:probe && pnpm test:parity",
+    "test:e2e": "pnpm test:vscode && pnpm --filter ts7-lit-extension test:probe && pnpm test:parity && node packages/vscode-extension/fixtures/native-preview/run.mjs --selective",
     "test:vscode": "pnpm --filter ts7-lit-extension run test:vscode",
     "test:parity": "node --test tests/cli-vscode-parity.test.ts"
   },

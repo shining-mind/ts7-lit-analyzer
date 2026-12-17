@@ -18,6 +18,23 @@ import type {SnapshotSemantics} from '../semantics/snapshot-semantics.js';
 import {OperationQueue} from './operation-queue.js';
 import {SnapshotRetention} from './snapshot-retention.js';
 
+// A Program belongs to a single canonical snapshot. Admission, incremental
+// verification and discovery need exactly the same membership evidence.
+const membership = new WeakMap<Program, readonly string[]>();
+
+export async function suppliedSourceNames(
+  program: Program
+): Promise<readonly string[]> {
+  const cached = membership.get(program);
+  if (cached) {
+    return cached;
+  }
+
+  const names = Object.freeze([...(await program.getSourceFileNames())]);
+  membership.set(program, names);
+  return names;
+}
+
 /** The owner acquires and validates a canonical program on the mutation queue. */
 export interface SuppliedProgram extends ProjectSnapshot {
   scope: readonly string[];

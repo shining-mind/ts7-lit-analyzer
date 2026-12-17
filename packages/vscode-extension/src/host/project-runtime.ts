@@ -4,7 +4,10 @@ import {
   type RegistryView,
 } from '@ts7-lit-analyzer/analyzer-core';
 
-import type {ServerProject} from '@ts7-lit-analyzer/analyzer-core/server';
+import type {
+  ServerProject,
+  ServerProjectInputs,
+} from '@ts7-lit-analyzer/analyzer-core/server';
 import type {CoverageSummary} from './coverage.js';
 import type {DocumentTracker, TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
@@ -13,8 +16,8 @@ import type {AnalysisRun} from './run-acceptance.js';
 
 export interface PendingAnalysis {
   due: boolean;
-  debounceTimer?: ReturnType<typeof setTimeout>;
-  maxWaitTimer?: ReturnType<typeof setTimeout>;
+  cancelDebounce?: () => void;
+  cancelMaxWait?: () => void;
 }
 
 export interface AcceptedRunResult {
@@ -46,12 +49,29 @@ export class ProjectRuntime {
   readonly openFiles = new Set<string>();
   session: LazyRegistrySession | undefined;
   serverProject: ServerProject | undefined;
+  candidateInputs: ServerProjectInputs | undefined;
+  reactivating = false;
+  watches: {dispose(): void} | undefined;
+  readonly removedSources = new Set<string>();
+  readonly externalSources = new Set<string>();
+  deferred = false;
+  structuralChange = false;
+  diskVersions = new Map<string, string>();
   readonly restoreFiles = new Set<string>();
   acceptedRun: AnalysisRun | undefined;
   coverage: CoverageSummary | undefined;
 
   async release(): Promise<void> {
+    this.reactivating = true;
+    this.candidateInputs = undefined;
+    this.watches?.dispose();
+    this.watches = undefined;
+    this.removedSources.clear();
+    this.diskVersions.clear();
+    this.externalSources.clear();
     this.coverage = undefined;
+    this.restoreFiles.clear();
+    this.structuralChange = false;
     this.view = undefined;
     await this.releaseSession();
   }

@@ -44,6 +44,7 @@ for (const name of [
                 'export class MarkdownString {}',
                 'export class Position {}',
                 'export class Range {}',
+                'export class RelativePattern {}',
                 'export class Uri {}',
                 'export class TabInputText {}',
               ].join('\n'),

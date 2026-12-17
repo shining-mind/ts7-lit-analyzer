@@ -13,7 +13,7 @@ import type {
 import {ServerSynchronizationError} from './types.js';
 import {createSourceValidator} from './synchronization.js';
 import {openPipe} from './pipe.js';
-import {prepareProject} from './project.js';
+import {prepareProject, captureInputs} from './project.js';
 
 export {ServerSynchronizationError} from './types.js';
 
@@ -21,6 +21,7 @@ export type {
   ServerConnection,
   ServerProject,
   ServerProjectOptions,
+  ServerProjectInputs,
   ServerProjectAssociation,
 } from './types.js';
 
@@ -128,6 +129,11 @@ class ServerConnectionImpl implements ServerConnection {
   ): (base?: Snapshot) => Promise<SuppliedProgram> {
     const scope = [...new Set(files)];
     const expected = new Map(options?.expected);
+    const rootCheck = options?.verifyRoots && {
+      files: new Set(options.verifyRoots),
+      client: this.client,
+    };
+    const absent = new Set(options?.absent);
     const collectTiming = options?.collectTiming;
     const assertCurrent = () => {
       this.check(signal);
@@ -142,8 +148,17 @@ class ServerConnectionImpl implements ServerConnection {
       assertCurrent();
       const [first] = scope;
       if (!first) throw new Error('A server project requires a source file.');
+      const prior = options?.ensureProgram
+        ? base
+            ?.getProjects()
+            .find(
+              (candidate) => this.association(candidate).id === association.id
+            )
+        : undefined;
       const snapshot = await this.client.getCurrentLanguageServerSnapshot(
-        undefined,
+        options?.ensureProgram
+          ? {ensurePrograms: prior ? [prior.id] : true}
+          : undefined,
         base
       );
       try {
@@ -167,12 +182,25 @@ class ServerConnectionImpl implements ServerConnection {
           if (other?.id !== project.id)
             throw new Error('Server project association changed.');
         }
+        const candidate = await captureInputs(project);
+        assertCurrent();
+        const extra = await options?.inspectInputs?.(candidate);
+        assertCurrent();
+
+        for (const [file, text] of extra ?? []) {
+          if (expected.has(file) || absent.has(file)) continue;
+          if (text === undefined) absent.add(file);
+          else expected.set(file, text);
+        }
         const validate = createSourceValidator(
           project,
           base?.getProject(project.id),
           scope,
           expected,
-          assertCurrent
+          absent,
+          candidate,
+          assertCurrent,
+          rootCheck
         );
         await validate();
         assertCurrent();

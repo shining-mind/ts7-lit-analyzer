@@ -18,6 +18,7 @@ import {getAffectedModuleFiles} from '../graph/module-graph.js';
 import type {ComponentRegistry} from '../registry/component-registry.js';
 import type {RegistrationIndex} from '../registry/registration-index.js';
 import type {DiscoverySnapshot} from './snapshot-factory.js';
+import {suppliedSourceNames} from './project-context.js';
 import {assertNotCancelled} from './operations.js';
 
 function localModule(source: SourceFile): boolean {
@@ -71,8 +72,8 @@ export async function changedInputs(
   )
     return undefined;
 
-  const oldNames = new Set<string>(await before.program.getSourceFileNames());
-  const newNames = new Set<string>(await after.program.getSourceFileNames());
+  const oldNames = new Set<string>(await suppliedSourceNames(before.program));
+  const newNames = new Set<string>(await suppliedSourceNames(after.program));
   const names = [...new Set([...oldNames, ...newNames])];
   const changes = await mapInBatches(names, 64, async (file) => {
     assertNotCancelled(options);

@@ -451,6 +451,50 @@ for (const missing of [
   });
 }
 
+test('a newly matched root cannot be excluded by a lagging canonical program', async (t) => {
+  const {api, connection, sources, acquire, reads} = await fixture(t);
+  sources.set(appConfig, JSON.stringify({include: ['*.ts']}));
+  const association = (await connection.defaultProject(app))!;
+  const project = await connection.openProject(association, [app]);
+  const prior = project.inputs();
+  const stale = await acquire();
+  const dispose = t.mock.method(stale, 'dispose');
+  const added = '/app/new-registration.ts';
+  const text = 'interface Window { ready: boolean }';
+  sources.set(added, text);
+  const parse = t.mock.method(api, 'parseConfigFile', async (file: string) => {
+    assert.equal(file, appConfig);
+    const snapshot = await acquire();
+    try {
+      return (await snapshot.getDefaultProjectForFile(app))!.parsedCommandLine;
+    } finally {
+      await snapshot.dispose();
+    }
+  });
+  const options = {
+    expected: new Map([[added, text]]),
+    verifyRoots: new Set([added]),
+  };
+  reads.mock.mockImplementationOnce(async () => stale);
+  await assert.rejects(
+    connection.refreshProject(project, [app], undefined, options),
+    ServerSynchronizationError
+  );
+  assert.equal(dispose.mock.callCount(), 1);
+  assert.equal(project.inputs(), prior);
+
+  await connection.refreshProject(project, [app], undefined, options);
+  assert.equal(await project.sourceText(added), text);
+  assert.equal(parse.mock.callCount(), 1);
+
+  await connection.refreshProject(project, [app], undefined, {
+    expected: new Map([[second, sources.get(second)!]]),
+    verifyRoots: new Set([second]),
+  });
+  assert.equal(parse.mock.callCount(), 2);
+  assert.equal(await project.sourceText(second), undefined);
+});
+
 test('a tracked global root cannot silently disappear from an unchanged include pattern', async (t) => {
   const {connection, sources} = await fixture(t);
   const global = '/app/augment.d.ts';
@@ -771,3 +815,100 @@ for (const operation of ['batch', 'completion']) {
     assert.equal(publish.mock.callCount(), 1);
   });
 }
+
+test('committed input evidence covers unselected files and survives rejected external updates', async (t) => {
+  const {connection, sources, reads} = await fixture(t);
+  const global = '/app/global.d.ts';
+  sources.set(global, 'interface Window { statusFlag: boolean }');
+  sources.set(
+    appConfig,
+    JSON.stringify({include: ['*.ts'], references: [{path: '../lib'}]})
+  );
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const project = await connection.openProject(association, [app]);
+  const prior = project.inputs()!;
+  assert.equal(prior.configFileName, appConfig);
+  assert.ok(prior.sources.includes(component));
+  assert.ok(prior.sources.includes('/app/node_modules/widget/index.d.ts'));
+  assert.ok(prior.roots.includes(global));
+  assert.ok(prior.references.some((path) => path.startsWith('/lib')));
+  assert.ok(!prior.sources.includes(second));
+  assert.ok(Object.isFrozen(prior.sources));
+  const absent = new Set([global]);
+  await assert.rejects(
+    connection.refreshProject(project, [app], undefined, {absent}),
+    ServerSynchronizationError
+  );
+  assert.equal(project.inputs(), prior);
+  const signal = AbortSignal.abort();
+  await assert.rejects(connection.refreshProject(project, [app], signal), {
+    name: 'AbortError',
+  });
+  assert.equal(project.inputs(), prior);
+  sources.delete(global);
+  const [initial, base] = reads.mock.calls.at(-1)!.arguments;
+  assert.equal(initial, undefined);
+  assert.ok(base);
+  const native = base
+    .getProjects()
+    .find((project) => project.configFileName === appConfig);
+  assert.ok(native);
+  const id = native.id;
+  await connection.refreshProject(project, [app], undefined, {
+    absent,
+    ensureProgram: true,
+  });
+  assert.deepEqual(reads.mock.calls.at(-1)!.arguments[0], {
+    ensurePrograms: [id],
+  });
+  assert.ok(!project.inputs()?.sources.includes(global));
+  assert.notEqual(project.inputs(), prior);
+  sources.set(global, 'interface Window { statusFlag: string }');
+  await connection.refreshProject(project, [app], undefined, {
+    expected: new Map([[global, '\uFEFF' + sources.get(global)!]]),
+  });
+  assert.ok(project.inputs()?.sources.includes(global));
+  await project.dispose();
+  assert.equal(project.inputs(), undefined);
+  const inferred = await connection.defaultProject(loose);
+  assert.ok(inferred);
+  assert.equal(
+    (await connection.openProject(inferred, [loose])).inputs()?.configFileName,
+    undefined
+  );
+});
+
+test('extended configuration evidence and source expectations share the candidate lease', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const base = '/app/shared.json';
+  sources.set(base, '{"compilerOptions":{"strict":true}}');
+  sources.set(
+    appConfig,
+    JSON.stringify({extends: './shared.json', files: ['app.ts']})
+  );
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const session = await connection.openProject(association, [app]);
+  const prior = session.inputs();
+  assert.ok(prior?.extendedConfigs.includes(base));
+  const text = '{"compilerOptions":{"strict":false}}';
+  const expected = new Map([[base, text]]);
+  await assert.rejects(
+    connection.refreshProject(session, [app], undefined, {expected}),
+    ServerSynchronizationError
+  );
+  assert.equal(session.inputs(), prior);
+  sources.set(base, text);
+  await connection.refreshProject(session, [app], undefined, {expected});
+  assert.notEqual(session.inputs(), prior);
+  await assert.rejects(
+    connection.refreshProject(session, [app], undefined, {
+      async inspectInputs(inputs) {
+        assert.ok(inputs.sources.includes(app));
+        return new Map([[component, 'newer dependency']]);
+      },
+    }),
+    ServerSynchronizationError
+  );
+});
