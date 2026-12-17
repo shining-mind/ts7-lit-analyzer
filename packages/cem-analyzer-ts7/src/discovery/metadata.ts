@@ -225,6 +225,14 @@ async function mergeComponent(
     mergeUnique(fragment.events, documentation?.events ?? []),
     ...baseDocumentation.map((base) => base.events)
   );
+  const dispatches = [
+    ...(documentation?.eventDispatches ?? []),
+    ...baseDocumentation.flatMap((base) => base.eventDispatches),
+  ];
+  if (dispatches.length) {
+    component.eventDispatches = dispatches;
+  }
+
   declaration.slots = mergeNamed(
     mergeUnique(documentation?.slots ?? []),
     ...baseDocumentation.map((base) => base.slots)

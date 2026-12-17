@@ -33,6 +33,8 @@ export interface DeclarationEvidence {
   id: string;
   fileName: string;
   range: SourceRange;
+  /** Original UTF-16 span of a declared identifier within the full declaration. */
+  identifierRange?: SourceRange;
   exportName?: string;
   package?: PackageIdentity;
 }
@@ -116,6 +118,13 @@ export function markAnalysisIncomplete(
   analysis.incomplete |= capabilities;
 }
 
+/** The new expression passed to this.dispatchEvent. Resolve its type on the current snapshot. */
+export interface EventDispatchEvidence {
+  name: string;
+  fileName: string;
+  range: SourceRange;
+}
+
 export interface MemberSemantics {
   memberName: string;
   declaration: DeclarationEvidence;
@@ -143,6 +152,7 @@ export interface WebComponentRecord {
   members: MemberSemantics[];
   analysis: ComponentAnalysis;
   documentationEvidence?: DocumentationEvidence[];
+  eventDispatches?: EventDispatchEvidence[];
   memberConfigurations?: MemberConfiguration[];
   consumerProvenance?: ConsumerProvenance[];
 }

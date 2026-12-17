@@ -192,6 +192,9 @@ export function isUnaffected(
 ): boolean {
   return (
     !affectedFiles.has(component.declarationEvidence.fileName) &&
+    !component.eventDispatches?.some((entry) =>
+      affectedFiles.has(entry.fileName)
+    ) &&
     !component.memberConfigurations?.some((entry) =>
       affectedFiles.has(entry.fileName)
     ) &&

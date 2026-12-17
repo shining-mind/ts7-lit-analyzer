@@ -10,6 +10,7 @@ import {
 } from 'typescript/async';
 import {
   getJSDocTags,
+  isIdentifier,
   SyntaxKind,
   type Declaration,
   type ModifiersBase,
@@ -28,10 +29,14 @@ export function createDeclarationEvidence(
   exportName?: string
 ): DeclarationEvidence {
   const fileName = declaration.getSourceFile().fileName;
+  const name = (declaration as Node & {name?: Node}).name;
   return {
     id: `${fileName}#${qualifiedName}`,
     fileName,
     range: {start: declaration.getStart(), end: declaration.end},
+    ...(name && isIdentifier(name)
+      ? {identifierRange: {start: name.getStart(), end: name.end}}
+      : {}),
     ...(exportName ? {exportName} : {}),
   };
 }
