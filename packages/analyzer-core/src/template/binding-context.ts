@@ -99,6 +99,19 @@ export class BindingContext {
     return type && !type.isErrorType() ? type : undefined;
   }
 
+  async dispatchType(
+    fileName: string,
+    range: SourceRange
+  ): Promise<Type | undefined> {
+    this.assertCurrent();
+    const node = await this.access.expressionNode(fileName, range);
+    if (!node) {
+      return undefined;
+    }
+
+    return this.checker.getTypeAtLocation(node);
+  }
+
   async member(reference: SemanticReference): Promise<Type> {
     this.assertCurrent();
     return this.access.resolveType(reference);

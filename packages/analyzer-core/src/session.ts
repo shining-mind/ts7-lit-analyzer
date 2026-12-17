@@ -1,3 +1,4 @@
+import {releaseResults} from './template/current-results.js';
 import {projectContext} from './project-context.js';
 import {resolve} from 'node:path';
 import {API} from 'typescript/async';
@@ -426,6 +427,7 @@ class RegistrySessionImpl implements LazyRegistrySession {
 
   dispose(): Promise<void> {
     this.disposed = true;
+    releaseResults(this);
     return this[projectContext].dispose();
   }
 

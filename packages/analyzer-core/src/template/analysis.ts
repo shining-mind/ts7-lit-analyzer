@@ -1,3 +1,13 @@
+import {markupPosition, type MarkupPosition} from './markup-position.js';
+import {
+  completeMarkup,
+  markupDefinition,
+  markupHover,
+  type MarkupCompletion,
+  type MarkupHover,
+} from './markup-features.js';
+import type {SemanticInput} from './semantics/context.js';
+import {CurrentResults} from './current-results.js';
 import {contextFor} from '../project-context.js';
 import {
   BindingContext,
@@ -73,6 +83,21 @@ export interface PropertyDefinition {
 }
 
 export interface TemplateAnalysisSession {
+  complete(
+    fileName: string,
+    position: number,
+    options?: DiscoveryOperationOptions
+  ): Promise<readonly MarkupCompletion[]>;
+  hover(
+    fileName: string,
+    position: number,
+    options?: DiscoveryOperationOptions
+  ): Promise<MarkupHover | undefined>;
+  definition(
+    fileName: string,
+    position: number,
+    options?: DiscoveryOperationOptions
+  ): Promise<PropertyDefinition | undefined>;
   /** Map one virtual batch to original UTF-16 ranges without changing the source. */
   projectEdits(
     result: TemplateAnalysisResult,
@@ -142,7 +167,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   private readonly published = new WeakSet<TemplateAnalysisResult>();
   private readonly registry: RegistrySession;
   private readonly cache: TemplateDocumentsCache;
-  private currentResult: TemplateAnalysisResult | undefined;
+  private readonly results: CurrentResults;
 
   constructor(
     registry: RegistrySession,
@@ -151,11 +176,12 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   ) {
     this.policy = new RulePolicy(definitions, options);
     this.registry = registry;
+    this.results = new CurrentResults(registry);
     this.cache = new TemplateDocumentsCache(options);
   }
 
   current(): TemplateAnalysisResult | undefined {
-    return this.currentResult;
+    return this.results.last();
   }
 
   async projectEdits(
@@ -293,7 +319,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         this.published.add(result);
       }
 
-      this.currentResult = ordered.at(-1);
+      this.results.publish(view, ordered);
       return Object.freeze(ordered);
     });
   }
@@ -403,17 +429,100 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options?: DiscoveryOperationOptions
   ): Promise<TemplateAnalysisResult> {
     throwIfCancelled(options);
-    const current = this.currentResult;
-    const view = this.registry.current();
-    if (
-      current?.fileName === fileName &&
-      view?.project.id === current.projectId &&
-      view.snapshotId === current.snapshotId &&
-      view.generation === current.generation
-    ) {
+    const current = this.results.get(fileName);
+    if (current) {
       return Promise.resolve(current);
     }
     return this.analyzeFile(fileName, options);
+  }
+
+  async complete(
+    fileName: string,
+    offset: number,
+    options?: DiscoveryOperationOptions
+  ) {
+    return (
+      (await this.query(fileName, offset, options, completeMarkup, true)) ?? []
+    );
+  }
+
+  hover(fileName: string, offset: number, options?: DiscoveryOperationOptions) {
+    return this.query(fileName, offset, options, markupHover);
+  }
+
+  definition(
+    fileName: string,
+    offset: number,
+    options?: DiscoveryOperationOptions
+  ) {
+    return this.query(fileName, offset, options, markupDefinition);
+  }
+
+  private async query<T>(
+    fileName: string,
+    offset: number,
+    options: DiscoveryOperationOptions | undefined,
+    operation: (
+      position: MarkupPosition,
+      input: SemanticInput
+    ) => T | Promise<T>,
+    completion = false
+  ): Promise<T | undefined> {
+    const result = await this.analysisForFile(fileName, options);
+    throwIfCancelled(options);
+    let view = assertAnalysisView(this.registry, result);
+    const position = markupPosition(result, offset, completion);
+    if (!position) {
+      return;
+    }
+    const tag =
+      position.kind === 'value' && position.name === 'slot'
+        ? position.parent
+        : position.tagName;
+    const receiver =
+      tag && position.kind !== 'tag' ? view.byTagName(tag) : undefined;
+    if (
+      receiver &&
+      this.registry.eagerness === 'lazy' &&
+      capabilityStatus(receiver, AnalysisCapability.semantics) ===
+        'not-collected'
+    ) {
+      const enriched = await (this.registry as LazyRegistrySession).enrich(
+        [receiver.declarationEvidence.id],
+        forEnrichment(view.generation, options)
+      );
+      throwIfCancelled(options);
+      if (
+        enriched.project.id !== view.project.id ||
+        enriched.snapshotId !== view.snapshotId ||
+        this.registry.current() !== enriched
+      ) {
+        throw new Error('Template feature was superseded during enrichment.');
+      }
+      view = enriched;
+    }
+
+    const value = await contextFor(this.registry).read(view, async (access) => {
+      const checks = new BindingContext(
+        access,
+        view.project.currentDirectory,
+        fileName,
+        options
+      );
+      const answer = await operation(position, {
+        checks,
+        view,
+        registry: this.registry,
+        options,
+      });
+      checks.assertCurrent();
+      return answer;
+    });
+    throwIfCancelled(options);
+    if (this.registry.current() !== view) {
+      throw new Error('Template feature was superseded.');
+    }
+    return deepFreeze(value);
   }
 
   async completeProperties(

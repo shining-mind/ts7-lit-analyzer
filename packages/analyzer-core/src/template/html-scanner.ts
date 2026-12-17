@@ -15,6 +15,18 @@ export interface HtmlPropertyNameContext {
   attributeNames: readonly string[];
 }
 
+export interface MarkupToken {
+  kind: 'tag' | 'binding' | 'value';
+  tagName: string;
+  startTagStart: number;
+  start: number;
+  end: number;
+  name: string;
+  modifier: string;
+  quote?: string;
+  assigned: readonly string[];
+}
+
 type HtmlState =
   | 'text'
   | 'comment'
@@ -82,6 +94,112 @@ export class HtmlScanner {
           ? this.position
           : this.attributeValueStart,
       ...(this.quote ? {quote: this.quote} : {}),
+    };
+  }
+
+  /** Scan to the cursor with full lookahead so a partial delimiter stays in context. */
+  tokenAt(text: string, position: number): MarkupToken | undefined {
+    for (let index = 0; index < position; index++) {
+      this.writeCharacter(text[index]!, text.slice(index + 1));
+    }
+
+    const suffix = text.slice(position);
+    if (
+      this.state === 'tag-name' ||
+      (this.state === 'text' &&
+        text[position - 1] === '<' &&
+        !/^[!?/]/.test(suffix)) ||
+      (this.state === 'end-tag' &&
+        this.startTagStart >= 0 &&
+        text.startsWith('</', this.startTagStart) &&
+        /^<\/[\w:-]*$/.test(text.slice(this.startTagStart, position)))
+    ) {
+      const start =
+        this.state === 'text'
+          ? position
+          : this.startTagStart + (this.state === 'end-tag' ? 2 : 1);
+      const end = position + (/^[\w.:-]*/.exec(suffix)?.[0].length ?? 0);
+      const name = text.slice(start, end).toLowerCase();
+      return {
+        kind: 'tag',
+        tagName: name,
+        startTagStart: this.startTagStart,
+        start,
+        end,
+        name,
+        modifier: '',
+        assigned: [],
+      };
+    }
+    const value = this.attributeValueContext();
+    if (value) {
+      if (/^[.?@]/.test(value.name)) {
+        return;
+      }
+      const stop = value.quote
+        ? suffix.indexOf(value.quote)
+        : suffix.search(/[\s>]|\/(?=>)/);
+      if (
+        stop < 0 ||
+        (!value.quote &&
+          /["'<=`]/.test(text.slice(value.valueStart, position + stop)))
+      ) {
+        return;
+      }
+      return {
+        kind: 'value',
+        tagName: value.tagName.toLowerCase(),
+        name: value.name.toLowerCase(),
+        modifier: '',
+        startTagStart: value.startTagStart,
+        start: value.valueStart,
+        end: position + stop,
+        assigned: [],
+        ...(value.quote ? {quote: value.quote} : {}),
+      };
+    }
+
+    if (
+      this.state !== 'attribute-name' &&
+      this.state !== 'before-attribute' &&
+      this.state !== 'after-attribute-name'
+    ) {
+      return;
+    }
+    const start =
+      this.state === 'attribute-name' ? this.attributeNameStart : position;
+    const end = position + (/^[^\s=/>]*/.exec(suffix)?.[0].length ?? 0);
+    const raw = text.slice(start, end);
+    const modifier = /^[.@?]/.exec(raw)?.[0] ?? '';
+    const name = raw.slice(modifier.length);
+    const tagName = this.tagName.toLowerCase();
+    const startTagStart = this.startTagStart;
+    const editing = this.state === 'attribute-name' || end > position;
+    const index =
+      this.attributeNames.length +
+      (this.state !== 'attribute-name' && this.attributeName ? 1 : 0);
+    for (let offset = position; offset < text.length; offset++) {
+      this.writeCharacter(text[offset]!, text.slice(offset + 1));
+      if (text[offset] === '>' && !this.attributeValueContext()) {
+        break;
+      }
+    }
+    const assigned = [...this.attributeNames];
+    if (this.attributeName) {
+      assigned.push(this.attributeName);
+    }
+    if (editing) {
+      assigned.splice(index, 1);
+    }
+    return {
+      kind: 'binding',
+      tagName,
+      startTagStart,
+      start: start + modifier.length,
+      end,
+      name: modifier === '.' || modifier === '@' ? name : name.toLowerCase(),
+      modifier,
+      assigned,
     };
   }
 
@@ -220,6 +338,7 @@ export class HtmlScanner {
     } else if (next.startsWith('!')) {
       this.state = 'declaration';
     } else if (next.startsWith('/')) {
+      this.startTagStart = position;
       this.state = 'end-tag';
     } else if (/^[A-Za-z]/.test(next)) {
       this.state = 'tag-name';
