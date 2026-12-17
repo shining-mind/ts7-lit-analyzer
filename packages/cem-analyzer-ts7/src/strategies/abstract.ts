@@ -17,6 +17,9 @@ import {
   isClassExpression,
   isIdentifier,
   isVariableDeclaration,
+  isExpressionStatement,
+  isBinaryExpression,
+  isVariableStatement,
   isInterfaceDeclaration,
   type VariableDeclaration,
   type InterfaceDeclaration,
@@ -87,6 +90,8 @@ export interface ComponentFrameworkFragment {
 }
 
 export interface FrameworkStrategyContext {
+  supplementary?: boolean;
+  recovery?: import('../recovery/recovery.js').Recovery;
   program: Program;
   checker: Checker;
   sourceFiles: readonly SourceFile[];
@@ -94,6 +99,7 @@ export interface FrameworkStrategyContext {
 
 export interface FrameworkStrategy {
   readonly name: FrameworkName;
+  isFrameworkModule?(specifier: string): boolean;
   index(
     context: FrameworkStrategyContext
   ): Promise<readonly ComponentFrameworkFragment[]>;
@@ -281,6 +287,35 @@ interface FrameworkNodes {
 
 // Native source objects are immutable. Never cache resolved symbols here.
 const syntax = new WeakMap<SourceFile, FrameworkNodes>();
+
+export function strategyNodes(context: FrameworkStrategyContext) {
+  return context.sourceFiles.map((file) => {
+    if (!context.supplementary) return frameworkNodes(file);
+    const nodes: FrameworkNodes = {
+      classes: [],
+      calls: [],
+      variables: [],
+      interfaces: [],
+    };
+    for (const statement of file.statements) {
+      if (isClassDeclaration(statement)) nodes.classes.push(statement);
+      if (isVariableStatement(statement)) {
+        for (const variable of statement.declarationList.declarations) {
+          nodes.variables.push(variable);
+          if (variable.initializer && isClassExpression(variable.initializer))
+            nodes.classes.push(variable.initializer);
+        }
+      }
+      if (!isExpressionStatement(statement)) continue;
+      const expression = statement.expression;
+      const call = isBinaryExpression(expression)
+        ? expression.right
+        : expression;
+      if (isCallExpression(call)) nodes.calls.push(call);
+    }
+    return nodes;
+  });
+}
 
 export function frameworkNodes(file: SourceFile): FrameworkNodes {
   const cached = syntax.get(file);

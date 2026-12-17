@@ -37,6 +37,8 @@ export async function suppliedSourceNames(
 
 /** The owner acquires and validates a canonical program on the mutation queue. */
 export interface SuppliedProgram extends ProjectSnapshot {
+  metadataOverlays?: ReadonlyMap<string, string>;
+  metadataChanged?(): never;
   scope: readonly string[];
   collectTiming?: boolean;
   validate?(

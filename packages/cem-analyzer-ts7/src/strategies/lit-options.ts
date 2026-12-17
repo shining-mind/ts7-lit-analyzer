@@ -77,7 +77,12 @@ function describe(name: string, node: Node): MemberOptionEvidence['value'] {
     : {kind: 'unresolved'};
 }
 
-function readOptions(node: Node | undefined) {
+export interface OptionReference {
+  node: Node;
+  option: MemberOptionEvidence;
+}
+
+function readOptions(node: Node | undefined, references?: OptionReference[]) {
   const options = new Map<string, MemberOptionEvidence>();
   function invalidate(target: Node) {
     const range = sourceRange(target);
@@ -104,11 +109,16 @@ function readOptions(node: Node | undefined) {
         : isShorthandPropertyAssignment(property)
           ? property.name
           : property;
-      options.set(name, {
+      const option = {
         name,
         range: sourceRange(value),
         value: describe(name, value),
-      });
+      };
+
+      options.set(name, option);
+      if (references && option.value.kind === 'reference') {
+        references.push({node: value, option});
+      }
     }
   }
 
@@ -158,9 +168,10 @@ export function addReactiveProperty(
   node: Node | undefined,
   evidence: Node,
   origin: MemberConfiguration['origin'],
+  references?: OptionReference[],
   stateDecorator = false
 ): void {
-  const options = readOptions(node);
+  const options = readOptions(node, references);
   const attribute = attributeMapping(memberName, stateDecorator, options);
   const fileName = evidence.getSourceFile().fileName;
   const range = sourceRange(evidence);
@@ -173,6 +184,10 @@ export function addReactiveProperty(
     attribute,
     options: [...options.values()],
   };
+  if (references) {
+    configuration.supplemental = true;
+  }
+
   (fragment.configurationWrites ??= []).push({kind: 'member', configuration});
   fragment.evidence.push({
     strategy: 'lit',

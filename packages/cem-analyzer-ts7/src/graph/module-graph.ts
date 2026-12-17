@@ -83,6 +83,7 @@ interface PreviousModuleGraph {
 interface ModuleGraphOptions {
   api: API<boolean>;
   /** A supplied program may only traverse sources already in its graph. */
+  includeImplementation?: (path: string) => boolean;
   programFiles?: ReadonlySet<string> | undefined;
   initial: ProjectSnapshot;
   retire?: (snapshot: Snapshot) => Promise<void>;
@@ -214,6 +215,19 @@ export async function buildModuleGraph(
         lookups,
         128,
         async ({source, specifier}) => {
+          // NodeNext can resolve a static import in a CommonJS consumer through require.
+          if (
+            !source.sourceFile.isDeclarationFile &&
+            !specifier.text.startsWith('.') &&
+            !specifier.text.startsWith('/') &&
+            specifier.resolutionMode === ModuleKind.ESNext
+          ) {
+            const mode = await current.project.program.getModeForUsageLocation(
+              source.sourceFile.fileName,
+              specifier.node
+            );
+            if (mode === ModuleKind.CommonJS) specifier.resolutionMode = mode;
+          }
           let directoryResult;
           if (resolver) {
             const directory = dirname(source.sourceFile.fileName);
@@ -276,7 +290,12 @@ export async function buildModuleGraph(
             dependency.packageVersion = resolved.packageId.version;
           }
 
-          if (resolved?.packageId || resolved?.isExternalLibraryImport) {
+          if (
+            resolved?.packageId ||
+            resolved?.isExternalLibraryImport ||
+            (!specifier.text.startsWith('.') &&
+              resolvedFileName.includes('/node_modules/'))
+          ) {
             const inputs = findPackageManifests(
               [resolvedFileName, dependency.consumerFileName],
               fileExists
@@ -285,7 +304,11 @@ export async function buildModuleGraph(
           }
 
           const implementation = getImplementationFileName(resolvedFileName);
-          if (implementation && inProgram(implementation))
+          if (
+            implementation &&
+            (options.includeImplementation?.(implementation) ?? true) &&
+            inProgram(implementation)
+          )
             dependency.implementationFileName = implementation;
           return dependency;
         }

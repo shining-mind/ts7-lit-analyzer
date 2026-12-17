@@ -302,7 +302,7 @@ export class Targets {
     const key = JSON.stringify([tag, name]);
     let pending = this.attributes.get(key);
     if (!pending) {
-      pending = this.lookupAttribute(tag, name.toLowerCase());
+      pending = this.lookupAttribute(tag, name);
       this.attributes.set(key, pending);
     }
 
@@ -316,7 +316,9 @@ export class Targets {
     if (this.conflict(tag)) return {kind: 'unavailable'};
     const component = this.component(tag);
     if (component) {
-      const resolved = resolveAttribute(component, name);
+      const resolved =
+        resolveAttribute(component, name) ??
+        resolveAttribute(component, name.toLowerCase());
       const field = resolved?.attribute.fieldName;
       if (resolved) {
         const config = component.memberConfigurations?.find(
@@ -336,6 +338,7 @@ export class Targets {
       }
     }
 
+    name = name.toLowerCase();
     if (
       globalNames.has(name) ||
       /^data-.+/.test(name) ||

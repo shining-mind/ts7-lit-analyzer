@@ -4,6 +4,8 @@ export {createDiscoverySession} from './session/index.js';
 export {AnalysisCapability} from './contracts.js';
 export type {
   AnalysisIssue,
+  BindingEvidence,
+  MetadataOptions,
   ComponentAnalysis,
   ConsumerProvenance,
   DeclarationEvidence,

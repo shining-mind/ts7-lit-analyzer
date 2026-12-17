@@ -30,7 +30,7 @@ import {
   addFramework,
   addUnique,
   classFromSymbol,
-  frameworkNodes,
+  strategyNodes,
   declarationId,
   frameworkInstanceType,
   getOrCreateFragment,
@@ -69,27 +69,39 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
     context: FrameworkStrategyContext,
     depth: 'index' | 'full'
   ): Promise<ComponentFrameworkFragment[]> {
-    const {checker, sourceFiles} = context;
+    const {checker, supplementary} = context;
     const fragments = new Map<string, MutableFragment>();
-    const nodes = sourceFiles.map(frameworkNodes);
+    const nodes = strategyNodes(context);
     const classes = nodes.flatMap((node) => node.classes);
-    const htmlElement = await checker.resolveName(
-      'HTMLElement',
-      SymbolFlags.Interface
-    );
-    if (!htmlElement) {
+    const htmlElement = supplementary
+      ? undefined
+      : await checker.resolveName('HTMLElement', SymbolFlags.Interface);
+    if (!htmlElement && !supplementary) {
       return [];
     }
 
     const matches = await mapInBatches(classes, 128, async (declaration) => {
+      if (
+        supplementary &&
+        !declaration.members.some(
+          (m) =>
+            (isGetAccessorDeclaration(m) || isPropertyDeclaration(m)) &&
+            isStatic(m) &&
+            isIdentifier(m.name) &&
+            m.name.text === 'observedAttributes'
+        )
+      )
+        return;
       const instanceType = await frameworkInstanceType(checker, declaration);
       if (
         !instanceType ||
-        !(await inheritsFrom(
-          checker,
-          instanceType,
-          (symbol) => symbol.id === htmlElement.id
-        ))
+        (!supplementary &&
+          (!htmlElement ||
+            !(await inheritsFrom(
+              checker,
+              instanceType,
+              (symbol) => symbol.id === htmlElement.id
+            ))))
       )
         return undefined;
       return {declaration, instanceType};
@@ -99,9 +111,10 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
       if (!match) continue;
       const {declaration, instanceType} = match;
       const fragment = getOrCreateFragment(fragments, declaration);
-      addFramework(fragment, 'vanilla', declaration);
+      if (!supplementary) addFramework(fragment, 'vanilla', declaration);
       if (depth === 'full') {
         await collectObservedAttributes(fragment, declaration, instanceType);
+        if (supplementary) continue;
         const documentation = collectClassDocumentation(declaration);
         for (const event of documentation.events) {
           addUnique(fragment.events, event);
@@ -123,10 +136,12 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
       }
     }
 
-    const registries = await collectRegistryBindings(
-      checker,
-      nodes.flatMap((node) => node.variables)
-    );
+    const registries = supplementary
+      ? new Map<number, RegistryBinding>()
+      : await collectRegistryBindings(
+          checker,
+          nodes.flatMap((node) => node.variables)
+        );
     const calls = nodes.flatMap((node) =>
       node.calls.filter(
         (call) =>
@@ -135,7 +150,7 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
       )
     );
     const registrations = await mapInBatches(calls, 128, (call) =>
-      recognizeDefinition(checker, call, registries)
+      recognizeDefinition(checker, call, registries, supplementary)
     );
 
     for (const registration of registrations) {
@@ -192,7 +207,9 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
     }
 
     return [...fragments.values()].filter((fragment) =>
-      fragment.frameworks.includes('vanilla')
+      supplementary
+        ? fragment.registrations.length > 0 || fragment.attributes.length > 0
+        : fragment.frameworks.includes('vanilla')
     );
   }
 }
@@ -245,7 +262,7 @@ async function collectObservedAttributes(
   }
 }
 
-function getObservedAttributesArray(
+export function getObservedAttributesArray(
   member: PropertyDeclaration | GetAccessorDeclaration
 ): ArrayLiteralExpression | undefined {
   if (isPropertyDeclaration(member)) {
@@ -385,7 +402,8 @@ export function registrationRenames(
 async function recognizeDefinition(
   checker: Checker,
   call: CallExpression,
-  registries: ReadonlyMap<number, RegistryBinding>
+  registries: ReadonlyMap<number, RegistryBinding>,
+  supplementary = false
 ): Promise<
   | {declaration: ClassLikeDeclaration; evidence: RegistrationEvidence}
   | undefined
@@ -414,6 +432,17 @@ async function recognizeDefinition(
   let scope: 'global' | 'custom';
   let registryDeclarationId: string | undefined;
   if (receiver.text === 'customElements') {
+    if (supplementary) {
+      if (
+        await checker.resolveName(
+          receiver.text,
+          SymbolFlags.Value | SymbolFlags.Alias,
+          receiver,
+          true
+        )
+      )
+        return;
+    }
     scope = 'global';
   } else {
     const symbol = await checker.getSymbolAtLocation(receiver);

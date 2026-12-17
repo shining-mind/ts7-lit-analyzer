@@ -68,6 +68,8 @@ export interface MemberOptionEvidence {
 }
 
 export interface MemberConfiguration {
+  /** Supplementary syntax with no checker symbol in the consumer program. */
+  supplemental?: true;
   memberName: string;
   strategy: FrameworkName;
   origin: 'decorator' | 'compiled-decorator' | 'static';
@@ -151,7 +153,24 @@ export interface ConsumerProvenance {
   package?: PackageIdentity;
 }
 
+export interface BindingEvidence {
+  source: 'manifest' | 'implementation';
+  fileName: string;
+  owner: string;
+  memberName?: string;
+  name?: string;
+  status: 'confirmed' | 'disabled' | 'unverified';
+}
+
+export interface MetadataOptions {
+  /** Package name to package-relative manifest. */
+  manifests?: Readonly<Record<string, string>>;
+  allowRead?: (canonicalPath: string) => boolean;
+  observe?: (event: 'reads' | 'parses', bytes?: number) => void;
+}
+
 export interface WebComponentRecord {
+  bindingEvidence?: BindingEvidence[];
   declaration: CustomElementDeclaration;
   declarationEvidence: DeclarationEvidence;
   project: ProjectIdentity;
@@ -165,6 +184,7 @@ export interface WebComponentRecord {
 }
 
 export interface DiscoveryResult {
+  metadataFiles?: readonly string[];
   project: ProjectIdentity;
   snapshotId: string;
   generation: number;
@@ -232,6 +252,7 @@ export interface VirtualSymlink {
 }
 
 interface DiscoveryOptionsBase {
+  metadata?: MetadataOptions;
   currentDirectory?: string;
   files?: readonly VirtualSourceFile[];
   overlays?: readonly SourceOverlay[];

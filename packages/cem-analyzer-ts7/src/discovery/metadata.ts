@@ -1,3 +1,4 @@
+import {bind} from '../recovery/bindings.js';
 import type {
   Attribute,
   ClassMember,
@@ -42,6 +43,7 @@ import {
 import {resolveConfigurations} from '../strategies/member-configuration.js';
 
 export interface MetadataContext {
+  recovery?: import('../recovery/recovery.js').Recovery;
   program: Program;
   checker: Checker;
   sourceFiles: readonly SourceFile[];
@@ -54,6 +56,7 @@ export async function createMetadataContext(
   rootFiles: readonly string[],
   graph: ModuleGraph,
   options?: {
+    recovery?: import('../recovery/recovery.js').Recovery;
     snapshotId?: string;
     baseDocumentationCache?: BaseDocumentationCache;
   }
@@ -297,6 +300,12 @@ async function mergeComponent(
     markAnalysisIncomplete(component.analysis, AnalysisCapability.attributes);
     component.analysis.issues.push(...framework.issues);
   }
+  if (context.recovery)
+    bind(
+      component,
+      context.recovery,
+      baseDocumentation.map((b) => b.declarationId)
+    );
   return component;
 }
 

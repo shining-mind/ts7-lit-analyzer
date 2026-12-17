@@ -1,6 +1,7 @@
+import {Recovery} from '../recovery/recovery.js';
 import {randomUUID} from 'node:crypto';
 import {suppliedSourceNames, type ProjectContext} from './project-context.js';
-import type {API} from 'typescript/async';
+import {ModuleResolutionKind, type API} from 'typescript/async';
 
 import {mapInBatches} from '../batches.js';
 import type {DiscoveryOperationOptions, ProjectIdentity} from '../contracts.js';
@@ -17,6 +18,7 @@ import type {SessionConfiguration} from './configuration.js';
 import {assertNotCancelled} from './operations.js';
 
 export interface DiscoverySnapshot extends ProjectSnapshot, SnapshotServices {
+  recovery: Recovery;
   graph: ModuleGraph;
   indexGraph?: ModuleGraph | undefined;
   snapshotId: string;
@@ -24,6 +26,7 @@ export interface DiscoverySnapshot extends ProjectSnapshot, SnapshotServices {
 }
 
 export interface SnapshotBuildOptions {
+  metadataOverlays?: ReadonlyMap<string, string>;
   graphRoots: readonly string[];
   reconcileScope?: boolean;
   initial?: ProjectSnapshot;
@@ -134,6 +137,8 @@ export class SnapshotFactory {
         const {snapshot, changedFiles} = options.previous;
         const project = await buildModuleGraph({
           api: this.api,
+          includeImplementation: (path) =>
+            programFiles?.has(path) ?? this.configuration.isVirtualFile(path),
           programFiles,
           initial,
           rootFiles: options.indexGraphRoots,
@@ -156,6 +161,8 @@ export class SnapshotFactory {
       }
       const built = await buildModuleGraph({
         api: this.api,
+        includeImplementation: (path) =>
+          programFiles?.has(path) ?? this.configuration.isVirtualFile(path),
         programFiles,
         retire: (snapshot) => this.context.retireTemporary(snapshot),
         initial,
@@ -212,6 +219,8 @@ export class SnapshotFactory {
 
         const projectBuilt = await buildModuleGraph({
           api: this.api,
+          includeImplementation: (path) =>
+            programFiles?.has(path) ?? this.configuration.isVirtualFile(path),
           programFiles,
           retire: (snapshot) => this.context.retireTemporary(snapshot),
           initial: {snapshot: built.snapshot, project: built.project},
@@ -239,9 +248,34 @@ export class SnapshotFactory {
       }
       assertNotCancelled(options.operation);
       const snapshotId = `snapshot-${programFiles ? randomUUID() : final.snapshot.id}`;
+      const prior = options.previous?.snapshot.recovery;
+      const overlays = options.metadataOverlays ?? options.overlays;
+      const recovery =
+        prior &&
+        !programFiles &&
+        prior.compatible(
+          indexGraph ?? built.graph,
+          options.previous!.changedFiles,
+          overlays
+        )
+          ? prior
+          : new Recovery(
+              this.api,
+              indexGraph ?? built.graph,
+              this.configuration.metadata ?? {},
+              overlays,
+              [
+                ...(this.configuration.compiler.moduleResolution ===
+                ModuleResolutionKind.Bundler
+                  ? []
+                  : ['node']),
+                ...(this.configuration.compiler.customConditions ?? []),
+              ]
+            );
       return {
         ...final,
         graph: built.graph,
+        recovery,
         indexGraph,
         snapshotId,
         ...createSnapshotServices({

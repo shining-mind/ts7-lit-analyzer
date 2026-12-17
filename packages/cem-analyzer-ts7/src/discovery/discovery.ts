@@ -43,7 +43,12 @@ export async function createDiscoveryResult(
   generation: number,
   graph: ModuleGraph,
   overlayFiles: readonly string[],
-  {collector, semantics}: Pick<SnapshotServices, 'collector' | 'semantics'>,
+  {
+    collector,
+    semantics,
+    recovery,
+  }: Pick<SnapshotServices, 'collector' | 'semantics'> &
+    Pick<MetadataContext, 'recovery'>,
   previous?: {
     result: DiscoveryResult;
     affectedFiles: ReadonlySet<string>;
@@ -75,6 +80,7 @@ export async function createDiscoveryResult(
     program,
     checker,
     sourceFiles,
+    ...(recovery ? {recovery} : {}),
     snapshotId,
     ...(options?.baseDocumentationCache
       ? {baseDocumentationCache: options.baseDocumentationCache}
@@ -171,7 +177,11 @@ export async function createDiscoveryResult(
       components.push(component);
     }
   }
+  recovery?.validate();
   return {
+    ...(recovery?.artifacts.observations.size
+      ? {metadataFiles: recovery.artifacts.files()}
+      : {}),
     project,
     snapshotId,
     generation,

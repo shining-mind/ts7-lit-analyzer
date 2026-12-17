@@ -9,6 +9,7 @@ export interface ServerProjectAssociation {
 
 /** Immutable file identities for a single committed server program. */
 export interface ServerProjectInputs {
+  readonly metadataFiles?: readonly string[];
   readonly sources: readonly string[];
   readonly roots: readonly string[];
   readonly references: readonly string[];

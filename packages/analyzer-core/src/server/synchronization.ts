@@ -78,6 +78,11 @@ export function createSourceValidator(
     if (result) addContributors(required, result);
     for (const [file, text] of expected) {
       assertCurrent();
+      if (
+        result?.metadataFiles?.includes(file) &&
+        !inputs.sources.includes(file)
+      )
+        continue;
       const source = await sourceFor(file);
       if (source) {
         if (

@@ -61,7 +61,22 @@ function documented(
       return false;
     }
     if (item.tagName === 'attr' || item.tagName === 'attribute') {
-      return item.name?.toLowerCase() === name;
+      if (
+        item.memberName &&
+        component.bindingEvidence?.some(
+          (fact) =>
+            fact.memberName === item.memberName &&
+            (fact.source === 'implementation' ||
+              (fact.status === 'unverified' &&
+                !component.declaration.attributes?.some(
+                  (a) => a.fieldName === item.memberName && a.name === item.name
+                ))) &&
+            (fact.status !== 'confirmed' || fact.name !== item.name)
+        )
+      ) {
+        return false;
+      }
+      return item.name?.toLowerCase() === name.toLowerCase();
     }
     if (
       (item.tagName === 'tag' || item.tagName === 'tagname') &&
@@ -119,7 +134,10 @@ export function markupDefinition(
   const field =
     modifier === '.'
       ? name
-      : resolveAttribute(component, name)?.attribute.fieldName;
+      : (
+          resolveAttribute(component, name) ??
+          resolveAttribute(component, name.toLowerCase())
+        )?.attribute.fieldName;
   const target = field && memberDeclaration(component, field);
   if (target && target.identifierRange) {
     return {originRange: range, target};

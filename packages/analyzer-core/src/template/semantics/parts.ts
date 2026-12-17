@@ -183,7 +183,10 @@ export async function inspectValue(
 
   const attribute = await targets.attribute(tag, name);
   if (attribute.kind !== 'known') {
-    if (segments.length) {
+    if (
+      segments.length ||
+      (attribute.kind === 'unavailable' && targets.component(tag))
+    ) {
       incomplete('unknown-template-member');
     }
 
