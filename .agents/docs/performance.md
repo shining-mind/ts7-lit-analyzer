@@ -115,3 +115,42 @@ Run `node --test tests/performance/*.test.mjs` after building to exercise select
 After `pnpm build` and `pnpm --filter ts7-lit-extension build:test`, run `node tests/performance/consumers.mjs --baseline` on the starting revision with the same driver and fixture, then `node tests/performance/consumers.mjs` on the candidate. Use the pinned archive and an idle desktop. For each of one and four consumers, compare the median and median absolute deviation of three independent profiles. Each measures opening through the final correct Problems event, then an equal-length disk edit of an unopened shared declaration through the final changed diagnostic. This includes file notifications, debounce and synchronization. A separate resident should remain untouched.
 
 A fourth profile instruments the production host. It records starts, synchronization attempts, individual file checks and generations, accepted publications, clears and whole-session client totals. The baseline flag allows extra passes. The candidate must demonstrate one pass per consumer on one generation and zero extra work while alternating warm provider commands. Keep this separate from `batch.mjs`, which invokes the public session directly.
+
+### Declaration-backed consumers
+
+After building the workspace and installing the legacy fixture, run
+`node tests/performance/metadata.mjs` from the repository root. Run the same
+driver serially against each build. Pass `--before-recovery` on older builds
+that predate the isolated JS Program. It compiles a fresh linked library outside
+the timed section, varies one and four consumer files with and without a CEM,
+and records cold analysis, warm hover and mixed provider times. The isolated
+driver observes TS7 snapshot creation and updates, configured projects, client
+instances, consumer builds and temporary JS Programs. It verifies disposal
+before warm queries. The counters also cover supplemental reads, bytes,
+syntax parses and template passes. Warm requests must reuse the view and all
+counters. For a separate instrumented process, pass `--resources <local-json-path>`
+to include client totals and sample memory. Keep the output outside Git and
+exclude this process from timing comparisons.
+
+### Optional manifest comparison
+
+After the same setup, run `node tests/performance/manifest.mjs` on one build.
+Use `--pairs 12` for a repeat and `--json` for raw samples. The default six
+pairs alternate the order of two installations of the same synthetic package.
+`base` omits the manifest and `head` advertises it through `customElements`.
+Run each comparison serially. Each observation uses a fresh Node process
+and TS7 session. Package compilation, imports and cursor lookup precede timing.
+
+- `firstCompletion` measures lazy session creation through the first completion
+  response at `<x-direct app|>`. It includes template analysis. With JS, both
+  installations must suggest `appearance`. With declarations alone, only the
+  manifest supplies that hint. The control measures a response without the alias.
+- `fullIndex` measures eager session creation through `registry.collect()`
+  in an independent process. Verify all four tags, the inherited alias and
+  the independent documented attribute after timing.
+
+The driver verifies the source of the binding and reports supplemental reads,
+bytes, parses and `confirmedAlias` in separate counter runs. Compare paired
+changes and median absolute deviations. The declaration-only comparison
+includes extra coverage. These are core API measurements and exclude editor
+startup. Keep local measurements outside Git.
