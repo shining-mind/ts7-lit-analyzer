@@ -69,6 +69,19 @@ async function fixture(root: string) {
       await copyDependency(siblings, id);
   }
   await copyDependency(join(legacy, 'node_modules'), 'lit');
+  const build = join(root, 'build');
+  const fixtureModule = join(
+    repository,
+    'tests/fixtures/declaration-metadata.mjs'
+  );
+  const {fixture: buildFixture} = await import(fixtureModule);
+  const app = await buildFixture(build, {installed: true});
+  const target = join(workspace, 'node_modules/metadata-kit');
+  const installed = join(build, 'node_modules/metadata-kit');
+  await cp(join(installed, 'dist'), join(target, 'dist'), {recursive: true});
+  await copyFile(join(installed, 'package.json'), join(target, 'package.json'));
+  await copyFile(join(app, 'view.ts'), join(workspace, 'src/metadata.ts'));
+  await rm(build, {recursive: true, force: true});
   await writeFile(
     join(workspace, 'tsconfig.json'),
     JSON.stringify({

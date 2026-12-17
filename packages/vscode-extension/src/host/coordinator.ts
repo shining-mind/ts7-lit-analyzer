@@ -733,12 +733,16 @@ export class EditorAnalysisCoordinator implements Disposable {
     for (const runtime of this.runtimes.values()) {
       if (!runtime.resident || !runtime.openFiles.size) continue;
       const inputs = runtime.serverProject?.inputs();
+      const metadata = inputs?.metadataFiles?.some(
+        (path) => pathKey(path) === key
+      );
       const known = inputs && includesSource(inputs, file);
       const removed = runtime.removedSources.has(file);
       const parent = inputs?.extendedConfigs.some(
         (path) => key === pathKey(path) || key === pathKey(path + '.json')
       );
-      if (key.endsWith('.json') && !known && !parent && !config) continue;
+      if (key.endsWith('.json') && !metadata && !known && !parent && !config)
+        continue;
       // Creation or deletion can change this project's membership even
       // when another project already includes the path.
       if (
@@ -757,7 +761,10 @@ export class EditorAnalysisCoordinator implements Disposable {
 
       this.invalidate(runtime, false);
       if (structural || config || parent) runtime.structuralChange = true;
-      if (!config || parent || key === pathKey(inputs?.configFileName ?? '')) {
+      if (
+        (!metadata || known) &&
+        (!config || parent || key === pathKey(inputs?.configFileName ?? ''))
+      ) {
         runtime.restoreFiles.add(file);
         if (known || removed) runtime.externalSources.add(file);
       }

@@ -222,6 +222,63 @@ async function verifyExpressions(workspace: vscode.Uri) {
   }
 }
 
+async function verifyMetadata(workspace: vscode.Uri) {
+  const uri = vscode.Uri.joinPath(workspace, 'src/metadata.ts');
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc, {preview: false});
+  const execute = vscode.commands.executeCommand;
+  await until(
+    'declaration-backed problems',
+    () =>
+      vscode.languages
+        .getDiagnostics(uri)
+        .filter(
+          (d) =>
+            d.source === 'ts7-lit-analyzer' &&
+            doc.getText(d.range) === 'variant'
+        ).length === 4
+  );
+  for (const tag of ['x-direct', 'x-mixed', 'x-reexport']) {
+    const start = doc.getText().indexOf('<' + tag + ' ');
+    const at = doc.positionAt(doc.getText().indexOf('appearance=', start) + 1);
+    const [link] = await execute<vscode.DefinitionLink[]>(
+      'vscode.executeDefinitionProvider',
+      uri,
+      at
+    );
+    assert.ok(link?.targetUri.fsPath.endsWith('base.d.ts'));
+    const target = await vscode.workspace.openTextDocument(link.targetUri);
+    assert.equal(target.getText(link.targetSelectionRange), 'variant');
+    const hover = await execute<vscode.Hover[]>(
+      'vscode.executeHoverProvider',
+      uri,
+      at
+    );
+    assert.ok(
+      hover.some((h) =>
+        h.contents.some(
+          (c) =>
+            typeof c !== 'string' &&
+            c.value.includes('appearance:') &&
+            c.value.includes('compact')
+        )
+      )
+    );
+    const position = doc.positionAt(doc.getText().indexOf(' app>', start) + 4);
+    const list = await execute<vscode.CompletionList>(
+      'vscode.executeCompletionItemProvider',
+      uri,
+      position
+    );
+    assert.equal(list.items.filter((i) => i.label === 'appearance').length, 1);
+    assert.ok(
+      !list.items.some(
+        (i) => i.label === 'hiddenvalue' || i.label === 'pending'
+      )
+    );
+  }
+}
+
 async function verify() {
   const root = dirname(import.meta.dirname);
   const workspace = vscode.workspace.workspaceFolders![0]!.uri;
@@ -361,6 +418,7 @@ async function verify() {
     assert.ok(range);
     assert.equal(document.getText(range), 'co');
     await verifyExpressions(workspace);
+    await verifyMetadata(workspace);
     console.log(
       'Installed VSIX passed SDK, diagnostic, hover, definition, correction and completion',
       extension.extensionPath

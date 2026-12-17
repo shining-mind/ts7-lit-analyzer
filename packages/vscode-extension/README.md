@@ -6,6 +6,10 @@ Property completion and hover also work when another file in the same project re
 
 The [provider suite](fixtures/native-preview/providers.mjs) verifies that an uncertain static element or missing expression clears affected property results while another template stays usable. Repair restores diagnostics and hover without reopening the file. Completion after a style body and multiline expression replaces the edited property name and keeps its modifier. Formatting and fix providers remain future work.
 
+## Installed components
+
+The editor [checks declaration-backed bindings](../../docs/component-registry.md#declaration-backed-dependencies) against supported installed JavaScript and optional local manifests. F12 targets the declaring field. With unknown conversion, hover labels the backing property type separately and completion omits conversion-dependent values. A saved dependency rebuild refreshes open consumers even if their declarations stay unchanged. Editing an unbuilt source file referenced by a declaration map does not replace installed configuration.
+
 ## Setup
 
 1. Install and enable [TypeScript Native Preview](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview). Enable `js/ts.experimental.useTsgo`.
