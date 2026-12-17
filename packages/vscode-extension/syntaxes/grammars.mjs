@@ -36,13 +36,20 @@ export function grammars(host) {
     };
   }
 
+  // A nested expression retains every ancestor scope, including the outer
+  // Lit block and possibly a quoted HTML attribute. Exclude host strings
+  // specifically so that an enclosing HTML quote does not hide a new tag.
+  const hostCode = `-comment -string.quoted.single.${host} -string.quoted.double.${host} -string.template -string.regexp`;
+  const blocks = [
+    'meta.embedded.block.html.lit',
+    'meta.embedded.block.css.lit',
+  ];
   return [
     {
       scopeName: 'lit.templates.' + host,
       injectionSelector:
-        'L:source.' +
-        host +
-        ' -comment -string -meta.embedded.block.html.lit -meta.embedded.block.css.lit',
+        `L:source.${host} -comment -string -meta.embedded.block, ` +
+        `L:meta.template.expression.${host} ${hostCode}`,
       patterns: [
         template('html', 'text.html.basic'),
         template('css', 'source.css'),
@@ -50,8 +57,12 @@ export function grammars(host) {
     },
     {
       scopeName: 'lit.substitutions.' + host,
-      injectionSelector:
-        'L:meta.embedded.block.html.lit -meta.template.expression, L:meta.embedded.block.css.lit -meta.template.expression',
+      injectionSelector: blocks
+        .flatMap((block) => [
+          `L:${block} -meta.template.expression`,
+          `L:meta.template.expression.${host} ${block} ${hostCode}`,
+        ])
+        .join(', '),
       patterns: [escaped, expression],
     },
   ];

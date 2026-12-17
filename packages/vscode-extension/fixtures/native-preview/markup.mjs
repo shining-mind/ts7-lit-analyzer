@@ -42,6 +42,7 @@ export async function run() {
     for (const [prefix, expected] of [
       ['.icons', '(property) .icons: IconType[]'],
       ['slot', '(attribute) slot: string'],
+      ['tone', '(attribute) tone'],
       ['?disabled', '(attribute) ?disabled: boolean'],
       ['@click', '(event) @click: MouseEvent'],
       ['@chosen', '(event) @chosen'],
@@ -60,6 +61,10 @@ export async function run() {
         .filter((item) => item.value?.includes(expected));
       assert.equal(values.length, 1, JSON.stringify([prefix, result]));
       assert.ok(!values[0].isTrusted);
+      if (prefix === 'tone') {
+        assert.match(values[0].value, /Color/);
+        assert.doesNotMatch(values[0].value, /tone:/);
+      }
       if (prefix === '@chosen') {
         assert.doesNotMatch(values[0].value, /@chosen:|DefinitelyWrong/);
         assert.match(values[0].value, /Selection/);
@@ -93,6 +98,14 @@ export async function run() {
       ['.displayName', 'displayName', 'displayName?: string;'],
       ['?is-disabled', 'disabled', '@property({type:Boolean'],
       ['.refresh', 'refresh', 'public async refresh(){}'],
+      ['@chosen', 'chosen', '@fires {DefinitelyWrong} chosen'],
+      ['@click', 'click', '@fires {DefinitelyWrong} click'],
+      ['@dismissed', 'dismissed', '@event dismissed'],
+      ['@rated', 'rated', 'new CustomEvent<number>("rated"'],
+      ['tone', 'tone', '@attr {string} [tone=red]'],
+      ['?compact', 'compact', '@attribute compact'],
+      ['.initialValue', 'initialValue', '@property initialValue'],
+      ['header', 'header', '@slot header'],
     ]) {
       const links = await execute(
         'vscode.executeDefinitionProvider',
@@ -115,7 +128,7 @@ export async function run() {
       assert.ok(target(link.targetRange).includes(part));
       assert.equal(
         doc.getText(link.originSelectionRange),
-        prefix.replace(/^[</.?]+/, '')
+        prefix.replace(/^[</.?@]+/, '')
       );
     }
     for (const [prefix, label] of [
@@ -154,7 +167,20 @@ export async function run() {
       unquoted.map((item) => item.label).sort(),
       special.map(([value]) => value).sort()
     );
-    for (const prefix of ['<div class', '@chosen']) {
+    const repeated = await execute(
+      'vscode.executeDefinitionProvider',
+      doc.uri,
+      at('@repeat', -1)
+    );
+    const matches = repeated.filter(
+      (link) => link.targetUri?.fsPath === card.fsPath
+    );
+    assert.equal(matches.length, 2);
+    assert.notEqual(
+      matches[0].targetSelectionRange.start.line,
+      matches[1].targetSelectionRange.start.line
+    );
+    for (const prefix of ['<div class', '<button ?disabled=${true} @click']) {
       const links = await execute(
         'vscode.executeDefinitionProvider',
         doc.uri,
@@ -242,14 +268,17 @@ export async function run() {
   const publish = output.publish.bind(output);
   let version = doc.version;
   output.publish = (results, versions) => {
-    const accepted = publish(results, versions);
+    const outcome = publish(results, versions);
+    const accepted = outcome === true || outcome.status === 'accepted';
     if (
       accepted &&
       results.some((result) => result.fileName === doc.fileName)
     ) {
-      version = versions.get(doc.uri.toString(true)).version;
+      version = [...versions.values()].find(
+        (item) => item.uri === doc.uri.toString(true)
+      ).version;
     }
-    return accepted;
+    return outcome;
   };
   async function accept(prefix, typed, insert, decoded) {
     const before = doc.getText();

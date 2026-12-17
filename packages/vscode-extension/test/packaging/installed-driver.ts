@@ -22,6 +22,12 @@ async function verifySyntax(root: string, extensions: string[]) {
   const source = [
     'const htmlView = lit.html`<article title="${model.label}">',
     '<style>.card { color: ${model.tint}; }</style>',
+    '${when(model.visible, () => html`',
+    '  ${format("html`<hidden-tag>`", raw`<ignored-tag>`)}',
+    '  <picture-box alt="${model.caption}" .src=${image(model.url, {mask: true})}',
+    '    width="400"></picture-box>',
+    '  ${items.map(item => lit.html`<strong>${item.text}</strong>`)}',
+    '`)}<summary></summary>',
     '${choose({name: "}"})}</article>`;',
     'const sheet = css`.icon { background: ${model.fill}; }`;',
     'const plain = `<aside>`; const other = raw`<footer>`;',
@@ -38,6 +44,21 @@ async function verifySyntax(root: string, extensions: string[]) {
       tokens.find((token) => token.c.includes(word))?.t ?? '';
     assert.match(scopes('article'), /entity.name.tag/, JSON.stringify(tokens));
     assert.match(scopes('title'), /attribute-name/);
+    for (const word of ['picture-box', 'strong', 'summary']) {
+      assert.match(scopes(word), /entity.name.tag/, ext + ': ' + scopes(word));
+    }
+    assert.match(scopes('width'), /attribute-name/);
+    for (const word of ['hidden-tag', 'ignored-tag']) {
+      assert.match(scopes(word), /string\./);
+      assert.doesNotMatch(scopes(word), /entity.name.tag/);
+    }
+    for (const word of ['caption', 'image', 'mask', 'text']) {
+      assert.match(
+        scopes(word),
+        /meta\.template\.expression\..*meta\.template\.expression\./,
+        ext + ': ' + scopes(word)
+      );
+    }
     for (const word of ['color', 'background']) {
       assert.match(scopes(word), /property-name.*css/);
     }
@@ -59,12 +80,17 @@ async function verifyExpressions(workspace: vscode.Uri) {
     "const model = {title: 'text'};",
     'model.title;',
     'html`<div class="card"></div>`;',
+    '/**',
+    ' * @attr {string} [tone=red] - Color',
+    ' * @fires {CustomEvent<void>} reset - Reset',
+    ' */',
     'class PackedElement extends HTMLElement {',
     ' static properties={mode:{attribute:"draggable",type:String}};',
     ' declare mode:"freeze"|"move";',
     '}',
     'customElements.define("packed-element",PackedElement);',
     'html`<button type="submit"></button><packed-element draggable="move"></packed-element>`;',
+    'html`<packed-element tone="blue" @reset=${() => {}}></packed-element>`;',
     'html`<article title="${model.title}"></article>`;',
     'css`div { color: ${model.title}; }`;',
   ].join('\n');
@@ -86,6 +112,28 @@ async function verifyExpressions(workspace: vscode.Uri) {
       )
     );
   });
+  for (const [needle, name, tag] of [
+    ['tone="blue"', 'tone', '@attr'],
+    ['@reset=', 'reset', '@fires'],
+  ] as const) {
+    const links = await vscode.commands.executeCommand<vscode.DefinitionLink[]>(
+      'vscode.executeDefinitionProvider',
+      uri,
+      document.positionAt(source.indexOf(needle) + 2)
+    );
+    assert.ok(
+      links.some(
+        (link) =>
+          link.targetUri?.toString() === uri.toString() &&
+          link.originSelectionRange &&
+          document.getText(link.originSelectionRange) === name &&
+          link.targetSelectionRange &&
+          document.getText(link.targetSelectionRange) === name &&
+          document.getText(link.targetRange).startsWith(tag)
+      ),
+      name
+    );
+  }
   const tag = await vscode.commands.executeCommand<vscode.Hover[]>(
     'vscode.executeHoverProvider',
     uri,

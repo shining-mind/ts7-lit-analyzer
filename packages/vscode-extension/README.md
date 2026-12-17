@@ -46,6 +46,8 @@ Set `ts7LitAnalyzer.logging.level` to `verbose` or `debug` to see `discovery.inc
 
 Repeated results stay quiet while Problems continues to refresh. If a document version is stale, the whole project's coverage history stays unchanged. Evicting a project or restarting the server resets its history.
 
+If an individual diagnostic has an invalid source range, Problems still shows the other verified findings. `analysis.publicationPartial` reports the number omitted. A partial display leaves project coverage unchanged. When a live file version differs, the extension refreshes tracking under the configured trigger. Debug Output includes the reason and available versions in `analysis.publicationRejected`. Virtual history and diff models cannot replace file-backed diagnostic targets.
+
 ## Ownership and freshness
 
 - `NativeConnection` checks the selected SDK and owns the connection lifecycle. `NativeProjectRouter` obtains the default project from TypeScript. The CLI continues to use standalone analysis.
@@ -104,7 +106,7 @@ Run `pnpm test:packaging` after building to check scopes through the pinned edit
 
 Invoke completion inside a start tag for component or native tags, writable properties (`.`), attributes, boolean toggles (`?`), events (`@`), supported literal values and direct child slot names. Assigning an attribute also excludes its toggle on the same element. Static values use proven conversion and safe source edits. A Boolean property tests presence, so `enabled="false"` would enable it. Use `?enabled=${condition}` for dynamic toggling. Textual `draggable` accepts either spelling. Unresolved converters, mixed expressions and unsafe replacements produce no literal edit.
 
-Hover shows the binding syntax, available type and offline documentation. Short string-union aliases have a separate expansion. Go to Definition selects the identifier within its full source declaration. A declaration-backed package can navigate to a declaration file. Documentation alone creates no link.
+Hover shows the binding syntax, available type and offline documentation. Short string-union aliases have a separate expansion. Go to Definition selects the identifier within its full source declaration. A declaration-backed package can navigate to a declaration file. When a code declaration is unavailable, Go to Definition can select an explicit JSDoc name in `@attr`/`@attribute`, `@prop`/`@property` or `@tag`/`@tagname`. A static named slot points to the direct parent’s `@slot`. Event bindings prefer `@fires`/`@event` and otherwise link to literal names in direct instance dispatches. Multiple matching locations appear together. Free text and type descriptions do not establish targets.
 
 The editor analyzes open consumers together and reuses up to 16 current analyses per session. A changed owner, project view or dependency invalidates obsolete answers. See the [production measurement guide](../../.agents/docs/performance.md#production-editor-consumers).
 

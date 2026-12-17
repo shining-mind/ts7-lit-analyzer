@@ -54,10 +54,11 @@ export async function run() {
     });
     const publish = output.publish.bind(output);
     output.publish = (results, versions) => {
-      const accepted = publish(results, versions);
+      const outcome = publish(results, versions);
+      const accepted = outcome === true || outcome.status === 'accepted';
       if (accepted)
         record('accepted', results[0].fileName, results[0].generation);
-      return accepted;
+      return outcome;
     };
   }
   const docs = [];

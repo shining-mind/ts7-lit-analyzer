@@ -145,13 +145,15 @@ export class EditorAnalysisCoordinator implements Disposable {
     this.server =
       options.server &&
       new ServerAnalysis(options.server, acceptance, this.logger);
-    if (this.server)
+    if (this.server) {
+      this.server.refreshDocument = (uri) => this.tracker.refresh(uri);
       this.server.reconsider = (runtime) => {
         this.invalidate(runtime, true);
         runtime.structuralChange = true;
         runtime.deferred = this.hasDeferred(runtime);
         if (!runtime.deferred) this.scheduler.schedule(runtime, true);
       };
+    }
     this.registry = new ProjectAssociationRegistry({
       invalidate: (runtime) => this.server?.invalidate(runtime),
       router: options.router,

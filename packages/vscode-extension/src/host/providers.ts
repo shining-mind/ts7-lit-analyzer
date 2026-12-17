@@ -17,11 +17,16 @@ import {
   type CancellationToken,
   type Disposable,
   type HoverProvider,
+  type DefinitionLink,
   type TextDocument,
 } from 'vscode';
 import type {EditorAnalysisCoordinator} from './coordinator.js';
-import type {DocumentVersions} from './run-acceptance.js';
-import type {Feature, Publication} from './server-analysis.js';
+import type {TrackedDocument} from './documents.js';
+import type {
+  Feature,
+  Publication,
+  PublicationResult,
+} from './server-analysis.js';
 
 const kinds = {
   property: CompletionItemKind.Property,
@@ -46,6 +51,40 @@ function range(document: TextDocument, span: SourceRange) {
     document.positionAt(span.start),
     document.positionAt(span.end)
   );
+}
+
+function renderDiagnostic(
+  document: TextDocument,
+  length: number,
+  item: TemplateAnalysisResult['diagnostics'][number]
+): Diagnostic | undefined {
+  // positionAt clamps out-of-bounds offsets. Never move a bad diagnostic
+  // onto a different token or let it suppress valid sibling findings.
+  const {start, end} = item.range;
+  if (
+    item.fileName !== document.fileName ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end < start ||
+    end > length
+  )
+    return;
+  try {
+    const diagnostic = new Diagnostic(
+      range(document, item.range),
+      item.message,
+      item.severity === 'warning'
+        ? DiagnosticSeverity.Warning
+        : DiagnosticSeverity.Error
+    );
+    diagnostic.source = source;
+    diagnostic.code = item.source;
+    return diagnostic;
+  } catch {
+    // Limit recovery to one conversion. Collection and batch errors propagate.
+    return undefined;
+  }
 }
 
 function targetPosition(text: string, offset: number): Position {
@@ -176,37 +215,56 @@ export class LitProviders implements Publication, Disposable {
               {signal}
             );
             if (!definition) return;
-            const {
-              fileName,
-              range: span,
-              identifierRange: selection,
-            } = definition.target;
-            if (
-              !selection ||
-              selection.start < span.start ||
-              selection.end > span.end ||
-              selection.end <= selection.start
-            ) {
-              return;
-            }
-            const text = await project.sourceText(fileName);
-            if (text === undefined || span.start < 0 || span.end > text.length)
-              return;
-            const targetRange = new Range(
-              targetPosition(text, span.start),
-              targetPosition(text, span.end)
+            const links: DefinitionLink[] = [];
+            const sources = new Map<string, string | undefined>();
+            const originSelectionRange = range(
+              document,
+              definition.originRange
             );
-            return [
-              {
-                originSelectionRange: range(document, definition.originRange),
+            for (const target of [
+              definition.target,
+              ...(definition.additionalTargets ?? []),
+            ]) {
+              signal.throwIfAborted();
+              const {
+                fileName,
+                range: span,
+                identifierRange: selection,
+              } = target;
+              if (
+                !selection ||
+                selection.start < span.start ||
+                selection.end > span.end ||
+                selection.end <= selection.start
+              ) {
+                continue;
+              }
+
+              if (!sources.has(fileName)) {
+                sources.set(fileName, await project.sourceText(fileName));
+              }
+              const text = sources.get(fileName);
+              if (
+                text === undefined ||
+                span.start < 0 ||
+                span.end > text.length
+              ) {
+                continue;
+              }
+              links.push({
+                originSelectionRange,
                 targetUri: Uri.file(fileName),
-                targetRange,
+                targetRange: new Range(
+                  targetPosition(text, span.start),
+                  targetPosition(text, span.end)
+                ),
                 targetSelectionRange: new Range(
                   targetPosition(text, selection.start),
                   targetPosition(text, selection.end)
                 ),
-              },
-            ];
+              });
+            }
+            return links.length ? links : undefined;
           });
         },
       }),
@@ -215,38 +273,57 @@ export class LitProviders implements Publication, Disposable {
 
   publish(
     results: readonly TemplateAnalysisResult[],
-    documents: DocumentVersions
-  ): boolean {
+    documents: readonly TrackedDocument[]
+  ): PublicationResult {
+    let skippedDiagnostics = 0;
     const entries: [Uri, Diagnostic[]][] = [];
+    // A source-control model can share the file name of a tracked editor.
+    // analyzeScope verifies result order, so keep each captured URI paired
+    // with its result instead of choosing a model by path.
     const open = new Map(
-      workspace.textDocuments.map((doc) => [doc.fileName, doc])
+      workspace.textDocuments.map((doc) => [doc.uri.toString(true), doc])
     );
-    for (const result of results) {
-      const document = open.get(result.fileName);
-      if (
-        !document ||
-        documents.get(document.uri.toString(true))?.version !== document.version
-      ) {
-        return false;
+    for (const [index, result] of results.entries()) {
+      const expected = documents[index];
+      if (!expected || expected.fileName !== result.fileName) {
+        return {
+          status: 'rejected',
+          reason: 'untrackedResult',
+          fileName: result.fileName,
+        };
+      }
+      const document = open.get(expected.uri);
+      if (!document || document.version !== expected.version) {
+        return {
+          status: 'rejected',
+          reason: document ? 'versionMismatch' : 'missingDocument',
+          fileName: result.fileName,
+          uri: expected.uri,
+          expectedVersion: expected.version,
+          ...(document && {currentVersion: document.version}),
+        };
       }
 
-      const diagnostics = result.diagnostics.map((item) => {
-        const diagnostic = new Diagnostic(
-          range(document, item.range),
-          item.message,
-          item.severity === 'warning'
-            ? DiagnosticSeverity.Warning
-            : DiagnosticSeverity.Error
+      const diagnostics: Diagnostic[] = [];
+      for (const item of result.diagnostics) {
+        const diagnostic = renderDiagnostic(
+          document,
+          expected.text.length,
+          item
         );
-        diagnostic.source = source;
-        diagnostic.code = item.source;
-        return diagnostic;
-      });
+        if (!diagnostic) {
+          skippedDiagnostics++;
+          continue;
+        }
+        diagnostics.push(diagnostic);
+      }
       entries.push([document.uri, diagnostics]);
     }
 
     this.diagnostics.set(entries);
-    return true;
+    return skippedDiagnostics
+      ? {status: 'partial', skippedDiagnostics}
+      : {status: 'accepted'};
   }
 
   clear(uris: Iterable<string>): void {

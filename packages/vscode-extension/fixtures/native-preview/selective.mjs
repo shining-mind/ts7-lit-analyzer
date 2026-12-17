@@ -139,12 +139,13 @@ export async function run() {
   });
   const publish = output.publish.bind(output);
   output.publish = (results, versions) => {
-    const accepted = publish(results, versions);
+    const outcome = publish(results, versions);
+    const accepted = outcome === true || outcome.status === 'accepted';
     if (accepted)
       [app, independent].forEach((d, i) => {
         if (results.some((r) => r.fileName === d.fileName)) work[i].accepted++;
       });
-    return accepted;
+    return outcome;
   };
   const empty = {starts: 0, checks: 0, accepted: 0, attempts: 0, clears: 0};
   try {

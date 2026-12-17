@@ -112,8 +112,9 @@ async function scheduling() {
       output: {
         clear() {},
         publish(_results, documents) {
-          publications.push(documents.get(document.uri)!.text);
-          return true;
+          assert.equal(documents[0]?.uri, document.uri);
+          publications.push(documents[0]!.text);
+          return {status: 'accepted'};
         },
       },
     },
