@@ -61,3 +61,12 @@ The project SHALL provide repeatable comparisons of time to correct Problems for
 - **WHEN** completion, hover and definition alternate across warm A and B before and after enrichment, a disk edit, a referenced edit and a restart
 - **THEN** each transition first proves fresh Problems and provider results, then the stable query phase records zero additional template rule passes
 - **AND** cancellation and deliberately late answers cannot replace newer results
+
+### Requirement: Packaged documentation navigation
+
+The installed extension SHALL expose the same JSDoc navigation as the development host.
+
+#### Scenario: A component has no field for its documented attribute
+
+- **WHEN** a user invokes Go to Definition on the attribute and a documented event
+- **THEN** the installed provider selects the correct names inside the original JSDoc tags

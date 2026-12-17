@@ -59,3 +59,15 @@ Track [#8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8) as one mil
 
 - [x] 8.1 Address [finding 3](review.md#3-custom-event-hover-presents-cem-documentation-as-a-checker-type). Resolve dispatch types with the current checker for both hover and completion. Verify conflicting JSDoc, documentation alone and typed custom events in eager and lazy core sessions and the real Extension Host.
 - [x] 8.2 Address [finding 4](review.md#4-the-installed-native-tag-assertion-rejects-vs-codes-markdown-escaping). Check native tag signature, exact range and escaped documentation in the installed VSIX. Run packaging and the standard suite.
+
+## 9. Editor regressions
+
+- [x] 9.1 Verify installed nested tagged templates inside callbacks, host expressions in attributes, deeper substitutions and return to outer markup in all four source modes.
+- [x] 9.2 Resolve publication targets by tracked URI. Test same-path virtual models, version rejection, missed model change recovery and save deferral in the Extension Host.
+- [x] 9.3 Separate incomplete display from project acceptance. Test valid sibling diagnostics, obsolete entry removal, shared input rejection, unchanged coverage and recovery. Verify CLI parity and the installed package.
+
+## 10. HTML navigation to JSDoc
+
+- [x] 10.1 Capture exact named JSDoc and dispatch locations with inheritance and snapshot invalidation checks.
+- [x] 10.2 Resolve HTML definitions in eager and lazy core sessions. Cover aliases, documentation-only bindings, slots, inherited and multiple targets, code precedence and negative controls.
+- [x] 10.3 Map all verified links in VS Code. Verify the development host and installed VSIX, update guides and repeat performance checks.

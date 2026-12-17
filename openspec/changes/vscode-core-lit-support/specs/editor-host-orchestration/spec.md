@@ -4,7 +4,7 @@
 
 ### Requirement: Batch analysis of current editor consumers
 
-The server-backed editor SHALL submit each scheduled analysis or required interactive refresh as one ordered multi-file analysis of that resident's eligible open consumers. It SHALL reconcile the complete tracked and external input set independently of template selection and publish only a fully validated final generation.
+The server-backed editor SHALL submit each scheduled analysis or required interactive refresh as one ordered multi-file analysis of that resident's eligible open consumers. It SHALL reconcile the complete tracked and external input set independently of template selection and display diagnostics only from a fully validated final generation. A local output failure SHALL NOT discard other verified diagnostics or count as a fully accepted publication.
 
 #### Scenario: Four consumers share one resident
 
@@ -26,8 +26,21 @@ The server-backed editor SHALL submit each scheduled analysis or required intera
 
 #### Scenario: Rejection at the final boundary
 
-- **WHEN** one version or lifetime changes, a project loses ownership or an output check rejects the batch
-- **THEN** no partial results, coverage transition or provider answer from the rejected run become current
+- **WHEN** an input version or lifetime changes, a project loses ownership or the shared snapshot or generation is uncertain
+- **THEN** no diagnostics, coverage transition or provider answer from the invalid run become current
+- **AND** if the live model diverged from tracking, the host reconciles the changed input under the configured trigger without retrying unchanged work
+
+#### Scenario: A virtual model shares a consumer path
+
+- **WHEN** a tracked file and an untracked historical model have the same file name, even with equal versions
+- **THEN** only the captured URI and its live version determine the publication target regardless of model order
+- **AND** the virtual model cannot substitute for a missing file
+
+#### Scenario: Only the output for one consumer fails
+
+- **WHEN** A and B have validated current inputs in the same final generation and an individual diagnostic in B cannot be rendered
+- **THEN** VS Code displays verified diagnostics for A and any valid diagnostics for B, removes obsolete findings and reports the incomplete display
+- **AND** this display cannot advance the accepted revision, authorize a new provider answer or change coverage history
 - **AND** a later valid batch compares coverage with the last fully accepted publication and late cleanup cannot clear it
 
 ### Requirement: Freshness of multi-file editor features

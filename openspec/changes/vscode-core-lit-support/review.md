@@ -106,3 +106,25 @@ For four consumers the initial sequential path made seven rule passes on generat
 Final revalidation passed: `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `git diff --check`, 26 focused core markup/batch tests, and the complete `pnpm test`, including smoke, baseline (162 legacy passes and three established skips), discovery, registry, packaging with the installed VSIX, and E2E. The visible markup driver and both functional matrices also passed. `pnpm exec openspec validate --all --strict` passed all 12 items and Prettier passed for this report.
 
 After the event-evidence fix, a fresh six-pair `pnpm perf:compare --base 5391917c289bfc1b7568cc04cc89677602476785 template` completed without correctness failures or counter growth. `firstAnalysis` changed by -0.740 ms (-1.62%); the +0.0005 ms hover observation remained below the 0.1 ms investigation threshold. No further memory benchmark was run because the cache contract and its bounded eviction tests passed and the review found no retained-memory regression signal.
+
+## Follow-up implementation review — 2026-12-17
+
+Verdict: **Pass — no new findings**. PR #80 remained at reviewed commit `31619f2` on GitHub; this review covers the subsequent uncommitted working-tree changes.
+
+### Scope and results
+
+The follow-up changes add nested-template grammar recovery, source-backed JSDoc and event-dispatch navigation, URI-correct publication and model-drift recovery, and partial display of verified diagnostics without accepting the project view. The new OpenSpec scenarios document the intentional partial-display contract without weakening core or CLI validation.
+
+No correctness, security or legacy-compatibility blocker was found. In particular:
+
+- JSDoc targets preserve exact source names, binding kinds, nearest declaring owners and multiple equal-priority targets. Code declarations take precedence, anonymous classes use documented tags, slot values use only the direct parent, and unrelated receivers produce no links. A focused `@ignore`/`@internal` probe returned no definitions.
+- Diagnostic conversion rejects invalid spans rather than clamping them. Partial output keeps valid sibling findings and input watches but cannot advance accepted revision, coverage history or provider eligibility. Captured URIs, not same-path virtual models, select publication targets. Missing or changed models reconcile through normal close/change/save handling without retrying unchanged work.
+- Installed nested grammars retain host expressions and restore outer markup in all four source modes. Multiple definition links share one final freshness guard, including asynchronous target reads.
+
+### Validation
+
+Passed: `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `git diff --check`, the focused markup/JSDoc/metadata tests, and the complete `pnpm test`, including installed VSIX, packaging, baseline, discovery, registry and E2E. The previous visible suggestion-acceptance evidence remains applicable because insertion behavior did not change; the new grammar and navigation cases ran in the installed and development hosts.
+
+`pnpm perf:compare --base 31619f2d1876a0c6458016a7975cd68123c99fe8 template edit large large-edit large-member` completed six alternating pairs without correctness failures or counter growth. `large.firstAnalysis` changed by +5.353 ms (+1.06%), `template.warmAnalysis` by +0.0094 ms (+1.81%), and `large-member.updateAndQuery` by +0.231 ms (+0.14%); no investigation threshold was crossed.
+
+The production one/four-consumer control again proved one check per eligible file on one generation, one publication and zero warm checks. Its four-consumer whole-session request count was 458 versus 535 in the previous candidate run, and source fetches were 362 versus 413. No retained-memory regression signal was observed.

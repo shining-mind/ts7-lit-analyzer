@@ -24,6 +24,8 @@ Extend `DeclarationEvidence` additively with an optional identifier range. Captu
 
 Registry access forwards immutable evidence and effective mappings. The extension obtains the target text under the same lease with `sourceText`, checks bounds and containment and maps each span separately. Searching source for a name could select decorators, comments or duplicate members. Omit a link if the declaration or identifier cannot be verified. Keep the existing property-only API usable by consumers that need full declaration evidence.
 
+Capture named JSDoc targets while reading TS7 tags. Keep the original tag and name spans separate from member declarations and checker evidence. Resolve by binding kind and nearest declaring class. Prefer a named code declaration for classes and fields. For events prefer named documentation and otherwise select the literal name inside a direct instance dispatch. Keep all distinct targets at equal priority in source order. Resolve a static slot value against the direct parent. Map every link under the same lease and guard after all reads. Preserve the property-only API and exclude CSS positions.
+
 ### 3. Centralize positions, candidates and target selection
 
 Add general completion, hover and definition methods to the host-neutral template session with discriminated serializable results. Share their resolver with the existing property methods and preserve the original methods' domains and return shapes. Expose kind, source name, modifier, origin or replacement range, insertion text, type display, documentation and target evidence only where supported. No editor imports in core or Lit policy in discovery.
@@ -54,7 +56,11 @@ Use the [legacy data source](https://github.com/runem/lit-analyzer/blob/a518bf7c
 
 ### 5. Bound semantic reuse and batch publication
 
-Replace the sequential loop in both scheduled and interactive paths with a single `analyzeFiles` call on the ordered eligible files. Validate file identity, cardinality, project, snapshot and final generation for every result, then perform one version-guarded project publication. Keep the full synchronization inputs separate. Do not publish partial coverage or change the recovery policy. Preserve the single-file API and `current()` as the last successful result in caller order.
+Replace the sequential loop in both scheduled and interactive paths with a single `analyzeFiles` call on the ordered eligible files. Validate file identity, cardinality, project, snapshot and final generation for every result, then perform one version-guarded project publication. Keep the full synchronization inputs separate. Advance project coverage only after a complete display. Preserve the single-file API and `current()` as the last successful result in caller order.
+
+Resolve each selected file through the captured URI before comparing live versions. Untracked virtual models may share its path. Reject shared input uncertainty before writing any entries. Reconcile a missed model change through normal tracking and scheduling, including save deferral. Avoid retrying unchanged inputs.
+
+Once the batch is current, isolate diagnostic conversion failures in the editor. Omit only the unusable findings, replace each file’s entries including empty sets, and keep subscriptions for invalidation. Report incomplete output separately. Keep the last fully accepted revision and coverage history until a complete display succeeds. The editor must never promote partial output to a current provider view. Core batches and the CLI retain their strict behavior.
 
 Use a per-template-session least-recently-used map of at most 16 distinct current file results, including the last published file. This covers the measured four consumers with a fixed memory ceiling on entry count. Store immutable results, never native handles. Key by admitted canonical file within one policy, owner and current context/view. Recheck eligibility on every hit, including cancellation before and after asynchronous operations. Commit entries together only after batch validation, keeping the last positions on overflow. A hit changes recency only. Preserve weak ownership for caller-held edit projections even after eviction. A separate unbounded project cache would keep unrelated files alive.
 

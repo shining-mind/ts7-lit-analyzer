@@ -22,4 +22,9 @@ The registry SHALL preserve canonical declaration and identifier spans together 
 #### Scenario: Documentation without a declaration
 
 - **WHEN** an attribute, event or slot is documented without a corresponding named declaration
-- **THEN** its documentation remains available without fabricating a member reference or identifier span
+- **THEN** its documentation remains available with its verified source ranges and no fabricated semantic member reference
+
+#### Scenario: Equal names across owners and kinds
+
+- **WHEN** a derived component documents an inherited event again or uses the same name for multiple kinds of API
+- **THEN** the registry preserves enough source evidence to distinguish each kind and nearest declaring owner, including multiple tags on one owner

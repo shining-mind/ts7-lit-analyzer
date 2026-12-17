@@ -12,11 +12,26 @@ The extension SHALL highlight HTML in `html` and CSS in `css` tagged templates i
 - **THEN** tag names and attributes have HTML scopes and CSS selectors and declarations have CSS scopes
 - **AND** expressions in quoted attributes, HTML text and CSS values retain host tokens through nested braces and strings, and the surrounding language resumes after each closing brace and backtick
 
+#### Scenario: Nested templates in a callback
+
+- **WHEN** a substitution calls `when` with a callback returning an `html` template that contains another tagged template
+- **THEN** tags and attributes at each depth have HTML scopes, including after a nested closing backtick
+- **AND** quoted and unquoted bindings preserve host tokens through calls and object literals in TS, TSX, JS and JSX
+
 #### Scenario: Ordinary strings stay ordinary
 
 - **WHEN** identical markup or CSS appears in an untagged template, a comment or an unrelated tagged string
 - **THEN** the extension adds no embedded scopes or Lit features there
 - **AND** a local lookalike named `html` may receive lexical highlighting but gains no semantic eligibility from spelling alone
+
+### Requirement: Reliable display of current findings
+
+VS Code SHALL isolate local diagnostic rendering failures after validating shared inputs. It MUST NOT invent a range or show a stale finding as a fallback.
+
+#### Scenario: A diagnostic has an invalid source span
+
+- **WHEN** a current result contains an out-of-bounds diagnostic alongside valid findings
+- **THEN** Problems contains only the correctly located findings and Output distinguishes the incomplete display from a clean analysis
 
 ### Requirement: Coexistence with TypeScript IntelliSense
 
@@ -114,5 +129,11 @@ Go to Definition SHALL link a supported tag, property, attribute, boolean alias 
 
 #### Scenario: No reliable declaration
 
-- **WHEN** only documentation, ambiguous registrations or an unverified identifier range is available
+- **WHEN** only descriptions without verified spans, ambiguous registrations or an unverified identifier range is available
 - **THEN** the extension supplies no speculative link and preserves independently supported hover or completion
+
+#### Scenario: Go to Definition opens documentation
+
+- **WHEN** an HTML target resolves to documented names or matching event dispatches
+- **THEN** the editor returns a link for every distinct verified target with its complete tag or construction and exact name selection
+- **AND** the origin excludes binding modifiers and slot quotes and stale operations return no links

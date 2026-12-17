@@ -95,7 +95,7 @@ The core SHALL distinguish semantic type evidence, declared spelling and documen
 
 - **WHEN** navigation or hover targets a tag, a property, a mapped attribute, an inherited method or an event
 - **THEN** the result uses the current target's provenance and documentation and preserves getter types independently of setter write checks
-- **AND** an explicit component event takes precedence over a similarly named platform event, documentation alone does not establish a checker type and a target without declaration evidence has no definition
+- **AND** an explicit component event takes precedence over a similarly named platform event, documentation alone does not establish a checker type and a target without verifiable source evidence has no definition
 
 ### Requirement: Bounded current analysis for feature queries
 
@@ -118,3 +118,20 @@ A core template session SHALL retain a bounded set of immutable current per-file
 - **WHEN** enrichment, a changed dependency, a scope or snapshot replacement, or a new connection changes the evidence while consumer text stays identical
 - **THEN** earlier semantic results cannot answer the new request and a fresh analysis uses only the final eligible view
 - **AND** disposing the session releases its retained entries and a new owner cannot access them even if identifiers repeat
+
+### Requirement: Definitions for documented HTML targets
+
+Core SHALL prefer the current canonical code declaration when available, otherwise return exact matching JSDoc targets in the component hierarchy. It SHALL preserve the property-only API and never use documentation as type evidence.
+
+#### Scenario: Documentation is the only declaration
+
+- **WHEN** a static tag, attribute, toggle or property matches `@tag`/`@tagname`, `@attr`/`@attribute` or `@prop`/`@property` respectively
+- **THEN** the matching documented name supplies the target when no named class or effective member declaration is available
+- **AND** a static named slot value uses the direct parent's `@slot` only
+
+#### Scenario: Event origin and fallback
+
+- **WHEN** the binding targets a documented event
+- **THEN** `@fires` and `@event` on the nearest documenting owner supply all distinct same-priority targets
+- **AND** absent documentation, direct `this.dispatchEvent(new …)` calls with a matching literal name provide targets
+- **AND** dynamic names, ignored metadata, unrelated receivers and conflicting registrations supply no speculative links
