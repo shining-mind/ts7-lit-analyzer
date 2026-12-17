@@ -112,6 +112,10 @@ export type {
 } from './template/compatibility.js';
 
 export type {
+  MarkupDefinition,
+  MarkupDefinitionTarget,
+} from './template/markup-definition.js';
+export type {
   MarkupCompletion,
   MarkupHover,
 } from './template/markup-features.js';

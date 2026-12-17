@@ -502,3 +502,182 @@ test('indexed names, namespaces, direct parents and protected source', async (t)
     session.complete(fileName, 0, {signal: AbortSignal.abort()})
   );
 });
+
+for (const eagerness of ['eager', 'lazy'] as const) {
+  test(
+    eagerness + ' JSDoc definitions follow binding kind and the nearest owner',
+    async (t) => {
+      const base = '/app/base.ts';
+      const parent = [
+        '/** 😀',
+        ' * @event inherited - Base',
+        ' * @attr inherited-attr',
+        ' * @fires changed - Hidden by child',
+        ' * @slot heading - Title',
+        ' */',
+        'export class Parent extends HTMLElement {}',
+      ].join('\r\n');
+      const child = [
+        "import {Parent} from './base.js';",
+        '/**',
+        ' * @attr {string} [tone=red] - tone',
+        ' * @attribute active - Compact layout',
+        ' * @property {number} tone',
+        ' * @prop onlyProp',
+        ' * @prop real',
+        ' * @fires {CustomEvent<void>} changed - First',
+        ' * @event changed - Second',
+        ' * @fires tone',
+        ' */',
+        'export class Panel extends Parent {',
+        '  real = true;',
+        '  fire(other: HTMLElement) {',
+        '    this.dispatchEvent(new Event("changed"));',
+        '    this.dispatchEvent(new Event("sent"));',
+        '    this.dispatchEvent(new Event("sent"));',
+        '    other.dispatchEvent(new Event("outside"));',
+        '  }',
+        '}',
+        'customElements.define("x-panel", Panel);',
+      ].join('\r\n');
+      const text =
+        "import './card.js';" +
+        'html`<x-panel tone="red" ?active=${x} .tone=${y} .onlyProp=${z} .real=${x} @tone=${f} @changed=${f} @inherited=${f} inherited-attr @sent=${f} @outside=${f}><b slot="heading"></b><div><b slot="heading"></b></div></x-panel>`';
+      const registry = await createRegistrySession({
+        mode: 'standalone',
+        eagerness,
+        currentDirectory: '/app',
+        rootFiles: [fileName, component, base],
+        files: [
+          {fileName, text},
+          {fileName: component, text: child},
+          {fileName: base, text: parent},
+        ],
+      });
+      t.after(() => registry.dispose());
+      const session = createTemplateAnalysisSession(registry, {
+        htmlTemplateTags: ['html'],
+      });
+      await session.analyzeFile(fileName);
+      const active = await session.hover(fileName, text.indexOf('?active') + 1);
+      assert.equal(active?.signature, '(attribute) ?active');
+      assert.equal(active.documentation, 'Compact layout');
+      assert.equal(active.typeText, undefined);
+      const lookup = (key: string) =>
+        session.definition(fileName, text.indexOf(key) + 1);
+      for (const [key, name, part] of [
+        ['tone=', 'tone', '@attr '],
+        ['?active', 'active', '@attribute '],
+        ['.tone', 'tone', '@property '],
+        ['.onlyProp', 'onlyProp', '@prop '],
+        ['.real', 'real', 'real = true'],
+        ['@tone', 'tone', '@fires '],
+        ['@inherited', 'inherited', '@event '],
+        ['inherited-attr', 'inherited-attr', '@attr '],
+        ['heading', 'heading', '@slot '],
+      ] as const) {
+        const result = await lookup(key);
+        assert.ok(result?.target.identifierRange, key);
+        const {
+          fileName: owner,
+          range,
+          identifierRange: selection,
+        } = result.target;
+        const original = owner === base ? parent : child;
+        assert.equal(
+          text.slice(result.originRange.start, result.originRange.end),
+          name
+        );
+        assert.equal(original.slice(selection.start, selection.end), name);
+        assert.ok(original.slice(range.start, range.end).includes(part), key);
+      }
+      for (const [key, kind] of [
+        ['@changed', '@'],
+        ['@sent', 'new Event'],
+      ] as const) {
+        const result = await lookup(key);
+        assert.ok(result?.additionalTargets);
+        assert.equal(result.additionalTargets.length, 1);
+        const second = result.additionalTargets[0]!;
+        assert.ok(result.target.range.start < second.range.start);
+        for (const location of [result.target, second]) {
+          assert.equal(location.fileName, component);
+          assert.ok(
+            child
+              .slice(location.range.start, location.range.end)
+              .startsWith(kind)
+          );
+          assert.equal(
+            child.slice(
+              location.identifierRange!.start,
+              location.identifierRange!.end
+            ),
+            key.slice(1)
+          );
+        }
+      }
+      assert.equal(await lookup('@outside'), undefined);
+      assert.equal(
+        await session.definition(fileName, text.lastIndexOf('heading') + 1),
+        undefined
+      );
+      const original = await lookup('@inherited');
+      const prefix = '// shifted 😀\r\n';
+      await registry.update([{fileName: base, text: prefix + parent}]);
+      await session.analyzeFile(fileName);
+      const shifted = await lookup('@inherited');
+      assert.equal(
+        shifted?.target.identifierRange?.start,
+        parent.indexOf('inherited') + prefix.length
+      );
+      assert.equal(
+        original?.target.identifierRange?.start,
+        parent.indexOf('inherited')
+      );
+    }
+  );
+}
+
+for (const eagerness of ['eager', 'lazy'] as const) {
+  test(
+    eagerness +
+      ' documented tags prefer class names and support anonymous owners',
+    async (t) => {
+      const text =
+        "import './card.js';html`<x-named></x-named><x-anonymous></x-anonymous>`";
+      const declarations = [
+        '/** @tagname x-named */',
+        'export class Named extends HTMLElement {}',
+        '/** @tag x-anonymous */',
+        'export default class extends HTMLElement {}',
+      ].join('\n');
+      const registry = await createRegistrySession({
+        mode: 'standalone',
+        eagerness,
+        currentDirectory: '/app',
+        rootFiles: [fileName, component],
+        files: [
+          {fileName, text},
+          {fileName: component, text: declarations},
+        ],
+      });
+      t.after(() => registry.dispose());
+      const session = createTemplateAnalysisSession(registry, {
+        htmlTemplateTags: ['html'],
+      });
+      await session.analyzeFile(fileName);
+      for (const [tag, name] of [
+        ['x-named', 'Named'],
+        ['x-anonymous', 'x-anonymous'],
+      ] as const) {
+        const result = await session.definition(
+          fileName,
+          text.indexOf(tag) + 2
+        );
+        const selection = result?.target.identifierRange;
+        assert.ok(selection, tag);
+        assert.equal(declarations.slice(selection.start, selection.end), name);
+      }
+    }
+  );
+}

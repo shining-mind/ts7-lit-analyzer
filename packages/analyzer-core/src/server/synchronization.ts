@@ -10,6 +10,7 @@ function addContributors(files: Set<string>, result: DiscoveryResult) {
     for (const entry of record.registrations) files.add(entry.fileName);
     for (const entry of record.memberConfigurations ?? [])
       files.add(entry.fileName);
+    for (const entry of record.eventDispatches ?? []) files.add(entry.fileName);
     for (const entry of record.documentationEvidence ?? [])
       files.add(entry.fileName);
     for (const entry of record.consumerProvenance ?? [])

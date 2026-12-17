@@ -1,13 +1,7 @@
 import {SymbolFlags, TypeFlags, type Type} from 'typescript/async';
 import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {SourceRange} from '../contracts.js';
-import {
-  findEvent,
-  findMember,
-  memberDeclaration,
-  resolveAttribute,
-} from '../registry.js';
-import type {PropertyDefinition} from './analysis.js';
+import {findEvent, findMember, resolveAttribute} from '../registry.js';
 import {settleAll} from './binding-context.js';
 import {projectTemplateEdits} from './edit-projection.js';
 import {encodeValue, type MarkupPosition} from './markup-position.js';
@@ -336,31 +330,6 @@ async function attributeNames(
   }
 }
 
-export function markupDefinition(
-  position: MarkupPosition,
-  input: SemanticInput
-): PropertyDefinition | undefined {
-  const {tagName, modifier, name, range} = position;
-  const component = new Targets(input).component(tagName);
-  if (!component || modifier === '@') {
-    return;
-  }
-  const field =
-    modifier === '.'
-      ? name
-      : resolveAttribute(component, name)?.attribute.fieldName;
-  const target =
-    position.kind === 'tag'
-      ? component.declarationEvidence
-      : field
-        ? memberDeclaration(component, field)
-        : undefined;
-  if (target?.identifierRange) {
-    return {originRange: range, target};
-  }
-  return undefined;
-}
-
 async function aliasDisplay(type: Type, input: SemanticInput) {
   const {checker} = input.checks;
   const array = type.isTypeReference() && (await checker.isArrayType(type));
@@ -439,11 +408,10 @@ export async function markupHover(
     if (modifier === '.') {
       kind = 'property';
     }
-    if (component && field) {
-      const member = findMember(component, field);
-      if (!member) {
-        return;
-      }
+    const member =
+      component && field ? findMember(component, field) : undefined;
+    if (component && field && member) {
+      knownTarget = !!attribute;
       documentation = attribute?.description ?? member.description;
       if (member.kind === 'method') {
         kind = 'method';
@@ -467,8 +435,12 @@ export async function markupHover(
         }
       }
     } else if (attribute) {
+      knownTarget = true;
       documentation = attribute.description;
     } else if (modifier === '.') {
+      if (component) {
+        return;
+      }
       const instance = await targets.instance(tag);
       const property =
         instance && (await checker.getTypeOfPropertyOfType(instance, name));

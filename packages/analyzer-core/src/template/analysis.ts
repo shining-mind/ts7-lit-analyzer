@@ -1,7 +1,7 @@
+import {markupDefinition, type MarkupDefinition} from './markup-definition.js';
 import {markupPosition, type MarkupPosition} from './markup-position.js';
 import {
   completeMarkup,
-  markupDefinition,
   markupHover,
   type MarkupCompletion,
   type MarkupHover,
@@ -97,7 +97,7 @@ export interface TemplateAnalysisSession {
     fileName: string,
     position: number,
     options?: DiscoveryOperationOptions
-  ): Promise<PropertyDefinition | undefined>;
+  ): Promise<MarkupDefinition | undefined>;
   /** Map one virtual batch to original UTF-16 ranges without changing the source. */
   projectEdits(
     result: TemplateAnalysisResult,
@@ -442,7 +442,13 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options?: DiscoveryOperationOptions
   ) {
     return (
-      (await this.query(fileName, offset, options, completeMarkup, true)) ?? []
+      (await this.query(
+        fileName,
+        offset,
+        options,
+        completeMarkup,
+        'completion'
+      )) ?? []
     );
   }
 
@@ -455,7 +461,13 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     offset: number,
     options?: DiscoveryOperationOptions
   ) {
-    return this.query(fileName, offset, options, markupDefinition);
+    return this.query(
+      fileName,
+      offset,
+      options,
+      markupDefinition,
+      'definition'
+    );
   }
 
   private async query<T>(
@@ -466,12 +478,12 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       position: MarkupPosition,
       input: SemanticInput
     ) => T | Promise<T>,
-    completion = false
+    mode: 'completion' | 'hover' | 'definition' = 'hover'
   ): Promise<T | undefined> {
     const result = await this.analysisForFile(fileName, options);
     throwIfCancelled(options);
     let view = assertAnalysisView(this.registry, result);
-    const position = markupPosition(result, offset, completion);
+    const position = markupPosition(result, offset, mode);
     if (!position) {
       return;
     }
@@ -479,10 +491,12 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       position.kind === 'value' && position.name === 'slot'
         ? position.parent
         : position.tagName;
-    const receiver =
-      tag && position.kind !== 'tag' ? view.byTagName(tag) : undefined;
+    const receiver = tag ? view.byTagName(tag) : undefined;
     if (
       receiver &&
+      (position.kind !== 'tag' ||
+        (mode === 'definition' &&
+          !receiver.declarationEvidence.identifierRange)) &&
       this.registry.eagerness === 'lazy' &&
       capabilityStatus(receiver, AnalysisCapability.semantics) ===
         'not-collected'

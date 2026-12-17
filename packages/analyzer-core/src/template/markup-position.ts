@@ -13,7 +13,7 @@ export interface MarkupPosition extends MarkupToken {
 export function markupPosition(
   result: TemplateAnalysisResult,
   offset: number,
-  completion: boolean
+  mode: 'completion' | 'hover' | 'definition'
 ): MarkupPosition | undefined {
   const documents = result.documents.filter(
     (doc) => doc.templateRange.start <= offset && offset < doc.templateRange.end
@@ -39,11 +39,13 @@ export function markupPosition(
     return;
   }
 
+  const completion = mode === 'completion';
   const token = new HtmlScanner().tokenAt(virtualText, cursor);
   if (
     !token ||
     (!completion &&
-      (token.kind === 'value' ||
+      ((token.kind === 'value' &&
+        (mode !== 'definition' || token.name !== 'slot')) ||
         cursor >= token.end ||
         cursor < token.start - token.modifier.length))
   ) {
