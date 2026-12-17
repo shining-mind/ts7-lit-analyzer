@@ -511,3 +511,35 @@ test('disposal waits for outstanding file work even after another rule has faile
   await Promise.all([closing, rejected]);
   assert.equal(session.current(), undefined);
 });
+
+test('alternating position queries retain bounded current analyses without moving publication', async (t) => {
+  const files = Array.from({length: 18}, (_, index) => ({
+    fileName: '/app/test' + index + '.ts',
+    text: 'html`<input .value=${1}>`;',
+  }));
+  const names = files.map((file) => file.fileName);
+  const registry = await createRegistrySession({
+    mode: 'standalone',
+    currentDirectory: '/app',
+    files,
+    rootFiles: names,
+  });
+  t.after(() => registry.dispose());
+  const session = createTemplateAnalysisSession(registry, tags);
+  const extract = t.mock.method(registry, 'extractTaggedTemplates');
+  const results = await session.analyzeFiles([...names, names[0]]);
+  extract.mock.resetCalls();
+  for (const name of [names[0], names[17], names[0], names[17]]) {
+    await session.hoverProperty(name, 14);
+    await session.completeProperties(name, 14);
+    await session.definitionProperty(name, 14);
+  }
+  assert.equal(extract.mock.callCount(), 0);
+  assert.equal(session.current(), results.at(-1));
+  const evicted = results[1];
+  assert.ok((await session.projectEdits(evicted, evicted.documents[0], [])).ok);
+  await session.hoverProperty(names[1], 14);
+  assert.equal(extract.mock.callCount(), 1);
+  await registry.dispose();
+  assert.equal(session.current(), undefined);
+});

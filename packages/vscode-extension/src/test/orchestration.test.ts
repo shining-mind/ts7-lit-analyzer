@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 
 import {DocumentTracker, type TrackedDocument} from '../host/documents.js';
+import {EditorAnalysisCoordinator} from '../host/coordinator.js';
+import {LitProviders} from '../host/providers.js';
+import {candidate, project} from './server-project.js';
 import {SpawnedProjectRouter} from './spawned-project-router.js';
 
 function fixtureUri(folder: string, ...segments: string[]): vscode.Uri {
@@ -140,6 +143,93 @@ suite('Editor document tracking and routing', () => {
       await restoreFile(uri, original);
     }
   });
+
+  for (const trigger of ['onType', 'onSave'] as const) {
+    test(`a missed model version refreshes once under ${trigger}`, async () => {
+      await closeEditor();
+      const uri = fixtureUri('app', 'index.ts');
+      const document = await vscode.workspace.openTextDocument(uri);
+      const editor = await vscode.window.showTextDocument(document);
+      const output = new LitProviders(() => undefined);
+      const attempts: string[] = [];
+      const coordinator = new EditorAnalysisCoordinator({
+        settings: {
+          trigger,
+          debounceMs: 1,
+          maxWaitMs: 5,
+          maxResidentProjects: 1,
+          collectTiming: false,
+        },
+        router: {
+          async associate() {
+            return {
+              kind: 'configured',
+              key: project.id,
+              project,
+              currentDirectory: project.currentDirectory,
+            };
+          },
+        },
+        server: {
+          current: () => true,
+          disconnected: () => assert.fail('Unexpected disconnect'),
+          connection: {
+            disconnected: new AbortController().signal,
+            async defaultProject() {
+              return project;
+            },
+            async openProject() {
+              return candidate();
+            },
+            async refreshProject() {},
+            async dispose() {},
+          },
+          output: {
+            clear: (uris) => output.clear(uris),
+            publish(results, versions) {
+              const result = output.publish(results, versions);
+              attempts.push(result.status);
+              return result;
+            },
+          },
+        },
+      });
+      try {
+        assert.ok(
+          await editor.edit((edit) =>
+            edit.insert(new vscode.Position(0, 0), '// edit\n')
+          )
+        );
+        coordinator.initialize();
+        await coordinator.idle();
+        const tracker = coordinator['tracker'];
+        const tracked = tracker.get(uri)!;
+        const runtime = coordinator['runtimes'].get(project.id)!;
+        assert.ok(tracked && runtime);
+        attempts.length = 0;
+        // Simulate a missed content event at the publication boundary.
+        tracked.version--;
+        tracked.text = 'old';
+        coordinator['scheduler'].schedule(runtime, true);
+        await coordinator.idle();
+        assert.equal(tracker.get(uri)?.version, document.version);
+        assert.equal(tracker.get(uri)?.text, document.getText());
+        tracker.refresh(tracked.uri);
+        await coordinator.idle();
+        assert.deepEqual(
+          attempts,
+          trigger === 'onSave' ? ['rejected'] : ['rejected', 'accepted']
+        );
+        assert.equal(runtime.deferred, trigger === 'onSave');
+      } finally {
+        await coordinator.dispose();
+        output.dispose();
+        await vscode.commands.executeCommand(
+          'workbench.action.revertAndCloseActiveEditor'
+        );
+      }
+    });
+  }
 
   test('tracks only visible documents during initialization and background model opens', async () => {
     await closeEditor();

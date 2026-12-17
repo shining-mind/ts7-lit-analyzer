@@ -12,7 +12,7 @@ The package entry point exports:
 - checker-backed `RegistrySemantics` over snapshot-scoped semantic references;
 - eager and lazy single-project `RegistrySession` interfaces and `createRegistrySession`;
 - `TemplateAnalysisSession` for per-open-file analysis and serializable diagnostics;
-- host-neutral property completion, hover, and definition DTOs with UTF-16 offsets and canonical declaration evidence;
+- host-neutral markup completion, hover, and definition DTOs with UTF-16 offsets and canonical declaration evidence;
 - virtual-template construction, Lit document parsing, expression markers, and bidirectional source-position mapping utilities;
 - adopted discovery, component-record, provenance, tagged-template, and overlay contracts from `cem-analyzer-ts7`.
 
@@ -164,3 +164,19 @@ A non-boolean toggle target now uses `no-invalid-boolean-binding`. A bad source 
 Canonical `classMap` and `styleMap` require one interpolation on their ordinary attribute. Their string output is checked against the receiving conversion. Invalid placement leaves independent name checks active. `live` forwards one argument to a single property, attribute or toggle expression. `ifDefined` maps nullish values to removal. `repeat`, unsafe HTML, SVG and MathML, `templateContent` and `asyncAppend` use child placement. `ref` uses element placement. Only directive placement and arity use the directive rule. A plain element-position number is a type error. Children support primitives, nodes, template results and proven iterable content. For synchronous iterators, the checker follows `Symbol.iterator` and `next` and checks the yielded values, excluding the final return value. A numeric index alone cannot establish iterability. An ordinary user directive can supply a precise update result or a render result under base delegation. Unknown, async or recursive outcomes are incomplete. No user directive is invoked.
 
 In the selected implementation file, invalid literal registration and attribute names are errors. Proven incompatible conversion is a warning by default and an error in strict mode. Visibility is off by default and warns under strict mode. Missing global type definitions are opt-in and limited to TypeScript. The optional missing-import rule follows runtime static edges to registration sites with cycle protection. Type-only imports do not count. Dynamic or unresolved paths can make absence inconclusive. The rule cannot determine execution order or change component availability.
+
+### Declaration coordinates
+
+`DeclarationEvidence.range` covers the complete declaration including decorators and modifiers. Optional `identifierRange` selects its declared identifier in the same source. Both use half-open UTF-16 coordinates for the current snapshot. Anonymous and computed names have no inferred selection. Registration aliases and inherited lookups retain the original declaration. Positions do not participate in identity.
+
+A template session retains at most 16 current semantic file results in least-recently-used order. A successful batch publishes in caller order. Feature hits leave `current()` unchanged. Registry view replacement prevents reuse even for unchanged source text. Disposal releases the entries. Valid caller-held edit projections remain independent of eviction and the parsed document history.
+
+### Markup queries
+
+Use `complete`, `hover` and `definition` on a template session with an admitted file and a UTF-16 offset. Results are immutable data for the current view. Completion labels describe the decoded value. Apply `insertText` as plain source over exactly `range`, without snippet interpretation or additional escaping. Values that cannot be represented safely are omitted. An edit cannot split protected text or change interpolation boundaries. The property-specific query methods remain available.
+
+Hover can expand one direct or array-element string alias with at most 12 distinct literals and a 256-unit UTF-16 detail. Native HTML names, keywords and documentation come from an offline extract of `@vscode/web-custom-data@0.4.13`. Regenerate with `node tests/fixtures/legacy/generate-html-data.mjs` after installing the frozen legacy fixture. The extract retains its MIT notice and is loaded for markup features. Descriptions supply no checker evidence.
+
+Markup definitions return a primary `target` and optional `additionalTargets` with UTF-16 ranges. Code declarations take precedence over named JSDoc tags for classes, properties and attributes. Event listeners prefer the nearest named event documentation and fall back to direct dispatches. Static named slot values resolve against the direct parent. These links preserve source provenance without creating semantic members or attribute conversions.
+
+For component events, discovery records the location of direct `this.dispatchEvent(new …)` calls with literal names. Hover and completion resolve those expressions with the current checker, including inherited dispatches. Conflicting or unavailable event types leave the name and any description available without a type. The event type describes the dispatched object and does not determine listener assignability.

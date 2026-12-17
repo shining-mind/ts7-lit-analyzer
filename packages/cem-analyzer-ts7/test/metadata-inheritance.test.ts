@@ -255,3 +255,27 @@ test('lazy enrichment inherits base class documentation on demand', async () => 
     await session.dispose();
   }
 });
+
+test('a compiled mixin preserves the unique class constructor as documentation owner', async () => {
+  await withSession(
+    {
+      '/virtual/index.ts': "import './panel.js';",
+      '/virtual/panel.d.ts': [
+        'type Constructor<T> = new (...args: any[]) => T;',
+        'declare class Extras { active: boolean; }',
+        '/** @fires {Event} reset - Reset the state. */',
+        'declare abstract class Parent extends HTMLElement { count: number; }',
+        'declare const Mixed: Constructor<Extras> & typeof Parent;',
+        'export declare class Panel extends Mixed {}',
+        'declare global { interface HTMLElementTagNameMap { "x-panel": Panel } }',
+      ].join('\n'),
+    },
+    async (_session, result) => {
+      const entry = component(result, 'Panel').documentationEvidence?.find(
+        (item) => item.name === 'reset'
+      );
+      assert.equal(entry?.inheritanceDepth, 1);
+      assert.ok(entry?.identifierRange);
+    }
+  );
+});

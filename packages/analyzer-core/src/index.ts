@@ -22,6 +22,7 @@ export type {
   DiscoverySession,
   DiscoveryTimingInfo,
   DocumentationEvidence,
+  EventDispatchEvidence,
   LazyDiscoverySession,
   MemberConfiguration,
   MemberOptionEvidence,
@@ -109,3 +110,12 @@ export type {
   BooleanBindingCompatibility,
   EventListenerCompatibility,
 } from './template/compatibility.js';
+
+export type {
+  MarkupDefinition,
+  MarkupDefinitionTarget,
+} from './template/markup-definition.js';
+export type {
+  MarkupCompletion,
+  MarkupHover,
+} from './template/markup-features.js';

@@ -341,7 +341,12 @@ export function declarationEvidence(
     id: declarationId(declaration, declaration.name?.text ?? 'default'),
     fileName: sourceFile.fileName,
     range: sourceRange(declaration),
-    ...(declaration.name ? {exportName: declaration.name.text} : {}),
+    ...(declaration.name
+      ? {
+          exportName: declaration.name.text,
+          identifierRange: sourceRange(declaration.name),
+        }
+      : {}),
   };
 }
 

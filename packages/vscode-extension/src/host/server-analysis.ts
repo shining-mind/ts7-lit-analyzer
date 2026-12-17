@@ -22,18 +22,26 @@ import {reportCoverage} from './coverage.js';
 import type {TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
 import type {ProjectRuntime} from './project-runtime.js';
-import type {
-  AnalysisRun,
-  DocumentVersions,
-  RunAcceptance,
-} from './run-acceptance.js';
+import type {AnalysisRun, RunAcceptance} from './run-acceptance.js';
+
+export type PublicationResult =
+  | {status: 'accepted'}
+  | {status: 'partial'; skippedDiagnostics: number}
+  | {
+      status: 'rejected';
+      reason: 'untrackedResult' | 'missingDocument' | 'versionMismatch';
+      fileName: string;
+      uri?: string;
+      expectedVersion?: number;
+      currentVersion?: number;
+    };
 
 export interface Publication {
   clear(uris: Iterable<string>): void;
   publish(
     results: readonly TemplateAnalysisResult[],
-    documents: DocumentVersions
-  ): boolean;
+    documents: readonly TrackedDocument[]
+  ): PublicationResult;
 }
 
 export interface ServerHost {
@@ -48,6 +56,12 @@ export type Feature<T> = (
   signal: AbortSignal
 ) => Promise<T>;
 
+function consumers(run: AnalysisRun): TrackedDocument[] {
+  return [...run.versions.values()].filter((doc) =>
+    run.runtime.openFiles.has(doc.uri)
+  );
+}
+
 function matches(view: RegistryView, result: TemplateAnalysisResult) {
   return (
     view.snapshotId === result.snapshotId &&
@@ -56,32 +70,24 @@ function matches(view: RegistryView, result: TemplateAnalysisResult) {
   );
 }
 
-/** Later consumers may enrich new tags. Recheck earlier consumers on that final view. */
+/** The core enriches all receivers before running any consumer's rules. */
 export async function analyzeScope(
   project: ServerProject,
   files: readonly string[],
   signal: AbortSignal
 ) {
-  const results: TemplateAnalysisResult[] = [];
-  for (const file of files) {
-    signal.throwIfAborted();
-    results.push(await project.templates.analyzeFile(file, {signal}));
-  }
-
+  signal.throwIfAborted();
+  const results = await project.templates.analyzeFiles(files, {signal});
+  signal.throwIfAborted();
   const view = project.current();
-  if (!view) throw new Error('Project closed during analysis.');
-  for (const [index, result] of results.entries()) {
-    if (!matches(view, result)) {
-      signal.throwIfAborted();
-      results[index] = await project.templates.analyzeFile(result.fileName, {
-        signal,
-      });
-    }
-  }
-
   if (
-    view !== project.current() ||
-    results.some((result) => !matches(view, result))
+    !view ||
+    results.length !== files.length ||
+    results.some(
+      (result, index) =>
+        result.fileName !== files[index] || !matches(view, result)
+    ) ||
+    project.current() !== view
   ) {
     throw new Error('Template results do not share a final generation.');
   }
@@ -138,6 +144,7 @@ async function diskText(file: string, signal: AbortSignal) {
 
 export class ServerAnalysis {
   reconsider?: (runtime: ProjectRuntime) => void;
+  refreshDocument?: (uri: string) => void;
   watches: ProjectWatches | undefined;
   private readonly host: ServerHost;
   private readonly acceptance: RunAcceptance;
@@ -196,16 +203,29 @@ export class ServerAnalysis {
   private publish(
     run: AnalysisRun,
     view: RegistryView,
-    results: readonly TemplateAnalysisResult[]
-  ): boolean {
-    const {runtime, versions} = run;
-    if (!this.host.output.publish(results, versions)) {
+    results: readonly TemplateAnalysisResult[],
+    documents: readonly TrackedDocument[]
+  ): PublicationResult['status'] {
+    const {runtime} = run;
+    const outcome = this.host.output.publish(results, documents);
+    if (outcome.status === 'rejected') {
       this.logger.debug('analysis.publicationRejected', {
         projectKey: runtime.association.key,
         revision: run.revision,
         generation: view.generation,
+        ...outcome,
       });
-      return false;
+      if (outcome.uri && this.current(run)) this.refreshDocument?.(outcome.uri);
+      return outcome.status;
+    }
+    if (outcome.status === 'partial') {
+      runtime.stale = true;
+      runtime.acceptedRun = undefined;
+      this.logger.normal('analysis.publicationPartial', {
+        projectKey: runtime.association.key,
+        skippedDiagnostics: outcome.skippedDiagnostics,
+      });
+      return outcome.status;
     }
 
     runtime.coverage = reportCoverage(
@@ -215,7 +235,7 @@ export class ServerAnalysis {
       view.issues,
       results
     );
-    return true;
+    return outcome.status;
   }
 
   private async analyze(run: AnalysisRun): Promise<void> {
@@ -228,9 +248,8 @@ export class ServerAnalysis {
     if (!association || !this.current(run)) return;
 
     runtime.acceptedRun = undefined;
-    const files = [...versions.values()]
-      .filter((doc) => runtime.openFiles.has(doc.uri))
-      .map((doc) => doc.fileName);
+    const documents = consumers(run);
+    const files = documents.map((doc) => doc.fileName);
     if (!files.length || !this.current(run)) return;
 
     const expected = new Map(
@@ -367,10 +386,11 @@ export class ServerAnalysis {
           project.current() !== view
         )
           return;
-        if (!this.publish(run, view, results)) {
-          return;
-        }
+        const status = this.publish(run, view, results, documents);
+        if (status === 'rejected') return;
 
+        // A partial display still needs the current input watches so any
+        // subsequent edit can invalidate all findings that depend on it.
         for (const path of runtime.externalSources) {
           if (absent.has(path)) runtime.removedSources.add(path);
           else runtime.removedSources.delete(path);
@@ -384,6 +404,7 @@ export class ServerAnalysis {
         runtime.restoreFiles.clear();
         runtime.structuralChange = false;
         runtime.serverProject = project;
+        if (status === 'partial') return;
         runtime.view = view;
         runtime.acceptedRun = run;
         runtime.acceptedRevision = run.revision;
@@ -450,9 +471,8 @@ export class ServerAnalysis {
     )
       return;
     if (updated !== view) {
-      const files = [...run.versions.values()]
-        .filter((doc) => runtime.openFiles.has(doc.uri))
-        .map((doc) => doc.fileName);
+      const documents = consumers(run);
+      const files = documents.map((doc) => doc.fileName);
       const refreshed = await analyzeScope(project, files, combined);
       if (
         combined.aborted ||
@@ -461,7 +481,9 @@ export class ServerAnalysis {
         refreshed.view !== updated
       )
         return;
-      if (!this.publish(run, updated, refreshed.results)) {
+      if (
+        this.publish(run, updated, refreshed.results, documents) !== 'accepted'
+      ) {
         return;
       }
 

@@ -145,13 +145,15 @@ export class EditorAnalysisCoordinator implements Disposable {
     this.server =
       options.server &&
       new ServerAnalysis(options.server, acceptance, this.logger);
-    if (this.server)
+    if (this.server) {
+      this.server.refreshDocument = (uri) => this.tracker.refresh(uri);
       this.server.reconsider = (runtime) => {
         this.invalidate(runtime, true);
         runtime.structuralChange = true;
         runtime.deferred = this.hasDeferred(runtime);
         if (!runtime.deferred) this.scheduler.schedule(runtime, true);
       };
+    }
     this.registry = new ProjectAssociationRegistry({
       invalidate: (runtime) => this.server?.invalidate(runtime),
       router: options.router,
@@ -534,6 +536,14 @@ export class EditorAnalysisCoordinator implements Disposable {
       runtime.view === view &&
       runtime.serverProject?.current() === view &&
       !!this.host?.current();
+  }
+
+  // Avoid promoting scheduled analysis on common triggers in ordinary source.
+  mayContainTemplate(uri: Uri, offset: number) {
+    const text = this.tracker.get(uri)?.text;
+    if (!text) return false;
+    const first = text.indexOf('`');
+    return first >= 0 && first < offset;
   }
 
   async feature<T>(

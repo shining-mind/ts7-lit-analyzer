@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import {
+  createRegistrySession,
+  createTemplateAnalysisSession,
+} from '../packages/analyzer-core/dist/index.js';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -32,6 +36,38 @@ test('CLI and VS Code agree on registrations and a referenced count binding', as
   const levels = JSON.parse(
     await readFile(join(workspace, 'levels.json'), 'utf8')
   );
+  const registry = await createRegistrySession({
+    mode: 'consumer',
+    configFileName: join(workspace, 'tsconfig.json'),
+  });
+  try {
+    const file = join(workspace, 'levels.ts');
+    const text = await readFile(file, 'utf8');
+    const result =
+      await createTemplateAnalysisSession(registry).analyzeFile(file);
+    const position = (offset: number) => {
+      const lines = text.slice(0, offset).split(/\r\n|\r|\n/);
+      return [lines.length - 1, lines.at(-1)!.length];
+    };
+    assert.deepEqual(
+      result.diagnostics
+        .map((item) => {
+          assert.equal(item.fileName, file);
+          return {
+            code: item.source,
+            severity: item.severity,
+            message: item.message,
+            start: position(item.range.start),
+            end: position(item.range.end),
+          };
+        })
+        .sort((a, b) => a.start[1] - b.start[1]),
+      levels
+    );
+  } finally {
+    await registry.dispose();
+  }
+
   const output = spawnSync(
     process.execPath,
     [

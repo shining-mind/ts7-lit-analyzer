@@ -246,6 +246,15 @@ test('lazy session reports not-collected until enrichment', async () => {
     const jsEnriched = await session.enrich([jsIndexed.declarationEvidence.id]);
     const jsOnly = jsEnriched.byTagName('fixture-js-only');
     assert.ok(jsOnly);
+    for (const item of [indexed, dialog, jsOnly]) {
+      const {fileName, identifierRange} = item.declarationEvidence;
+      assert.ok(identifierRange);
+      const text = await readFile(fileName, 'utf8');
+      assert.equal(
+        text.slice(identifierRange.start, identifierRange.end),
+        item.declaration.name
+      );
+    }
     assert.ok(
       jsOnly.consumerProvenance?.some(
         (provenance) =>
@@ -625,5 +634,87 @@ for (const eagerness of ['eager', 'lazy'] as const) {
       'readOnly'
     );
     assert.equal(resolveAttribute(uncertain, 'base-read-only'), undefined);
+  });
+}
+
+for (const eagerness of ['eager', 'lazy'] as const) {
+  test(`${eagerness} preserves canonical identifiers across inherited aliases and shifts`, async (t) => {
+    const text = [
+      "import {property} from 'lit/decorators.js';",
+      '// 😀 Demo refresh',
+      '@customElement("x-demo")',
+      'export class Demo extends HTMLElement {',
+      '  @property({attribute:"display-name"})',
+      '  displayName?: string;',
+      '  get total(){return 1;}',
+      '  public async refresh(){}',
+      '}',
+      'customElements.define("x-demo",Demo);',
+      'export class Derived extends Demo {}',
+      'customElements.define("x-derived",Derived);',
+    ].join('\r\n');
+    const options = {
+      mode: 'standalone' as const,
+      currentDirectory: '/virtual',
+      rootFiles: [childFile],
+      files: Object.entries({...registryFiles, [childFile]: text}).map(
+        ([fileName, text]) => ({fileName, text})
+      ),
+    };
+    const lazy =
+      eagerness === 'lazy'
+        ? await createRegistrySession({...options, eagerness})
+        : undefined;
+    const session = lazy ?? (await createRegistrySession(options));
+    t.after(() => session.dispose());
+    async function load() {
+      if (!lazy) {
+        return session.collect();
+      }
+      const indexed = await lazy.collectScope([childFile]);
+      return lazy.enrich(
+        indexed.components().map((record) => record.declarationEvidence.id)
+      );
+    }
+    const first = await load();
+    const base = component(first, 'Demo');
+    const child = component(first, 'Derived');
+    for (const name of ['Demo', 'displayName', 'total', 'refresh']) {
+      const evidence =
+        name === 'Demo'
+          ? base.declarationEvidence
+          : memberDeclaration(child, name);
+      assert.ok(evidence?.identifierRange, name);
+      const {range, identifierRange} = evidence;
+      assert.equal(
+        text.slice(identifierRange.start, identifierRange.end),
+        name
+      );
+      assert.ok(
+        range.start <= identifierRange.start && identifierRange.end <= range.end
+      );
+      const full = text.slice(range.start, range.end);
+      if (name === 'displayName') {
+        assert.equal(
+          full,
+          '@property({attribute:"display-name"})\r\n  displayName?: string;'
+        );
+        assert.equal(
+          resolveAttribute(child, 'display-name')?.property?.name,
+          name
+        );
+      } else if (name === 'Demo') {
+        assert.ok(full.startsWith('@customElement'));
+      } else if (name === 'refresh') {
+        assert.equal(full, 'public async refresh(){}');
+      }
+    }
+    const prefix = '// 😀\r\n';
+    const original = base.declarationEvidence.identifierRange!.start;
+    await session.update([{fileName: childFile, text: prefix + text}]);
+    const shifted = component(await load(), 'Demo').declarationEvidence;
+    assert.equal(shifted.id, base.declarationEvidence.id);
+    assert.equal(shifted.identifierRange?.start, original + prefix.length);
+    assert.equal(base.declarationEvidence.identifierRange!.start, original);
   });
 }

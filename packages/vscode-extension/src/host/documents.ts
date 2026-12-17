@@ -89,6 +89,23 @@ export class DocumentTracker implements Disposable {
     return this.open.get(uri.toString(true));
   }
 
+  /** Recover a missed model change without retrying an unchanged run. */
+  refresh(uri: string): void {
+    const previous = this.open.get(uri);
+    if (!previous || this.disposed) return;
+    const live = workspace.textDocuments.find(
+      (document) => document.uri.toString(true) === uri
+    );
+    if (!live || !isSupported(live)) {
+      // Keep the tab subscription. A replacement model will reopen normally.
+      this.forget(uri);
+      return;
+    }
+    if (live.version === previous.version) return;
+    if (live.isDirty) this.changeDocument(live);
+    else this.saveDocument(live);
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const subscription of this.subscriptions.splice(0)) {
@@ -176,6 +193,10 @@ export class DocumentTracker implements Disposable {
     if (visible) {
       return;
     }
+    this.forget(key);
+  }
+
+  private forget(key: string): void {
     const previous = this.open.get(key);
     this.open.delete(key);
     this.dirty.delete(key);

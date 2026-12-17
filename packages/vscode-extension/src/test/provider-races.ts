@@ -117,11 +117,11 @@ export async function verifyRaces(
 
   assert.ok(accepted);
   const templates = accepted.templates;
-  const hover = templates.hoverProperty.bind(templates);
+  const hover = templates.hover.bind(templates);
   for (const reason of ['cancel', 'edit']) {
     const gate = pause();
     const token = new CancellationTokenSource();
-    templates.hoverProperty = async (...args) => {
+    templates.hover = async (...args) => {
       const result = await hover(...args);
       if (args[0] === app.fileName) {
         assert.equal(result?.typeText, 'string');
@@ -144,7 +144,7 @@ export async function verifyRaces(
       }
     } finally {
       gate.release();
-      templates.hoverProperty = hover;
+      templates.hover = hover;
       token.dispose();
     }
     await orchestration.idle();

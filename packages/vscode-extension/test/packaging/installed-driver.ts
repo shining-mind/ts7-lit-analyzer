@@ -18,6 +18,210 @@ async function until<T>(
   throw new Error('Timed out waiting for installed extension ' + label);
 }
 
+async function verifySyntax(root: string, extensions: string[]) {
+  const source = [
+    'const htmlView = lit.html`<article title="${model.label}">',
+    '<style>.card { color: ${model.tint}; }</style>',
+    '${when(model.visible, () => html`',
+    '  ${format("html`<hidden-tag>`", raw`<ignored-tag>`)}',
+    '  <picture-box alt="${model.caption}" .src=${image(model.url, {mask: true})}',
+    '    width="400"></picture-box>',
+    '  ${items.map(item => lit.html`<strong>${item.text}</strong>`)}',
+    '`)}<summary></summary>',
+    '${choose({name: "}"})}</article>`;',
+    'const sheet = css`.icon { background: ${model.fill}; }`;',
+    'const plain = `<aside>`; const other = raw`<footer>`;',
+    '// html`<section>`',
+    'const after = true;',
+  ].join('\n');
+  for (const ext of extensions) {
+    const file = vscode.Uri.file(join(root, 'syntax.' + ext));
+    await vscode.workspace.fs.writeFile(file, Buffer.from(source));
+    const tokens = await vscode.commands.executeCommand<
+      {c: string; t: string}[]
+    >('_workbench.captureSyntaxTokens', file);
+    const scopes = (word: string) =>
+      tokens.find((token) => token.c.includes(word))?.t ?? '';
+    assert.match(scopes('article'), /entity.name.tag/, JSON.stringify(tokens));
+    assert.match(scopes('title'), /attribute-name/);
+    for (const word of ['picture-box', 'strong', 'summary']) {
+      assert.match(scopes(word), /entity.name.tag/, ext + ': ' + scopes(word));
+    }
+    assert.match(scopes('width'), /attribute-name/);
+    for (const word of ['hidden-tag', 'ignored-tag']) {
+      assert.match(scopes(word), /string\./);
+      assert.doesNotMatch(scopes(word), /entity.name.tag/);
+    }
+    for (const word of ['caption', 'image', 'mask', 'text']) {
+      assert.match(
+        scopes(word),
+        /meta\.template\.expression\..*meta\.template\.expression\./,
+        ext + ': ' + scopes(word)
+      );
+    }
+    for (const word of ['color', 'background']) {
+      assert.match(scopes(word), /property-name.*css/);
+    }
+    assert.match(scopes('icon'), /selector.*css/);
+    for (const word of ['label', 'choose', 'tint', 'fill']) {
+      assert.match(scopes(word), /meta.template.expression\./);
+    }
+    for (const word of ['aside', 'footer', 'section', 'after']) {
+      assert.ok(scopes(word));
+      assert.doesNotMatch(scopes(word), /\.lit\b/);
+    }
+  }
+}
+
+async function verifyExpressions(workspace: vscode.Uri) {
+  const uri = vscode.Uri.joinPath(workspace, 'src/expressions.ts');
+  const source = [
+    "import {html,css} from 'lit';",
+    "const model = {title: 'text'};",
+    'model.title;',
+    'html`<div class="card"></div>`;',
+    '/**',
+    ' * @attr {string} [tone=red] - Color',
+    ' * @fires {CustomEvent<void>} reset - Reset',
+    ' */',
+    'class PackedElement extends HTMLElement {',
+    ' static properties={mode:{attribute:"draggable",type:String}};',
+    ' declare mode:"freeze"|"move";',
+    '}',
+    'customElements.define("packed-element",PackedElement);',
+    'html`<button type="submit"></button><packed-element draggable="move"></packed-element>`;',
+    'html`<packed-element tone="blue" @reset=${() => {}}></packed-element>`;',
+    'html`<article title="${model.title}"></article>`;',
+    'css`div { color: ${model.title}; }`;',
+  ].join('\n');
+  await vscode.workspace.fs.writeFile(uri, Buffer.from(source));
+  const document = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(document, {preview: false});
+  await until('offline native documentation', async () => {
+    const result = await vscode.commands.executeCommand<vscode.Hover[]>(
+      'vscode.executeHoverProvider',
+      uri,
+      document.positionAt(source.indexOf('class') + 1)
+    );
+    return result.some((item) =>
+      item.contents.some(
+        (value) =>
+          typeof value !== 'string' &&
+          value.value.includes('(attribute) class: string') &&
+          value.value.includes('classes')
+      )
+    );
+  });
+  for (const [needle, name, tag] of [
+    ['tone="blue"', 'tone', '@attr'],
+    ['@reset=', 'reset', '@fires'],
+  ] as const) {
+    const links = await vscode.commands.executeCommand<vscode.DefinitionLink[]>(
+      'vscode.executeDefinitionProvider',
+      uri,
+      document.positionAt(source.indexOf(needle) + 2)
+    );
+    assert.ok(
+      links.some(
+        (link) =>
+          link.targetUri?.toString() === uri.toString() &&
+          link.originSelectionRange &&
+          document.getText(link.originSelectionRange) === name &&
+          link.targetSelectionRange &&
+          document.getText(link.targetSelectionRange) === name &&
+          document.getText(link.targetRange).startsWith(tag)
+      ),
+      name
+    );
+  }
+  const tag = await vscode.commands.executeCommand<vscode.Hover[]>(
+    'vscode.executeHoverProvider',
+    uri,
+    document.positionAt(source.indexOf('<button') + 2)
+  );
+  assert.ok(
+    tag.some((result) => {
+      if (
+        !result.range ||
+        document.offsetAt(result.range.start) !==
+          source.indexOf('<button') + 1 ||
+        document.getText(result.range) !== 'button'
+      ) {
+        return false;
+      }
+
+      return result.contents.some((value) => {
+        if (typeof value === 'string') {
+          return false;
+        }
+
+        const text = value.value.replaceAll('&nbsp;', ' ');
+        return (
+          text.includes('(tag) button') &&
+          text.includes(
+            'The button element represents a button labeled by its contents.'
+          )
+        );
+      });
+    })
+  );
+  for (const [prefix, expected] of [
+    ['type="su', ['button', 'reset', 'submit']],
+    ['draggable="mo', ['freeze', 'move']],
+  ] as const) {
+    const choices = await vscode.commands.executeCommand<vscode.CompletionList>(
+      'vscode.executeCompletionItemProvider',
+      uri,
+      document.positionAt(source.indexOf(prefix) + prefix.length)
+    );
+    assert.deepEqual(
+      choices.items
+        .filter((item) => item.kind === vscode.CompletionItemKind.EnumMember)
+        .map((item) => item.label)
+        .sort(),
+      expected
+    );
+  }
+  for (const match of source.matchAll(/model\.title/g)) {
+    const cursor = document.positionAt(match.index + 6);
+    await until('TypeScript expression completion', async () => {
+      const list = await vscode.commands.executeCommand<vscode.CompletionList>(
+        'vscode.executeCompletionItemProvider',
+        uri,
+        cursor
+      );
+      return list.items.some(
+        (item) =>
+          item.label === 'title' ||
+          (typeof item.label === 'object' && item.label.label === 'title')
+      );
+    });
+    const position = cursor.translate(0, 1);
+    const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+      'vscode.executeHoverProvider',
+      uri,
+      position
+    );
+    assert.ok(
+      hovers.some((hover) =>
+        hover.contents.some(
+          (value) =>
+            typeof value !== 'string' && value.value.includes('title: string')
+        )
+      )
+    );
+    const links = await vscode.commands.executeCommand<
+      (vscode.Location | vscode.LocationLink)[]
+    >('vscode.executeDefinitionProvider', uri, position);
+    assert.ok(
+      links.some(
+        (link) =>
+          ('targetUri' in link ? link.targetRange : link.range).start.line === 1
+      )
+    );
+  }
+}
+
 async function verify() {
   const root = dirname(import.meta.dirname);
   const workspace = vscode.workspace.workspaceFolders![0]!.uri;
@@ -42,6 +246,12 @@ async function verify() {
     (sdk) => events.push(sdk)
   );
   try {
+    if (process.env.LIT_SYNTAX_ONLY === '1') {
+      await verifySyntax(root, ['ts', 'tsx', 'js', 'jsx']);
+      const sdk = await until('bundled SDK', () => events.at(-1));
+      assert.equal(sdk.version, '7.0.2');
+      return;
+    }
     const name = 'src/incompatible-type-binding.ts';
     const document = await vscode.workspace.openTextDocument(
       vscode.Uri.joinPath(workspace, name)
@@ -59,6 +269,7 @@ async function verify() {
       await realpath(sdk.packageJsonPath),
       await realpath(join(root, 'sdk/node_modules/typescript/package.json'))
     );
+    await verifySyntax(root, ['ts']);
     const findings = () =>
       vscode.languages
         .getDiagnostics(document.uri)
@@ -149,6 +360,7 @@ async function verify() {
       item.range instanceof vscode.Range ? item.range : item.range?.replacing;
     assert.ok(range);
     assert.equal(document.getText(range), 'co');
+    await verifyExpressions(workspace);
     console.log(
       'Installed VSIX passed SDK, diagnostic, hover, definition, correction and completion',
       extension.extensionPath

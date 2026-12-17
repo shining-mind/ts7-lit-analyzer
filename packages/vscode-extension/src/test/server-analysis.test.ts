@@ -112,7 +112,7 @@ function fixture(output?: Publication) {
         },
         publish(results) {
           published.push(results);
-          return true;
+          return {status: 'accepted'};
         },
       },
     },
@@ -142,7 +142,84 @@ function fixture(output?: Publication) {
 }
 
 suite('Canonical server analysis', () => {
-  test('one rejected document preserves all accepted project coverage', async () => {
+  test('a virtual document with the same path cannot replace a captured file', async () => {
+    const dir = await realpath(
+      await mkdtemp(join(tmpdir(), 'lit-publication-'))
+    );
+    const history = workspace.registerTextDocumentContentProvider(
+      'lit-history',
+      {
+        provideTextDocumentContent: () => 'const value = 0;',
+      }
+    );
+    const output = new LitProviders(() => undefined);
+    try {
+      const file = join(dir, 'view.ts');
+      await writeFile(file, 'const value = 1;');
+      const current = await workspace.openTextDocument(file);
+      const uri = current.uri.toString(true);
+      const captured = {
+        uri,
+        fileName: current.fileName,
+        version: current.version,
+        text: current.getText(),
+        isDirty: current.isDirty,
+      };
+      const copy = await workspace.openTextDocument(
+        current.uri.with({scheme: 'lit-history', query: 'revision=old'})
+      );
+      assert.equal(copy.fileName, current.fileName);
+      assert.notEqual(copy.uri.toString(true), uri);
+      const result = {
+        ...(await candidate().templates.analyzeFile(current.fileName)),
+        diagnostics: [
+          {
+            fileName: current.fileName,
+            range: {start: 6, end: 11},
+            message: 'Current value',
+            severity: 'warning' as const,
+            source: 'test',
+          },
+        ],
+      };
+      const versions = [captured];
+      assert.equal(output.publish([result], versions).status, 'accepted');
+      assert.ok(
+        languages
+          .getDiagnostics(current.uri)
+          .some((item) => item.message === 'Current value')
+      );
+      assert.ok(
+        !languages
+          .getDiagnostics(copy.uri)
+          .some((item) => item.message === 'Current value')
+      );
+      captured.version++;
+      assert.deepEqual(output.publish([result], versions), {
+        status: 'rejected',
+        reason: 'versionMismatch',
+        fileName: current.fileName,
+        uri,
+        expectedVersion: captured.version,
+        currentVersion: current.version,
+      });
+      const missing = current.uri.with({query: 'other'}).toString(true);
+      const absent = [{...captured, uri: missing, version: current.version}];
+      assert.deepEqual(output.publish([result], absent), {
+        status: 'rejected',
+        reason: 'missingDocument',
+        fileName: current.fileName,
+        uri: missing,
+        expectedVersion: current.version,
+      });
+    } finally {
+      output.dispose();
+      history.dispose();
+      await rm(dir, {recursive: true, force: true});
+    }
+  });
+
+  test('only full publication advances coverage while valid findings survive local display errors', async () => {
     const first = await workspace.openTextDocument({
       language: 'typescript',
       content: 'const a = 1;',
@@ -170,7 +247,12 @@ suite('Canonical server analysis', () => {
       runtime.openFiles.add(uri);
     }
 
-    async function publish(specifier?: string) {
+    const messages = (doc: typeof first) =>
+      languages
+        .getDiagnostics(doc.uri)
+        .filter((item) => item.source === 'ts7-lit-analyzer')
+        .map((item) => item.message);
+    async function publish(specifier?: string, display?: 'valid' | 'partial') {
       const sources = new Map(documents.map((doc) => [doc.fileName, doc.text]));
       const next = candidate(sources);
       const registry = view();
@@ -190,6 +272,28 @@ suite('Canonical server analysis', () => {
       const analyze = next.templates.analyzeFile;
       next.templates.analyzeFile = async (file) => ({
         ...(await analyze(file)),
+        diagnostics: display
+          ? [
+              {
+                fileName: file,
+                source: 'test',
+                severity: 'error',
+                message: display,
+                range: {start: 0, end: 5},
+              },
+              ...(display === 'partial' && file === second.fileName
+                ? [
+                    {
+                      fileName: file,
+                      source: 'test',
+                      severity: 'error' as const,
+                      message: 'invalid range',
+                      range: {start: 1, end: second.getText().length + 1},
+                    },
+                  ]
+                : []),
+            ]
+          : [],
         issues:
           specifier && file === first.fileName
             ? [
@@ -226,14 +330,31 @@ suite('Canonical server analysis', () => {
 
       documents[1].version++;
       for (const rejected of ['changed', undefined]) {
-        const next = await publish(rejected);
+        const next = await publish(rejected, 'valid');
+        assert.deepEqual(messages(first), []);
         assert.equal(next.disposed, 0);
         assert.equal(runtime.coverage, original);
         assert.deepEqual(events, []);
       }
 
       documents[1].version = second.version;
+      await publish('first', 'valid');
+      assert.deepEqual(events, []);
+      assert.deepEqual(messages(second), ['valid']);
+      const accepted = runtime.acceptedRevision;
+      const previous = runtime.coverage;
+      await publish(undefined, 'partial');
+      assert.deepEqual(messages(first), ['partial']);
+      assert.deepEqual(messages(second), ['partial']);
+      assert.equal(runtime.coverage, previous);
+      assert.equal(runtime.acceptedRevision, accepted);
+      assert.equal(runtime.stale, true);
+      assert.equal(runtime.acceptedRun, undefined);
+      assert.deepEqual(events.splice(0), ['analysis.publicationPartial']);
       await publish('first');
+      assert.deepEqual(messages(first), []);
+      assert.deepEqual(messages(second), []);
+      assert.equal(runtime.acceptedRevision, runtime.revision);
       assert.deepEqual(events, []);
       await publish();
       assert.deepEqual(events.splice(0), [
@@ -289,7 +410,10 @@ suite('Canonical server analysis', () => {
     let accept = true;
     const {analysis, run, session, events} = fixture({
       clear() {},
-      publish: () => accept,
+      publish: () =>
+        accept
+          ? {status: 'accepted'}
+          : {status: 'rejected', reason: 'missingDocument', fileName: app},
     });
     const {runtime} = run;
     const current = {
@@ -408,27 +532,39 @@ suite('Canonical server analysis', () => {
     assert.deepEqual(errors, []);
   });
 
-  test('reruns earlier consumers after enrichment instead of changing their generation labels', async () => {
+  test('checks one ordered batch and rejects missing, reordered or stale results', async () => {
     const session = candidate();
-    const analyze = session.templates.analyzeFile;
-    let current = view();
-    session.current = () => current;
-    const calls: string[] = [];
-    session.templates.analyzeFile = async (file) => {
-      calls.push(file);
-      if (file === lib) current = view(2);
-      return {...(await analyze(file)), generation: current.generation};
+    const files = [app, lib];
+    const signal = new AbortController().signal;
+    const final = view(2);
+    const batch = await session.templates.analyzeFiles(files);
+    const expected = batch.map((item) => ({...item, generation: 2}));
+    let calls = 0;
+    session.templates.analyzeFiles = async (selection, options) => {
+      calls++;
+      assert.deepEqual(selection, files);
+      assert.equal(options?.signal, signal);
+      session.current = () => final;
+      return expected;
     };
-    const {results} = await analyzeScope(
-      session,
-      [app, lib],
-      new AbortController().signal
-    );
-    assert.deepEqual(calls, [app, lib, app]);
     assert.deepEqual(
-      results.map((r) => r.generation),
-      [2, 2]
+      (await analyzeScope(session, files, signal)).results,
+      expected
     );
+    assert.equal(calls, 1);
+    for (const invalid of [
+      batch,
+      expected.slice(1),
+      expected.toReversed(),
+      expected.map((item) => ({...item, projectId: 'other'})),
+      expected.map((item) => ({...item, snapshotId: 'other'})),
+    ]) {
+      session.templates.analyzeFiles = async () => invalid;
+      await assert.rejects(
+        analyzeScope(session, files, signal),
+        /final generation/
+      );
+    }
   });
 
   test('a delayed analyzer failure retains only the stale status view', async () => {

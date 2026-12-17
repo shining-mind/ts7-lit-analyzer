@@ -2,3 +2,6 @@
 !LICENSE
 !dist/index.js
 !dist/THIRD_PARTY_NOTICES.txt
+!dist/lit.*.json
+!syntaxes/*.LICENSE
+!syntaxes/NOTICE.md

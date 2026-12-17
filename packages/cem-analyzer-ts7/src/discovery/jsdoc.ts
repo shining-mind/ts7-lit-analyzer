@@ -25,6 +25,7 @@ import {
   isSetAccessorDeclaration,
   isStringLiteralLikeNode,
   isThisExpression,
+  SyntaxKind,
   type ClassDeclaration,
   type ClassExpression,
   type JSDocTag,
@@ -32,7 +33,10 @@ import {
   type SourceFile,
 } from 'typescript/ast';
 
-import type {DocumentationEvidence} from '../contracts.js';
+import type {
+  DocumentationEvidence,
+  EventDispatchEvidence,
+} from '../contracts.js';
 
 export type {DocumentationEvidence} from '../contracts.js';
 
@@ -43,6 +47,7 @@ export interface ClassDocumentationFragment {
   attributes: Attribute[];
   members: CustomElementField[];
   events: Event[];
+  eventDispatches: EventDispatchEvidence[];
   slots: Slot[];
   cssParts: CssPart[];
   cssProperties: CssCustomProperty[];
@@ -74,6 +79,7 @@ export function collectClassDocumentation(
     attributes: [],
     members: [],
     events: [],
+    eventDispatches: [],
     slots: [],
     cssParts: [],
     cssProperties: [],
@@ -87,7 +93,7 @@ export function collectClassDocumentation(
   for (const tag of getJSDocTags(declaration)) {
     const tagName = tag.tagName.text.toLowerCase();
     const parsed = parseTag(tag);
-    addEvidence(result.evidence, tag, tagName);
+    addEvidence(result.evidence, tag, tagName, parsed.name);
 
     switch (tagName) {
       case 'attr':
@@ -164,7 +170,7 @@ export function collectClassDocumentation(
     }
   }
 
-  collectInlineEvents(declaration, result.events, result.evidence);
+  collectInlineEvents(declaration, result);
   return result;
 }
 
@@ -197,7 +203,7 @@ export function collectMemberDocumentation(
   for (const tag of getJSDocTags(node)) {
     const tagName = tag.tagName.text.toLowerCase();
     const parsed = parseTag(tag);
-    addEvidence(result.evidence, tag, tagName, memberName);
+    addEvidence(result.evidence, tag, tagName, parsed.name, memberName);
 
     switch (tagName) {
       case 'attr':
@@ -300,7 +306,7 @@ function parseTag(tag: JSDocTag): ParsedTag {
 
   if (slotWithoutName && tag.tagName.text.toLowerCase() === 'slot') {
     return {
-      ...(typeText !== undefined ? {typeText} : {}),
+      ...(typeText !== undefined ? {typeText: typeText.trim()} : {}),
       name: '',
       description: nameAndDescription.slice(slotWithoutName[0].length).trim(),
       value,
@@ -308,7 +314,7 @@ function parseTag(tag: JSDocTag): ParsedTag {
   }
 
   return {
-    ...(typeText !== undefined ? {typeText} : {}),
+    ...(typeText !== undefined ? {typeText: typeText.trim()} : {}),
     ...(bracketed
       ? {name: bracketed.name, defaultValue: bracketed.defaultValue}
       : {}),
@@ -324,7 +330,7 @@ function takeBalancedType(value: string): string | undefined {
   for (let index = 0; index < value.length; index++) {
     if (value[index] === '{') depth++;
     if (value[index] === '}') depth--;
-    if (depth === 0) return value.slice(1, index).trim();
+    if (depth === 0) return value.slice(1, index);
   }
   return undefined;
 }
@@ -368,9 +374,9 @@ function createEvent(name: string, parsed: ParsedTag): Event {
 
 function collectInlineEvents(
   declaration: ClassDeclaration | ClassExpression,
-  events: Event[],
-  evidence: DocumentationEvidence[]
+  result: ClassDocumentationFragment
 ): void {
+  const {events, evidence, eventDispatches} = result;
   function visit(node: Node): void {
     if (
       isMethodDeclaration(node) &&
@@ -383,14 +389,62 @@ function collectInlineEvents(
       const event = getInlineEvent(node);
       if (event) {
         events.push(event.event);
+        if (event.dispatch && hasInstanceReceiver(node, declaration)) {
+          eventDispatches.push(event.dispatch);
+        }
+
         if (event.tag) {
-          addEvidence(evidence, event.tag, 'type', undefined, 'inline-event');
+          addEvidence(
+            evidence,
+            event.tag,
+            'type',
+            event.event.name,
+            undefined,
+            'inline-event'
+          );
         }
       }
     }
     node.forEachChild(visit);
   }
   visit(declaration);
+}
+
+function hasInstanceReceiver(
+  node: Node,
+  owner: ClassDeclaration | ClassExpression
+): boolean {
+  for (let current = node.parent; current; current = current.parent) {
+    if (current.parent === owner) {
+      if (current.kind === SyntaxKind.Constructor) {
+        return true;
+      }
+
+      return (
+        (isMethodDeclaration(current) ||
+          isPropertyDeclaration(current) ||
+          isGetAccessorDeclaration(current) ||
+          isSetAccessorDeclaration(current)) &&
+        !current.modifiers?.some(
+          (modifier) => modifier.kind === SyntaxKind.StaticKeyword
+        )
+      );
+    }
+
+    if (
+      current.kind === SyntaxKind.FunctionDeclaration ||
+      current.kind === SyntaxKind.FunctionExpression ||
+      current.kind === SyntaxKind.ClassExpression ||
+      current.kind === SyntaxKind.ClassDeclaration ||
+      isMethodDeclaration(current) ||
+      isGetAccessorDeclaration(current) ||
+      isSetAccessorDeclaration(current)
+    ) {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 function isDispatchEventCall(node: Node): boolean {
@@ -405,7 +459,8 @@ function isDispatchEventCall(node: Node): boolean {
 
 function getInlineEvent(
   node: Node
-): {event: Event; tag?: JSDocTag} | undefined {
+):
+  {event: Event; tag?: JSDocTag; dispatch?: EventDispatchEvidence} | undefined {
   if (!isCallExpression(node)) return undefined;
   const eventConstruction = node.arguments[0];
   if (!isNewExpression(eventConstruction)) return undefined;
@@ -427,7 +482,27 @@ function getInlineEvent(
     ...(parsed?.description ? {description: parsed.description} : {}),
     value: parsed?.value ?? '',
   });
-  return {event, ...(typeTag ? {tag: typeTag} : {})};
+  const result = {event, ...(typeTag ? {tag: typeTag} : {})};
+  if (
+    !literalName ||
+    name !== dispatchedName ||
+    !isPropertyAccessExpression(node.expression) ||
+    !isThisExpression(node.expression.expression)
+  ) {
+    return result;
+  }
+
+  const start = literalName.getStart() + 1;
+  const end = literalName.end - 1;
+  return {
+    ...result,
+    dispatch: {
+      ...(end > start && {identifierRange: {start, end}}),
+      name,
+      fileName: eventConstruction.getSourceFile().fileName,
+      range: {start: eventConstruction.getStart(), end: eventConstruction.end},
+    },
+  };
 }
 
 function findExpressionStatement(node: Node): Node | undefined {
@@ -471,17 +546,40 @@ function addEvidence(
   evidence: DocumentationEvidence[],
   tag: JSDocTag,
   tagName: string,
+  name?: string,
   memberName?: string,
   kind: 'jsdoc' | 'inline-event' = 'jsdoc'
 ): void {
   const sourceFile: SourceFile = tag.getSourceFile();
+  const location = name && documentedName(tag, sourceFile, name);
   evidence.push({
+    ...(location && {name, identifierRange: location}),
     kind,
     tagName,
     fileName: sourceFile.fileName,
     range: {start: tag.getStart(sourceFile), end: tag.end},
     ...(memberName ? {memberName} : {}),
   });
+}
+
+function documentedName(tag: JSDocTag, source: SourceFile, name: string) {
+  // Retain original UTF-16 offsets across comment margins and multiline types.
+  const raw = source.text.slice(tag.tagName.end, tag.end);
+  let rest = raw
+    .replace(/\r?\n\s*\*/g, (margin) => ' '.repeat(margin.length))
+    .trimStart();
+  const type = takeBalancedType(rest);
+  if (type !== undefined) {
+    rest = rest.slice(type.length + 2).trimStart();
+  }
+  if (rest.startsWith('[')) {
+    rest = rest.slice(1).trimStart();
+  }
+  if (!rest.startsWith(name)) {
+    return;
+  }
+  const start = tag.end - rest.length;
+  return {start, end: start + name.length};
 }
 
 function firstWord(value: string): string {

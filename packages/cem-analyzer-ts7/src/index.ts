@@ -10,6 +10,7 @@ export type {
   DiscoveryResult,
   DiscoveryScopeOptions,
   DocumentationEvidence,
+  EventDispatchEvidence,
   FrameworkName,
   MemberConfiguration,
   MemberOptionEvidence,

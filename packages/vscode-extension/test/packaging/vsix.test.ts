@@ -63,16 +63,55 @@ async function verifyRuntime(root: string) {
     pkg.extensionDependencies?.includes('TypeScriptTeam.native-preview'),
     'Missing native-preview extension dependency'
   );
+  const grammars = ['ts', 'tsx', 'js', 'js.jsx'].flatMap((host) => [
+    'lit.templates.' + host,
+    'lit.substitutions.' + host,
+  ]);
+  assert.deepEqual(
+    pkg.contributes.grammars.map(
+      (entry: {scopeName: string}) => entry.scopeName
+    ),
+    grammars,
+    'Missing grammar contribution'
+  );
+  for (const entry of pkg.contributes.grammars) {
+    assert.equal(entry.path, './dist/' + entry.scopeName + '.json');
+    const grammar = await readFile(join(root, entry.path), 'utf8');
+    assert.equal(
+      grammar,
+      await readFile(join(extensionRoot, entry.path), 'utf8'),
+      'Broken grammar'
+    );
+    assert.equal(JSON.parse(grammar).scopeName, entry.scopeName);
+  }
+
+  const assets = [
+    'NOTICE.md',
+    'vscode-lit-html.LICENSE',
+    'vscode-styled-components.LICENSE',
+  ];
+  assert.deepEqual((await readdir(join(root, 'syntaxes'))).sort(), assets);
+  for (const file of assets) {
+    const text = await readFile(join(root, 'syntaxes', file), 'utf8');
+    assert.equal(
+      text,
+      await readFile(join(extensionRoot, 'syntaxes', file), 'utf8'),
+      'Missing grammar attribution'
+    );
+    assert.match(text, file === 'NOTICE.md' ? /a518bf7/ : /Copyright/);
+  }
+
   assert.equal(pkg.main, './dist/index.js');
   assert.deepEqual((await readdir(root)).map((s) => s.toLowerCase()).sort(), [
     'dist',
     'license.txt',
     'package.json',
     'readme.md',
+    'syntaxes',
   ]);
   assert.deepEqual(
     (await readdir(join(root, 'dist'))).sort(),
-    [notices, 'index.js'].sort()
+    [notices, 'index.js', ...grammars.map((name) => name + '.json')].sort()
   );
   assert.equal(
     await readFile(join(root, 'LICENSE.txt'), 'utf8'),
@@ -80,6 +119,7 @@ async function verifyRuntime(root: string) {
   );
   const text = await readFile(join(root, 'dist', notices), 'utf8');
   for (const name of [
+    '@vscode/web-custom-data',
     'entities',
     'parse5',
     'rolldown',
@@ -96,6 +136,10 @@ async function verifyRuntime(root: string) {
   );
   const code = await readFile(join(root, pkg.main), 'utf8');
   verifyImports(code);
+  assert.ok(
+    code.includes('A space-separated list of the classes'),
+    'Missing offline HTML data'
+  );
   assert.ok(
     code === (await readFile(join(extensionRoot, 'dist/index.js'), 'utf8')),
     'Packaged code differs from the built entry'
@@ -165,6 +209,31 @@ test('VSIX verification rejects incomplete artifacts and installs the original',
     }
   }
 
+  await t.test('reject missing injections', () =>
+    corrupt(
+      'package.json',
+      (text) => {
+        const pkg = JSON.parse(text);
+        pkg.contributes.grammars.pop();
+        return JSON.stringify(pkg);
+      },
+      /Missing grammar contribution/
+    )
+  );
+  await t.test('reject broken includes', () =>
+    corrupt(
+      'dist/lit.templates.ts.json',
+      (text) => text.replace('source.css', 'missing.language'),
+      /Broken grammar/
+    )
+  );
+  await t.test('reject missing grammar licenses', () =>
+    corrupt(
+      'syntaxes/vscode-lit-html.LICENSE',
+      () => '',
+      /Missing grammar attribution/
+    )
+  );
   await t.test('reject external runtime imports', () =>
     corrupt(
       'dist/index.js',

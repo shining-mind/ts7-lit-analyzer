@@ -6,7 +6,7 @@ import {
 } from '../host/coordinator.js';
 import {ProjectRuntime} from '../host/project-runtime.js';
 import type {TrackedDocument} from '../host/documents.js';
-import {candidate, project} from './server-project.js';
+import {candidate, project, view} from './server-project.js';
 
 const settings: CoordinatorSettings = {
   trigger: 'onType',
@@ -112,8 +112,9 @@ async function scheduling() {
       output: {
         clear() {},
         publish(_results, documents) {
-          publications.push(documents.get(document.uri)!.text);
-          return true;
+          assert.equal(documents[0]?.uri, document.uri);
+          publications.push(documents[0]!.text);
+          return {status: 'accepted'};
         },
       },
     },
@@ -599,6 +600,49 @@ suite('Editor scheduling with a controlled clock', () => {
       clock.tick(1);
       await scheduler.settled();
       assert.deepEqual(starts, ['current']);
+    } finally {
+      await coordinator.dispose();
+    }
+  });
+
+  test('cancellation after enrichment reconciles the committed generation once', async () => {
+    const {coordinator, uri, starts, publications, scheduler} =
+      await scheduling();
+    const runtime = coordinator['registry'].runtimes.get(project.id)!;
+    const token = new AbortController();
+    const next = view(2);
+    try {
+      const answer = await coordinator.feature(
+        uri,
+        1,
+        token.signal,
+        async (resident) => {
+          const analyze = resident.templates.analyzeFile;
+          resident.current = () => next;
+          resident.templates.analyzeFile = async (file) => ({
+            ...(await analyze(file)),
+            generation: 2,
+          });
+          token.abort();
+          return 'obsolete';
+        }
+      );
+      assert.equal(answer, undefined);
+      await scheduler.settled();
+      clock.tick(1000);
+      await scheduler.settled();
+      assert.equal(runtime.view, next);
+      assert.deepEqual(starts, ['initial']);
+      assert.deepEqual(publications, ['initial']);
+      assert.equal(
+        await coordinator.feature(
+          uri,
+          1,
+          new AbortController().signal,
+          async () => 'live'
+        ),
+        'live'
+      );
     } finally {
       await coordinator.dispose();
     }

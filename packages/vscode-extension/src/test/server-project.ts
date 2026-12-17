@@ -33,8 +33,10 @@ export function candidate(
       async projectEdits() {
         throw new Error('Unexpected edit projection');
       },
-      async analyzeFiles() {
-        throw new Error('Unexpected batch analysis');
+      async analyzeFiles(files, options) {
+        return Promise.all(
+          files.map((file) => this.analyzeFile(file, options))
+        );
       },
       async analyzeFile(fileName) {
         return {
@@ -47,6 +49,15 @@ export function candidate(
           documents: [],
           cssDocuments: [],
         };
+      },
+      async complete() {
+        return [];
+      },
+      async hover() {
+        return undefined;
+      },
+      async definition() {
+        return undefined;
       },
       async hoverProperty() {
         return undefined;

@@ -125,17 +125,31 @@ export async function verifyInstalled(archive: string) {
     await assertContained(join(root, 'sdk'));
     await assertContained(join(root, 'extensions'));
     process.chdir(root);
-    await runTests({
-      ...testHost(native.executable, [workspace, ...flags]),
-      extensionDevelopmentPath: driver,
-      extensionTestsPath: tests,
-      extensionTestsEnv: {
-        NODE_PATH: '',
-        NODE_OPTIONS: '',
-        INIT_CWD: root,
-        PWD: root,
-      },
-    });
+    for (const disconnected of [true, false]) {
+      const initial = join(root, 'initial');
+      if (disconnected) {
+        await configure(initial);
+      }
+      await runTests({
+        ...testHost(native.executable, [
+          workspace,
+          ...flags.map((flag) =>
+            disconnected && flag.startsWith('--user-data-dir=')
+              ? '--user-data-dir=' + initial
+              : flag
+          ),
+        ]),
+        extensionDevelopmentPath: driver,
+        extensionTestsPath: tests,
+        extensionTestsEnv: {
+          LIT_SYNTAX_ONLY: disconnected ? '1' : '0',
+          NODE_PATH: '',
+          NODE_OPTIONS: '',
+          INIT_CWD: root,
+          PWD: root,
+        },
+      });
+    }
   } finally {
     process.chdir(original);
     await rm(root, {recursive: true, force: true, maxRetries: 3});
