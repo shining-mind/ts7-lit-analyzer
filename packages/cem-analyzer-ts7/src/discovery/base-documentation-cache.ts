@@ -1,4 +1,9 @@
-import type {Checker, Program} from 'typescript/async';
+import type {
+  Checker,
+  Program,
+  Symbol as TypeScriptSymbol,
+  Type,
+} from 'typescript/async';
 import {
   SyntaxKind,
   isClassDeclaration,
@@ -170,22 +175,33 @@ function fileNameOf(key: string): string {
   return key.slice(0, key.lastIndexOf('#'));
 }
 
-async function resolveBaseClass(
+export async function resolveBaseClass(
   declaration: ClassLikeDeclaration,
   checker: Checker
 ): Promise<{declaration: ClassLikeDeclaration; name: string} | undefined> {
   const instanceType = await getInstanceType(checker, declaration);
   const [baseType] = (await instanceType?.getBaseTypes()) ?? [];
-  const baseSymbol = baseType ? await baseType.getSymbol() : undefined;
-  if (
-    !baseSymbol ||
-    ![baseSymbol.valueDeclaration, ...baseSymbol.declarations].some(
-      (handle) =>
-        handle?.kind === SyntaxKind.ClassDeclaration ||
-        handle?.kind === SyntaxKind.ClassExpression
-    )
-  )
-    return undefined;
+  if (!baseType) {
+    return;
+  }
+
+  let baseSymbol = await uniqueClass(baseType);
+  if (!baseSymbol && baseType.isIntersectionType()) {
+    // Constructor<Mixin> & typeof Base may expose two class-shaped instances.
+    // Only the explicit class constructor identifies the superclass.
+    const heritage = declaration.heritageClauses?.find(
+      (clause) => clause.token === SyntaxKind.ExtendsKeyword
+    )?.types[0];
+    if (heritage && 'expression' in heritage) {
+      const constructor = await checker.getTypeAtLocation(heritage.expression);
+      if (constructor.isIntersectionType()) {
+        baseSymbol = await uniqueClass(constructor);
+      }
+    }
+  }
+  if (!baseSymbol) {
+    return;
+  }
   const baseDeclaration = await selectDeclaration(baseSymbol);
   if (
     !baseDeclaration ||
@@ -195,4 +211,26 @@ async function resolveBaseClass(
     return undefined;
   }
   return {declaration: baseDeclaration, name: baseSymbol.name};
+}
+
+async function uniqueClass(type: Type): Promise<TypeScriptSymbol | undefined> {
+  const parts = type.isIntersectionType() ? await type.getTypes() : [type];
+  let found: TypeScriptSymbol | undefined;
+  for (const part of parts) {
+    const symbol = await part.getSymbol();
+    if (
+      symbol &&
+      [symbol.valueDeclaration, ...symbol.declarations].some(
+        (handle) =>
+          handle?.kind === SyntaxKind.ClassDeclaration ||
+          handle?.kind === SyntaxKind.ClassExpression
+      )
+    ) {
+      if (found && found.id !== symbol.id) {
+        return;
+      }
+      found = symbol;
+    }
+  }
+  return found;
 }

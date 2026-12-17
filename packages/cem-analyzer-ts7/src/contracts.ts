@@ -21,6 +21,11 @@ export interface DocumentationEvidence {
   fileName: string;
   range: SourceRange;
   memberName?: string;
+  /** Explicit API name in this JSDoc tag, independent of any TS member. */
+  name?: string;
+  identifierRange?: SourceRange;
+  /** Zero for the component itself, one for its nearest base. */
+  inheritanceDepth?: number;
 }
 
 export interface PackageIdentity {
@@ -121,6 +126,8 @@ export function markAnalysisIncomplete(
 /** The new expression passed to this.dispatchEvent. Resolve its type on the current snapshot. */
 export interface EventDispatchEvidence {
   name: string;
+  identifierRange?: SourceRange;
+  inheritanceDepth?: number;
   fileName: string;
   range: SourceRange;
 }

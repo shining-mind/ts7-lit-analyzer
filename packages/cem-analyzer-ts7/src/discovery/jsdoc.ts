@@ -93,7 +93,7 @@ export function collectClassDocumentation(
   for (const tag of getJSDocTags(declaration)) {
     const tagName = tag.tagName.text.toLowerCase();
     const parsed = parseTag(tag);
-    addEvidence(result.evidence, tag, tagName);
+    addEvidence(result.evidence, tag, tagName, parsed.name);
 
     switch (tagName) {
       case 'attr':
@@ -203,7 +203,7 @@ export function collectMemberDocumentation(
   for (const tag of getJSDocTags(node)) {
     const tagName = tag.tagName.text.toLowerCase();
     const parsed = parseTag(tag);
-    addEvidence(result.evidence, tag, tagName, memberName);
+    addEvidence(result.evidence, tag, tagName, parsed.name, memberName);
 
     switch (tagName) {
       case 'attr':
@@ -306,7 +306,7 @@ function parseTag(tag: JSDocTag): ParsedTag {
 
   if (slotWithoutName && tag.tagName.text.toLowerCase() === 'slot') {
     return {
-      ...(typeText !== undefined ? {typeText} : {}),
+      ...(typeText !== undefined ? {typeText: typeText.trim()} : {}),
       name: '',
       description: nameAndDescription.slice(slotWithoutName[0].length).trim(),
       value,
@@ -314,7 +314,7 @@ function parseTag(tag: JSDocTag): ParsedTag {
   }
 
   return {
-    ...(typeText !== undefined ? {typeText} : {}),
+    ...(typeText !== undefined ? {typeText: typeText.trim()} : {}),
     ...(bracketed
       ? {name: bracketed.name, defaultValue: bracketed.defaultValue}
       : {}),
@@ -330,7 +330,7 @@ function takeBalancedType(value: string): string | undefined {
   for (let index = 0; index < value.length; index++) {
     if (value[index] === '{') depth++;
     if (value[index] === '}') depth--;
-    if (depth === 0) return value.slice(1, index).trim();
+    if (depth === 0) return value.slice(1, index);
   }
   return undefined;
 }
@@ -394,7 +394,14 @@ function collectInlineEvents(
         }
 
         if (event.tag) {
-          addEvidence(evidence, event.tag, 'type', undefined, 'inline-event');
+          addEvidence(
+            evidence,
+            event.tag,
+            'type',
+            event.event.name,
+            undefined,
+            'inline-event'
+          );
         }
       }
     }
@@ -477,6 +484,7 @@ function getInlineEvent(
   });
   const result = {event, ...(typeTag ? {tag: typeTag} : {})};
   if (
+    !literalName ||
     name !== dispatchedName ||
     !isPropertyAccessExpression(node.expression) ||
     !isThisExpression(node.expression.expression)
@@ -484,9 +492,12 @@ function getInlineEvent(
     return result;
   }
 
+  const start = literalName.getStart() + 1;
+  const end = literalName.end - 1;
   return {
     ...result,
     dispatch: {
+      ...(end > start && {identifierRange: {start, end}}),
       name,
       fileName: eventConstruction.getSourceFile().fileName,
       range: {start: eventConstruction.getStart(), end: eventConstruction.end},
@@ -535,17 +546,40 @@ function addEvidence(
   evidence: DocumentationEvidence[],
   tag: JSDocTag,
   tagName: string,
+  name?: string,
   memberName?: string,
   kind: 'jsdoc' | 'inline-event' = 'jsdoc'
 ): void {
   const sourceFile: SourceFile = tag.getSourceFile();
+  const location = name && documentedName(tag, sourceFile, name);
   evidence.push({
+    ...(location && {name, identifierRange: location}),
     kind,
     tagName,
     fileName: sourceFile.fileName,
     range: {start: tag.getStart(sourceFile), end: tag.end},
     ...(memberName ? {memberName} : {}),
   });
+}
+
+function documentedName(tag: JSDocTag, source: SourceFile, name: string) {
+  // Retain original UTF-16 offsets across comment margins and multiline types.
+  const raw = source.text.slice(tag.tagName.end, tag.end);
+  let rest = raw
+    .replace(/\r?\n\s*\*/g, (margin) => ' '.repeat(margin.length))
+    .trimStart();
+  const type = takeBalancedType(rest);
+  if (type !== undefined) {
+    rest = rest.slice(type.length + 2).trimStart();
+  }
+  if (rest.startsWith('[')) {
+    rest = rest.slice(1).trimStart();
+  }
+  if (!rest.startsWith(name)) {
+    return;
+  }
+  const start = tag.end - rest.length;
+  return {start, end: start + name.length};
 }
 
 function firstWord(value: string): string {

@@ -297,3 +297,40 @@ export const notAComponent = 1;
     }
   );
 });
+
+test('documents exact source names independently of types, defaults and descriptions', async () => {
+  const text = [
+    '/** 😀',
+    ' * @attr { {reset: string} } [reset=reset] - reset',
+    ' * @fires {CustomEvent<',
+    ' *   {reset: string}>} reset - reset',
+    ' * @slot heading - heading',
+    ' */',
+    'class Example extends HTMLElement {',
+    '  go() { this.dispatchEvent(new CustomEvent("reset")); }',
+    '}',
+  ].join('\r\n');
+  await withProject(text, async ({sourceFile}) => {
+    const docs = collectClassDocumentation(
+      findNode(sourceFile, isClassDeclaration)
+    );
+    assert.deepEqual(
+      docs.evidence.map((entry) => entry.identifierRange?.start),
+      [
+        text.indexOf('[reset') + 1,
+        text.indexOf('>} reset') + 3,
+        text.indexOf('heading'),
+      ]
+    );
+    for (const item of [...docs.evidence, ...docs.eventDispatches]) {
+      const selection = item.identifierRange;
+      assert.ok(
+        selection &&
+          selection.start >= item.range.start &&
+          selection.end <= item.range.end
+      );
+      assert.equal(text.slice(selection.start, selection.end), item.name);
+    }
+    assert.equal(docs.eventDispatches.length, 1);
+  });
+});

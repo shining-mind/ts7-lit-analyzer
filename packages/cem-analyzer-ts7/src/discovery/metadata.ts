@@ -6,7 +6,6 @@ import type {
 import type {Checker, Program} from 'typescript/async';
 import {
   isClassDeclaration,
-  isClassExpression,
   isExpressionStatement,
   SyntaxKind,
   type ClassDeclaration,
@@ -33,13 +32,12 @@ import {
 } from '../strategies/index.js';
 import {
   type ConfigurationWrite,
-  getInstanceType,
   type ClassLikeDeclaration,
 } from '../strategies/abstract.js';
-import {selectDeclaration} from '../semantics/collection.js';
-import type {
-  BaseDocumentation,
-  BaseDocumentationCache,
+import {
+  resolveBaseClass,
+  type BaseDocumentation,
+  type BaseDocumentationCache,
 } from './base-documentation-cache.js';
 import {resolveConfigurations} from '../strategies/member-configuration.js';
 
@@ -167,6 +165,7 @@ async function mergeComponent(
   const ignoredMembers = new Set<string>();
   const documentedMembers = new Map<string, CustomElementField>();
   const memberAttributes: Attribute[] = [];
+  const memberEvidence: ClassDocumentationFragment['evidence'] = [];
   const evidence = await memberNodes(context.program, component.members);
   for (const semantics of component.members) {
     const node = evidence.get(semantics.declaration);
@@ -183,6 +182,15 @@ async function mergeComponent(
       documentedMembers.set(memberName, memberDocumentation.member);
     }
     memberAttributes.push(...memberDocumentation.attributes);
+    memberEvidence.push(
+      ...memberDocumentation.evidence.filter(
+        (entry) =>
+          entry.tagName === 'attr' ||
+          entry.tagName === 'attribute' ||
+          entry.tagName === 'prop' ||
+          entry.tagName === 'property'
+      )
+    );
   }
 
   declaration.members = (declaration.members ?? [])
@@ -227,7 +235,12 @@ async function mergeComponent(
   );
   const dispatches = [
     ...(documentation?.eventDispatches ?? []),
-    ...baseDocumentation.flatMap((base) => base.eventDispatches),
+    ...baseDocumentation.flatMap((base, index) =>
+      base.eventDispatches.map((entry) => ({
+        ...entry,
+        inheritanceDepth: index + 1,
+      }))
+    ),
   ];
   if (dispatches.length) {
     component.eventDispatches = dispatches;
@@ -258,7 +271,10 @@ async function mergeComponent(
   if (summary) declaration.summary = summary;
   const documentationEvidence = [
     ...(documentation?.evidence ?? []),
-    ...baseDocumentation.flatMap((base) => base.evidence),
+    ...memberEvidence,
+    ...baseDocumentation.flatMap((base, index) =>
+      base.evidence.map((entry) => ({...entry, inheritanceDepth: index + 1}))
+    ),
   ];
   if (documentationEvidence.length > 0) {
     component.documentationEvidence = documentationEvidence;
@@ -477,7 +493,7 @@ async function collectBaseDocumentation(
   return fragments;
 
   async function walk(declaration: ClassLikeDeclaration): Promise<void> {
-    const base = await resolveBaseClass(declaration, context);
+    const base = await resolveBaseClass(declaration, context.checker);
     if (!base) return;
     const sourceFile = base.declaration.getSourceFile();
     const key = `${sourceFile.fileName}#${base.name}`;
@@ -494,30 +510,6 @@ async function collectBaseDocumentation(
     });
     await walk(base.declaration);
   }
-}
-
-/**
- * Resolves the nearest checker-resolved base class, keeping declaration
- * authority. Returns undefined when the base is missing or is not a class, so
- * the documentation walk stops there.
- */
-async function resolveBaseClass(
-  declaration: ClassLikeDeclaration,
-  context: MetadataContext
-): Promise<{declaration: ClassLikeDeclaration; name: string} | undefined> {
-  const instanceType = await getInstanceType(context.checker, declaration);
-  const [baseType] = (await instanceType?.getBaseTypes()) ?? [];
-  const baseSymbol = baseType ? await baseType.getSymbol() : undefined;
-  if (!baseSymbol) return undefined;
-  const baseDeclaration = await selectDeclaration(baseSymbol);
-  if (
-    !baseDeclaration ||
-    (!isClassDeclaration(baseDeclaration) &&
-      !isClassExpression(baseDeclaration))
-  ) {
-    return undefined;
-  }
-  return {declaration: baseDeclaration, name: baseSymbol.name};
 }
 
 // Match all member ranges of a source in one walk, keeping the first
