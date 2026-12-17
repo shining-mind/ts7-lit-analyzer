@@ -518,3 +518,130 @@ Each feature SHALL validate the requesting document, contributing inputs, owner,
 - **WHEN** a document closes and reopens at the same version, configuration changes its association, a project is evicted or the server restarts during a request
 - **THEN** the old request cannot return stale results, including after an asynchronous target read
 - **AND** the replacement uses current canonical inputs, no background model starts analysis, and warm queries resume only after valid publication
+
+### Requirement: Resident discovery across editor reconciliations
+
+The host SHALL retain eligible discovery state for the same resident workspace, connection and canonical project across open, edit, save and close. It SHALL reconcile the complete tracked set on each existing trigger. Only current open project inputs may receive template results. Reusable discovery data MUST NOT authorize stale diagnostics or provider responses.
+
+#### Scenario: Open and revisit a second consumer
+
+- **WHEN** a resident project has A open, B opens in the same project, B closes and later reopens while A remains open
+- **THEN** the host uses the same registry lifetime and preserves verified unaffected component records across those transitions
+- **AND** closing B immediately clears its diagnostics and excludes it from template checks while its declarations may still contribute through the current program
+- **AND** reopening B uses its new document lifetime and current text even when the version number repeats
+
+#### Scenario: Save or discard an unsaved change
+
+- **WHEN** a changed contributing file is saved or closed without saving while a dependent consumer remains open
+- **THEN** the host verifies the server's saved or restored state before publishing the consumer, including after a deferred edit under `onSave`
+- **AND** no superseded result can restore the old overlay, diagnostic or hover type
+
+#### Scenario: Residency or association ends
+
+- **WHEN** the last tracked input leaves a project, its runtime is evicted, a file changes canonical project or the server reconnects
+- **THEN** the host never transfers records, pending publications or references to a different owner, even if native identifiers repeat
+- **AND** a replacement owner starts from current canonical evidence within the configured residency limit
+
+### Requirement: Synchronization before server discovery
+
+The host and core SHALL verify required open consumer text on the same canonical program used for discovery before expensive collection. They SHALL check known contributing sources as early as their membership permits and complete contributor validation before committing a successor. Existing bounded retries, cancellation and full publication checks SHALL remain in force.
+
+#### Scenario: A required consumer lags behind the editor
+
+- **WHEN** the first candidate has an older consumer text and the next candidate matches
+- **THEN** the host releases the first candidate without graph construction, registration indexing or template checks and admits only the matching candidate
+- **AND** persistent lag reports unavailability without serving stale results or writing document changes to the server
+
+#### Scenario: A contributor is identified during preparation
+
+- **WHEN** the consumer matches but discovery identifies a tracked contributor whose required text is missing or stale, including a referenced source
+- **THEN** the candidate cannot commit and its diagnostics and coverage cannot publish
+- **AND** a tracked file proven unrelated to the selected program need not be present in that program
+
+#### Scenario: An edit overtakes a synchronized refresh
+
+- **WHEN** a newer document revision arrives after synchronization but before editor publication
+- **THEN** the host rejects publication for the superseded run, keeps accepted coverage history intact and withholds stale features until a current result is accepted
+
+### Requirement: Selective reconciliation across residents
+
+The host SHALL account for the complete tracked input set in every resident project. A change SHALL invalidate only results that may depend on it. The host MUST preserve current results and skip analysis for demonstrably unaffected documents. It SHALL treat uncertain influence as possible dependence, including through program membership, references, registrations, ambient declarations and configuration.
+
+#### Scenario: An independent project receives an edit
+
+- **WHEN** independent projects A and B have current results and B receives a burst of unsaved edits under `onType`
+- **THEN** B runs once for the latest input after the coalescing deadline and A receives zero additional analysis starts and zero additional template checks
+- **AND** opening, saving or closing B without another change affecting A does not withdraw or recheck A
+
+#### Scenario: A separate project has pending or running work
+
+- **WHEN** A has a pending deadline, a due run or an in-flight check and an independent B changes
+- **THEN** A keeps its deadline or execution, including maximum wait and provider promotion, and can publish once if its own inputs remain current
+- **AND** B cannot cancel, postpone or duplicate that work
+
+#### Scenario: Deferral is limited to affected results
+
+- **WHEN** an unsaved edit in B is deferred under `onSave`
+- **THEN** no analysis starts for the edit and providers cannot promote work for B or a dependent A
+- **AND** an independent resident remains usable and a provider there cannot release B's deferral
+- **AND** the next eligible tracked open, save or close reconciles the complete latest state, including all deferred contributors
+
+#### Scenario: Contributors cross project boundaries
+
+- **WHEN** a tracked file contributes to A and B through a project reference, shared membership, a registration in another root or a global declaration, even if its default project is different
+- **THEN** each affected resident loses stale results and refreshes on its eligible trigger with all current tracked inputs, including other unsaved changes
+- **AND** an independently verified resident C receives no analysis for that edit
+
+#### Scenario: Configuration or routing changes invalidate the proof
+
+- **WHEN** a configuration, reference, resolution target or default association changes so that a formerly independent file can affect A
+- **THEN** the host revalidates ownership and contribution before trusting A again, including when A's own text and version did not change
+- **AND** missing or ambiguous evidence cannot be used to skip invalidation
+
+### Requirement: External changes to contributing files
+
+The host SHALL detect changes to contributing files on disk without requiring an open tab, consumer edit, provider request or settings change. It SHALL refresh affected residents against synchronized Native Preview state in either mode, respecting deferred unsaved edits and current editor buffers. Background models alone MUST NOT initiate this work or become analysis roots.
+
+#### Scenario: A contributor changes without a tab
+
+- **WHEN** a contributing source or declaration is edited on disk and no affected unsaved input is deferred
+- **THEN** the host withdraws obsolete results and automatically checks the unchanged consumer once the server reflects the change within the synchronization bound
+- **AND** duplicate notifications for the same settled change do not cause duplicate accepted analyses and the contributor receives no template results
+
+#### Scenario: A file disappears and returns
+
+- **WHEN** a contributing source is deleted and then recreated or replaced while the consumer remains open
+- **THEN** stale declarations are unavailable during the gap and the latest verified state restores current results
+- **AND** a late read or notification from the earlier state cannot overwrite the replacement
+
+#### Scenario: A disk event overlaps deferred edits
+
+- **WHEN** a dirty tracked input and an external disk change affect the same consumer under `onSave`
+- **THEN** the external event cannot release the deferred edit or overwrite the tracked text
+- **AND** the next eligible trigger reconciles both changes, including restored disk text after a discard
+
+#### Scenario: A background model is loaded
+
+- **WHEN** VS Code loads, changes or retains an unrelated text model with no visible tab and no contributing disk change
+- **THEN** no analysis root, project activation, refresh or template check is added
+
+### Requirement: Ownership of affected results
+
+The host SHALL validate the current owner, revision, generation and all contributing input lifetimes and changes through final publication and provider return. Superseded success, cancellation, failure or cleanup MUST NOT alter a newer publication, provider availability or accepted coverage history.
+
+#### Scenario: An unchanged consumer outlives two dependency revisions
+
+- **WHEN** a newer dependency revision has been accepted and an older result, request, disk read or error settles with the same consumer version
+- **THEN** the newer Problems and provider results remain current and the superseded operation publishes no findings, failure or coverage transition
+
+#### Scenario: Ownership ends and returns
+
+- **WHEN** an affected project is evicted or disconnected while a tracked or disk input changes
+- **THEN** background events cannot recreate the evicted runtime and its prior subscriptions and work cannot act on a replacement
+- **AND** reactivation verifies the latest tracked and disk contributions before publication even if project identifiers or document versions repeat
+
+#### Scenario: Real host work counts
+
+- **WHEN** the same controlled edit and reversal run in independent and referenced fixtures in an isolated Extension Development Host under each trigger policy
+- **THEN** recorded per-project starts, template checks and accepted publications demonstrate zero extra checks for independent consumers and a current refresh for each eligible dependent change
+- **AND** the fixture distinguishes synchronization attempts from template checks and observes a fresh canonical snapshot for an external edit
