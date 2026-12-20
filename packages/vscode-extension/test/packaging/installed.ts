@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
+import {decode, encode} from '@jridgewell/sourcemap-codec';
 import {runTests} from '@vscode/test-electron';
 import {
   configure,
@@ -74,13 +75,49 @@ async function fixture(root: string) {
     repository,
     'tests/fixtures/declaration-metadata.mjs'
   );
-  const {fixture: buildFixture} = await import(fixtureModule);
-  const app = await buildFixture(build, {installed: true});
+  const {fixture: buildFixture, base} = await import(fixtureModule);
+  const baseSource = base.replace(
+    'export class Base',
+    '/** @fires {CustomEvent<void>} reset - Reset event. */\nexport class Base'
+  );
+  const app = await buildFixture(build, {
+    installed: true,
+    declarationMap: true,
+    baseSource,
+  });
   const target = join(workspace, 'node_modules/metadata-kit');
   const installed = join(build, 'node_modules/metadata-kit');
   await cp(join(installed, 'dist'), join(target, 'dist'), {recursive: true});
   await copyFile(join(installed, 'package.json'), join(target, 'package.json'));
-  await copyFile(join(app, 'view.ts'), join(workspace, 'src/metadata.ts'));
+  await cp(join(installed, 'src'), join(target, 'src'), {recursive: true});
+  await rm(join(target, 'dist/cards.d.ts.map'));
+
+  // TypeScript emits no exact segment for this documentation name. Supply
+  // a controlled one alongside the real compiler mappings for fields.
+  const path = join(target, 'dist/base.d.ts');
+  const emitted = await readFile(path, 'utf8');
+  const data = JSON.parse(await readFile(path + '.map', 'utf8'));
+  const mappings = decode(data.mappings);
+  function reset(text: string) {
+    const lines = text.split('\n');
+    const line = lines.findIndex((value) => value.includes('@fires'));
+    assert.ok(line >= 0);
+    return {line, column: lines[line]!.indexOf('reset')};
+  }
+  const generated = reset(emitted);
+  const original = reset(baseSource);
+  mappings[generated.line] = [
+    [generated.column, 0, original.line, original.column],
+  ];
+  await writeFile(
+    path + '.map',
+    JSON.stringify({...data, mappings: encode(mappings)})
+  );
+  const markup = await readFile(join(app, 'view.ts'), 'utf8');
+  await writeFile(
+    join(workspace, 'src/metadata.ts'),
+    markup.replace('<x-direct ', '<x-direct @reset=${() => {}} ')
+  );
   await rm(build, {recursive: true, force: true});
   await writeFile(
     join(workspace, 'tsconfig.json'),

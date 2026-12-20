@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
+  copyFile,
   mkdir,
   readFile,
   rename,
@@ -73,6 +74,8 @@ export async function fixture(
     count = 1,
     installed = false,
     baseSource = base,
+    declarationMap = false,
+    peer = false,
   } = {}
 ) {
   const pkg = join(root, 'library');
@@ -101,10 +104,12 @@ export async function fixture(
       './cards': {types: './dist/cards.d.ts', default: './dist/cards.js'},
     },
   });
-  await write(pkg, 'base.ts', baseSource);
-  await write(pkg, 'cards.ts', cards);
+  const src = declarationMap ? join(pkg, 'src') : pkg;
+  await mkdir(src, {recursive: true});
+  await write(src, 'base.ts', baseSource);
+  await write(src, 'cards.ts', cards);
   await write(
-    pkg,
+    src,
     'extra.ts',
     `import {Base} from './base.js';
 export class Reexported extends Base {}
@@ -113,10 +118,23 @@ customElements.define('x-reexport', Reexported);
 `
   );
   await write(
-    pkg,
+    src,
     'index.ts',
     "export {Reexported as PublicCard} from './extra.js';"
   );
+  if (peer) {
+    await write(
+      src,
+      'peer.ts',
+      `export class Peer extends HTMLElement {
+  label = '';
+}
+declare global { interface HTMLElementTagNameMap { 'x-peer': Peer; } }
+customElements.define('x-peer', Peer);
+`
+    );
+  }
+
   const compilerOptions = {
     target: 'es2022',
     module: 'nodenext',
@@ -130,9 +148,13 @@ customElements.define('x-reexport', Reexported);
       experimentalDecorators: true,
       useDefineForClassFields: false,
       declaration: true,
+      declarationMap,
+      rootDir: declarationMap ? 'src' : '.',
       outDir: 'dist',
     },
-    files: ['index.ts', 'cards.ts'],
+    files: ['index.ts', 'cards.ts', ...(peer ? ['peer.ts'] : [])].map((name) =>
+      declarationMap ? 'src/' + name : name
+    ),
   });
   execFileSync(
     process.execPath,
@@ -162,6 +184,30 @@ customElements.define('x-reexport', Reexported);
       'custom-elements.json',
       manifest === true ? sampleManifest() : manifest
     );
+  if (peer) {
+    const target = join(deps, 'metadata-peer');
+    const output = join(target, 'dist');
+    await mkdir(output, {recursive: true});
+    await write(target, 'package.json', {
+      name: 'metadata-peer',
+      type: 'module',
+      exports: {'.': {types: './dist/peer.d.ts', default: './dist/peer.js'}},
+    });
+    for (const suffix of [
+      '.d.ts',
+      ...(runtime ? ['.js'] : []),
+      ...(declarationMap ? ['.d.ts.map'] : []),
+    ]) {
+      const file = 'peer' + suffix;
+      await copyFile(join(pkg, 'dist', file), join(output, file));
+    }
+
+    if (declarationMap) {
+      await mkdir(join(target, 'src'));
+      await copyFile(join(src, 'peer.ts'), join(target, 'src/peer.ts'));
+    }
+  }
+
   const files = Array.from({length: count}, (_, i) =>
     i ? 'view' + i + '.ts' : 'view.ts'
   );
@@ -172,11 +218,13 @@ customElements.define('x-reexport', Reexported);
       app,
       file,
       [
+        ...(peer ? ["import 'metadata-peer';"] : []),
         "import {html} from 'lit';",
         "import {Direct, Mixed} from 'metadata-kit/cards';",
         "import {PublicCard} from 'metadata-kit';",
         'export const entries = [Direct, Mixed, PublicCard];',
         'export const view = html`',
+        ...(peer ? ['<x-peer .label=${"text"}></x-peer>'] : []),
         ...['x-direct', 'x-mixed', 'x-reexport', 'x-documented'].map(
           (tag) =>
             `<${tag} .variant=\${"bad"} appearance="compact"></${tag}><${tag} app></${tag}>`
