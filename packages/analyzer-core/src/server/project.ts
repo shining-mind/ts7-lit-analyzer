@@ -1,4 +1,5 @@
-import type {Project} from 'typescript/async';
+import {verifyLocations} from './locations.js';
+import type {API, Project} from 'typescript/async';
 import {
   suppliedSourceNames,
   type ProjectContext,
@@ -40,6 +41,7 @@ export async function captureInputs(
 }
 
 export async function prepareProject(
+  client: API<true>,
   context: ProjectContext,
   project: Project,
   scope: readonly string[],
@@ -68,6 +70,33 @@ export async function prepareProject(
         current && registry.current() ? inputs.get(current) : undefined;
       const metadataFiles = context.committedResult?.metadataFiles;
       return base && metadataFiles ? {...base, metadataFiles} : base;
+    },
+    async verifyLocations(fileName, text, locations, signal) {
+      const view = registry.current();
+      if (!view) {
+        throw new Error('Server project is inactive.');
+      }
+
+      return context.read(view, async (access) => {
+        const results = await verifyLocations(
+          client,
+          access.program,
+          fileName,
+          text,
+          locations,
+          signal
+        );
+        access.assertCurrent();
+        signal?.throwIfAborted();
+        if (registry.current() !== view) {
+          throw new DOMException(
+            'The registry view was superseded.',
+            'AbortError'
+          );
+        }
+
+        return results;
+      });
     },
     async sourceText(fileName) {
       const view = registry.current();

@@ -6,4 +6,5 @@ export {
   type SnapshotAccess,
   type SuppliedProgram,
 } from './session/project-context.js';
+export {documentedIdentifier} from './discovery/jsdoc.js';
 export {selectDeclaration} from './semantics/declaration.js';

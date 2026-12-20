@@ -1,3 +1,4 @@
+import type {SourceRange} from '../contracts.js';
 import type {RegistryView} from '../registry.js';
 import type {TemplateAnalysisSession} from '../template/analysis.js';
 
@@ -17,6 +18,16 @@ export interface ServerProjectInputs {
   readonly extendedConfigs: readonly string[];
 }
 
+export interface DefinitionSpans {
+  readonly range: SourceRange;
+  readonly identifierRange: SourceRange;
+}
+
+export interface MappedLocation extends DefinitionSpans {
+  readonly fileName: string;
+  readonly originalOffset: number;
+}
+
 /** An independent registry lifetime with one committed scope at a time. */
 export interface ServerProject {
   readonly templates: TemplateAnalysisSession;
@@ -24,6 +35,13 @@ export interface ServerProject {
   inputs(): ServerProjectInputs | undefined;
   /** Read canonical text from this project's leased program, including dependencies. */
   sourceText(fileName: string): Promise<string | undefined>;
+  /** Check syntax in isolation. Each answer corresponds to the input at the same index. */
+  verifyLocations(
+    fileName: string,
+    text: string,
+    locations: readonly MappedLocation[],
+    signal?: AbortSignal
+  ): Promise<readonly (DefinitionSpans | undefined)[]>;
   current(): RegistryView | undefined;
   dispose(): Promise<void>;
 }
