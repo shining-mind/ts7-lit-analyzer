@@ -11,6 +11,10 @@ import {
 } from 'typescript/ast';
 import type {Project} from 'typescript/async';
 
+import {
+  methodTemplateEdit,
+  type TemplateEdit,
+} from '../templates/method-edit.js';
 import {mapInBatches} from '../batches.js';
 import type {DiscoveryOperationOptions} from '../contracts.js';
 import {collectConsumerProvenance} from '../discovery/discovery.js';
@@ -63,7 +67,7 @@ export async function changedInputs(
   before: Project,
   after: Project,
   options?: DiscoveryOperationOptions
-): Promise<string[] | undefined> {
+) {
   const prior = before.parsedCommandLine;
   const next = after.parsedCommandLine;
   if (
@@ -75,6 +79,7 @@ export async function changedInputs(
   const oldNames = new Set<string>(await suppliedSourceNames(before.program));
   const newNames = new Set<string>(await suppliedSourceNames(after.program));
   const names = [...new Set([...oldNames, ...newNames])];
+  const edits = new Map<string, TemplateEdit>();
   const changes = await mapInBatches(names, 64, async (file) => {
     assertNotCancelled(options);
     const old = oldNames.has(file)
@@ -99,6 +104,11 @@ export async function changedInputs(
       )
         return false;
       if (old.text === current.text) return true;
+      const edit = methodTemplateEdit(old, current);
+      if (edit) {
+        edits.set(file, edit);
+        return true;
+      }
     }
     if ((old && !localModule(old)) || (current && !localModule(current)))
       return false;
@@ -111,7 +121,7 @@ export async function changedInputs(
     return file;
   });
   if (changes.includes(false)) return undefined;
-  return changes.filter((change) => typeof change === 'string');
+  return {files: changes.filter((change) => typeof change === 'string'), edits};
 }
 
 /** Include additions and removals, redirects and changes to package identity. */
@@ -146,7 +156,8 @@ export async function retainRecords(
   after: DiscoverySnapshot & {index?: RegistrationIndex | undefined},
   changes: string[],
   previous: ComponentRegistry,
-  registry: ComponentRegistry
+  registry: ComponentRegistry,
+  edited: ReadonlySet<string> = new Set()
 ): Promise<void> {
   const affected = new Set<string>();
   for (const graph of [
@@ -168,6 +179,7 @@ export async function retainRecords(
   });
   if (unbounded.some(Boolean)) return;
 
+  for (const file of edited) affected.add(file);
   const eligible = new Set<string>();
   for (const entry of after.index!.values()) {
     const id = entry.declaration.id;
@@ -175,7 +187,12 @@ export async function retainRecords(
   }
   // An unchanged registration module may also import a changed sibling.
   // Entry equality proves the target and ranges independently per component.
-  registry.retainFrom(previous, eligible, affected, new Set(changes));
+  registry.retainFrom(
+    previous,
+    eligible,
+    affected,
+    new Set([...changes, ...edited])
+  );
 
   // Aliases can appear or disappear with the consumer scope. Never write into
   // a record held by a reader of the previous view.

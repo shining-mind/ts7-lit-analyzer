@@ -332,7 +332,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       overlays: this.overlays,
       ...(options ? {operation: options} : {}),
       ...(previous && inputs
-        ? {previous: {snapshot: previous, changedFiles: inputs}}
+        ? {previous: {snapshot: previous, changedFiles: inputs.files}}
         : {}),
     });
     const metadataCurrent = previous?.recovery.artifacts.current(
@@ -340,16 +340,19 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     );
     const changes =
       metadataCurrent && previous && inputs
-        ? graphChanges(previous, state, inputs)
+        ? graphChanges(previous, state, inputs.files)
         : undefined;
     if (
       previous &&
+      inputs &&
       changes?.length === 0 &&
       isDeepStrictEqual(configuration.roots, this.configuration.roots)
     ) {
-      state.recovery = previous.recovery;
-      state.index = previous.index;
-    } else {
+      state.index = previous.index?.relocate(inputs.edits);
+      if (state.index) state.recovery = previous.recovery;
+    }
+    const reuse = !!state.index;
+    if (!state.index) {
       state.index = new RegistrationIndex();
       await state.index.refresh(
         await createMetadataContext(
@@ -362,8 +365,16 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
     const registry = new ComponentRegistry(this.project);
     registry.extendScope(scope);
-    if (previous && changes)
-      await retainRecords(previous, state, changes, this.registry, registry);
+    if (previous && changes && inputs && (reuse || !inputs.edits.size)) {
+      await retainRecords(
+        previous,
+        state,
+        changes,
+        this.registry,
+        registry,
+        new Set(inputs.edits.keys())
+      );
+    }
     const result = this.deriveLazyResult(state, registry);
     let contributors: ReadonlySet<string> | undefined;
     await supplied.validate?.(result, (fileName) => {

@@ -9,6 +9,8 @@ function emptyWork() {
     classCollections: 0,
     recollections: 0,
     publications: 0,
+    parses: 0,
+    sources: {},
   };
 }
 
@@ -54,6 +56,11 @@ export function observeDiscovery({
     () => work.snapshotRequests++
   );
   before(Program, 'getResolvedModule', () => work.resolutionChecks++);
+  if (API.prototype.createSourceFile) {
+    before(API, 'createSourceFile', (file) => {
+      if (/\.[cm]?js$/.test(file)) work.parses++;
+    });
+  }
   before(RegistrationIndex, 'refresh', (context) => {
     work.indexPasses++;
     work.indexFiles += context.sourceFiles.length;
@@ -74,9 +81,9 @@ export function observeDiscovery({
   };
 
   const publish = ServerAnalysis.prototype.publish;
-  ServerAnalysis.prototype.publish = function (run, view, results) {
-    const accepted = publish.call(this, run, view, results);
-    if (accepted) {
+  ServerAnalysis.prototype.publish = function (run, view, ...args) {
+    const accepted = publish.call(this, run, view, ...args);
+    if (accepted === 'accepted') {
       work.publications++;
       published = view;
       this.host.connection.discoveryCheckpoint = checkpoint;
@@ -103,7 +110,11 @@ export function observeDiscovery({
 
     const records = {};
     const current = [];
-    for (const tag of ['x-button', 'x-input', 'x-table']) {
+    const tags =
+      process.env.LIT_PERF_TYPING === '1'
+        ? ['x-button']
+        : ['x-button', 'x-input', 'x-table'];
+    for (const tag of tags) {
       const record = published.byTagName(tag);
       assert.ok(record, 'Missing registration for ' + tag);
       current.push(record);
@@ -138,4 +149,17 @@ export function observeDiscovery({
     work = emptyWork();
     return result;
   }
+
+  return (name, bytes) => {
+    const kind = /[/\\]lib(\.[^/\\]+)?\.d\.ts$/.test(name)
+      ? 'library'
+      : /\.d\.[cm]?ts$/.test(name)
+        ? 'declaration'
+        : /\.[cm]?js$/.test(name)
+          ? 'javascript'
+          : 'source';
+    const group = (work.sources[kind] ??= {files: 0, bytes: 0});
+    group.files++;
+    group.bytes += bytes;
+  };
 }

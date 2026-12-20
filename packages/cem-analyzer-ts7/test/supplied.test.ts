@@ -476,3 +476,85 @@ test('admission and discovery share membership only within the same supplied pro
   );
   assert.equal(calls.mock.callCount(), 1);
 });
+
+test('method template edits preserve dependency identities and relocate local evidence', async (t) => {
+  const files = inputs();
+  const source = [
+    "import './shared.js'; declare const html: any;",
+    'export class Demo extends HTMLElement {',
+    '  render(){return html`<x-input @ready=${this.id}>😺</x-input>`;}',
+    '  count = 2;',
+    '}',
+    'export class Next extends HTMLElement { count=3; }',
+    "customElements.define('x-next',Next);",
+    "declare global { interface HTMLElementTagNameMap { 'x-demo': Demo } }",
+  ].join('\n');
+  files.set(a, source);
+  const {refresh, compare} = await setup(t, files);
+  const original = await compare();
+  const old = JSON.stringify(original.components);
+  const dependency = byTag(original, 'x-input');
+  const index = t.mock.method(RegistrationIndex.prototype, 'refresh');
+  for (const text of [
+    source.replace('@ready', '@re'),
+    source.replace('<x-input', '<x-in'),
+    source,
+  ]) {
+    files.set(a, text);
+    const calls = index.mock.callCount();
+    const result = await refresh();
+    assert.equal(index.mock.callCount(), calls);
+    assert.equal(byTag(result, 'x-input'), dependency);
+    assert.equal(JSON.stringify(original.components), old);
+    await compare();
+  }
+  for (const changed of [
+    source.replace('this.id', 'this.title'),
+    source.replace('x-demo', 'x-renamed'),
+    source.replace('x-next', 'x-extra'),
+    source.replace('return html', 'return other'),
+    source.replace('</x-input>`', '</x-input>'),
+  ]) {
+    files.set(a, changed);
+    const calls = index.mock.callCount();
+    await refresh();
+    assert.ok(index.mock.callCount() > calls);
+    await compare();
+  }
+});
+
+test('template edits move incomplete evidence inherited by other files', async (t) => {
+  const files = inputs();
+  files.set(
+    '/src/node_modules/lit/package.json',
+    JSON.stringify({name: 'lit', type: 'module', exports: './index.d.ts'})
+  );
+  files.set(
+    '/src/node_modules/lit/index.d.ts',
+    'export declare class LitElement extends HTMLElement {}'
+  );
+  const source = [
+    "import {LitElement} from 'lit';",
+    'declare const html: any;',
+    'class Demo {render(){return html`<x-a>`;}}',
+    'export class Parent extends LitElement { static properties = createProperties(); }',
+  ].join('\n');
+  files.set(a, source);
+  files.set(
+    b,
+    "import {Parent} from './a.js'; export class Child extends Parent { value = 1; } customElements.define('x-child', Child);"
+  );
+  const {refresh, compare} = await setup(t, files);
+  const old = byTag(await compare(), 'x-child');
+  const issue = old.analysis.issues.find((i) => i.fileName === a);
+  assert.ok(issue?.range);
+  const prior = issue.range.start;
+  files.set(a, source.replace('x-a', 'x-ab'));
+  await refresh();
+  const current = byTag(await compare(), 'x-child');
+  assert.equal(
+    current.analysis.issues.find((i) => i.fileName === a)?.range?.start,
+    prior + 1
+  );
+  assert.equal(issue.range.start, prior);
+});

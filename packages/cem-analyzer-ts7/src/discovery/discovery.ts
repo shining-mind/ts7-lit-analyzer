@@ -202,6 +202,10 @@ export function isUnaffected(
 ): boolean {
   return (
     !affectedFiles.has(component.declarationEvidence.fileName) &&
+    !component.analysis.issues.some(
+      (issue) =>
+        issue.fileName !== undefined && affectedFiles.has(issue.fileName)
+    ) &&
     !component.documentationEvidence?.some((entry) =>
       affectedFiles.has(entry.fileName)
     ) &&

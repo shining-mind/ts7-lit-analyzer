@@ -5,7 +5,12 @@ import {isClassDeclaration, isClassExpression} from 'typescript/ast';
 
 import {mapInBatches} from '../batches.js';
 import type {ModuleGraph} from '../graph/module-graph.js';
-import type {DeclarationEvidence, RegistrationEvidence} from '../contracts.js';
+import type {TemplateEdit} from '../templates/method-edit.js';
+import type {
+  SourceRange,
+  DeclarationEvidence,
+  RegistrationEvidence,
+} from '../contracts.js';
 import {collectClassDocumentation} from '../discovery/jsdoc.js';
 import {findEvidenceNode} from '../discovery/metadata.js';
 import {
@@ -118,6 +123,57 @@ export class RegistrationIndex {
       this.entries.set(declaration.id, updated);
     }
     return true;
+  }
+
+  /** Move neutral UTF-16 evidence without modifying the preceding view. */
+  relocate(
+    edits: ReadonlyMap<string, TemplateEdit>
+  ): RegistrationIndex | undefined {
+    if (!edits.size) return this;
+    let valid = true;
+    function move(file: string, range: SourceRange) {
+      const edit = edits.get(file);
+      if (!edit || range.end <= edit.start) return range;
+      if (range.start >= edit.end)
+        return {start: range.start + edit.delta, end: range.end + edit.delta};
+      if (range.start < edit.start && range.end > edit.end)
+        return {start: range.start, end: range.end + edit.delta};
+      valid = false;
+      return range;
+    }
+    function shifted<T extends {fileName: string; range: SourceRange}>(
+      item: T
+    ) {
+      return edits.has(item.fileName)
+        ? {...item, range: move(item.fileName, item.range)}
+        : item;
+    }
+    const next = new RegistrationIndex();
+    for (const [id, entry] of this.entries) {
+      if (
+        !edits.has(entry.declaration.fileName) &&
+        !entry.registrations.some((item) => edits.has(item.fileName)) &&
+        !entry.evidence.some((item) => edits.has(item.fileName))
+      ) {
+        next.entries.set(id, entry);
+        continue;
+      }
+
+      const declaration = shifted(entry.declaration);
+      if (declaration !== entry.declaration && declaration.identifierRange) {
+        declaration.identifierRange = move(
+          declaration.fileName,
+          declaration.identifierRange
+        );
+      }
+      next.entries.set(id, {
+        ...entry,
+        declaration,
+        registrations: entry.registrations.map(shifted),
+        evidence: entry.evidence.map(shifted),
+      });
+    }
+    return valid ? next : undefined;
   }
 
   async refresh(context: FrameworkStrategyContext): Promise<void> {

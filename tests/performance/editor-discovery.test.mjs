@@ -77,7 +77,7 @@ test('discovery counts actual recollection separately from identity and rejected
   await snapshots.build(edge);
   new RegistrationIndex().refresh({sourceFiles: [{}, {}]});
   collector.collectClass(button);
-  host.publish({}, view(create(3)), true);
+  host.publish({}, view(create(3)), 'accepted');
 
   const first = host.host.connection.discoveryCheckpoint();
   assert.equal(first.indexPasses, 1);
@@ -89,12 +89,12 @@ test('discovery counts actual recollection separately from identity and rejected
   client.record();
   await snapshots.build({});
   collector.collectClass(button);
-  assert.equal(host.publish({}, view(create(3)), false), false);
+  assert.equal(host.publish({}, view(create(3)), 'partial'), 'partial');
   assert.throws(() => host.host.connection.discoveryCheckpoint(), /Incomplete/);
   await snapshots.build(edge);
   new Program().getResolvedModule();
   collector.collectClass(create(3));
-  host.publish({}, view(create(3)), true);
+  host.publish({}, view(create(3)), 'accepted');
 
   const next = host.host.connection.discoveryCheckpoint();
   assert.equal(next.indexPasses, 0);
