@@ -23,6 +23,9 @@ export function candidate(
     disposed: 0,
     inputs: () => undefined,
     current: () => snapshot,
+    async verifyLocations() {
+      throw new Error('Unexpected navigation verification');
+    },
     async sourceText(file) {
       return sources.get(file);
     },

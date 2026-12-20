@@ -10,17 +10,16 @@ import {
   Hover,
   languages,
   MarkdownString,
-  Position,
   Range,
   Uri,
   workspace,
   type CancellationToken,
   type Disposable,
   type HoverProvider,
-  type DefinitionLink,
   type TextDocument,
 } from 'vscode';
 import type {EditorAnalysisCoordinator} from './coordinator.js';
+import {definitionLinks} from './declaration-navigation.js';
 import type {TrackedDocument} from './documents.js';
 import type {
   Feature,
@@ -87,21 +86,16 @@ function renderDiagnostic(
   }
 }
 
-function targetPosition(text: string, offset: number): Position {
-  const lines = text.slice(0, offset).split(/\r\n|[\r\n]/);
-  return new Position(lines.length - 1, lines.at(-1)!.length);
-}
-
 export class LitProviders implements Publication, Disposable {
   readonly hover: HoverProvider;
   private readonly diagnostics = languages.createDiagnosticCollection(source);
   private readonly registrations: Disposable[];
 
   constructor(current: () => EditorAnalysisCoordinator | undefined) {
-    async function request<T>(
+    async function request<T extends object | undefined>(
       document: TextDocument,
       token: CancellationToken,
-      feature: Feature<T>
+      feature: Feature<T | (() => T)>
     ) {
       const owner = current();
       if (!owner || token.isCancellationRequested) return;
@@ -130,7 +124,7 @@ export class LitProviders implements Publication, Disposable {
           !token.isCancellationRequested &&
           document.version === version
         )
-          return result;
+          return typeof result === 'function' ? result() : result;
         return undefined;
       } finally {
         subscription.dispose();
@@ -215,56 +209,12 @@ export class LitProviders implements Publication, Disposable {
               {signal}
             );
             if (!definition) return;
-            const links: DefinitionLink[] = [];
-            const sources = new Map<string, string | undefined>();
-            const originSelectionRange = range(
-              document,
-              definition.originRange
+            return definitionLinks(
+              project,
+              definition,
+              range(document, definition.originRange),
+              signal
             );
-            for (const target of [
-              definition.target,
-              ...(definition.additionalTargets ?? []),
-            ]) {
-              signal.throwIfAborted();
-              const {
-                fileName,
-                range: span,
-                identifierRange: selection,
-              } = target;
-              if (
-                !selection ||
-                selection.start < span.start ||
-                selection.end > span.end ||
-                selection.end <= selection.start
-              ) {
-                continue;
-              }
-
-              if (!sources.has(fileName)) {
-                sources.set(fileName, await project.sourceText(fileName));
-              }
-              const text = sources.get(fileName);
-              if (
-                text === undefined ||
-                span.start < 0 ||
-                span.end > text.length
-              ) {
-                continue;
-              }
-              links.push({
-                originSelectionRange,
-                targetUri: Uri.file(fileName),
-                targetRange: new Range(
-                  targetPosition(text, span.start),
-                  targetPosition(text, span.end)
-                ),
-                targetSelectionRange: new Range(
-                  targetPosition(text, selection.start),
-                  targetPosition(text, selection.end)
-                ),
-              });
-            }
-            return links.length ? links : undefined;
           });
         },
       }),
