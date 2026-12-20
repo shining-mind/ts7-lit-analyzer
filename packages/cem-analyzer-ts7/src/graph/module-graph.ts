@@ -217,10 +217,15 @@ export async function buildModuleGraph(
         async ({source, specifier}) => {
           // NodeNext can resolve a static import in a CommonJS consumer through require.
           if (
-            !source.sourceFile.isDeclarationFile &&
             !specifier.text.startsWith('.') &&
             !specifier.text.startsWith('/') &&
-            specifier.resolutionMode === ModuleKind.ESNext
+            specifier.resolutionMode === ModuleKind.ESNext &&
+            (!source.sourceFile.isDeclarationFile ||
+              (specifier.node.parent &&
+                isImportDeclaration(specifier.node.parent) &&
+                specifier.node.parent.importClause &&
+                specifier.node.parent.importClause.phaseModifier !==
+                  SyntaxKind.TypeKeyword))
           ) {
             const mode = await current.project.program.getModeForUsageLocation(
               source.sourceFile.fileName,
@@ -665,7 +670,7 @@ function verifiedSpecifiers(
   }));
 }
 
-function getModuleSpecifiers(sourceFile: SourceFile): ModuleSpecifier[] {
+export function getModuleSpecifiers(sourceFile: SourceFile): ModuleSpecifier[] {
   const specifiers: ModuleSpecifier[] = [];
   const addStringSpecifier = (
     node: Node | undefined,

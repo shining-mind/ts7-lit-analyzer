@@ -5,13 +5,16 @@ import {
   type BindingEvidence,
   type WebComponentRecord,
 } from '../contracts.js';
+import {hintKey} from './manifest.js';
+import type {ConfigurationWrite} from '../strategies/abstract.js';
 import type {Recovery} from './recovery.js';
 
 /** Reconcile each declared field after inheritance and before indexing names. */
 export function bind(
   record: WebComponentRecord,
   recovery: Recovery,
-  bases: readonly string[]
+  bases: readonly string[],
+  uncertainMap: ConfigurationWrite | undefined
 ) {
   const owners = recovery.owners;
   const receiver = owners.get(record.declarationEvidence.id);
@@ -55,22 +58,28 @@ export function bind(
         status: 'confirmed',
       });
     }
-    const indirect = receiver?.hints.get(name);
-    const local = owner?.hints.get(name);
-    const hint =
-      (local?.inherited ? undefined : local) ??
-      (indirect?.inherited &&
-      owner?.path === indirect.inherited.path &&
-      owner.fragment.declaration.exportName === indirect.inherited.name
-        ? indirect
-        : undefined);
+    const ownerName = owner?.fragment.declaration.exportName;
+    const key =
+      ownerName && owner && (owner.hints.size || receiver?.hints.size)
+        ? hintKey(name, owner.path, ownerName)
+        : undefined;
+    const local = key ? owner?.hints.get(key) : undefined;
+    const indirect =
+      key && receiver && receiver.root === owner?.root
+        ? receiver.hints.get(key)
+        : undefined;
+    const hint = local?.names.size ? local : (indirect ?? local);
     const documented = attributes.find(
       (a) => a.fieldName === name && a.description
     );
     const description = documented?.description ?? hint?.description;
     if (description) field.description ??= description;
-    if (config?.supplemental) {
-      if (receiver?.status === 'blocked' || receiver?.ambiguous) {
+    const ownerOptionsUnknown =
+      config?.supplemental &&
+      config.attribute.kind === 'unresolved' &&
+      recovery.origins.get(config) === ownerId;
+    if (config?.supplemental && !ownerOptionsUnknown) {
+      if (receiver?.ambiguous) {
         incomplete = true;
         displaced.add(name);
         delete field.attribute;
@@ -111,34 +120,34 @@ export function bind(
     } else if (
       owner &&
       hint?.names.size &&
-      !config &&
+      (!uncertainMap || recovery.origins.get(uncertainMap) === ownerId) &&
+      !owner.ambiguous &&
+      (!config || ownerOptionsUnknown) &&
       !observed &&
       !receiver?.ambiguous
     ) {
-      const alias = [...hint.names][0];
-      const conflicts =
-        owner.status === 'absent' &&
-        attributes.some(
-          (a) =>
-            a.fieldName === name &&
-            (hint.names.size !== 1 || alias !== a.name) &&
-            record.documentationEvidence?.some(
-              (doc) =>
-                doc.memberName === name &&
-                doc.name === a.name &&
-                (doc.tagName === 'attr' || doc.tagName === 'attribute')
-            )
-        );
+      const aliases =
+        local && indirect && local !== indirect
+          ? local.names.union(indirect.names)
+          : hint.names;
+      const alias = [...aliases][0];
+      const conflicts = attributes.some(
+        (a) =>
+          a.fieldName === name &&
+          (aliases.size !== 1 || alias !== a.name) &&
+          record.documentationEvidence?.some(
+            (doc) =>
+              doc.memberName === name &&
+              doc.name === a.name &&
+              (doc.tagName === 'attr' || doc.tagName === 'attribute')
+          )
+      );
       if (conflicts) {
         displaced.add(name);
         delete field.attribute;
       }
-      const accepted =
-        !conflicts &&
-        hint.names.size === 1 &&
-        owner.status === 'absent' &&
-        !receiver?.ambiguous &&
-        (!receiver || receiver.status === 'absent');
+      const accepted = !conflicts && aliases.size === 1;
+      incomplete = true;
       evidence.push({
         source: 'manifest',
         fileName: hint.fileName,
@@ -154,7 +163,7 @@ export function bind(
           fieldName: name,
           ...(description ? {description} : {}),
         });
-      } else incomplete = true;
+      }
     } else if (owner?.status === 'blocked') incomplete = true;
   }
   for (const id of lineage) {
@@ -184,7 +193,7 @@ export function bind(
     }
   }
   if (!receiver && !evidence.length && !incomplete) return;
-  if (receiver?.status === 'blocked' || receiver?.ambiguous) {
+  if (receiver?.ambiguous) {
     record.memberConfigurations = configurations.filter(
       (item) => !item.supplemental
     );

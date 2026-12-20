@@ -259,6 +259,14 @@ The repository SHALL verify recovery with self-contained built dependencies, the
 - **THEN** instrumentation counts actual TS7 Program creation and release separately from consumer results and verifies zero additional warm builds
 - **AND** a provider without Lit can use recovery without a dependency on concrete strategies
 
+#### Scenario: Derived-only and mixed dependency controls
+
+- **WHEN** a derived component inherits a public field from an unregistered base through an exported subpath
+- **THEN** CLI and real editor checks use just the derived import, confirm the applicable binding and missing conversion handling, and check editor completion, hover and exact F12 selection in the base
+- **AND** tests compare absent, opaque, malformed, denied and supported JS, mismatched source paths among valid records, verified rename and disablement, both lookup orders and changes to a nested package with a second installed copy
+- **AND** map `@demo/base-kit/components/base.js` to `types: ./dist/base.d.ts` and `default: ./dist/base.js`, omit or stale the manifest superclass, and compare derived-only and direct imports of the same base in lazy and eager modes in both lookup orders for alias, provenance, coverage and F12 on `Base.variant`
+- **AND** directly import a differently aliased copy from the app while the derived declaration resolves a nested copy and verify that changing just the nested JS or CEM updates only its consumers
+
 ### Requirement: Declaration map navigation across distribution layouts
 
 The repository SHALL exercise real compiler-emitted declaration maps, linked and installed packages, and a declaration-only control. Tests SHALL distinguish canonical analyzer results, CLI findings, development host links and installed VSIX behavior. They SHALL verify actual file identities and UTF-16 spans, including fallback, and confirm that navigation keeps the consumer isolated.

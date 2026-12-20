@@ -121,5 +121,6 @@ export function resolveConfigurations(
     attributes,
     issues,
     configurations: [...effective.values()],
+    uncertainMap: unknown,
   };
 }

@@ -891,7 +891,7 @@ Core SHALL use confirmed names independently of conversion and write eligibility
 
 #### Scenario: An unverifiable CEM mapping cannot authorize an edit
 
-- **WHEN** the installed implementation cannot substantiate a CEM-only alias and no independent evidence confirms it
+- **WHEN** the manifest cannot establish a unique applicable package, module or owner for the alias and no independent evidence confirms it
 - **THEN** core withholds ordinary and toggle candidates, value choices, attribute hover and attribute definition for that alias
 - **AND** the declared property remains independently available
 

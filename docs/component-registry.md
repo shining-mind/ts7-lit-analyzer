@@ -27,10 +27,14 @@ description without creating a property. A partial manifest can establish
 individual names while other attributes remain unknown. Competing unverified
 field aliases are withheld together. Discovery associates
 the module and declaring class before reading documentation. It ignores CEM
-type strings, missing members and unsupported versions. An absent JS entry
-allows a unique manifest mapping. If an installed candidate is unreadable or
-unverified, the manifest alone cannot confirm the name. A verified Lit
-configuration wins over field-linked prose and stale mappings.
+type strings, missing members and unsupported versions. A unique field mapping
+can supply an attribute name even if installed JavaScript is missing,
+unreadable or opaque. The binding alone establishes no converter. Verified Lit
+renames, explicit disablement and state take precedence. An unresolved
+override still blocks the inherited mapping. For an imported base, the
+declaring module's TS7 resolution selects the package instance, its public
+export and its own manifest. Manifest superclass references cannot redirect
+that lookup.
 
 The existing TS7 client creates a temporary JS Program in a separate snapshot.
 Its closed filesystem contains only the selected installed JavaScript. The consumer retains its own compiler libraries.

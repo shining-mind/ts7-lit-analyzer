@@ -22,6 +22,7 @@ import type {ClassLikeDeclaration} from '../strategies/abstract.js';
 interface Reference {
   name: string;
   from?: string;
+  position?: number;
 }
 export interface ModuleSyntax {
   imports: Map<string, Reference>;
@@ -72,7 +73,11 @@ export function syntax(file: SourceFile) {
           const key = item.name.text;
           const name = (item.propertyName ?? item.name).text;
           bind(key);
-          info.imports.set(key, {from, name});
+          info.imports.set(key, {
+            from,
+            name,
+            position: statement.moduleSpecifier.pos,
+          });
         }
       } else if (names) bind(names.name.text);
     } else if (isExportDeclaration(statement)) {

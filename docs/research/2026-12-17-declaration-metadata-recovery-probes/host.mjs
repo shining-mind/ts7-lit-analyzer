@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
-import {fixture, base} from '../../../tests/fixtures/declaration-metadata.mjs';
+import {
+  fixture,
+  base,
+  separateBase,
+} from '../../../tests/fixtures/declaration-metadata.mjs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -35,6 +39,9 @@ try {
       : base,
   });
   if (process.argv.includes('--installed')) await rm(join(app, 'package.json'));
+  if (matrix && !documented) {
+    await separateBase(join(root, 'library'), join(root, 'node_modules'));
+  }
   if (matrix) {
     for (const file of ['view.ts', 'view1.ts']) {
       const path = join(app, file);

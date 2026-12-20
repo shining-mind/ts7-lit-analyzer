@@ -709,8 +709,8 @@ The editor SHALL observe relevant supplemental inputs and missing candidates for
 
 #### Scenario: An installed artifact stops being verifiable and recovers
 
-- **WHEN** a resident consumer's CEM-only mapping loses verification because an installed module becomes unreadable or is replaced with unsupported output
-- **THEN** the next eligible reconciliation withdraws affected features and reports the gap without clearing independent property results
+- **WHEN** a resident consumer's independently applicable CEM mapping remains while an installed module becomes unreadable or is replaced with unsupported output
+- **THEN** the next eligible reconciliation retains the manifest name, withdraws unproven conversion features and reports remaining gaps without clearing independent property results
 - **AND** after access is restored and a refresh is triggered, or supported JS replaces that module, current results reflect only the verified configuration and clear the resolved gap
 - **AND** a late response from either earlier view cannot restore its names or update the accepted coverage history
 

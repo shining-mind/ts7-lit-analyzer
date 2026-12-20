@@ -310,7 +310,7 @@ VS Code SHALL present only confirmed component bindings, preserve the original s
 
 - **WHEN** a CEM-only alias `appearance` identifies the public field `variant` and no implementation resolves
 - **THEN** the ordinary name, available description and canonical field definition are usable without promising an unknown conversion
-- **AND** a resolved but unreadable or unsupported implementation withholds these attribute features and reports incomplete coverage while property hover and navigation remain available
+- **AND** a resolved but unreadable or unsupported implementation retains these attribute features and reports remaining gaps while property hover and navigation remain available
 - **AND** a verified contradictory alias displaces `appearance` and receives the confirmed features instead
 - **AND** an independently verified name remains usable when only its converter is unknown, without conversion-dependent suggestions
 

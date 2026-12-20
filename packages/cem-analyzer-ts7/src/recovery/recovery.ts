@@ -5,13 +5,16 @@ import type {API, RetainedSourceFile} from 'typescript/async';
 import {NodeFlags, type SourceFile} from 'typescript/ast';
 import {
   getImplementationFileName,
+  getModuleSpecifiers,
   type ModuleGraph,
+  type ModuleDependency,
 } from '../graph/module-graph.js';
 import {
   createFragment,
   declarationEvidence,
   mergeFragment,
   type MutableFragment,
+  type ConfigurationWrite,
   type FrameworkStrategy,
 } from '../strategies/abstract.js';
 import {Artifacts, local} from './artifacts.js';
@@ -27,6 +30,7 @@ interface Runtime {
 }
 
 export interface Owner {
+  root: string;
   ambiguous?: boolean;
   fragment: MutableFragment;
   status: Runtime['status'];
@@ -40,7 +44,10 @@ export interface Owner {
 export class Recovery {
   readonly artifacts: Artifacts;
   readonly owners = new Map<string, Owner>();
-  readonly origins = new WeakMap<MemberConfiguration, string>();
+  readonly origins = new WeakMap<
+    MemberConfiguration | ConfigurationWrite,
+    string
+  >();
 
   private readonly api: API<boolean>;
   private readonly graph: ModuleGraph;
@@ -99,7 +106,10 @@ export class Recovery {
     await this.ready;
     for (const [id, {fragment}] of this.owners) {
       for (const write of fragment.configurationWrites ?? []) {
-        if (write.kind === 'member') this.origins.set(write.configuration, id);
+        this.origins.set(
+          write.kind === 'member' ? write.configuration : write,
+          id
+        );
       }
       const target = fragments.get(id) ?? createFragment(fragment.declaration);
       const registrations = fragment.registrations.filter(
@@ -125,8 +135,10 @@ export class Recovery {
     const store = this.artifacts;
     const api = this.api;
     const owners = this.owners;
+    const unverified = new Map<string, Owner>();
     const manifests = new Map<string, Manifest>();
     const seen = new Set<string>();
+    const conditions = this.conditions;
     const blocked: Runtime = {status: 'blocked'};
     const missing: Runtime = {status: 'absent'};
 
@@ -138,6 +150,7 @@ export class Recovery {
       const prior = runtime.get(path);
       if (prior) return prior;
       const read = store.read(root, path);
+      if (read.status === 'blocked' && read.invalidPath) return blocked;
       let result: Runtime = {path, status: read.status};
       if (read.status === 'read') {
         const canonical = runtime.get(read.file);
@@ -239,7 +252,7 @@ export class Recovery {
         const base = dts.bases.get(ref.name);
         let parent = base;
         let runtimeParent = js.info?.bases.get(ref.name);
-        let ambiguous = false;
+        let ambiguous = js.status === 'blocked' && !js.path;
         if (base && dts.unsafe.has(base)) ambiguous = true;
         if (base && dts.bases.has(base) && !dts.classes.has(base)) {
           parent = dts.bases.get(base);
@@ -282,6 +295,39 @@ export class Recovery {
             );
             await visit(root, next, baseRuntime, depth + 1, imp.name);
           }
+        } else if (imp?.from && !imp.from.startsWith('.') && !ambiguous) {
+          if (
+            actual &&
+            (actual.from !== imp.from || actual.name !== imp.name)
+          ) {
+            ambiguous = true;
+          } else {
+            const edges = graph.get(file)?.dependencies ?? [];
+            const candidates = edges.filter(
+              (e) => e.moduleSpecifier === imp.from
+            );
+            const edge =
+              candidates.length > 1
+                ? edges[
+                    getModuleSpecifiers(declarations.get(file)!).findIndex(
+                      (s) => s.node.pos === imp.position
+                    )
+                  ]
+                : candidates[0];
+            if (edge) await visitPackage(edge, depth + 1, imp.name);
+          }
+        }
+        // Keep a gap only if no other entry independently reaches this owner.
+        if (js.status === 'blocked' && !js.path) {
+          unverified.set(evidence.id, {
+            root,
+            fragment: createFragment(evidence),
+            ambiguous: true,
+            status: 'blocked',
+            path: getImplementationFileName(file)!,
+            hints: new Map(),
+          });
+          continue;
         }
         const matched = cls && !ambiguous && js.info;
         const fragment = createFragment(evidence);
@@ -295,15 +341,21 @@ export class Recovery {
         if (!localBase && js.status === 'absent')
           fragment.registrations.push(...registrations);
         const previous = owners.get(evidence.id);
-        if (previous && previous.path !== path) {
+        if (previous && (previous.path !== path || previous.root !== root)) {
           owners.set(evidence.id, {
+            root,
             fragment: createFragment(evidence),
+            ambiguous: true,
             status: 'blocked',
             path,
             hints: fields,
           });
-        } else if (!previous) {
+        } else if (
+          !previous ||
+          (previous.status === 'absent' && !previous.ambiguous && js.path)
+        ) {
           owners.set(evidence.id, {
+            root,
             ambiguous,
             ...(manifest && js.status === 'absent'
               ? {standalone, manifestFile: manifest.file}
@@ -357,56 +409,68 @@ export class Recovery {
         );
       }
     }
+    async function visitPackage(
+      edge: ModuleDependency,
+      depth: number,
+      only?: string
+    ) {
+      const file = edge.resolvedFileName;
+      if (
+        !file ||
+        !declarations.has(file) ||
+        edge.implementationFileName ||
+        !edge.resolutionInputs?.length ||
+        edge.moduleSpecifier.startsWith('.') ||
+        depth > 24 ||
+        seen.size >= 512 ||
+        strategies.some((strategy) =>
+          strategy.isFrameworkModule?.(edge.moduleSpecifier)
+        )
+      )
+        return;
+      const info = declared(file);
+      if (
+        !info ||
+        (!info.sideEffects.some((s) => s.startsWith('.')) &&
+          !info.stars.some((s) => s.startsWith('.')) &&
+          ![...info.exports.values()].some(
+            (e) =>
+              e.from?.startsWith('.') ||
+              info.classes.get(e.name)?.heritageClauses
+          ))
+      )
+        return;
+      const resolved = entry(store, edge, conditions);
+      if (!resolved) return;
+      const {root, pkg} = resolved;
+      if (!manifests.has(root))
+        manifests.set(root, readManifest(store, root, pkg));
+      const js = resolved.absent ? missing : await load(root, resolved.runtime);
+      await visit(root, file, js, depth, only);
+    }
+
     try {
       const processed = new Set<string>();
       for (const module of this.graph.modules) {
         if (declarations.has(module.fileName)) continue;
         for (const edge of module.dependencies) {
-          const file = edge.resolvedFileName;
           if (
-            !file ||
-            !declarations.has(file) ||
-            edge.implementationFileName ||
             !edge.resolutionInputs?.length ||
             edge.moduleSpecifier.startsWith('.')
           )
             continue;
           const key = JSON.stringify([
-            file,
+            edge.resolvedFileName,
             edge.moduleSpecifier,
             edge.resolutionMode,
           ]);
           if (processed.has(key)) continue;
           processed.add(key);
-          // Framework roots supply identity. They are not component implementations.
-          if (
-            strategies.some((strategy) =>
-              strategy.isFrameworkModule?.(edge.moduleSpecifier)
-            )
-          )
-            continue;
-          const info = declared(file);
-          if (
-            !info ||
-            (!info.sideEffects.some((s) => s.startsWith('.')) &&
-              !info.stars.some((s) => s.startsWith('.')) &&
-              ![...info.exports.values()].some(
-                (e) =>
-                  e.from?.startsWith('.') ||
-                  info.classes.get(e.name)?.heritageClauses
-              ))
-          )
-            continue;
-          const resolved = entry(store, edge, this.conditions);
-          if (!resolved) continue;
-          const {root, pkg} = resolved;
-          if (!manifests.has(root))
-            manifests.set(root, readManifest(store, root, pkg));
-          const js = resolved.absent
-            ? missing
-            : await load(root, resolved.runtime);
-          await visit(root, file, js, 0);
+          await visitPackage(edge, 0);
         }
+      }
+      for (const [id, owner] of unverified) {
+        if (!owners.has(id)) owners.set(id, owner);
       }
       if ([...owners.values()].some((owner) => owner.status === 'read')) {
         const facts = await collectSupplementary(

@@ -18,6 +18,8 @@ import {
   base,
   fixture,
   sampleManifest,
+  separateBase,
+  baseSpecifier,
 } from './fixtures/declaration-metadata.mjs';
 import {
   AnalysisCapability,
@@ -294,8 +296,7 @@ for (const mode of modes) {
   );
 
   test(
-    mode +
-      ' distinguishes CEM absence from blocked verification and preserves unknown conversion',
+    mode + ' retains independent CEM evidence without inventing conversion',
     async (t) => {
       const {check, input, js, dist, file, manifest} = await setup(t, {
         manifest: true,
@@ -306,11 +307,16 @@ for (const mode of modes) {
       const cursor = text.indexOf('appearance') + 1;
       const runtime = await readFile(js, 'utf8');
       const options = {'no-unknown-attribute': 'warn'};
-      async function assertBlocked(metadata = {}) {
+      async function assertFallback(metadata = {}) {
         await check(
           mode,
           async ({record, result, session}) => {
-            assert.deepEqual(names(record), []);
+            assert.deepEqual(names(record), ['appearance']);
+            assert.equal(
+              record.bindingEvidence.find((e) => e.name === 'appearance')
+                .source,
+              'manifest'
+            );
             assert.ok(
               record.analysis.incomplete & AnalysisCapability.attributes
             );
@@ -321,18 +327,29 @@ for (const mode of modes) {
             );
             assert.equal(result.diagnostics.length, 0);
             assert.ok(
-              result.issues.some((i) => i.code === 'unknown-template-member')
+              result.issues.some(
+                (i) => i.code === 'attribute-conversion-unavailable'
+              )
             );
-            assert.equal(await session.hover(file, cursor), undefined);
-            assert.equal(await session.definition(file, cursor), undefined);
+            assert.match(
+              (await session.hover(file, cursor)).detail,
+              /Property .variant/
+            );
+            assert.ok(await session.definition(file, cursor));
+            assert.deepEqual(
+              await session.complete(file, text.lastIndexOf('""') + 1),
+              []
+            );
           },
           metadata,
           options
         );
       }
-      await assertBlocked({allowRead: (file) => file !== js});
+      await assertFallback({allowRead: (file) => file !== js});
       for (const replacement of [
         'export class Base {}',
+        'export class Base {static properties={variant:options};}',
+        'export class Base {static properties={...options};}',
         'export {Base} from "./base.js";',
         '__esDecorate([],{});',
         '@property()',
@@ -348,7 +365,7 @@ for (const mode of modes) {
         ) + '}',
       ]) {
         await writeFile(js, replacement);
-        await assertBlocked();
+        await assertFallback();
       }
       await writeFile(
         js,
@@ -998,7 +1015,9 @@ test('unbuilt maps, omitted accessors and partial metadata keep canonical visibi
       assert.ok(labels.some((item) => item.label === 'confirmed'));
     });
   await rm(js);
-  await check('lazy', async ({record}) => assert.deepEqual(names(record), []));
+  await check('lazy', async ({record}) =>
+    assert.deepEqual(names(record), ['stale'])
+  );
 });
 
 test('blocked metadata access can recover without a source or declaration edit', async (t) => {
@@ -1007,7 +1026,8 @@ test('blocked metadata access can recover without a source or declaration edit',
   await check(
     'lazy',
     async ({registry, analyze, record}) => {
-      assert.deepEqual(names(record), []);
+      assert.deepEqual(names(record), ['appearance']);
+      assert.ok(record.analysis.incomplete);
       denied = false;
       await registry.update([]);
       const current = (await analyze()).record;
@@ -1015,7 +1035,9 @@ test('blocked metadata access can recover without a source or declaration edit',
       assert.equal(current.analysis.incomplete, 0);
       denied = true;
       await registry.update([]);
-      assert.deepEqual(names((await analyze()).record), []);
+      const fallback = (await analyze()).record;
+      assert.deepEqual(names(fallback), ['appearance']);
+      assert.ok(fallback.analysis.incomplete);
       assert.deepEqual(names(current), ['appearance']);
     },
     {allowRead: (path) => path !== js || !denied}
@@ -1056,7 +1078,24 @@ test('consumer export and local non-exported declaring base must both match', as
 });
 
 test('a symlink loop or redirected package entry cannot grant a stale CEM binding', async (t) => {
-  const {check, pkg, dist, js} = await setup(t, {manifest: true});
+  const {check, pkg, dist, js, input} = await setup(t, {manifest: true});
+  await input('<x-direct appearance="wide"></x-direct>');
+  await rm(js);
+  await symlink(join(pkg, '../consumer/view.ts'), js);
+  for (const mode of modes)
+    await check(
+      mode,
+      async ({record, result}) => {
+        assert.deepEqual(names(record), []);
+        assert.ok(record.analysis.incomplete & AnalysisCapability.attributes);
+        assert.deepEqual(result.diagnostics, []);
+        assert.ok(
+          result.issues.some((i) => i.code === 'unknown-template-member')
+        );
+      },
+      {},
+      {'no-unknown-attribute': 'warn'}
+    );
   await rm(js);
   await symlink('base.js', js);
   await check('lazy', async ({record}) => {
@@ -1362,3 +1401,300 @@ for (const mode of modes) {
     }
   );
 }
+
+for (const mode of modes) {
+  test(
+    mode +
+      ' selects the imported base package independently of manifest superclass and direct imports',
+    async (t) => {
+      const {
+        app,
+        pkg,
+        manifest: cards,
+        check,
+        file,
+        cli,
+      } = await setup(t, {manifest: true, installed: true});
+      const {manifest, js, declaration, target} = await separateBase(
+        pkg,
+        join(app, '../node_modules')
+      );
+      const runtime = await readFile(js, 'utf8');
+      const original = await readFile(declaration, 'utf8');
+      const source = [
+        "import {html} from 'lit';",
+        "import {Direct} from 'metadata-kit/cards';",
+        'export const element = Direct;',
+        'html`<x-direct appearance="bad"></x-direct><x-direct renamed="wide"></x-direct><x-direct ></x-direct>`;',
+      ].join('\n');
+      const explicit = "import '" + baseSpecifier + "';\n";
+      const opaque = runtime.replaceAll('__decorate', 'foreignHelper');
+      const rename = runtime.replace("'appearance'", "'renamed'");
+      const disabled = runtime.replace(
+        "attribute: 'appearance'",
+        'attribute: false'
+      );
+      const states = [
+        [runtime, 'appearance', 'implementation'],
+        [undefined, 'appearance', 'manifest'],
+        [opaque, 'appearance', 'manifest'],
+        [rename, 'renamed', 'implementation'],
+        [disabled, undefined, 'implementation'],
+      ];
+      async function inspect(
+        {record, session, result},
+        text,
+        alias,
+        origin,
+        reverse
+      ) {
+        assert.deepEqual(names(record), alias ? [alias] : []);
+        const evidence = record.bindingEvidence.find(
+          (b) => b.memberName === 'variant'
+        );
+        assert.equal(evidence.source, origin);
+        assert.equal(evidence.owner, declaration + '#Base');
+        assert.equal(evidence.fileName, origin === 'manifest' ? manifest : js);
+        const positions = ['appearance', 'renamed'];
+        if (reverse) positions.reverse();
+        for (const name of positions) {
+          const offset = text.indexOf(name + '=') + 1;
+          const def = await session.definition(file, offset);
+          const hover = await session.hover(file, offset);
+          if (alias === name) {
+            assert.equal(def.target.fileName, declaration);
+            const range = def.target.identifierRange;
+            assert.equal(original.slice(range.start, range.end), 'variant');
+            assert.ok(hover);
+          } else {
+            assert.equal(def, undefined);
+            assert.equal(hover, undefined);
+          }
+        }
+        return {
+          evidence,
+          coverage: record.analysis.incomplete,
+          issues: result.issues.map((i) => i.code),
+        };
+      }
+      const derived = JSON.parse(await readFile(cards, 'utf8'));
+      for (const [body, alias, origin] of states) {
+        if (body === undefined) await rm(js);
+        else await writeFile(js, body);
+        const direct = derived.modules[0].declarations[0];
+        if (body === opaque) direct.superclass.package = 'wrong/subpath';
+        if (body === rename) delete direct.superclass;
+        await writeFile(cards, JSON.stringify(derived));
+        let expected;
+        for (const text of [source, explicit + source]) {
+          await writeFile(file, text);
+          for (const reverse of [false, true]) {
+            const facts = await check(mode, (ctx) =>
+              inspect(ctx, text, alias, origin, reverse)
+            );
+            expected ??= facts;
+            assert.deepEqual(facts, expected);
+          }
+          if (text === source && [runtime, opaque].includes(body)) {
+            const report = cli('view.ts');
+            assert.equal(
+              report.status,
+              body === runtime ? 1 : 0,
+              report.stderr + report.stdout
+            );
+            if (body === opaque)
+              assert.match(report.stdout, /Incomplete coverage/);
+          }
+        }
+      }
+      derived.modules[0].declarations[0].attributes = [
+        {
+          name: 'foreign-claim',
+          fieldName: 'variant',
+          inheritedFrom: {
+            name: 'Base',
+            module: 'node_modules/@demo/base-kit/dist/base.js',
+          },
+        },
+      ];
+      await writeFile(cards, JSON.stringify(derived));
+      const nested = join(pkg, 'node_modules/@demo/base-kit');
+      await cp(target, nested, {recursive: true});
+      await writeFile(js, runtime.replace("'appearance'", "'different-copy'"));
+      const pkgFile = join(target, 'package.json');
+      await writeFile(
+        pkgFile,
+        JSON.stringify({
+          ...JSON.parse(await readFile(pkgFile, 'utf8')),
+          version: '2.0.0',
+        })
+      );
+      const selected = join(nested, 'dist/base.js');
+      const cem = join(nested, 'custom-elements.json');
+      await writeFile(selected, opaque);
+      const facts = ({record}) => ({
+        names: names(record),
+        bindings: record.bindingEvidence,
+        coverage: record.analysis.incomplete,
+      });
+      await check(mode, async (ctx) => {
+        assert.deepEqual(names(ctx.record), ['appearance']);
+        for (const [path, body, alias] of [
+          [selected, rename, 'renamed'],
+          [selected, disabled],
+          [selected, opaque, 'appearance'],
+          [cem, JSON.stringify(sampleManifest('nested')), 'nested'],
+          [cem, undefined],
+        ]) {
+          if (body === undefined) await rm(path);
+          else await writeFile(path, body);
+          await ctx.registry.update([]);
+          const next = facts(await ctx.analyze());
+          assert.deepEqual(next.names, alias ? [alias] : []);
+          assert.deepEqual(next, await check(mode, facts));
+          if (alias)
+            assert.ok(
+              next.bindings.some(
+                (b) => b.name === alias && b.fileName.startsWith(nested + '/')
+              )
+            );
+        }
+      });
+    }
+  );
+}
+
+test('mixed manifest keeps only applicable owner facts and respects nearer writes', async (t) => {
+  const manifest = sampleManifest('stale-base');
+  const baseModule = manifest.modules[0];
+  baseModule.path = 'src/base.ts';
+  const inheritedFrom = {name: 'Base', module: 'dist/base.js'};
+  const direct = {
+    kind: 'class',
+    name: 'Direct',
+    attributes: [
+      {name: 'appearance', fieldName: 'variant', inheritedFrom},
+      {
+        name: 'bad-source',
+        fieldName: 'variant',
+        inheritedFrom: {...inheritedFrom, module: 'src/base.ts'},
+      },
+      {name: 'old', fieldName: 'titleText'},
+      {name: 'disabled', fieldName: 'silent'},
+      {name: 'local', fieldName: 'localValue'},
+    ],
+  };
+  manifest.modules.push({
+    kind: 'javascript-module',
+    path: 'dist/cards.js',
+    declarations: [direct],
+  });
+  const {check, js, dist} = await setup(t, {manifest});
+  await writeFile(
+    js,
+    (await readFile(js, 'utf8')).replaceAll('__decorate', 'foreignHelper')
+  );
+  const dts = join(dist, 'cards.d.ts');
+  const runtime = join(dist, 'cards.js');
+  const declarations = await readFile(dts, 'utf8');
+  await writeFile(
+    dts,
+    declarations.replace(
+      'Direct extends Base {',
+      'Direct extends Base { titleText:string;silent:string;localValue:string;'
+    )
+  );
+  const source = await readFile(runtime, 'utf8');
+  for (const override of ['', 'variant: options,', '...unknownProperties,']) {
+    await writeFile(
+      runtime,
+      source.replace(
+        'Direct extends Base {',
+        'Direct extends Base { static properties={' +
+          override +
+          "titleText:{attribute:'renamed'},silent:{attribute:false}};"
+      )
+    );
+    for (const mode of modes)
+      await check(mode, async ({record}) => {
+        const expected = ['renamed'];
+        if (!override) expected.push('appearance');
+        expected.push('local');
+        assert.deepEqual(names(record).sort(), expected.sort());
+        assert.ok(record.members.some((m) => m.memberName === 'variant'));
+        assert.ok(record.analysis.incomplete & AnalysisCapability.attributes);
+        assert.ok(
+          record.bindingEvidence.some(
+            (b) => b.memberName === 'silent' && b.status === 'disabled'
+          )
+        );
+      });
+  }
+});
+
+test('one inaccessible entry cannot hide a verified base reached by another import', async (t) => {
+  const {check, file, dist, js} = await setup(t, {manifest: true});
+  const cards = join(dist, 'cards.js');
+  const source = await readFile(file, 'utf8');
+  await writeFile(
+    js,
+    (await readFile(js, 'utf8')).replace("'appearance'", "'verified'")
+  );
+  for (const denied of [true, false]) {
+    if (!denied) await rm(cards);
+    for (const text of [source, "import 'metadata-kit';\n" + source]) {
+      await writeFile(file, text);
+      for (const mode of modes)
+        await check(
+          mode,
+          async ({view}) => {
+            for (const tag of ['x-direct', 'x-reexport'])
+              assert.deepEqual(names(view.byTagName(tag)), ['verified']);
+          },
+          {allowRead: (path) => !denied || path !== cards}
+        );
+    }
+  }
+});
+
+test('export conditions follow the actual declaration import usage', async (t) => {
+  const {check, pkg, dist, app} = await setup(t, {
+    manifest: true,
+    installed: true,
+  });
+  const {target, js} = await separateBase(pkg, join(app, '../node_modules'));
+  const config = join(target, 'package.json');
+  const data = JSON.parse(await readFile(config, 'utf8'));
+  data.exports['./components/base.js'] = {
+    types: './dist/base.d.ts',
+    import: './dist/base.js',
+    require: './dist/require.cjs',
+  };
+  await writeFile(config, JSON.stringify(data));
+  await writeFile(
+    join(target, 'dist/require.cjs'),
+    (await readFile(js, 'utf8')).replace("'appearance'", "'required'")
+  );
+  const file = join(app, 'view.ts');
+  await writeFile(
+    file,
+    "import {html} from 'lit';import {Direct} from 'metadata-kit/cards';export {Direct};html`<x-direct .variant=${'wide'}></x-direct>`;"
+  );
+  const meta = join(pkg, 'package.json');
+  const entry = JSON.parse(await readFile(meta, 'utf8'));
+  const decl = await readFile(join(dist, 'cards.d.ts'), 'utf8');
+  const other = "import Other = require('" + baseSpecifier + "');\n";
+  for (const [suffix, expected] of [
+    ['.d.cts', 'required'],
+    ['.d.mts', 'appearance'],
+  ]) {
+    entry.exports['./cards'].types = './dist/cards' + suffix;
+    await writeFile(meta, JSON.stringify(entry));
+    for (const text of [other + decl, decl + other]) {
+      await writeFile(join(dist, 'cards' + suffix), text);
+      await check('lazy', async ({record}) =>
+        assert.deepEqual(names(record), [expected])
+      );
+    }
+  }
+});

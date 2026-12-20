@@ -500,7 +500,7 @@ The registry SHALL account for supplemental inputs and lookup misses separately 
 #### Scenario: A previously unverifiable runtime becomes readable
 
 - **WHEN** a previously denied or unsupported module is replaced with readable supported JS while its declaration and manifest stay unchanged
-- **THEN** the successor replaces the affected unresolved evidence with the verified mapping or explicit negative and clears only the resolved gap
+- **THEN** the successor replaces the affected fallback or unresolved evidence with the verified mapping or explicit negative and clears only the resolved gap
 - **AND** current results agree with fresh discovery in either lookup order without reviving an obsolete alias
 
 #### Scenario: A manifest describes only part of the component
@@ -509,6 +509,12 @@ The registry SHALL account for supplemental inputs and lookup misses separately 
 - **THEN** explicit unambiguous names and documentation survive but the remaining attribute coverage is incomplete
 - **AND** standalone manifest attributes provide names and prose without a property, semantic type or property navigation target
 - **AND** conflicting manifest and field-linked documentation aliases without a verified winner are both withheld in either lookup order
+
+#### Scenario: A selected base dependency changes independently
+
+- **WHEN** only the selected base's JS changes from opaque to a verified rename or explicit negative and back, or only its manifest changes or disappears
+- **THEN** lazy and eager readers in either lookup order agree with fresh discovery on names, origins, declaring targets and remaining coverage
+- **AND** importing the same base directly is unnecessary and an independently imported second copy cannot replace the selected evidence
 
 ### Requirement: Import coverage belongs to the committed registry view
 

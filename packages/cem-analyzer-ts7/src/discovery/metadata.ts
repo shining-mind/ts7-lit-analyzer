@@ -304,7 +304,8 @@ async function mergeComponent(
     bind(
       component,
       context.recovery,
-      baseDocumentation.map((b) => b.declarationId)
+      baseDocumentation.map((b) => b.declarationId),
+      framework.uncertainMap
     );
   return component;
 }
@@ -359,6 +360,7 @@ function memberMetadata(
       attributes: [...fragment.attributes, ...inheritedAttributes],
       issues: fragment.issues,
       configurations: fragment.memberConfigurations ?? [],
+      uncertainMap: undefined,
     };
   }
 
@@ -385,6 +387,7 @@ function memberMetadata(
     members,
     attributes,
     issues: [...independent.issues, ...resolved.issues],
+    uncertainMap: resolved.uncertainMap,
     configurations: resolved.configurations.filter((entry) =>
       visible(entry.memberName)
     ),

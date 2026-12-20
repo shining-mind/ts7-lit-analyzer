@@ -37,7 +37,8 @@ export function json(text: string | undefined) {
 }
 
 type Artifact =
-  {status: 'absent' | 'blocked'} | {status: 'read'; text: string; file: string};
+  | {status: 'absent' | 'blocked'; invalidPath?: boolean}
+  | {status: 'read'; text: string; file: string};
 interface Observation {
   root: string;
   stamp: string;
@@ -62,11 +63,13 @@ function inspect(
       if (parent !== root && !inside(root, parent)) return;
       file = path;
     }
-    if (!inside(root, file) || options.allowRead?.(file) === false) return;
+    if (!inside(root, file)) return;
+    if (options.allowRead?.(file) === false) return {stamp: 'denied'};
     const text = overlays.get(file) ?? overlays.get(path);
     if (text !== undefined) return {file, text, stamp: 'overlay:' + text};
     const stat = statSync(file, {bigint: true});
-    if (!stat.isFile() || stat.size > 1_048_576n) return;
+    if (!stat.isFile()) return;
+    if (stat.size > 1_048_576n) return {stamp: 'oversize'};
     return {
       file,
       stamp: [file, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join('|'),
@@ -112,12 +115,12 @@ export class Artifacts {
       if (entry.result.status === 'read') entry.result.text = '';
   }
   read(root: string, path: string): Artifact {
-    const blocked = {status: 'blocked'} as const;
+    const blocked = {status: 'blocked', invalidPath: true} as const;
     const prior = this.observations.get(path);
     if (prior) return prior.root === root ? prior.result : blocked;
     if (this.observations.size >= 512) return blocked;
     const info = inspect(root, path, this.overlays, this.options);
-    let result: Artifact = blocked;
+    let result: Artifact = info ? {status: 'blocked'} : blocked;
     if (info?.file && this.bytes < 8_388_608) {
       try {
         const text = info.text ?? readLocal(info.file, 8_388_608 - this.bytes);
