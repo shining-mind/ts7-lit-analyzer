@@ -9,7 +9,12 @@ export const rule = defineRule({
     return {
       async element({document, element}) {
         const {tagName: tag, tagRange: range} = element;
-        if (!range || targets.conflict(tag) || targets.component(tag)) {
+        if (
+          !range ||
+          targets.context.htmlData?.hasTag(tag) ||
+          targets.conflict(tag) ||
+          targets.component(tag)
+        ) {
           return;
         }
 

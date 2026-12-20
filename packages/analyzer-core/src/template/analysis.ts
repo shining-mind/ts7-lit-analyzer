@@ -6,6 +6,7 @@ import {
   type MarkupCompletion,
   type MarkupHover,
 } from './markup-features.js';
+import {HtmlVocabulary} from './semantics/html-data.js';
 import type {SemanticInput} from './semantics/context.js';
 import {CurrentResults} from './current-results.js';
 import {contextFor} from '../project-context.js';
@@ -163,6 +164,7 @@ async function mapFiles<Input, Output>(
 }
 
 export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
+  private readonly htmlData?: HtmlVocabulary;
   private readonly policy: RulePolicy;
   private readonly published = new WeakSet<TemplateAnalysisResult>();
   private readonly registry: RegistrySession;
@@ -174,6 +176,8 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     options: TemplateAnalysisOptions,
     definitions: readonly RuleDefinition[] = builtins
   ) {
+    if (options.htmlData?.length)
+      this.htmlData = new HtmlVocabulary(options.htmlData);
     this.policy = new RulePolicy(definitions, options);
     this.registry = registry;
     this.results = new CurrentResults(registry);
@@ -400,7 +404,15 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
 
     const diagnostics = await runRules(
       this.policy,
-      {fileName, view, registry: this.registry, checks, documents, options},
+      {
+        fileName,
+        view,
+        registry: this.registry,
+        checks,
+        documents,
+        options,
+        htmlData: this.htmlData,
+      },
       issues
     );
 

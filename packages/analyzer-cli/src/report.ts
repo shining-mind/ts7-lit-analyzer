@@ -83,6 +83,12 @@ export async function renderReport(
       ? await readSource(file)
       : undefined;
     for (const finding of findings.sort(order)) {
+      if (
+        options.quiet &&
+        'severity' in finding &&
+        finding.severity === 'warning'
+      )
+        continue;
       const location = finding.range ? locate?.(finding.range) : undefined;
       const line = formatFinding(path, finding, location, options);
       const section = 'severity' in finding ? diagnostics : issues;
@@ -113,8 +119,12 @@ export async function renderReport(
   const warnings = report.diagnostics.filter(
     (item) => item.severity === 'warning'
   ).length;
+  if (report.failures) blocks.push(...report.failures);
+  const checked = report.selected
+    ? report.fileCount + ' of ' + report.selected + ' files (stopped early)'
+    : count(report.fileCount, 'file');
   blocks.push(
-    `Checked ${count(report.fileCount, 'file')}. ${count(diagnostics.length - warnings, 'error')}.${warnings ? ' ' + count(warnings, 'warning') + '.' : ''}`
+    `Checked ${checked}. ${count(report.diagnostics.length - warnings, 'error')}.${warnings ? ' ' + count(warnings, 'warning') + '.' : ''}`
   );
   const output = blocks.join('\n\n');
   return markdown || !options.color ? stripVTControlCharacters(output) : output;

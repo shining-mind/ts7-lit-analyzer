@@ -5,9 +5,11 @@ import type {
 import type {RegistryView} from '../../registry.js';
 import type {RegistrySession} from '../../session.js';
 import type {BindingContext} from '../binding-context.js';
+import type {HtmlVocabulary} from './html-data.js';
 import type {Targets} from './targets.js';
 
 export interface SemanticInput {
+  readonly htmlData?: HtmlVocabulary | undefined;
   readonly view: RegistryView;
   readonly registry: Pick<RegistrySession, 'memberType' | 'memberWriteType'>;
   readonly checks: BindingContext;

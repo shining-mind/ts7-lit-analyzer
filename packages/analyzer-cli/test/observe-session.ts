@@ -1,3 +1,4 @@
+import {unlink} from 'node:fs/promises';
 import {registerHooks} from 'node:module';
 import {basename} from 'node:path';
 import {
@@ -5,6 +6,7 @@ import {
   createTemplateAnalysisSession as analyze,
   type ConsumerDiscoveryOptions,
   type LazyRegistrySession,
+  type TemplateAnalysisOptions,
 } from '@ts7-lit-analyzer/analyzer-core';
 
 // Preload this module in an isolated CLI process to observe the real provider.
@@ -34,12 +36,18 @@ export async function createRegistrySession(
   registry.dispose = async () => {
     await dispose();
     console.error('disposed');
+    if (process.env.CLI_TEST_FAILURE === 'dispose')
+      throw new Error('Cannot dispose');
+    if (process.env.CLI_TEST_FAILURE === 'read') await unlink('views/a.ts');
   };
   return registry;
 }
 
-export function createTemplateAnalysisSession(registry: LazyRegistrySession) {
-  const session = analyze(registry);
+export function createTemplateAnalysisSession(
+  registry: LazyRegistrySession,
+  options?: TemplateAnalysisOptions
+) {
+  const session = analyze(registry, options);
   return {
     async analyzeFiles(files: readonly string[]) {
       console.error('batch', files.map((file) => basename(file)).join(','));
