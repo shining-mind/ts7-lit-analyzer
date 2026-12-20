@@ -860,18 +860,15 @@ async function verifyScheduling(document) {
       try {
         await replace('held');
         await until('earlier analysis in flight', () => held);
-        const running = scheduler.mutationQueue;
+        assert.ok(!runtime.pending?.due);
         const start = performance.now();
         await replace('first');
         await delay(Math.max(0, start + 190 - performance.now()));
         await replace('second');
         await delay(Math.max(0, start + 380 - performance.now()));
         await replace('third');
-        assert.equal(scheduler.mutationQueue, running);
-        await until(
-          'timer queues successor',
-          () => scheduler.mutationQueue !== running
-        );
+        assert.ok(!runtime.pending?.due);
+        await until('timer queues successor', () => runtime.pending?.due);
 
         events.push('due');
 

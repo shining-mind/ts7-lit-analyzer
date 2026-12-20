@@ -1,3 +1,4 @@
+import {verifyIndependentRequests} from './isolation.mjs';
 import assert from 'node:assert/strict';
 import {readFile, writeFile, unlink, rename} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -95,6 +96,17 @@ export async function run() {
     owner.runtimes.get(owner.associations.get(d.uri.toString(true)))
   );
   assert.notEqual(residents[0], residents[1]);
+  if (!baseline || process.env.LIT_ISOLATION === '1') {
+    await verifyIndependentRequests(
+      host,
+      app,
+      independent,
+      residents,
+      baseline
+    );
+    if (process.env.LIT_ISOLATION === '1') return;
+    await ready();
+  }
   const work = residents.map(() => ({
     starts: 0,
     checks: 0,

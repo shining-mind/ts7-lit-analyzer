@@ -1,5 +1,6 @@
 import type {LazyRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
 
+import {ProjectWorkQueue} from './project-work-queue.js';
 import type {CoordinatorLogger} from './logging.js';
 import type {PendingAnalysis, ProjectRuntime} from './project-runtime.js';
 
@@ -11,6 +12,7 @@ export interface AnalysisSchedulerSettings {
 
 export interface AnalysisSchedulerOptions {
   settings(): AnalysisSchedulerSettings;
+  independent?(runtime: ProjectRuntime, admission: boolean): boolean;
   isDisposed(): boolean;
   execute(runtime: ProjectRuntime, request: PendingAnalysis): Promise<void>;
   logger: CoordinatorLogger;
@@ -22,8 +24,7 @@ export interface AnalysisSchedulerOptions {
  * remains `RunAcceptance`'s responsibility.
  */
 export class AnalysisScheduler {
-  /** Serializes session mutations and disposal across all resident projects. */
-  private mutationQueue: Promise<void> = Promise.resolve();
+  private readonly work: ProjectWorkQueue;
 
   private readonly settings: () => AnalysisSchedulerSettings;
   private readonly isDisposed: () => boolean;
@@ -31,6 +32,7 @@ export class AnalysisScheduler {
   private readonly logger: CoordinatorLogger;
 
   constructor(options: AnalysisSchedulerOptions) {
+    this.work = new ProjectWorkQueue(options.independent ?? (() => false));
     this.settings = options.settings;
     this.isDisposed = options.isDisposed;
     this.execute = options.execute;
@@ -91,57 +93,59 @@ export class AnalysisScheduler {
 
     request.due = true;
     this.clearTimers(request);
-    this.appendMutation(() => this.admit(runtime, request), {
-      projectKey: runtime.association.key,
-    });
+    const current = () =>
+      runtime.pending === request && runtime.resident && !this.isDisposed();
+    const admission = this.work.run(
+      async () => {
+        if (!current()) return;
+        const revision = runtime.revision;
+        try {
+          await this.execute(runtime, request);
+        } catch (error) {
+          if (runtime.pending === request) runtime.pending = undefined;
+          throw error;
+        }
+        if (runtime.pending === request && runtime.revision === revision)
+          runtime.pending = undefined;
+      },
+      runtime,
+      current
+    );
+    this.report(admission, {projectKey: runtime.association.key});
   }
 
   cancel(runtime: ProjectRuntime): void {
     if (runtime.pending) {
       this.clearTimers(runtime.pending);
       runtime.pending = undefined;
+      // The cancelled admission may have been waiting for an eviction.
+      this.work.recheck();
     }
   }
 
-  private async admit(
-    runtime: ProjectRuntime,
-    request: PendingAnalysis
-  ): Promise<void> {
-    try {
-      // An edit during an asynchronous lookup keeps its place in front of provider reads.
-      while (
-        runtime.pending === request &&
-        runtime.resident &&
-        !this.isDisposed()
-      ) {
-        const revision = runtime.revision;
-        await this.execute(runtime, request);
-        if (runtime.revision === revision) {
-          return;
-        }
-      }
-    } finally {
-      if (runtime.pending === request) {
-        runtime.pending = undefined;
-      }
-    }
+  retire(runtime: ProjectRuntime): void {
+    this.report(
+      this.work.retire(() => runtime.release()),
+      {operation: 'retire', projectKey: runtime.association.key}
+    );
   }
 
   disposeSession(session: LazyRegistrySession): void {
-    this.appendMutation(() => session.dispose(), {operation: 'dispose'});
-  }
-
-  serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.mutationQueue.then(operation);
-    this.mutationQueue = result.then(
-      () => {},
-      () => {}
+    this.report(
+      this.serialize(() => session.dispose()),
+      {operation: 'dispose'}
     );
-    return result;
   }
 
-  async settled(): Promise<void> {
-    await this.mutationQueue;
+  serialize<T>(
+    operation: () => Promise<T>,
+    runtime?: ProjectRuntime
+  ): Promise<T> {
+    return this.work.run(operation, runtime);
+  }
+
+  settled(): Promise<void> {
+    return this.work.settled();
   }
 
   async idle(runtimes: ReadonlyMap<string, ProjectRuntime>): Promise<void> {
@@ -157,11 +161,11 @@ export class AnalysisScheduler {
     }
   }
 
-  private appendMutation(
-    operation: () => Promise<void>,
+  private report(
+    operation: Promise<void>,
     fields: Readonly<Record<string, unknown>>
   ): void {
-    this.mutationQueue = this.mutationQueue.then(operation).catch((error) => {
+    void operation.catch((error) => {
       this.logger.error('scheduler.mutationFailed', {
         ...fields,
         error: error instanceof Error ? error.message : String(error),

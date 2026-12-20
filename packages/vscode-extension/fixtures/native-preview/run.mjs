@@ -24,7 +24,8 @@ import {
 const markup = process.argv.includes('--markup');
 const matrix = process.argv.includes('--matrix');
 const consumers = matrix || process.argv.includes('--consumers');
-const selective = process.argv.includes('--selective');
+const isolation = process.argv.includes('--isolation');
+const selective = isolation || process.argv.includes('--selective');
 const providers =
   markup || consumers || selective || process.argv.includes('--providers');
 const native = await nativePreview();
@@ -249,6 +250,7 @@ try {
               TS_API_TIMING_DIR: process.env.TS_API_TIMING_DIR ?? '',
             }
           : {}),
+        LIT_ISOLATION: isolation ? '1' : '0',
         LIT_SELECTIVE_BASELINE:
           selective && process.argv.includes('--baseline') ? '1' : '0',
         LIT_PROBE_BUNDLED: bundled ? '1' : '0',

@@ -173,6 +173,189 @@ suite('Editor scheduling with a controlled clock', () => {
     clock = new TestClock();
   });
 
+  test('two owners can run, a blocked sibling cannot consume a slot and failure releases it', async () => {
+    const {coordinator, scheduler} = await scheduling();
+    const [a, b, c] = ['a', 'b', 'c'].map(
+      (key) =>
+        new ProjectRuntime({
+          key,
+          kind: 'configured',
+          currentDirectory: '/' + key,
+        })
+    );
+    assert.ok(a && b && c);
+    const left = pause();
+    const right = pause();
+    const events: string[] = [];
+    const first = scheduler.serialize(left.wait, a);
+    const sibling = scheduler.serialize(async () => {
+      events.push('a2');
+    }, a);
+    const failed = assert.rejects(
+      scheduler.serialize(async () => {
+        await right.wait();
+        throw new Error('test failure');
+      }, b),
+      /test failure/
+    );
+    const third = scheduler.serialize(async () => {
+      events.push('c');
+    }, c);
+    try {
+      await Promise.all([left.entered, right.entered]);
+      assert.deepEqual(events, []);
+      right.release();
+      await failed;
+      await third;
+      assert.deepEqual(events, ['c']);
+      left.release();
+      await Promise.all([first, sibling]);
+      assert.deepEqual(events, ['c', 'a2']);
+    } finally {
+      left.release();
+      right.release();
+      await coordinator.dispose();
+    }
+  });
+
+  test('a deferred association without a session cannot block two resident owners', async () => {
+    const {coordinator, scheduler} = await scheduling();
+    coordinator.updateSettings({
+      ...settings,
+      trigger: 'onSave',
+      maxResidentProjects: 2,
+    });
+    await coordinator.idle();
+    const registry = coordinator['registry'];
+    const a = registry.runtimes.get(project.id)!;
+    const b = new ProjectRuntime({
+      key: 'b',
+      kind: 'configured',
+      currentDirectory: '/b',
+    });
+    b.serverProject = candidate();
+    registry.runtimes.set('b', b);
+    const gate = pause();
+    try {
+      const held = scheduler.serialize(gate.wait, a);
+      await gate.entered;
+      const c = new ProjectRuntime({
+        key: 'c',
+        kind: 'configured',
+        currentDirectory: '/c',
+      });
+      registry.runtimes.set('c', c);
+      scheduler.schedule(c, true);
+      const obsolete = scheduler.serialize(async () => c.serverProject, c);
+      const ready = scheduler.serialize(async () => b.serverProject, b);
+      await Promise.resolve();
+      c.deferred = true;
+      scheduler.cancel(c);
+      assert.equal(await obsolete, undefined);
+      assert.equal(await ready, b.serverProject);
+      assert.equal(registry.needsEviction(b), false);
+      assert.equal(registry.needsEviction(c), true);
+      assert.equal(
+        await scheduler.serialize(async () => b.serverProject, b),
+        b.serverProject
+      );
+      gate.release();
+      await held;
+    } finally {
+      gate.release();
+      await coordinator.dispose();
+    }
+  });
+
+  test('closing the evictee drains reads and disposal before an already queued admission', async () => {
+    const {coordinator, scheduler, close} = await scheduling();
+    const registry = coordinator['registry'];
+    const previous = registry.runtimes.get(project.id)!;
+    const next = new ProjectRuntime({
+      key: 'next',
+      kind: 'configured',
+      currentDirectory: '/next',
+    });
+    const read = pause();
+    const disposal = pause();
+    let disposing = false;
+    previous.serverProject!.dispose = async () => {
+      disposing = true;
+      await disposal.wait();
+    };
+    let admitted = false;
+    try {
+      const held = scheduler.serialize(read.wait, previous);
+      await read.entered;
+      next.openFiles.add(Uri.file('/next/index.ts').toString(true));
+      registry.runtimes.set('next', next);
+      registry.activate(next);
+      const before = registry.makeResident.bind(registry);
+      registry.makeResident = async (runtime) => {
+        if (runtime === next) {
+          admitted = true;
+          scheduler.cancel(runtime);
+        }
+        await before(runtime);
+      };
+      scheduler.schedule(next, true);
+      await Promise.resolve();
+      close();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.ok(!disposing && !admitted);
+      read.release();
+      await held;
+      await disposal.entered;
+      assert.equal(admitted, false);
+      disposal.release();
+      await scheduler.settled();
+      assert.equal(admitted, true);
+    } finally {
+      read.release();
+      disposal.release();
+      await coordinator.dispose();
+    }
+  });
+
+  test('same-key reopen waits for old work and disposal at capacity one', async () => {
+    const {coordinator, scheduler, starts, publications, close, uri} =
+      await scheduling();
+    const previous = coordinator['runtimes'].get(project.id)!;
+    const doc = coordinator['tracker'].get(uri)!;
+    const old = previous.serverProject!;
+    const read = pause();
+    const disposal = pause();
+    let disposing = false;
+    old.dispose = async () => {
+      disposing = true;
+      await disposal.wait();
+    };
+    try {
+      const held = scheduler.serialize(read.wait, previous);
+      await read.entered;
+      close();
+      const next = {...doc, lifetime: Symbol()};
+      coordinator['tracker']['open'].set(doc.uri, next);
+      coordinator['opened'](next);
+      await coordinator['registry'].settled();
+      assert.notEqual(coordinator['runtimes'].get(project.id), previous);
+      assert.equal(disposing, false);
+      assert.deepEqual(starts, []);
+      read.release();
+      await held;
+      await disposal.entered;
+      assert.deepEqual(starts, []);
+      disposal.release();
+      await coordinator.idle();
+      assert.deepEqual(starts, ['initial']);
+      assert.deepEqual(publications, ['initial']);
+    } finally {
+      read.release();
+      disposal.release();
+      await coordinator.dispose();
+    }
+  });
+
   for (const late of [[], ['fourth'], ['fourth', 'fifth']]) {
     test(`maximum wait with a blocked queue and ${late.length} late edits`, async () => {
       const {coordinator, scheduler, starts, publications, edit} =
@@ -565,6 +748,7 @@ suite('Editor scheduling with a controlled clock', () => {
         currentDirectory: '/other',
       });
 
+      other.serverProject = candidate();
       registry.runtimes.set(other.association.key, other);
       await registry.makeResident(runtime);
       assert.equal(other.resident, true);

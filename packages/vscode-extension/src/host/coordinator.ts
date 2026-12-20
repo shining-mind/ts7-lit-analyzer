@@ -126,7 +126,10 @@ export class EditorAnalysisCoordinator implements Disposable {
     this.scheduler = new AnalysisScheduler({
       settings: () => this.settings,
       isDisposed: () => this.disposed,
-      execute: this.execute.bind(this),
+      execute: (runtime, request) =>
+        this.registry.admit(runtime, () => this.execute(runtime, request)),
+      independent: (runtime, admission) =>
+        !!this.server && (!admission || !this.registry.needsEviction(runtime)),
       logger: this.logger,
     });
     const acceptance = new RunAcceptance({
@@ -155,6 +158,7 @@ export class EditorAnalysisCoordinator implements Disposable {
       };
     }
     this.registry = new ProjectAssociationRegistry({
+      serverBacked: !!options.server,
       invalidate: (runtime) => this.server?.invalidate(runtime),
       router: options.router,
       logger: this.logger,
@@ -401,7 +405,7 @@ export class EditorAnalysisCoordinator implements Disposable {
         this.invalidate(previous, true);
         previous.resident = false;
         this.runtimes.delete(previous.association.key);
-        void this.scheduler.serialize(() => previous.release()).catch(() => {});
+        this.scheduler.retire(previous);
       }
       this.reconcile(document, true);
       return;
@@ -607,7 +611,7 @@ export class EditorAnalysisCoordinator implements Disposable {
           this.scheduler.schedule(runtime, true);
         }
       }
-    });
+    }, runtime);
     // The native request may outlive both the editor request and its server.
     // Keep draining it on the queue without blocking the provider response.
     const cancelled = Promise.withResolvers<undefined>();
@@ -695,7 +699,7 @@ export class EditorAnalysisCoordinator implements Disposable {
               runtime.resident = false;
               this.scheduler.cancel(runtime);
               this.runtimes.delete(runtime.association.key);
-              await runtime.release();
+              this.scheduler.retire(runtime);
             } else this.scheduler.schedule(runtime, true);
             this.opened(document);
             return;

@@ -105,8 +105,8 @@ The editor host SHALL provide `onType` and `onSave` analysis modes, defaulting t
 
 #### Scenario: Maximum wait expires during an earlier run
 
-- **WHEN** maximum wait expires while an earlier session mutation has not settled
-- **THEN** one due run retains the latest coalesced state and starts after the earlier run settles without concurrent mutations or a promise of fixed completion latency
+- **WHEN** maximum wait expires while an earlier mutation of the same session has not settled
+- **THEN** one due run retains the latest coalesced state and starts after the earlier run settles without concurrent mutations of that session or a promise of fixed completion latency
 
 #### Scenario: Save-driven changes are deferred
 
@@ -190,7 +190,7 @@ The host SHALL invalidate connection-scoped state on loss or reinitialization, r
 
 ### Requirement: Coalesced serialized scheduling
 
-In `onType` mode, the editor host SHALL debounce and coalesce document changes per project while bounding postponement with maximum wait. In both modes it SHALL serialize session mutations and immediately reconcile save/close. Session creation or completion for a superseded workspace state SHALL NOT become current.
+In `onType` mode, the editor host SHALL debounce and coalesce document changes per project while bounding postponement with maximum wait. In both modes it SHALL serialize mutations and feature enrichment for each registry and immediately reconcile save/close. Session creation or completion for a superseded workspace state SHALL NOT become current.
 
 #### Scenario: Rapid consecutive changes
 
@@ -209,7 +209,7 @@ In `onType` mode, the editor host SHALL debounce and coalesce document changes p
 
 ### Requirement: Edits after analysis becomes due
 
-Once pending `onType` work becomes due, the host SHALL preserve one eligible run for that project until execution starts or a lifecycle or trigger change supersedes it. Further edits SHALL update its inputs without imposing another timer delay. Session mutations SHALL remain serialized.
+Once pending `onType` work becomes due, the host SHALL preserve one eligible run for that project until execution starts or a lifecycle or trigger change supersedes it. Further edits SHALL update its inputs without imposing another timer delay. Session mutations SHALL remain serialized within each registry.
 
 #### Scenario: An edit arrives after maximum wait expires
 
@@ -780,3 +780,30 @@ The host SHALL consult declaration maps only for eligible definition targets and
 - **WHEN** consumers alternate diagnostics, hover, completion and definition on the same installed library
 - **THEN** only definition may require navigation inputs and repeated targets within a request share reads and parsing
 - **AND** unchanged warm lookups reuse validated results without repeated full reads, parsing or new TypeScript projects
+
+### Requirement: Independent resident work while requests drain
+
+The server-backed host SHALL allow up to two distinct resident runtime owners to perform analysis or interactive work concurrently per coordinator. Same-owner work MUST remain ordered until underlying operations settle. Exclusive residency and teardown operations MUST preserve the configured limit on live and creating sessions.
+
+#### Scenario: An editor cancels a hover after the native result
+
+- **WHEN** delivery of an A hover is held, the caller cancels and an independent B has a current result
+- **THEN** the cancelled caller receives no hover, B can complete a current hover and a scheduled check before A is released, and late delivery cannot publish
+- **AND** a following A request waits for the underlying operation to settle, including any enrichment, while additional work respects the concurrency bound
+
+#### Scenario: An owner leaves during a request
+
+- **WHEN** eviction, closure, disposal, disconnect or restart occurs during pending work
+- **THEN** within a coordinator the owner retains its slot and leases until settlement and disposal, outstanding work cannot publish stale results and a replacement uses only its own state
+- **AND** an eligible replacement can start after release even after a failed task
+
+#### Scenario: Reopening, saturation and replacement
+
+- **WHEN** the last A tab closes at capacity one and reopens with the same project key and version
+- **THEN** its new session waits for the former owner to drain and release within that coordinator
+- **AND** a replacement connection has independent capacity and can start while its predecessor drains after a disconnect, including forced client closure on a dead pipe
+
+#### Scenario: The overlap bound is reached
+
+- **WHEN** A and B hold both execution slots with A2 and C queued and B fails
+- **THEN** C can start while A2 remains behind A, and the failure cannot poison later work
