@@ -1164,6 +1164,17 @@ test('static markup uncertainty suppresses dependent semantic verdicts', async (
 
     try {
       const result = await session.analyzeFile(fileName);
+      assert.deepEqual(
+        await session.complete(
+          fileName,
+          source.indexOf('<counter-element') + 1
+        ),
+        []
+      );
+      assert.deepEqual(
+        await session.complete(fileName, source.indexOf('staticHtml')),
+        []
+      );
       assert.deepEqual(result.diagnostics, []);
       assert.equal(
         result.issues.filter(

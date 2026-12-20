@@ -85,6 +85,16 @@ const html = [
   "<x-card label='other'></x-card><x-card label=tw></x-card>",
   '<x-card label="prefix${user}" ?enabled=${flag}></x-card>',
   '<!-- <x-card .wrong --> <style>.foo{color:red}</style>',
+  'bare <\n   <x-card></x-card>',
+  '<div>indent <   </div>',
+  '<section>space < ',
+  'tail <',
+  'parent ${html`nested <\n`}',
+  '<!-- comment < -->',
+  '<style>css < </style>',
+  '<textarea>raw < </textarea>',
+  'expr ${"inner < "}',
+  'partial <diV class="hello">${user}</div>',
   '<x-ca',
 ];
 const source =
@@ -124,6 +134,38 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         await session.complete(fileName, source.lastIndexOf('<x-ca') + 5)
       ).map((item) => item.label);
       assert.ok(tags.includes('x-card') && tags.includes('button'));
+      for (const prefix of [
+        'bare <',
+        'indent <',
+        'space <',
+        'tail <',
+        'nested <',
+        'partial <di',
+      ]) {
+        const items = await complete(prefix);
+        const end = at(prefix);
+        const range = prefix.startsWith('partial')
+          ? {start: end - 2, end: end + 1}
+          : {start: end, end};
+        for (const label of ['div', 'button', 'input', 'x-card']) {
+          const matches = items.filter((item) => item.label === label);
+          assert.equal(matches.length, 1, prefix + ' ' + label);
+          assert.deepEqual(matches[0]!.range, range);
+          assert.equal(matches[0]!.insertText, label);
+        }
+      }
+      for (const prefix of [
+        'comment <',
+        'css <',
+        'raw <',
+        'inner <',
+        'indent < ',
+      ]) {
+        assert.ok(
+          !(await complete(prefix)).some((item) => item.kind === 'tag'),
+          prefix
+        );
+      }
       const fields = await complete('.disP');
       const field = fields.find((item) => item.label === 'displayName');
       assert.ok(field);
@@ -245,7 +287,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
             doc.bindings.includes(value!)
           );
           assert.ok(document?.virtualText.includes(item.insertText));
-          assert.equal(parsed.documents.length, html.length);
+          assert.equal(parsed.documents.length, html.length + 1); // Includes the nested template.
           assert.ok(
             !parsed.diagnostics.some(
               (d) =>

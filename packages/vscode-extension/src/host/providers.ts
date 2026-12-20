@@ -1,4 +1,5 @@
 import type {
+  MarkupCompletion,
   SourceRange,
   TemplateAnalysisResult,
 } from '@ts7-lit-analyzer/analyzer-core';
@@ -18,6 +19,7 @@ import {
   type HoverProvider,
   type TextDocument,
 } from 'vscode';
+import {TagContinuation} from './tag-continuation.js';
 import type {EditorAnalysisCoordinator} from './coordinator.js';
 import {definitionLinks} from './declaration-navigation.js';
 import type {TrackedDocument} from './documents.js';
@@ -50,6 +52,27 @@ function range(document: TextDocument, span: SourceRange) {
     document.positionAt(span.start),
     document.positionAt(span.end)
   );
+}
+
+function completions(
+  document: TextDocument,
+  items: readonly MarkupCompletion[]
+) {
+  return items.map((item) => {
+    // VS Code discards suggestions with a blank label.
+    const completion = new CompletionItem(item.label || '""', kinds[item.kind]);
+    completion.range = range(document, item.range);
+    completion.insertText = item.insertText;
+    if (item.typeText) {
+      completion.detail = item.typeText;
+    }
+    if (item.documentation) {
+      completion.documentation = new MarkdownString().appendText(
+        item.documentation
+      );
+    }
+    return completion;
+  });
 }
 
 function renderDiagnostic(
@@ -155,38 +178,34 @@ export class LitProviders implements Publication, Disposable {
       },
     };
 
+    const continuation = new TagContinuation();
     this.registrations = [
+      continuation,
       languages.registerCompletionItemProvider(
         selector,
         {
-          provideCompletionItems(document, position, token) {
+          async provideCompletionItems(document, position, token, context) {
+            if (token.isCancellationRequested) return;
             const offset = document.offsetAt(position);
             if (!current()?.mayContainTemplate(document.uri, offset)) return;
-            return request(document, token, async (project, signal) => {
-              const items = await project.templates.complete(
-                document.fileName,
-                offset,
-                {signal}
-              );
-              return items.map((item) => {
-                // VS Code discards suggestions with a blank label.
-                const completion = new CompletionItem(
-                  item.label || '""',
-                  kinds[item.kind]
+            const ready = continuation.take(document, offset);
+            if (ready) return completions(document, ready);
+            const finish =
+              context.triggerCharacter === '<'
+                ? continuation.track(document, offset, current)
+                : undefined;
+            try {
+              return await request(document, token, async (project, signal) => {
+                const items = await project.templates.complete(
+                  document.fileName,
+                  offset,
+                  {signal}
                 );
-                completion.range = range(document, item.range);
-                completion.insertText = item.insertText;
-                if (item.typeText) {
-                  completion.detail = item.typeText;
-                }
-                if (item.documentation) {
-                  completion.documentation = new MarkdownString().appendText(
-                    item.documentation
-                  );
-                }
-                return completion;
+                return completions(document, items);
               });
-            });
+            } finally {
+              finish?.();
+            }
           },
         },
         '<',

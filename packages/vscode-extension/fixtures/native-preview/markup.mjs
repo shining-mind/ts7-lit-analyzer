@@ -39,6 +39,32 @@ export async function run() {
     );
   }
   async function inspect() {
+    for (const prefix of ['opening <', 'inside <', 'ending <']) {
+      for (const trigger of [undefined, '<']) {
+        const atCursor = at(prefix);
+        const {items} = await execute(
+          'vscode.executeCompletionItemProvider',
+          doc.uri,
+          atCursor,
+          trigger
+        );
+        for (const label of ['div', 'button', 'input', 'x-card']) {
+          const matches = items.filter(
+            (item) =>
+              item.label === label &&
+              item.kind === vscode.CompletionItemKind.Class
+          );
+          assert.equal(matches.length, 1, prefix + label);
+          const [item] = matches;
+          assert.equal(item.insertText, label);
+          assert.ok(
+            (item.range.replacing ?? item.range).isEqual(
+              new vscode.Range(atCursor, atCursor)
+            )
+          );
+        }
+      }
+    }
     for (const [prefix, expected] of [
       ['.icons', '(property) .icons: IconType[]'],
       ['slot', '(attribute) slot: string'],
@@ -264,6 +290,9 @@ export async function run() {
   await execute('workbench.action.closeOtherEditors');
   await execute('workbench.action.focusFirstEditorGroup');
   assert.equal(editor.document, doc);
+  if (acceptCommands) {
+    await verifyTyping(editor, host, at('rapid '), card);
+  }
   const output = host.testing.coordinator().host.output;
   const publish = output.publish.bind(output);
   let version = doc.version;
@@ -375,4 +404,135 @@ export async function run() {
       ? 'Verified editor suggestion acceptance'
       : 'Skipped focus-dependent suggestion acceptance. Re-run --markup with LIT_TEST_SHOW_WINDOW=1.'
   );
+}
+
+async function verifyTyping(editor, host, cursor, card) {
+  const other = await vscode.workspace.openTextDocument(card);
+  await host.orchestration.idle();
+  const doc = editor.document;
+  const execute = vscode.commands.executeCommand;
+  const coordinator = host.testing.coordinator();
+  const original = coordinator.feature.bind(coordinator);
+  const before = doc.getText();
+  const start = doc.offsetAt(cursor);
+  for (const [prefix, name] of [
+    ['di', 'div'],
+    ['bu', 'button'],
+    ['x-ca', 'x-card'],
+    ['di', undefined],
+  ]) {
+    await execute('hideSuggestWidget');
+    editor.selection = new vscode.Selection(cursor, cursor);
+    editor.revealRange(editor.selection);
+    await delay(120);
+    const release = Promise.withResolvers();
+    let pending = false;
+    let continuation;
+    coordinator.feature = async (...args) => {
+      if (
+        args[0].fsPath === doc.fileName &&
+        (!pending || !name || prefix === 'bu')
+      ) {
+        if (pending) continuation = args[2];
+        pending = true;
+        await release.promise;
+      }
+      return original(...args);
+    };
+    try {
+      await execute('type', {text: '<'});
+      assert.equal(doc.getText()[start], '<', 'typed opening delimiter');
+      await until('automatic tag trigger', () => pending);
+      if (prefix === 'bu') {
+        await execute(
+          'vscode.executeCompletionItemProvider',
+          other.uri,
+          other.positionAt(0)
+        );
+      }
+      for (const text of prefix) {
+        await execute('type', {text});
+        if (prefix === 'bu' && text === 'b') {
+          await until('first retry held', () => !!continuation);
+        }
+      }
+      if (!name) {
+        await until('continuation held', () => !!continuation);
+        assert.equal(continuation.aborted, false);
+        await execute('cursorLeft');
+        await until('continuation cancelled', () => continuation.aborted);
+        await execute('cursorRight');
+      }
+    } finally {
+      coordinator.feature = original;
+      release.resolve();
+    }
+    await delay(800);
+    if (name === 'div') {
+      // The pinned editor initially selects dialog for this prefix.
+      await execute('selectNextSuggestion');
+      await delay(150);
+    }
+    await execute('acceptSelectedSuggestion');
+    await delay(150);
+    assert.equal(
+      doc.getText(),
+      before.slice(0, start) + '<' + (name ?? prefix) + before.slice(start),
+      'automatic acceptance ' + prefix
+    );
+    assert.ok(
+      await editor.edit((edit) =>
+        edit.delete(
+          new vscode.Range(
+            cursor,
+            doc.positionAt(start + (name ?? prefix).length + 1)
+          )
+        )
+      )
+    );
+    await host.orchestration.idle();
+  }
+  const settings = vscode.workspace.getConfiguration('editor', doc);
+  const target = vscode.ConfigurationTarget.WorkspaceFolder;
+  const key = 'suggestOnTriggerCharacters';
+  const previous = settings.inspect(key).workspaceFolderValue;
+  try {
+    await settings.update(key, false, target);
+    await until(
+      'disabled triggers',
+      () => vscode.workspace.getConfiguration('editor', doc).get(key) === false
+    );
+    await execute('hideSuggestWidget');
+    editor.selection = new vscode.Selection(cursor, cursor);
+    await delay(120);
+    for (const text of '<bu') await execute('type', {text});
+    await delay(800);
+    await execute('acceptSelectedSuggestion');
+    await delay(150);
+    assert.equal(
+      doc.getText(),
+      before.slice(0, start) + '<bu' + before.slice(start)
+    );
+    const {items} = await execute(
+      'vscode.executeCompletionItemProvider',
+      doc.uri,
+      doc.positionAt(start + 3)
+    );
+    assert.ok(
+      items.some(
+        (item) =>
+          item.label === 'button' &&
+          item.kind === vscode.CompletionItemKind.Class
+      )
+    );
+    assert.ok(
+      await editor.edit((edit) =>
+        edit.delete(new vscode.Range(cursor, doc.positionAt(start + 3)))
+      )
+    );
+    await host.orchestration.idle();
+  } finally {
+    await settings.update(key, previous, target);
+  }
+  console.log('Verified rapid opening tags');
 }

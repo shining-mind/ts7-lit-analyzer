@@ -106,6 +106,7 @@ export class HtmlScanner {
     const suffix = text.slice(position);
     if (
       this.state === 'tag-name' ||
+      (this.state === 'ambiguous-tag' && position === this.startTagStart + 1) ||
       (this.state === 'text' &&
         text[position - 1] === '<' &&
         !/^[!?/]/.test(suffix)) ||

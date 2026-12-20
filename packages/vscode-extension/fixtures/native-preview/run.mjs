@@ -210,6 +210,11 @@ try {
           ...settings,
           'editor.wordBasedSuggestions': 'off',
           'editor.suggestSelection': 'first',
+          'editor.quickSuggestions': {
+            comments: 'off',
+            strings: 'off',
+            other: 'off',
+          },
         })
       );
     }

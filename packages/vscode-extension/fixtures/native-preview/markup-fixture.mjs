@@ -74,6 +74,11 @@ export async function markupFixture(root) {
     '<x-card displ></x-card><x-card ?is-d></x-card><x-card @cho></x-card>',
     '<x-card level="" amount="" score="" size="sm" enabled="" flag="" opaque=""></x-card>',
     'unfinished <x-ca',
+    'opening <\n  <x-card></x-card>',
+    '<div>inside <   </div>',
+    'ending <',
+    'rapid \n  ${fn} ',
+
     '<x-card label="zz\nlines"></x-card>',
     '<x-card ?enabled=${true}></x-card>',
     '<x-card plain="" alias="" wrong="" offonly=""></x-card>',
