@@ -228,6 +228,9 @@ importers:
 
   packages/vscode-extension:
     dependencies:
+      '@jridgewell/sourcemap-codec':
+        specifier: 1.6.0
+        version: 1.6.0
       '@ts7-lit-analyzer/analyzer-core':
         specifier: workspace:*
         version: link:../analyzer-core

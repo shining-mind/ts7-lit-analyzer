@@ -238,6 +238,29 @@ async function verifyMetadata(workspace: vscode.Uri) {
             doc.getText(d.range) === 'variant'
         ).length === 4
   );
+  const kit = await realpath(
+    join(workspace.fsPath, 'node_modules/metadata-kit')
+  );
+  for (const [name, path, identifier, full] of [
+    ['x-direct', 'dist/cards.d.ts', 'Direct', /^export declare class Direct/],
+    ['reset', 'src/base.ts', 'reset', /^@fires .*reset - Reset event\./],
+  ] as const) {
+    const at = doc.positionAt(doc.getText().indexOf(name) + 1);
+    const links = await execute<vscode.DefinitionLink[]>(
+      'vscode.executeDefinitionProvider',
+      uri,
+      at
+    );
+    assert.equal(links.length, 1);
+    const link = links[0]!;
+    assert.equal(link.targetUri.fsPath, join(kit, path));
+    const target = await vscode.workspace.openTextDocument(link.targetUri);
+    assert.ok(link.originSelectionRange);
+    assert.equal(doc.getText(link.originSelectionRange), name);
+    assert.equal(target.getText(link.targetSelectionRange), identifier);
+    assert.match(target.getText(link.targetRange), full);
+    assert.ok(link.targetRange.contains(link.targetSelectionRange!));
+  }
   for (const tag of ['x-direct', 'x-mixed', 'x-reexport']) {
     const start = doc.getText().indexOf('<' + tag + ' ');
     const at = doc.positionAt(doc.getText().indexOf('appearance=', start) + 1);
@@ -246,9 +269,15 @@ async function verifyMetadata(workspace: vscode.Uri) {
       uri,
       at
     );
-    assert.ok(link?.targetUri.fsPath.endsWith('base.d.ts'));
+    assert.equal(link?.targetUri.fsPath, join(kit, 'src/base.ts'));
+    assert.ok(link.originSelectionRange);
+    assert.equal(doc.getText(link.originSelectionRange), 'appearance');
     const target = await vscode.workspace.openTextDocument(link.targetUri);
     assert.equal(target.getText(link.targetSelectionRange), 'variant');
+    assert.match(
+      target.getText(link.targetRange),
+      /^@property.*variant:.*wide.*;$/
+    );
     const hover = await execute<vscode.Hover[]>(
       'vscode.executeHoverProvider',
       uri,

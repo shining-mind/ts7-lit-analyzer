@@ -258,3 +258,31 @@ The repository SHALL verify recovery with self-contained built dependencies, the
 - **WHEN** one or four consumers analyze a built package and query it repeatedly
 - **THEN** instrumentation counts actual TS7 Program creation and release separately from consumer results and verifies zero additional warm builds
 - **AND** a provider without Lit can use recovery without a dependency on concrete strategies
+
+### Requirement: Declaration map navigation across distribution layouts
+
+The repository SHALL exercise real compiler-emitted declaration maps, linked and installed packages, and a declaration-only control. Tests SHALL distinguish canonical analyzer results, CLI findings, development host links and installed VSIX behavior. They SHALL verify actual file identities and UTF-16 spans, including fallback, and confirm that navigation keeps the consumer isolated.
+
+#### Scenario: An independently built package has several consumers
+
+- **WHEN** consumers use multiple dependencies, including a re-exported subclass, an unregistered base and a constructor intersection with separately emitted declarations
+- **THEN** the real Extension Development Host checks mapped and fallback links, origin, full target and selection for direct and inherited uses
+- **AND** tests cover relative and absolute roots, a linked package, a copied package, missing sources and declarations installed without runtime artifacts
+
+#### Scenario: The author edits before rebuilding
+
+- **WHEN** an external source adds a property or changes only its Lit alias without a rebuild
+- **THEN** CLI selection, diagnostics, Problems, hover, completions, value choices and available binding names continue to reflect the installed package
+- **AND** the additional field or alias cannot acquire a definition through the map alone
+- **AND** after rebuilding, tests verify the new installed behavior even for byte-identical declarations and reject obsolete requests
+
+#### Scenario: The packaged extension runs outside the repository
+
+- **WHEN** an isolated installation navigates a mapped inherited field, a named documentation target and a declaration with an unusable map
+- **THEN** its links match the development host and the VSIX contains required runtime code, licenses and notices without repository dependencies
+
+#### Scenario: Navigation costs are observable independently
+
+- **WHEN** measurements compare a declaration-only control with mapped dependencies for cold analysis and repeated F12 requests across shared consumers
+- **THEN** results distinguish startup, first and repeated requests, map and source reads, bytes, parsing, native operations and project counts
+- **AND** an ordinary run collects no benchmark instrumentation and a navigation request creates no extra project

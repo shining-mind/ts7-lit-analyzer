@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {SourceMap} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {
   mkdtemp,
@@ -90,6 +91,55 @@ async function setup(t, options = {}) {
 
 function names(record) {
   return record.declaration.attributes.map((a) => a.name);
+}
+
+for (const installed of [false, true]) {
+  test(
+    'compiler declaration map locates the inherited field in a ' +
+      (installed ? 'copied package' : 'linked package'),
+    async (t) => {
+      const {pkg, declaration, input, check, file} = await setup(t, {
+        installed,
+        declarationMap: true,
+      });
+      const text = await readFile(declaration, 'utf8');
+      assert.match(text, /\/\/# sourceMappingURL=base\.d\.ts\.map\s*$/);
+      const data = JSON.parse(await readFile(declaration + '.map', 'utf8'));
+      assert.deepEqual(data.sources, ['../src/base.ts']);
+      const generated = text.split('\n');
+      const line = generated.findIndex((value) => value.includes('variant:'));
+      const column = generated[line].indexOf('variant');
+      const entry = new SourceMap(data).findEntry(line, column);
+      assert.equal(entry.generatedLine, line);
+      assert.equal(entry.generatedColumn, column);
+      const original = await readFile(join(pkg, 'src/base.ts'), 'utf8');
+      assert.equal(
+        original
+          .split('\n')
+          [entry.originalLine].slice(
+            entry.originalColumn,
+            entry.originalColumn + 7
+          ),
+        'variant'
+      );
+      const markup = await input(
+        '<x-reexport appearance="compact"></x-reexport>'
+      );
+      await check('lazy', async ({result, session, view}) => {
+        assert.equal(result.fileName, file);
+        assert.deepEqual(names(view.byTagName('x-reexport')), ['appearance']);
+        const {target} = await session.definition(
+          file,
+          markup.indexOf('appearance')
+        );
+        assert.equal(target.fileName, declaration);
+        assert.equal(
+          text.slice(target.identifierRange.start, target.identifierRange.end),
+          'variant'
+        );
+      });
+    }
+  );
 }
 
 for (const mode of modes) {

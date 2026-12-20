@@ -562,6 +562,11 @@ function addEvidence(
   });
 }
 
+export function documentedIdentifier(tag: JSDocTag) {
+  const name = parseTag(tag).name;
+  return name ? documentedName(tag, tag.getSourceFile(), name) : undefined;
+}
+
 function documentedName(tag: JSDocTag, source: SourceFile, name: string) {
   // Retain original UTF-16 offsets across comment margins and multiline types.
   const raw = source.text.slice(tag.tagName.end, tag.end);

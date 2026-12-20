@@ -69,6 +69,132 @@ async function fixture(t: TestContext) {
   return {api, connection, sources, reads, close, acquire};
 }
 
+test('mapped syntax selects only matching named declarations without adopting sources', async (t) => {
+  const {connection, api, sources, reads} = await fixture(t);
+  const fileName = '/app/node_modules/widget/index.d.ts';
+  const emitted =
+    '/** @fires done */\nexport declare class Widget { value: string; get flag(): boolean; run(): void; }';
+  sources.set(fileName, emitted);
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const project = await connection.openProject(association, [app]);
+  const view = project.current();
+  const inputs = project.inputs();
+  const snapshots = reads.mock.callCount();
+  const path = '/lib/author.ts';
+  const text =
+    "/** @fires done */\r\n@customElement('x-widget') export class Widget { @property() value = '😀'; get flag() {return true;} async run() {} }";
+  function span(part: string) {
+    const start = emitted.indexOf(part);
+    assert.ok(start >= 0);
+    return {start, end: start + part.length};
+  }
+
+  const targets = [
+    ['Widget', emitted.slice(emitted.indexOf('export'))],
+    ['value', 'value: string;'],
+    ['flag', 'get flag(): boolean;'],
+    ['run', 'run(): void;'],
+    ['done', '@fires done '],
+  ].map(([name, part]) => ({
+    fileName,
+    identifierRange: span(name),
+    range: span(part),
+    originalOffset: text.indexOf(name),
+  }));
+  const call = t.mock.method(api, 'createSourceFile');
+  const locations = await project.verifyLocations(path, text, targets);
+  assert.equal(call.mock.callCount(), 1);
+  assert.deepEqual(
+    locations.map(
+      (location) =>
+        location &&
+        text.slice(location.identifierRange.start, location.identifierRange.end)
+    ),
+    ['Widget', 'value', 'flag', 'run', 'done']
+  );
+  assert.deepEqual(
+    locations
+      .slice(0, 4)
+      .map(
+        (location) =>
+          location && text.slice(location.range.start, location.range.end)
+      ),
+    [
+      text.slice(text.indexOf('@customElement')),
+      "@property() value = '😀';",
+      'get flag() {return true;}',
+      'async run() {}',
+    ]
+  );
+  assert.equal(project.current(), view);
+  assert.deepEqual(project.inputs(), inputs);
+  assert.equal(await project.sourceText(path), undefined);
+  assert.equal(reads.mock.callCount(), snapshots);
+  for (const changed of [
+    text.replace('Widget', 'Drawer'),
+    text.replace("value = '😀';", 'value() {}'),
+    text.replace("value = '😀';", '// value'),
+    text.replace('value', 'other'),
+    text + ' class Widget {}',
+  ]) {
+    assert.deepEqual(
+      await project.verifyLocations(path, changed, [targets[1]]),
+      [undefined]
+    );
+  }
+
+  assert.deepEqual(
+    await project.verifyLocations(path, text.replace('fires', 'event'), [
+      targets[4],
+    ]),
+    [undefined]
+  );
+});
+
+test('syntax leases drain on cancellation and disposal and survive a failed parse', async (t) => {
+  const {connection, api} = await fixture(t);
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const project = await connection.openProject(association, [app]);
+  const create = api.createSourceFile.bind(api);
+  let onParse = () => {};
+  let released = 0;
+  t.mock.method(api, 'createSourceFile', async (file: string, text: string) => {
+    const lease = await create(file, text);
+    const dispose = lease.dispose.bind(lease);
+    lease.dispose = async () => {
+      released++;
+      await dispose();
+    };
+    onParse();
+    return lease;
+  });
+  const check = (signal?: AbortSignal) =>
+    project.verifyLocations('/widget.ts', 'class Widget {}', [], signal);
+  const controller = new AbortController();
+  onParse = () => controller.abort();
+  await assert.rejects(check(controller.signal), {name: 'AbortError'});
+  assert.equal(released, 1);
+  // Reject before a lease is acquired.
+  t.mock.method(
+    api,
+    'createSourceFile',
+    async () => {
+      throw new Error('parse failed');
+    },
+    {times: 1}
+  );
+  await assert.rejects(check(), /parse failed/);
+  let disposed: Promise<void> | undefined;
+  onParse = () => {
+    disposed = project.dispose();
+  };
+  await assert.rejects(check(), /superseded|disposed/);
+  await disposed;
+  assert.equal(released, 2);
+});
+
 test('server scopes adopt the selected project, its references and imported declarations', async (t) => {
   const {connection, sources, close} = await fixture(t);
   const a = await connection.defaultProject(app);

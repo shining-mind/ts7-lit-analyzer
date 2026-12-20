@@ -119,6 +119,7 @@ async function verifyRuntime(root: string) {
   );
   const text = await readFile(join(root, 'dist', notices), 'utf8');
   for (const name of [
+    '@jridgewell/sourcemap-codec',
     '@vscode/web-custom-data',
     'entities',
     'parse5',

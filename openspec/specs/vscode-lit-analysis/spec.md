@@ -58,7 +58,7 @@ For tracked project sources the extension SHALL expose completion, hover and def
 
 - **WHEN** the user hovers over `count` and requests definition in the counter fixture
 - **THEN** the hover covers only the property name and presents its current checker type and available documentation as untrusted content
-- **AND** navigation links the name to the declaration URI and range, including the base declaration when the property is inherited
+- **AND** navigation links the name to the declaring property, including an inherited base property, using its verified mapped location when available and its canonical declaration URI and range otherwise
 
 #### Scenario: No applicable result
 
@@ -213,7 +213,7 @@ Hover SHALL identify the target kind and preserve the template's modifier and sp
 
 ### Requirement: Exact declaration navigation
 
-Go to Definition SHALL link a supported tag, property, attribute, boolean alias or method reference to its canonical declaration. The link SHALL use the template name as origin, the full declaration as `targetRange` and only its identifier as `targetSelectionRange`.
+Go to Definition SHALL link a supported tag, property, attribute, boolean alias or method reference to its verified original source location when supported by a declaration map and otherwise to its canonical declaration. The link SHALL use the template name as origin, the full declaration as `targetRange` and only its identifier as `targetSelectionRange`.
 
 #### Scenario: Decorated field and its alias
 
@@ -302,7 +302,7 @@ VS Code SHALL present only confirmed component bindings, preserve the original s
 #### Scenario: An installed rename overrides retained documentation
 
 - **WHEN** a rebuilt dependency exposes `variant-name` for `Base.variant` while the field still documents `appearance` and neither name has an independent match
-- **THEN** unassigned completion offers only `variant-name` for that field, its hover uses the current spelling with the declaration description and F12 selects `variant` in the canonical base declaration
+- **THEN** unassigned completion offers only `variant-name` for that field, its hover uses the current spelling with the declaration description and F12 selects `variant` in the verified mapped base source or falls back to the canonical base declaration
 - **AND** the stale name has no component hover, completion or F12 link even when queried first
 - **AND** with complete coverage and the unknown-attribute rule enabled, Problems identifies only the stale name for otherwise valid uses
 
@@ -313,3 +313,50 @@ VS Code SHALL present only confirmed component bindings, preserve the original s
 - **AND** a resolved but unreadable or unsupported implementation withholds these attribute features and reports incomplete coverage while property hover and navigation remain available
 - **AND** a verified contradictory alias displaces `appearance` and receives the confirmed features instead
 - **AND** an independently verified name remains usable when only its converter is unknown, without conversion-dependent suggestions
+
+### Requirement: Verified local declaration map targets
+
+For each supported HTML definition backed by a declaration file, the extension SHALL resolve the declaring file's local `sourceMappingURL` and use the original location only when mapping and current source evidence establish a unique corresponding target. It SHALL preserve the origin, full target and exact selection in UTF-16. An unreliable mapping SHALL preserve that target's original valid declaration link.
+
+#### Scenario: An inherited field is used through a re-export
+
+- **WHEN** a linked dependency re-exports a subclass whose unregistered base declares `variant` and the installed alias is `appearance`
+- **THEN** F12 on `.variant` and `appearance` follows the base declaration's map to the same original field
+- **AND** the origin selects only the name in the template, the target spans the field with its decorators and the selection contains only `variant`
+
+#### Scenario: A declaration points to a non-adjacent map
+
+- **WHEN** the declaration references a differently named local map and an exact segment selects a non-first entry in `sources`
+- **THEN** navigation resolves the map relative to the declaration and the selected source using the map location and its relative or absolute `sourceRoot`
+- **AND** spaces, escaped path characters, CRLF and non-BMP characters preserve the target URI and both original ranges
+
+#### Scenario: Tags and named members use the declaring owner
+
+- **WHEN** F12 addresses an opening or closing tag, property, attribute, Boolean alias, named accessor or method with verified declaration mapping
+- **THEN** the selected name belongs to the corresponding original class or member, including inherited members reached through a constructor intersection
+- **AND** a repeated name in a decorator, another class, a re-export or an unrelated overload cannot replace it
+
+#### Scenario: Several verified documentation links have different map quality
+
+- **WHEN** a tag, attribute, property, slot or event resolves to named JSDoc targets and only some of their name ranges map reliably
+- **THEN** each verified source link selects the name within the correct full documentation tag on its owner and every remaining target keeps its valid declaration link
+- **AND** equal-priority distinct links remain available in order, duplicate final locations appear once, and existing direct source or dispatch links stay intact
+
+#### Scenario: A map is unusable
+
+- **WHEN** a map or its local source is missing, malformed, unreadable, stale, unsupported or ambiguous, or the selected segment is unmapped or outside the file
+- **THEN** the original declaration URI, full range, selection and template origin remain usable
+- **AND** a nearby mapping or text match cannot authorize navigation, and a map cannot fabricate a missing canonical definition
+
+#### Scenario: Only the unbuilt decorator changes
+
+- **WHEN** the installed alias is `appearance`, the author changes it to `variant-name` without rebuilding and the map still identifies the same `Base.variant` field unambiguously
+- **THEN** F12 on `appearance` selects `variant` in the current base source
+- **AND** `variant-name` gains no binding, suggestion or definition until installed evidence confirms it
+- **AND** the declaration remains the fallback if the edit invalidates the mapped location
+
+#### Scenario: The mapped member no longer matches
+
+- **WHEN** the mapped position now points to a renamed member, a different owner with the same spelling, a comment or an unrelated declaration
+- **THEN** F12 stays on the declaration even if the previous source name appears elsewhere
+- **AND** after a rebuild with a verifiable current map, the next current request selects the new source location

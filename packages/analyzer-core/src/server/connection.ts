@@ -18,6 +18,8 @@ import {prepareProject, captureInputs} from './project.js';
 export {ServerSynchronizationError} from './types.js';
 
 export type {
+  DefinitionSpans,
+  MappedLocation,
   ServerConnection,
   ServerProject,
   ServerProjectOptions,
@@ -82,6 +84,7 @@ class ServerConnectionImpl implements ServerConnection {
       const context = new ProjectContext(this.client, 0, supplied);
       try {
         const result = await prepareProject(
+          this.client,
           context,
           supplied.project,
           supplied.scope,
