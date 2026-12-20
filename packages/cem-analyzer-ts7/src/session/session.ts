@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {resolve} from 'node:path';
+import {basename, resolve} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 
 import {API} from 'typescript/async';
@@ -38,6 +38,7 @@ import {
 } from '../discovery/metadata.js';
 import {
   getAffectedModuleFiles,
+  manifestChanges,
   requiredModuleFiles,
   type ProjectSnapshot,
 } from '../graph/module-graph.js';
@@ -846,6 +847,14 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         options,
         overlays: nextOverlays,
       });
+      const redirected = changedFiles.some(
+        (file) => basename(file) === 'package.json'
+      )
+        ? manifestChanges(previous.graph, next.graph, changedFiles)
+        : undefined;
+      const cache = redirected
+        ? new BaseDocumentationCache()
+        : this.baseDocumentationCache;
       next.result = await createDiscoveryResult(
         this.generation + 1,
         next.graph,
@@ -854,18 +863,19 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         previous.result && previous.recovery.artifacts.current(nextOverlays)
           ? {
               result: previous.result,
-              affectedFiles: getAffectedModuleFiles(
-                previous.graph,
-                changedFiles
-              ),
+              refreshExports: !!redirected,
+              affectedFiles:
+                redirected ??
+                getAffectedModuleFiles(previous.graph, changedFiles),
               moduleFiles: new Set(
                 previous.graph.modules.map((module) => module.fileName)
               ),
             }
           : undefined,
-        {baseDocumentationCache: this.baseDocumentationCache}
+        {baseDocumentationCache: cache}
       );
       assertNotCancelled(options);
+      this.baseDocumentationCache = cache;
       this.replaceOverlays(nextOverlays);
       this.state = next;
       this.generation += 1;
@@ -1111,12 +1121,44 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         removed.length ? undefined : previous,
         changedFiles
       );
-      const affectedFiles = new Set(
-        getAffectedModuleFiles(
-          previous.indexGraph ?? previous.graph,
-          changedFiles
-        )
+      const graph = previous.indexGraph ?? previous.graph;
+      const redirected = changedFiles.some(
+        (file) => basename(file) === 'package.json'
       );
+      const affectedFiles = new Set(
+        redirected
+          ? manifestChanges(graph, next.indexGraph ?? next.graph, changedFiles)
+          : getAffectedModuleFiles(graph, changedFiles)
+      );
+      if (redirected) {
+        const copies = [...this.registry.enrichedRecords()].map((record) => {
+          const copy = {...record};
+          delete copy.consumerProvenance;
+          return copy;
+        });
+        await collectConsumerProvenance(
+          copies,
+          next.graph.modules,
+          next.collector
+        );
+        for (const copy of copies) {
+          const prior = this.registry.getEnriched(copy.declarationEvidence.id);
+          if (
+            !isDeepStrictEqual(
+              prior?.consumerProvenance,
+              copy.consumerProvenance
+            )
+          )
+            affectedFiles.add(copy.declarationEvidence.fileName);
+        }
+        for (const entry of next.index.values()) {
+          if (
+            !isDeepStrictEqual(previous.index?.get(entry.declaration.id), entry)
+          )
+            affectedFiles.add(entry.declaration.fileName);
+        }
+        this.baseDocumentationCache.invalidate(affectedFiles);
+      }
       assertNotCancelled(options);
       // Template source membership excludes explicit package roots.
       this.registry.retainScope(new Set(next.graph.rootFiles));

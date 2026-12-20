@@ -48,6 +48,8 @@ export interface ModuleDependency {
   packageName?: string;
   packageVersion?: string;
   resolutionInputs?: readonly string[];
+  /** A possible lookup dependency, never evidence of package identity. */
+  directoryManifest?: string;
 }
 
 export interface ModuleRecord {
@@ -291,6 +293,16 @@ export async function buildModuleGraph(
             moduleSpecifier: specifier.text,
             resolutionMode: specifier.resolutionMode,
           };
+          if (
+            specifier.resolutionMode === ModuleKind.CommonJS &&
+            /^\.{1,2}(?:[/\\]|$)/.test(specifier.text)
+          ) {
+            dependency.directoryManifest = resolve(
+              dirname(source.sourceFile.fileName),
+              specifier.text,
+              'package.json'
+            );
+          }
           let resolvedFileName = resolved
             ? normalizeFileName(resolved.resolvedFileName)
             : undefined;
@@ -481,6 +493,34 @@ export async function buildModuleGraph(
   }
 }
 
+/** A manifest can change edges without editing either endpoint. Include
+ * removed registration modules and newly reachable registration evidence. */
+export function manifestChanges(
+  before: ModuleGraph,
+  after: ModuleGraph,
+  changed: readonly string[]
+): ReadonlySet<string> {
+  const inputs = new Set(changed);
+  const old = new Map(before.modules.map((m) => [m.fileName, m]));
+  const files = new Set(changed);
+  for (const module of after.modules) {
+    const previous = old.get(module.fileName);
+    if (
+      !previous ||
+      previous.dependencies.some(
+        (edge) =>
+          (edge.directoryManifest && inputs.has(edge.directoryManifest)) ||
+          edge.resolutionInputs?.some((path) => inputs.has(path))
+      ) ||
+      !isDeepStrictEqual(previous.provenance, module.provenance)
+    )
+      files.add(module.fileName);
+    old.delete(module.fileName);
+  }
+  for (const name of old.keys()) files.add(name);
+  return getAffectedModuleFiles(before, [...files]);
+}
+
 export function getAffectedModuleFiles(
   graph: ModuleGraph,
   changedFiles: readonly string[]
@@ -538,6 +578,8 @@ function canReuseModuleResolutions(
   return module.dependencies.every(
     (dependency) =>
       dependency.resolvedFileName !== undefined &&
+      (!dependency.directoryManifest ||
+        !changedFiles.has(dependency.directoryManifest)) &&
       !(dependency.resolutionInputs ?? []).some((fileName) =>
         changedFiles.has(fileName)
       )

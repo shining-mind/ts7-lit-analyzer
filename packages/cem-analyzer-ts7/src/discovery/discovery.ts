@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {mapInBatches} from '../batches.js';
 import type {
   AnalysisIssue,
@@ -53,6 +54,7 @@ export async function createDiscoveryResult(
     result: DiscoveryResult;
     affectedFiles: ReadonlySet<string>;
     moduleFiles: ReadonlySet<string>;
+    refreshExports?: boolean;
   },
   options?: DiscoveryResultOptions
 ): Promise<DiscoveryResult> {
@@ -105,6 +107,7 @@ export async function createDiscoveryResult(
 
   const inputs = graph.modules.filter(
     (module) =>
+      previous?.refreshExports ||
       !previous?.moduleFiles.has(module.fileName) ||
       filesToCollect.has(module.fileName)
   );
@@ -116,7 +119,10 @@ export async function createDiscoveryResult(
   const unique = targets.filter(({declarationEvidence: {id}}) => {
     if (seen.has(id)) return false;
     seen.add(id);
-    return true;
+    const retained = previous?.refreshExports && reusableComponents.get(id);
+    return (
+      !retained || filesToCollect.has(retained.declarationEvidence.fileName)
+    );
   });
   const eligible = candidates
     ? await mapInBatches(unique, 32, ({declarationEvidence}) =>
@@ -144,8 +150,27 @@ export async function createDiscoveryResult(
     if (identity) component.declarationEvidence.package = identity;
   }
 
+  const exported = new Map<string, WebComponentRecord>();
   for (const {fileName, declarationEvidence} of targets) {
-    const component = collectedById.get(declarationEvidence.id);
+    const id = declarationEvidence.id;
+    let component = collectedById.get(id);
+    if (!component && previous?.refreshExports) {
+      const prior = reusableComponents.get(id);
+      if (!prior) continue;
+      component = exported.get(id);
+      if (!component) {
+        component = {
+          ...prior,
+          declarationEvidence: {
+            ...prior.declarationEvidence,
+            exportName:
+              declarationEvidence.exportName ?? prior.declaration.name,
+          },
+        };
+        delete component.consumerProvenance;
+        exported.set(id, component);
+      }
+    }
     if (!component) continue;
     addConsumerProvenance(
       component,
@@ -173,8 +198,20 @@ export async function createDiscoveryResult(
       !mergedIds.has(id) &&
       moduleFiles.has(component.declarationEvidence.fileName)
     ) {
-      registerRecordSuccessors(component, collector, semantics.handles);
-      components.push(component);
+      const copy = exported.get(id);
+      if (previous?.refreshExports && !copy) continue;
+      const updated =
+        copy &&
+        (!isDeepStrictEqual(
+          copy.consumerProvenance,
+          component.consumerProvenance
+        ) ||
+          copy.declarationEvidence.exportName !==
+            component.declarationEvidence.exportName)
+          ? copy
+          : component;
+      registerRecordSuccessors(updated, collector, semantics.handles);
+      components.push(updated);
     }
   }
   recovery?.validate();
