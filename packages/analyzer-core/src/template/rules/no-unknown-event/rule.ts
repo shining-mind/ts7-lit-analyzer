@@ -12,6 +12,7 @@ export const rule = defineRule({
       async binding({document, binding, tag, range, name}) {
         if (
           binding.kind !== 'event-listener' ||
+          targets.context.htmlData?.hasEvent(tag, name) ||
           binding.shape !== 'expression-only'
         ) {
           return;

@@ -1094,3 +1094,241 @@ test('a muted stray suffix cannot turn into a legacy attribute warning', async (
   });
   assert.deepEqual(result.diagnostics, []);
 });
+for (const mode of ['lazy', 'eager'] as const) {
+  test(
+    'HTML vocabulary is session-local, preserves checks and survives edits (' +
+      mode +
+      ')',
+    async (t) => {
+      const source =
+        imports +
+        markup(
+          '<x-doc .missing=${1}></x-doc><button tenant="ok" @ready=${42}></button><button @Ready=${()=>{}} @done=${()=>{}}></button><div @done=${()=>{}}></div>'
+        );
+      const {registry} = await project(t, source, mode);
+      const htmlData = [
+        {tag: 'X-Doc'},
+        {events: ['ready'], attributes: [{name: 'TENANT'}]},
+        {tag: 'BUTTON', attributes: [{name: 'ondone'}]},
+      ];
+      const options = {
+        strict: true,
+        rules: {'no-unknown-event': 'error'},
+      } as const;
+      const custom = createTemplateAnalysisSession(registry, {
+        ...options,
+        htmlData,
+      });
+      const plain = createTemplateAnalysisSession(registry, options);
+      htmlData.splice(0);
+      for (const edited of [false, true]) {
+        if (edited) await registry.update([{fileName, text: source + ' '}]);
+        const a = await custom.analyzeFile(fileName);
+        const b = await plain.analyzeFile(fileName);
+        assert.deepEqual(
+          a.diagnostics.map((d) => [
+            d.source,
+            source.slice(d.range.start, d.range.end),
+          ]),
+          [
+            ['no-noncallable-event-binding', 'ready'],
+            ['no-unknown-event', 'Ready'],
+            ['no-unknown-event', 'done'],
+          ]
+        );
+        assert.deepEqual(
+          a.issues.map((i) => i.code),
+          ['unknown-template-component']
+        );
+        assert.ok(
+          b.diagnostics.some((d) => d.source === 'no-unknown-tag-name')
+        );
+        assert.ok(
+          b.diagnostics.some((d) => d.source === 'no-unknown-attribute')
+        );
+        assert.deepEqual(b.issues, a.issues);
+      }
+    }
+  );
+  test(
+    'finite HTML choices retain each proven incompatibility and unknown directive (' +
+      mode +
+      ')',
+    async (t) => {
+      const source =
+        imports +
+        "import type {DirectiveResult} from 'lit/directive.js';\n" +
+        'declare const allowed:"dark"|"light", broad:string,bad:"dark"|"other", opaque:DirectiveResult,mixed:"other"|DirectiveResult;\r\n' +
+        markup(
+          '🙂' +
+            ['allowed', 'broad', 'bad', 'opaque', 'mixed']
+              .map((value) => '<button tone=${' + value + '}></button>')
+              .join('') +
+            '<!-- @ts-ignore --><button tone=${mixed}></button>'
+        );
+      const {analyze} = await project(t, source, mode);
+      const htmlData = [
+        {attributes: [{name: 'tone', values: ['dark', 'light']}]},
+      ];
+      const result = await analyze({htmlData});
+      const starts = [...source.matchAll(/tone=/g)].map((m) => m.index);
+      assert.deepEqual(result.ids, [mismatch, mismatch, mismatch]);
+      assert.deepEqual(
+        result.diagnostics.map((d) => d.range),
+        [1, 2, 4].map((i) => ({start: starts[i], end: starts[i] + 4}))
+      );
+      assert.deepEqual(
+        result.codes,
+        Array(3).fill('unsupported-lit-binding-value')
+      );
+      const muted = await analyze({htmlData, rules: {[mismatch]: 'off'}});
+      assert.deepEqual(muted.ids, []);
+      assert.deepEqual(muted.issues, result.issues);
+    }
+  );
+  test(`custom choices match exact text and HTML keywords ignore ASCII case (${mode})`, async (t) => {
+    const source =
+      imports +
+      markup(
+        '<button tone="dark" dir="RTL"></button><button tone=${"dark"} type=${"SUBMIT"}></button>' +
+          '<button tone="Dark"></button><button tone=${"Dark"}></button>' +
+          '<button tone="other"></button><button tone=${"other"}></button>'
+      );
+    const {analyze} = await project(t, source, mode);
+    const starts = [...source.matchAll(/tone=/g)].map((match) => match.index);
+
+    for (const [choice, rejected] of [
+      ['dark', [2, 3, 4, 5]],
+      ['Dark', [0, 1, 4, 5]],
+    ] as const) {
+      const result = await analyze({
+        htmlData: [{attributes: [{name: 'TONE', values: [choice]}]}],
+      });
+      assert.deepEqual(
+        result.ids,
+        rejected.map(() => mismatch)
+      );
+      assert.deepEqual(
+        result.diagnostics.map((d) => d.range.start),
+        rejected.map((i) => starts[i])
+      );
+      assert.deepEqual(result.issues, []);
+    }
+  });
+
+  test(`custom choices preserve unresolved component options (${mode})`, async (t) => {
+    const source =
+      imports +
+      'declare const options: object; export class Box extends LitElement {static properties={mode:options};mode="";}customElements.define("x-box",Box);' +
+      markup('<x-box mode="dark"></x-box>');
+    const {analyze} = await project(t, source, mode);
+    const rules = {'no-unknown-attribute': 'error'} as const;
+    const baseline = await analyze({rules});
+    assert.deepEqual(baseline.codes, ['unknown-template-member']);
+
+    for (const values of [['dark'], ['light'], 'v'] as const) {
+      const result = await analyze({
+        rules,
+        htmlData: [{attributes: [{name: 'mode', values}]}],
+      });
+      assert.deepEqual(result.diagnostics, []);
+      assert.deepEqual(result.issues, baseline.issues);
+    }
+  });
+
+  test(
+    'finite and open choices merge only where applicable (' + mode + ')',
+    async (t) => {
+      const source =
+        imports +
+        markup(
+          ['button', 'div']
+            .flatMap((tag) =>
+              ['dark', 'light', 'other'].map(
+                (value) => '<' + tag + ' tone="' + value + '"></' + tag + '>'
+              )
+            )
+            .join('')
+        );
+      const {analyze} = await project(t, source, mode);
+      const dark = {attributes: [{name: 'tone', values: ['dark']}]};
+      const light = {
+        tag: 'button',
+        attributes: [{name: 'tone', values: ['light']}],
+      };
+      const open = {attributes: [{name: 'tone'}]};
+      const starts = [...source.matchAll(/tone=/g)].map((m) => m.index);
+      for (const [htmlData, expected] of [
+        [
+          [dark, light, dark],
+          [2, 4, 5],
+        ],
+        [
+          [light, dark],
+          [2, 4, 5],
+        ],
+        [
+          [dark, {attributes: light.attributes}],
+          [2, 5],
+        ],
+        [
+          [dark, {tag: 'button', ...open}],
+          [4, 5],
+        ],
+        [[open, light], []],
+        [[dark, open], []],
+      ] as const) {
+        const result = await analyze({htmlData});
+        assert.deepEqual(
+          result.ids,
+          expected.map(() => mismatch)
+        );
+        assert.deepEqual(
+          result.diagnostics.map((d) => d.range.start),
+          expected.map((i) => starts[i])
+        );
+        assert.deepEqual(result.issues, []);
+      }
+    }
+  );
+  test(
+    'HTML data cannot relax DOM, property, alias or converter evidence (' +
+      mode +
+      ')',
+    async (t) => {
+      const {analyze} = await project(
+        t,
+        imports +
+          'export class Box extends LitElement {static properties={mode:{type:String}, field:{attribute:"alias"},hiddenField:{attribute:false}}; declare mode:"dark"|"light"; field=""; hiddenField="";count=0;}customElements.define("x-box",Box);' +
+          markup(
+            '<x-box mode="other" field="x" hiddenField="x" .count=${"bad"}></x-box><button dir="other" ?busy=${42}></button>'
+          ),
+        mode
+      );
+      const result = await analyze({
+        rules: {'no-unknown-attribute': 'warn'},
+        htmlData: [
+          {
+            attributes: [
+              {name: 'mode'},
+              {name: 'field'},
+              {name: 'hiddenfield'},
+              {name: 'count'},
+              {name: 'dir', values: ['other']},
+              {name: 'busy', values: 'v'},
+            ],
+          },
+        ],
+      });
+      assert.deepEqual(result.names, [
+        'mode',
+        'field',
+        'hiddenField',
+        'count',
+        'dir',
+        'busy',
+      ]);
+      assert.deepEqual(result.issues, []);
+    }
+  );
+}

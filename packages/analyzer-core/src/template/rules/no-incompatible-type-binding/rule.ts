@@ -119,7 +119,10 @@ function acceptsText({target, finite, present}: AttributeFacts, text: string) {
   }
 
   if (target.keywords) {
-    return target.keywords.has(text.toLowerCase());
+    const keyword = target.asciiCaseInsensitive
+      ? text.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+      : text;
+    return target.keywords.has(keyword);
   }
 
   return (

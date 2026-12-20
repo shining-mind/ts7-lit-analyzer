@@ -13,11 +13,13 @@ import {
 } from './lit-document.js';
 import {literalNames, staticSubstitutions} from './static-names.js';
 
+import type {HtmlScope} from './semantics/html-data.js';
 import type {BuiltinRuleId} from './rules/builtins.js';
 import type {RuleOptions} from './rule-engine/policy.js';
 
 export interface TemplateAnalysisOptions
   extends TemplateTagOptions, RuleOptions<BuiltinRuleId> {
+  htmlData?: readonly HtmlScope[];
   retentionBound?: number;
 }
 

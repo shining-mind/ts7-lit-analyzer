@@ -96,6 +96,7 @@ export interface AttributeTarget {
   type?: Type;
   acceptsBooleanText?: boolean;
   keywords?: ReadonlySet<string>;
+  asciiCaseInsensitive?: boolean;
   config?: MemberConfiguration;
 }
 
@@ -107,7 +108,7 @@ function platform(tag: string, name: string): AttributeTarget {
   return {
     kind: 'known',
     acceptsBooleanText,
-    ...(values ? {keywords: values} : {}),
+    ...(values ? {keywords: values, asciiCaseInsensitive: true} : {}),
     conversion: booleans.has(name)
       ? 'Boolean'
       : numeric.has(name)
@@ -339,13 +340,33 @@ export class Targets {
     }
 
     name = name.toLowerCase();
+    const custom = this.context.htmlData?.attribute(tag, name);
+    const nativeTarget = () => {
+      const target = platform(tag, name);
+      if (custom && !target.keywords && target.conversion === 'String')
+        return {...target, ...custom};
+      return target;
+    };
     if (
       globalNames.has(name) ||
       /^data-.+/.test(name) ||
       (name.startsWith('aria-') && aria.has(name.slice(5)))
     )
-      return platform(tag, name);
+      return nativeTarget();
     if (component) {
+      if (
+        custom &&
+        !component.memberConfigurations?.some(
+          (item) =>
+            item.memberName.toLowerCase() === name &&
+            (item.attribute.kind === 'disabled' ||
+              item.attribute.kind === 'explicit' ||
+              item.attribute.kind === 'unresolved')
+        )
+      ) {
+        return custom;
+      }
+
       if (
         capabilityStatus(component, AnalysisCapability.attributes) !==
           'complete' ||
@@ -358,14 +379,15 @@ export class Targets {
     }
 
     const instance = await this.instance(tag);
-    if (!instance || instance.isErrorType()) return {kind: 'unavailable'};
+    if (!instance || instance.isErrorType())
+      return custom ?? {kind: 'unavailable'};
     const property = reflections.get(name) ?? name;
     if (
       (native.has(name) || reflections.has(name)) &&
       (await instance.getProperty(property))
     )
-      return platform(tag, name);
-    return {kind: 'missing'};
+      return nativeTarget();
+    return custom ?? {kind: 'missing'};
   }
 }
 async function callResult(method: Type) {

@@ -16,7 +16,7 @@ The package entry point exports:
 - virtual-template construction, Lit document parsing, expression markers, and bidirectional source-position mapping utilities;
 - adopted discovery, component-record, provenance, tagged-template, and overlay contracts from `cem-analyzer-ts7`.
 
-The exported TypeScript declarations are the API reference. This guide does not duplicate individual method signatures. Core returns data only: CLI formatting, VS Code provider registration, LSP messages, and native-preview transport belong to their host integrations. The current binding diagnostics are fixed local checks, not a configurable rule registry or general rule-parity claim.
+The exported TypeScript declarations are the API reference. This guide does not duplicate individual method signatures. Core returns data only: CLI formatting, VS Code provider registration, LSP messages, and native-preview transport belong to their host integrations. The built-in checks support session-specific rule levels.
 
 ## Migrating binding consumers
 
@@ -109,7 +109,9 @@ Package-local unit tests cover registry behavior. `tests/registry-integration.te
 
 ## Rule policy
 
-Use `createTemplateAnalysisSession(registry, {strict: true, rules: {'no-unclosed-tag': 'off', 'no-unknown-event': 'warn'}})`. A session copies its options once. The default or strict [legacy profile](../../docs/parity.md) is selected first. Each override replaces that level with `off`, `warn` or `error`, even for disabled rules. Invalid IDs and levels fail at creation. CSS levels are reserved for #9. Host settings are separate work.
+Use `createTemplateAnalysisSession(registry, {strict: true, rules: {'no-unclosed-tag': 'off', 'no-unknown-event': 'warn'}})`. A session copies its options once. The default or strict [legacy profile](../../docs/parity.md) is selected first. Each override replaces that level with `off`, `warn` or `error`, even for disabled rules. Invalid IDs and levels fail at creation. CSS levels are reserved for #9. See the [CLI migration guide](../analyzer-cli/README.md) for host settings.
+
+Pass `htmlData: [{events: ['ready'], attributes: [{name: 'tenant'}]}, {tag: 'button', attributes: [{name: 'tone', values: ['dark', 'light']}, {name: 'busy', values: 'v'}]}]` in the same options. The session snapshots each `HtmlScope` at creation. Omit the tag for global names. Attributes and tags use HTML case normalization. Explicit events retain case, and `onready` also supplies `ready`. Custom choices preserve exact case for text and expression literals. Only built-in HTML keywords use ASCII case-insensitive matching. An unresolved component mapping keeps its coverage issue even when custom data names the same member. Matching finite text lists merge by union. Any applicable unrestricted text entry opens the list. The reserved `v` models boolean presence. Platform and explicit component constraints take priority. Vocabulary supplies no registry records, imports, checker types or property mappings. Absent names alone do not prove a member is missing.
 
 Static HTML comments containing the standalone token `@ts-ignore` suppress diagnostics for the next explicit sibling element and its HTML descendants. Whitespace and comments can intervene. Nested template documents, declaration checks, coverage issues and editor features remain independent. Only a trusted internal definition can add checks today. Additional definitions share validation, cancellation, snapshot leases, severity, suppression and ordered UTF-16 reporting. There is no public loader or sandbox.
 

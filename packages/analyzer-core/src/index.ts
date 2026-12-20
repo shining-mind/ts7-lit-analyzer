@@ -63,6 +63,7 @@ export {
 } from './registry.js';
 
 export {RegistrySemantics, type SemanticProvider} from './semantics.js';
+export type {HtmlAttribute, HtmlScope} from './template/semantics/html-data.js';
 export type {BuiltinRuleId} from './template/rules/builtins.js';
 export type {RuleLevel} from './template/rule-engine/policy.js';
 export type {CssTemplateDocument} from './template/css-document.js';
