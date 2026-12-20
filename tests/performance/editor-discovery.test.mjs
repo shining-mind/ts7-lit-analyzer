@@ -47,7 +47,7 @@ test('discovery counts actual recollection separately from identity and rejected
     getCurrentLanguageServerSnapshot() {}
   }
 
-  observeDiscovery({
+  const transfer = observeDiscovery({
     ServerAnalysis,
     SnapshotFactory,
     RegistrationIndex,
@@ -79,7 +79,18 @@ test('discovery counts actual recollection separately from identity and rejected
   collector.collectClass(button);
   host.publish({}, view(create(3)), 'accepted');
 
+  transfer('/lib.dom.d.ts', 120);
+  transfer('/lib.dom.d.ts', 120);
+  transfer('/lib.es5.d.ts', 50);
+  transfer('/lib.dom.d.ts');
   const first = host.host.connection.discoveryCheckpoint();
+  assert.deepEqual(first.sources.library, {
+    files: 3,
+    bytes: 290,
+    distinct: 2,
+    duplicates: 1,
+    nodes: 1,
+  });
   assert.equal(first.indexPasses, 1);
   assert.equal(first.indexFiles, 2);
   assert.equal(first.client.sourceFilesFetched, 2);
@@ -96,7 +107,15 @@ test('discovery counts actual recollection separately from identity and rejected
   collector.collectClass(create(3));
   host.publish({}, view(create(3)), 'accepted');
 
+  transfer('/lib.es5.d.ts', 50);
   const next = host.host.connection.discoveryCheckpoint();
+  assert.deepEqual(next.sources.library, {
+    files: 1,
+    bytes: 50,
+    distinct: 1,
+    duplicates: 0,
+    nodes: 0,
+  });
   assert.equal(next.indexPasses, 0);
   assert.equal(next.client.sourceFilesFetched, 1);
   assert.equal(next.reusedRecords, 2);

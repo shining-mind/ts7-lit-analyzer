@@ -15,6 +15,8 @@ import type {
   SourceRange,
 } from '../contracts.js';
 import type {SnapshotSemantics} from '../semantics/snapshot-semantics.js';
+import {mapInBatches} from '../batches.js';
+import {assertNotCancelled} from './operations.js';
 import {OperationQueue} from './operation-queue.js';
 import {SnapshotRetention} from './snapshot-retention.js';
 
@@ -33,6 +35,36 @@ export async function suppliedSourceNames(
   const names = Object.freeze([...(await program.getSourceFileNames())]);
   membership.set(program, names);
   return names;
+}
+
+// This is a scheduling hint only. A successor must still verify both inputs.
+const prepared = new WeakSet<Program>();
+
+export function inputsRead(program: Program): void {
+  prepared.add(program);
+}
+
+// The client can carry over already loaded inputs when acquiring a successor.
+// Request the previous half of the library comparison while its lease is
+// current. Never use a path or default-library flag as proof of equality.
+async function prepareLibraries(
+  program: Program,
+  options?: DiscoveryOperationOptions
+) {
+  if (prepared.has(program)) return;
+  const names = await suppliedSourceNames(program);
+  const candidates = names.filter((name) =>
+    /(?:^|[/\\])lib(?:\.[^/\\]+)?\.d\.ts$/i.test(name)
+  );
+  await mapInBatches(candidates, 64, async (name) => {
+    assertNotCancelled(options);
+    if ((await program.getSourceFileMetadata(name))?.isDefaultLibrary) {
+      assertNotCancelled(options);
+      await program.getSourceFile(name);
+    }
+  });
+  assertNotCancelled(options);
+  inputsRead(program);
 }
 
 /** The owner acquires and validates a canonical program on the mutation queue. */
@@ -141,6 +173,10 @@ export class ProjectContext {
       if (!previous || !this.active || !this.replace || this.closing) {
         throw new Error('Expected an active supplied program.');
       }
+      await prepareLibraries(previous.project.program, options);
+      assertNotCancelled(options);
+      if (this.closing)
+        throw new Error('Project context is disposed or inactive.');
       const candidate = await acquire(previous.snapshot);
       if (candidate.snapshot === previous.snapshot) {
         throw new Error('A replacement requires an independent lease.');

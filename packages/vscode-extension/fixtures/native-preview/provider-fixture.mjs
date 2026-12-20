@@ -118,6 +118,8 @@ declare global {
     [
       "import {html} from 'lit';",
       'type HTMLElementTagNameMap = {input:never};',
+      'const values = new Set(["ok"]);',
+      'html`<div .textContent=${null}>${values}</div><div .textContent=${42}></div><input .value=${42}>`;',
       'declare global { interface HTMLInputElement { extra:number; readonly frozen:string; get variant():number; set variant(v:string); } }',
       "class Native extends HTMLElement {} customElements.define('x-native',Native);",
       "class Override extends HTMLElement { override popover:any=0; } customElements.define('x-override',Override);",

@@ -112,13 +112,15 @@ async function instrumentedExtension(root) {
   const path = join(copy, 'dist/index.js');
   const source = await readFile(path, 'utf8');
   const hook = 'timing?.recordSourceFileFetched(';
+  const nodeHook = /\b(sf|this)\._timing\?\.recordMaterialization\(\);/g;
+  if (source.match(nodeHook)?.length !== 3)
+    throw new Error('Missing TS7 node counters');
   if (!source.includes(hook)) throw new Error('Missing TS7 source counter');
   await writeFile(
     path,
-    source.replace(
-      hook,
-      'observeSource(this.fileName, data.byteLength);' + hook
-    ) +
+    source
+      .replace(nodeHook, 'observeSource($1.fileName);$&')
+      .replace(hook, 'observeSource(this.fileName, data.byteLength);' + hook) +
       `
 import {observeDiscovery} from './discovery-counters.mjs';
 const observeSource = observeDiscovery({ServerAnalysis, SnapshotFactory, RegistrationIndex, ComponentCollector, Program, API, TimingCollector});

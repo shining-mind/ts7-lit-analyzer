@@ -22,7 +22,7 @@ import {getAffectedModuleFiles} from '../graph/module-graph.js';
 import type {ComponentRegistry} from '../registry/component-registry.js';
 import type {RegistrationIndex} from '../registry/registration-index.js';
 import type {DiscoverySnapshot} from './snapshot-factory.js';
-import {suppliedSourceNames} from './project-context.js';
+import {inputsRead, suppliedSourceNames} from './project-context.js';
 import {assertNotCancelled} from './operations.js';
 
 function localModule(source: SourceFile): boolean {
@@ -120,6 +120,7 @@ export async function changedInputs(
       return true;
     return file;
   });
+  inputsRead(after.program);
   if (changes.includes(false)) return undefined;
   return {files: changes.filter((change) => typeof change === 'string'), edits};
 }

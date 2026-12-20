@@ -558,3 +558,111 @@ test('template edits move incomplete evidence inherited by other files', async (
   );
   assert.equal(issue.range.start, prior);
 });
+
+test('cancelled library preparation drains the leased base before acquisition', async (t) => {
+  const {context, session, compare} = await setup(t);
+  const old = context.supplied!.project.program;
+  const published = await session.collect();
+  const controller = new AbortController();
+  const read = old.getSourceFile.bind(old);
+  let outstanding = 0;
+  let acquired = false;
+  const calls = t.mock.method(
+    old,
+    'getSourceFile',
+    async (file: Parameters<typeof read>[0]) => {
+      outstanding++;
+      try {
+        controller.abort();
+        return await read(file);
+      } finally {
+        outstanding--;
+      }
+    }
+  );
+  await assert.rejects(
+    context.refresh(
+      async () => {
+        acquired = true;
+        throw new Error('unexpected acquisition');
+      },
+      {signal: controller.signal}
+    ),
+    {name: 'AbortError'}
+  );
+  assert.ok(calls.mock.callCount() > 0);
+  calls.mock.restore();
+  assert.equal(outstanding, 0);
+  assert.equal(acquired, false);
+  assert.equal(await session.collect(), published);
+  await compare();
+});
+
+for (const entry of ['index.d.ts', 'lib.dom.d.ts'])
+  test(
+    'same-path DOM library replacement and lib settings match fresh discovery: ' +
+      entry,
+    async (t) => {
+      const files = inputs();
+      const path = '/src/node_modules/@typescript/lib-dom/' + entry;
+      const options = {lib: ['es2022', 'dom'], libReplacement: true};
+      files.set(config, settings(options));
+      files.set(
+        '/src/node_modules/@typescript/lib-dom/package.json',
+        JSON.stringify({name: '@typescript/lib-dom', types: entry})
+      );
+      const declarations = (type: string) =>
+        'interface HTMLElement { platform: ' +
+        type +
+        ' } declare var HTMLElement: { prototype: HTMLElement; new(): HTMLElement };';
+      files.set(path, declarations('number'));
+      files.set(
+        base,
+        'export class Base extends HTMLElement { count = this.platform; }'
+      );
+      const {session, refresh, compare, context} = await setup(t, files);
+      async function check(type: string) {
+        const current = await compare();
+        const id = byTag(current, 'x-button').declarationEvidence.id;
+        assert.equal((await session.getMemberType(id, 'count'))?.text, type);
+      }
+      assert.ok(
+        (await suppliedSourceNames(state(session).project.program)).includes(
+          path
+        )
+      );
+      await check('number');
+      files.set(path, declarations('string'));
+      if (entry === 'index.d.ts') await refresh();
+      else {
+        const old = state(session).project.program;
+        assert.equal(
+          (await old.getSourceFileMetadata(path))?.isDefaultLibrary,
+          true
+        );
+        const calls = t.mock.method(old, 'getSourceFile');
+        await context.refresh(async (previous) => {
+          assert.ok(calls.mock.calls.some((c) => c.arguments[0] === path));
+          const snapshot = await previous.update({
+            fileSystem: createFileSystemLayer([...files]),
+            openProjects: [config],
+            openFiles: [a],
+            ensurePrograms: true,
+          });
+          const project = snapshot.getConfiguredProject(config);
+          assert.ok(project);
+          return {snapshot, project, scope: [a]};
+        });
+      }
+      await check('string');
+      files.set(config, settings({...options, lib: ['es2022']}));
+      await refresh();
+      const removed = await compare();
+      assert.ok(
+        !removed.components.some((c) => c.declaration.tagName === 'x-button')
+      );
+      files.set(config, settings(options));
+      await refresh();
+      await check('string');
+    }
+  );

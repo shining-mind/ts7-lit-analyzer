@@ -38,6 +38,7 @@ export function observeDiscovery({
   TimingCollector,
 }) {
   let work = emptyWork();
+  const transferred = new Set();
   let collector;
   let previousTotals = {};
   let previousEdges = new WeakSet();
@@ -147,6 +148,7 @@ export function observeDiscovery({
     published = undefined;
     edges = undefined;
     work = emptyWork();
+    transferred.clear();
     return result;
   }
 
@@ -158,7 +160,22 @@ export function observeDiscovery({
         : /\.[cm]?js$/.test(name)
           ? 'javascript'
           : 'source';
-    const group = (work.sources[kind] ??= {files: 0, bytes: 0});
+    const group = (work.sources[kind] ??= {
+      files: 0,
+      bytes: 0,
+      distinct: 0,
+      duplicates: 0,
+      nodes: 0,
+    });
+    if (bytes === undefined) {
+      group.nodes++;
+      return;
+    }
+    if (transferred.has(name)) group.duplicates++;
+    else {
+      transferred.add(name);
+      group.distinct++;
+    }
     group.files++;
     group.bytes += bytes;
   };
