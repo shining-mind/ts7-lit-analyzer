@@ -44,7 +44,9 @@ Normal mode avoids timing, fallback counting and memory sampling. Verbose adds h
 
 ### Coverage in Output
 
-At `normal`, `discovery.incomplete` and `analysis.incomplete` summarize component discovery and template issues separately by project and issue code. Each group reports its count when it first appears or changes. Replacing an unresolved import or moving an issue to a different file or range counts as a change even when the count stays the same. A group that clears reports `count: 0` and `recovered: true` once.
+At `normal`, `discovery.incomplete` and `analysis.incomplete` summarize component discovery and template issues separately by project and issue code. Each group reports its count when it first appears or changes. Replacing an unresolved import or moving an issue to a different file or range counts as a change even when the count stays the same. When a group clears and all previously affected files were still checked, Output reports `count: 0` and `recovered: true` once.
+
+Closing B while A stays open clears B's Problems. If only B had a missing import and B leaves discovery, Output stays quiet. Reopening unchanged B reports `count: 1` again. If A still imports B, discovery continues to check B's imports while template analysis stops checking B. Reopening B then reports its template gaps again without repeating unchanged discovery counts. When both files had the same gap and only A remains under observation, the count falls from two to one.
 
 Set `ts7LitAnalyzer.logging.level` to `verbose` or `debug` to see `discovery.incomplete.details` and `analysis.incomplete.details` on the next accepted analysis and subsequent changes. These entries can include file paths, source ranges and unresolved module specifiers. Check these details before sharing logs.
 

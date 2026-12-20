@@ -27,17 +27,108 @@ function recording() {
   function project(key: string) {
     let previous: CoverageSummary | undefined;
     return (discovery: AnalysisIssue[] = [], issues: AnalysisIssue[] = []) => {
-      previous = reportCoverage(logger, key, previous, discovery, [
-        {fileName: 'app.ts', issues},
-      ]);
+      previous = reportCoverage(
+        logger,
+        key,
+        previous,
+        {issues: discovery, observedImporters: ['index.ts', 'next.ts']},
+        [{fileName: 'app.ts', issues}]
+      );
       return lines.splice(0);
     };
   }
 
-  return {logger, project};
+  function publish(
+    files: string[],
+    affected: string[],
+    observedImporters: string[] | undefined = files
+  ) {
+    previous = reportCoverage(
+      logger,
+      'app',
+      previous,
+      {
+        issues: affected.map((fileName) => ({...missing, fileName})),
+        ...(observedImporters && {observedImporters}),
+      },
+      files.map((fileName) => ({
+        fileName,
+        issues: affected.includes(fileName) ? [{...gap, fileName: 'a.ts'}] : [],
+      }))
+    );
+
+    return lines.splice(0);
+  }
+
+  let previous: CoverageSummary | undefined;
+  return {logger, project, publish};
 }
 
 suite('Project coverage', () => {
+  test('silently drops gaps on close and reports them again on unchanged reopen', () => {
+    const {publish} = recording();
+    const both = ['a.ts', 'b.ts'];
+    const initial = publish(both, ['b.ts']);
+    assert.equal(initial.length, 2);
+    assert.deepEqual(publish(['a.ts'], []), []);
+    assert.deepEqual(publish(['a.ts'], []), []);
+    assert.deepEqual(publish(both, ['b.ts']), initial);
+    assert.deepEqual(publish(both, ['b.ts']), []);
+    assert.deepEqual(publish(['a.ts'], []), []);
+    assert.deepEqual(publish(both, []), []);
+  });
+
+  test('reports remaining gaps, then only recovers observed owners', () => {
+    const {publish} = recording();
+    const both = ['a.ts', 'b.ts'];
+    const two = publish(both, both);
+    const one = publish(['a.ts'], ['a.ts']);
+    assert.equal(two.length, 2);
+    assert.equal(one.length, 2);
+    for (const line of one) {
+      assert.match(line, /"count":1}/);
+    }
+
+    assert.deepEqual(publish(both, both), two);
+    assert.deepEqual(publish(['a.ts'], []), []);
+    assert.deepEqual(publish([...both, 'c.ts'], both), two);
+    const repaired = publish(both, []);
+    assert.equal(repaired.length, 2);
+    for (const line of repaired) {
+      assert.match(line, /"count":0,"recovered":true/);
+    }
+
+    assert.deepEqual(publish(both, []), []);
+  });
+
+  test('retained import coverage is independent of the consumer and the issue location', () => {
+    const {publish, logger} = recording();
+    const both = ['a.ts', 'b.ts'];
+    const [discovery, analysis] = publish(both, ['b.ts']);
+    assert.deepEqual(publish(['a.ts'], ['b.ts'], both), []);
+    assert.deepEqual(publish(both, ['b.ts']), [analysis]);
+    assert.deepEqual(publish(['a.ts'], []), []);
+    logger.setLevel('verbose');
+    assert.deepEqual(publish(['a.ts'], []), []);
+    logger.setLevel('normal');
+    assert.deepEqual(publish(both, ['b.ts']), [discovery, analysis]);
+  });
+
+  test('missing importer evidence cannot authorize recovery', () => {
+    const {logger} = recording();
+    const entries: string[] = [];
+    logger.normal = (event) => entries.push(event);
+    const previous = reportCoverage(
+      logger,
+      'app',
+      undefined,
+      {issues: [missing]},
+      []
+    );
+    reportCoverage(logger, 'app', previous, {issues: []}, []);
+    assert.deepEqual(entries, ['discovery.incomplete']);
+  });
+
   test('compares issue groups independently of order and reports recovery once', () => {
     const {project} = recording();
     const app = project('app');

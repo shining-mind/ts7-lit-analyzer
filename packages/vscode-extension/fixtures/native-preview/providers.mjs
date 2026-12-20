@@ -281,7 +281,7 @@ async function verifyDiscovery() {
 }
 
 async function verifyCoverage() {
-  const document = await open('recovery.ts');
+  let document = await open('recovery.ts');
   await until('two initial diagnostics', () => findings(document).length === 2);
   await host.orchestration.idle();
   const {logger} = host.testing;
@@ -339,6 +339,95 @@ async function verifyCoverage() {
     });
   }
 
+  const counts = (events) =>
+    events.map(({count, recovered}) => (recovered ? 'recovered' : count));
+  const checkCoverage = (discovery, analysis) => {
+    assert.deepEqual(counts(imports()), discovery);
+    assert.deepEqual(counts(gaps()), analysis);
+    entries.length = 0;
+  };
+
+  async function checkCloseAndReopen(gapCount) {
+    assert.ok(await document.save());
+    const a = await open('unimported.ts');
+    await until('independent A', () => findings(a).length === 1);
+    await host.orchestration.idle();
+    const [runtime] = host.testing.coordinator().runtimes.values();
+    const key = document.uri.toString(true);
+    for (const reachesB of [false, true]) {
+      if (reachesB) {
+        await change(
+          a,
+          'import {html}',
+          "import './recovery.js';\nimport {html}"
+        );
+        await host.orchestration.idle();
+      }
+
+      await vscode.window.showTextDocument(document, {preview: false});
+      await host.orchestration.idle();
+      checkCoverage([], []);
+      const revision = runtime.acceptedRevision;
+      await execute('workbench.action.closeActiveEditor');
+      await until(
+        'accepted scope after closing B',
+        () =>
+          !runtime.openFiles.has(key) &&
+          runtime.acceptedRevision > revision &&
+          runtime.acceptedRevision === runtime.revision &&
+          !runtime.stale &&
+          !findings(document).length
+      );
+      assert.equal(
+        runtime.view.observedImporters.includes(document.fileName),
+        reachesB
+      );
+      assert.equal(findings(a).length, 1);
+      checkCoverage([], []);
+
+      document = await open('recovery.ts');
+      await until('B accepted again', () => findings(document).length === 1);
+      await host.orchestration.idle();
+      checkCoverage(reachesB ? [] : [1], [gapCount]);
+    }
+
+    await vscode.window.showTextDocument(a, {preview: false});
+    await execute('workbench.action.revertAndCloseActiveEditor');
+    await host.orchestration.idle();
+    checkCoverage([], []);
+  }
+
+  async function checkEviction(gapCount) {
+    const limit = 'analysis.maxResidentProjects';
+    const target = vscode.ConfigurationTarget.Workspace;
+    const [runtime] = host.testing.coordinator().runtimes.values();
+    try {
+      await configuration.update(limit, 1, target);
+      await host.orchestration.idle();
+      const other = await open('intervals/consumer.ts');
+      await until(
+        'coverage project evicted',
+        () =>
+          !runtime.serverProject &&
+          !findings(document).length &&
+          findings(other).length
+      );
+      await host.orchestration.idle();
+      checkCoverage([], []);
+      await execute('workbench.action.closeActiveEditor');
+      await vscode.window.showTextDocument(document, {preview: false});
+      await until(
+        'coverage after reactivation',
+        () => findings(document).length === 1
+      );
+      await host.orchestration.idle();
+      checkCoverage([1], [gapCount]);
+    } finally {
+      await configuration.update(limit, undefined, target);
+      await host.orchestration.idle();
+    }
+  }
+
   try {
     await edit('const tag', "import './first.js';\r\nlet tag", 1);
     assert.deepEqual(
@@ -347,7 +436,10 @@ async function verifyCoverage() {
     );
     assert.ok(gaps().length);
     assert.doesNotMatch(JSON.stringify(imports()), /first\.js/);
-    entries.length = 0;
+    const gapCount = gaps()[0].count;
+    checkCoverage([1], [gapCount]);
+    await checkCloseAndReopen(gapCount);
+    await checkEviction(gapCount);
     await edit("'other'", 'false', 0);
     await edit('false', "'other'", 1);
     assert.deepEqual(imports(), []);
@@ -402,20 +494,16 @@ async function verifyCoverage() {
       'coverage on replacement server',
       () => host.testing.connection() !== connection && imports().length
     );
-    assert.deepEqual(
-      imports().map(({count}) => count),
-      [1]
-    );
-    entries.length = 0;
-    await edit("import './other.js';\r\nlet tag", 'const tag', 2);
-    assert.deepEqual(
-      imports().map(({recovered}) => recovered),
-      [true]
-    );
-    assert.deepEqual(
-      gaps().map(({recovered}) => recovered),
-      [true]
-    );
+    await host.orchestration.idle();
+    checkCoverage([1], [gapCount]);
+    // Keep template ranges stable while repairing only the import.
+    await edit("'./other.js'", "'./base.js' ", 1);
+    checkCoverage(['recovered'], []);
+    await edit("import './base.js' ;\r\nlet tag", 'const tag', 2);
+    checkCoverage([], ['recovered']);
+    assert.ok(await document.save());
+    await host.orchestration.idle();
+    checkCoverage([], []);
   } finally {
     Object.assign(logger, original);
     await configuration.update(
@@ -425,7 +513,9 @@ async function verifyCoverage() {
     );
     await execute('workbench.action.revertAndCloseActiveEditor');
   }
-  console.log('Coverage summaries, live logging changes and restart passed');
+  console.log(
+    'Coverage close, reopen, eviction, live logging, restart and repairs passed'
+  );
 }
 
 async function verifyTemplateRecovery() {

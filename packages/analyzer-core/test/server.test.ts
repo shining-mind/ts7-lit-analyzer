@@ -688,6 +688,56 @@ test('readers retain the old program until stale work exits and cancellation can
   assert.equal(third.retire.mock.callCount(), 1);
 });
 
+test('import coverage commits with each server view and remains independent across owners', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const extra = '/app/extra.ts';
+  sources.set(extra, "import './missing.js';");
+  sources.set(
+    appConfig,
+    JSON.stringify({
+      files: ['app.ts', 'extra.ts'],
+      references: [{path: '../lib'}],
+    })
+  );
+  const association = (await connection.defaultProject(app))!;
+  const first = await connection.openProject(association, [app, extra]);
+  const second = await connection.openProject(association, [app]);
+  const original = first.current()!;
+  const independent = second.current()!;
+  assert.ok(original.observedImporters?.includes(extra));
+  assert.ok(Object.isFrozen(original.observedImporters));
+  assert.equal(
+    original.issues.some((issue) => issue.fileName === extra),
+    true
+  );
+  assert.equal(independent.observedImporters?.includes(extra), false);
+  assert.ok(second.inputs()?.sources.includes(extra));
+
+  await first.templates.analyzeFiles([app, extra]);
+  const accepted = first.current()!;
+  assert.equal(accepted.observedImporters, original.observedImporters);
+  await assert.rejects(
+    connection.refreshProject(first, [app], undefined, {
+      expected: new Map([[app, 'stale']]),
+    }),
+    ServerSynchronizationError
+  );
+  assert.equal(first.current(), accepted);
+
+  await connection.refreshProject(first, [app]);
+  const next = first.current()!;
+  assert.equal(next.observedImporters?.includes(extra), false);
+  assert.equal(
+    next.issues.some((issue) => issue.fileName === extra),
+    false
+  );
+  assert.equal(next.byTagName('x-counter'), accepted.byTagName('x-counter'));
+  assert.ok(original.observedImporters?.includes(extra));
+  assert.equal(second.current(), independent);
+  await first.dispose();
+  assert.equal(second.current(), independent);
+});
+
 test('resident refresh commits the current logging level with the program', async (t) => {
   const {connection, acquire, reads} = await fixture(t);
   const association = (await connection.defaultProject(app))!;

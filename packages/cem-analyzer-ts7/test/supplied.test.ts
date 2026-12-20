@@ -145,6 +145,76 @@ async function describe(session: LazyDiscoverySession) {
   );
 }
 
+test('import coverage follows the supplied consumer graph independently of the project index', async (t) => {
+  const files = inputs();
+  files.set(a, "import './shared.js';");
+  files.set(b, "import './missing.js'; import './other.js';");
+  const {session, refresh, context, acquire} = await setup(t, files);
+  const initial = await session.collect();
+  assert.deepEqual(initial.observedImporters, [a, shared]);
+  assert.deepEqual(initial.issues, []);
+  assert.ok(
+    state(session).indexGraph?.modules.some((item) => item.fileName === b)
+  );
+
+  const opened = await refresh([a, b]);
+  assert.deepEqual(new Set(opened.observedImporters), new Set([a, b, shared]));
+  assert.deepEqual(
+    opened.issues.map((issue) => issue.moduleSpecifier),
+    ['./missing.js', './other.js']
+  );
+
+  const closed = await refresh();
+  assert.deepEqual(closed.observedImporters, [a, shared]);
+  assert.deepEqual(closed.issues, []);
+
+  const original = files.get(shared)!;
+  files.set(shared, original + "import './b.js';");
+  await refresh([a, b]);
+  for (const collectTiming of [true, false]) {
+    const supplied = await acquire([a]);
+    const resolve = t.mock.method(
+      supplied.project.program,
+      'getResolvedModule'
+    );
+    await context.refresh(async () => ({...supplied, collectTiming}));
+    const retained = await session.collect();
+    assert.deepEqual(retained.observedImporters, [a, shared, b]);
+    assert.ok(Object.isFrozen(retained.observedImporters));
+    assert.deepEqual(retained.issues, opened.issues);
+    assert.equal(
+      retained.moduleResolutionFallbackCount !== undefined,
+      collectTiming
+    );
+    assert.deepEqual(
+      resolve.mock.calls
+        .filter(({arguments: [file]}) => file === b)
+        .map(({arguments: [, specifier]}) => specifier)
+        .sort(),
+      ['./missing.js', './other.js']
+    );
+    const calls = resolve.mock.callCount();
+    const enriched = await session.enrich([
+      byTag(retained, collectTiming ? 'x-input' : 'x-table').declarationEvidence
+        .id,
+    ]);
+    assert.equal(enriched.observedImporters, retained.observedImporters);
+    assert.equal(resolve.mock.callCount(), calls);
+  }
+
+  files.set('/src/missing.ts', 'export {};');
+  files.set('/src/other.ts', 'export {};');
+  const repaired = await refresh();
+  assert.ok(repaired.observedImporters?.includes(b));
+  assert.deepEqual(repaired.issues, []);
+
+  files.set(shared, original);
+  const dropped = await refresh();
+  assert.deepEqual(dropped.observedImporters, [a, shared]);
+  assert.ok(repaired.observedImporters?.includes(b));
+  assert.equal(opened.issues.length, 2);
+});
+
 test('verified project edges, indexed facts and enrichment survive scope and template edits', async (t) => {
   const index = t.mock.method(RegistrationIndex.prototype, 'refresh');
   const collect = t.mock.method(ComponentCollector.prototype, 'collectClass');
