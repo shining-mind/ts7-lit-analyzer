@@ -1181,8 +1181,17 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         : {}),
       issues: state.graph.unresolvedModules.map(unresolvedModuleIssue),
     });
-    if (state.recovery.artifacts.observations.size)
+    if (this.context.supplied) {
+      // Only the scoped graph contributes unresolved imports. Enrichment keeps that graph.
+      result.observedImporters =
+        state.result?.observedImporters ??
+        Object.freeze(state.graph.modules.map((module) => module.fileName));
+    }
+
+    if (state.recovery.artifacts.observations.size) {
       result.metadataFiles = state.recovery.artifacts.files();
+    }
+
     return result;
   }
 

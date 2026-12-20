@@ -28,6 +28,8 @@ export interface RegistryView {
   readonly containsOverlays: boolean;
   readonly overlayFiles: readonly string[];
   readonly issues: readonly AnalysisIssue[];
+  /** File identities checked for unresolved imports on a supplied program. */
+  readonly observedImporters?: readonly string[];
   readonly moduleResolutionFallbackCount?: number;
   components(): readonly WebComponentRecord[];
   byTagName(tagName: string): WebComponentRecord | undefined;
@@ -55,6 +57,9 @@ export function createRegistryView(result: DiscoveryResult): RegistryView {
     containsOverlays: result.containsOverlays,
     overlayFiles: result.overlayFiles,
     issues: result.issues,
+    ...(result.observedImporters && {
+      observedImporters: result.observedImporters,
+    }),
     ...(result.moduleResolutionFallbackCount !== undefined
       ? {moduleResolutionFallbackCount: result.moduleResolutionFallbackCount}
       : {}),

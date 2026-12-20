@@ -258,11 +258,13 @@ suite('Canonical server analysis', () => {
       const registry = view();
       const current = {
         ...registry,
+        observedImporters: [first.fileName],
         issues: specifier
           ? [
               {
                 code: 'unresolved-module',
                 moduleSpecifier: specifier,
+                fileName: first.fileName,
                 message: 'Missing import',
               },
             ]
@@ -367,6 +369,103 @@ suite('Canonical server analysis', () => {
       await runtime.release();
       output.dispose();
     }
+  });
+
+  test('only accepted scope reductions drop both histories across scheduled and interactive work', async () => {
+    const {analysis, run, doc, documents, events, replace, acceptance} =
+      fixture();
+    const {runtime} = run;
+    const other = {
+      ...doc,
+      fileName: lib,
+      uri: 'file:///lib/count.ts',
+      lifetime: Symbol(),
+    };
+    const gap = {code: 'unsupported', message: 'Uncertain markup'};
+    const missing = {
+      code: 'unresolved-module',
+      fileName: lib,
+      message: 'Missing import',
+    };
+    const expected = ['discovery.incomplete', 'analysis.incomplete'];
+    let controller: AbortController;
+    let interrupt: (() => void) | undefined;
+
+    function snapshot(open: boolean, generation: number) {
+      const current = {
+        ...view(generation),
+        issues: open ? [missing] : [],
+        observedImporters: open ? [app, lib] : [app],
+      };
+      const next = candidate();
+      const analyze = next.templates.analyzeFile;
+      next.current = () => current;
+      next.templates.analyzeFile = async (file) => {
+        interrupt?.();
+        return {
+          ...(await analyze(file)),
+          generation,
+          issues: file === lib ? [gap] : [],
+        };
+      };
+
+      return next;
+    }
+
+    async function publish(open: boolean) {
+      controller = new AbortController();
+      if (open) {
+        runtime.openFiles.add(other.uri);
+        documents.splice(1, 1, other);
+      } else {
+        runtime.openFiles.delete(other.uri);
+        documents.splice(1);
+      }
+
+      replace(async () => snapshot(open, 1));
+      await analysis.execute({
+        ...run,
+        controller,
+        revision: ++runtime.revision,
+        versions: acceptance.captureVersions(),
+      });
+    }
+
+    await publish(true);
+    assert.deepEqual(events.splice(0), expected);
+    const original = runtime.coverage;
+    interrupt = () => controller.abort();
+    await assert.rejects(publish(false), {name: 'AbortError'});
+    assert.equal(runtime.coverage, original);
+    interrupt = () => {
+      throw new Error('failed check');
+    };
+    await assert.rejects(publish(false), /failed check/);
+    assert.equal(runtime.coverage, original);
+    interrupt = () => {
+      runtime.revision++;
+    };
+    await publish(false);
+    assert.equal(runtime.coverage, original);
+    interrupt = undefined;
+    await publish(true);
+    assert.deepEqual(events, []);
+    await publish(false);
+    assert.equal(runtime.coverage?.analysis.size, 0);
+    assert.equal(runtime.coverage?.discovery.size, 0);
+    assert.deepEqual(events, []);
+
+    await publish(true);
+    assert.deepEqual(events.splice(0), expected);
+    await analysis.feature(runtime, run.controller.signal, async (project) => {
+      const enriched = snapshot(true, 2);
+      project.current = enriched.current;
+      project.templates.analyzeFile = enriched.templates.analyzeFile;
+      return 'feature';
+    });
+    assert.equal(runtime.view?.generation, 2);
+    assert.deepEqual(events, []);
+    await runtime.release();
   });
 
   test('an interactive refresh shares coverage history until full release', async () => {

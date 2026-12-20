@@ -232,7 +232,7 @@ export class ServerAnalysis {
       this.logger,
       runtime.association.key,
       runtime.coverage,
-      view.issues,
+      view,
       results
     );
     return outcome.status;

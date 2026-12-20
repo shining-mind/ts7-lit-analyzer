@@ -184,6 +184,8 @@ export interface WebComponentRecord {
 }
 
 export interface DiscoveryResult {
+  /** Supplied programs include all scoped modules checked for unresolved imports. */
+  observedImporters?: readonly string[];
   metadataFiles?: readonly string[];
   project: ProjectIdentity;
   snapshotId: string;

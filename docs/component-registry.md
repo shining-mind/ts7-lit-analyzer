@@ -89,6 +89,8 @@ To keep the same logical project, call `await connection.refreshProject(project,
 
 Refresh and enrichment share one queue. A successful refresh replaces the program and view together, advances the generation and retains eligible records. Rejection before commit leaves the previous pair active. Readers already in progress keep their lease until they finish, but cannot publish obsolete checks. The host still needs to reject stale diagnostics and run all open consumers against the final generation. Closing an individual file removes it from the next template scope. Its declarations can remain in the project index.
 
+For a server-backed view, `observedImporters` lists the scoped modules checked for unresolved imports, including reachable dependencies and files with no remaining import errors. A closed file remains in this list if another consumer still imports it. The list belongs to the same generation as `issues` and survives enrichment of that graph. It is optional on general registry views. Without it, an empty issue list alone cannot confirm that a previous importer was checked again.
+
 The CLI continues to use `createRegistrySession` and its own spawned context. Standalone CEM discovery retains independent ownership. Neither path requires the editor or native-preview.
 
 ## Key entities
