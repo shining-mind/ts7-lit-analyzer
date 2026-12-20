@@ -1,3 +1,4 @@
+import {declarationLeaves} from './declaration-leaves.js';
 import {Recovery} from '../recovery/recovery.js';
 import {randomUUID} from 'node:crypto';
 import {suppliedSourceNames, type ProjectContext} from './project-context.js';
@@ -149,7 +150,12 @@ export class SnapshotFactory {
           fileExists: (name) =>
             this.configuration.fileExists(name, options.overlays),
           reload: (roots, base) =>
-            this.createProgramSnapshot(roots, options.overlays, base),
+            this.createProgramSnapshot(
+              roots,
+              options.overlays,
+              base,
+              initial.leaves
+            ),
           previous: {
             graph: snapshot.indexGraph ?? snapshot.graph,
             changedFiles,
@@ -177,7 +183,12 @@ export class SnapshotFactory {
         fileExists: (fileName) =>
           this.configuration.fileExists(fileName, options.overlays),
         reload: (rootFiles, base) =>
-          this.createProgramSnapshot(rootFiles, options.overlays, base),
+          this.createProgramSnapshot(
+            rootFiles,
+            options.overlays,
+            base,
+            initial.leaves
+          ),
         ...(options.previous
           ? {
               previous: {
@@ -223,7 +234,7 @@ export class SnapshotFactory {
             programFiles?.has(path) ?? this.configuration.isVirtualFile(path),
           programFiles,
           retire: (snapshot) => this.context.retireTemporary(snapshot),
-          initial: {snapshot: built.snapshot, project: built.project},
+          initial: built,
           rootFiles: options.indexGraphRoots,
           initialProgramRoots: [...indexProgramRoots],
           ...(options.retainProgramRoots
@@ -235,7 +246,12 @@ export class SnapshotFactory {
           fileExists: (fileName) =>
             this.configuration.fileExists(fileName, options.overlays),
           reload: (rootFiles, base) =>
-            this.createProgramSnapshot(rootFiles, options.overlays, base),
+            this.createProgramSnapshot(
+              rootFiles,
+              options.overlays,
+              base,
+              initial.leaves
+            ),
           previous: indexPrevious,
         });
         current = projectBuilt;
@@ -317,10 +333,13 @@ export class SnapshotFactory {
   private async createProgramSnapshot(
     rootFiles: readonly string[],
     overlays: ReadonlyMap<string, string>,
-    base?: ProjectSnapshot
+    base?: ProjectSnapshot,
+    leaves: ReadonlyMap<string, string> = declarationLeaves(
+      overlays.size ? [] : this.configuration.declarationCandidates
+    )
   ): Promise<ProjectSnapshot> {
     const params = {
-      fileSystem: this.configuration.createFileSystem(overlays),
+      fileSystem: this.configuration.createFileSystem(overlays, leaves),
       createPrograms: [
         {
           rootFiles,
@@ -335,6 +354,6 @@ export class SnapshotFactory {
       await snapshot.dispose();
       throw new Error('TypeScript did not create the discovery program.');
     }
-    return {snapshot, project: program.getProject()};
+    return {snapshot, project: program.getProject(), leaves};
   }
 }

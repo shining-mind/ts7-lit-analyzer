@@ -45,12 +45,40 @@ export async function collectFrameworkMetadata(
   strategies: readonly FrameworkStrategy[] = builtInFrameworkStrategies,
   depth: 'index' | 'full' = 'full'
 ): Promise<ComponentFrameworkFragment[]> {
+  // A class that looks inert in isolation may inherit HTMLElement via a
+  // merged interface or module augmentation. Re-run ordinary classification
+  // if another file registers a declaration from a screened input.
+  const {screening, ...ordinary} = context;
+  let externalTarget = false;
+  const scan = screening
+    ? {
+        ...ordinary,
+        registrationTarget(file: SourceFile) {
+          if (screening.files.has(file.fileName)) externalTarget = true;
+        },
+      }
+    : context;
   const fragments = new Map<string, ComponentFrameworkFragment>();
   for (const strategy of strategies) {
     const collected =
       depth === 'index'
-        ? await strategy.index(context)
-        : await strategy.collect(context);
+        ? await strategy.index(scan)
+        : await strategy.collect(scan);
+    if (
+      screening &&
+      (externalTarget ||
+        collected.some((f) => screening.files.has(f.declaration.fileName)))
+    ) {
+      // Registration order breaks ties between duplicate tag names.
+      const all = await mapInBatches(screening.all, 64, (name) =>
+        context.program.getSourceFile(name)
+      );
+      return collectFrameworkMetadata(
+        {...ordinary, sourceFiles: all.filter((file) => file !== undefined)},
+        strategies,
+        depth
+      );
+    }
     for (const fragment of collected) {
       const existing = fragments.get(fragment.declaration.id);
       if (existing) {

@@ -43,6 +43,7 @@ import {
 import {resolveConfigurations} from '../strategies/member-configuration.js';
 
 export interface MetadataContext {
+  screening?: {files: ReadonlySet<string>; all: readonly string[]};
   recovery?: import('../recovery/recovery.js').Recovery;
   program: Program;
   checker: Checker;
@@ -65,6 +66,10 @@ export async function createMetadataContext(
     ...rootFiles,
     ...graph.modules.map((module) => module.fileName),
   ]);
+  const all = [...fileNames];
+  const screenedFiles = new Set<string>();
+  for (const name of graph.leaves ?? [])
+    if (fileNames.delete(name)) screenedFiles.add(name);
   const files = await mapInBatches([...fileNames], 64, (name) =>
     program.getSourceFile(name)
   );
@@ -74,6 +79,7 @@ export async function createMetadataContext(
     program,
     checker: program.getProject().checker,
     sourceFiles,
+    ...(screenedFiles.size ? {screening: {files: screenedFiles, all}} : {}),
     ...options,
   };
 }

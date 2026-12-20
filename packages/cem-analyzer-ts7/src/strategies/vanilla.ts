@@ -155,6 +155,7 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
 
     for (const registration of registrations) {
       if (!registration) continue;
+      context.registrationTarget?.(registration.declaration.getSourceFile());
       const fragment = getOrCreateFragment(fragments, registration.declaration);
       addUnique(fragment.registrations, registration.evidence);
       addUnique(fragment.evidence, {
@@ -188,6 +189,7 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
     for (const target of targets) {
       if (!target) continue;
       const {declaration, member, tagName} = target;
+      context.registrationTarget?.(declaration.getSourceFile());
       const fragment = getOrCreateFragment(fragments, declaration);
       const {fileName} = member.getSourceFile();
       const range = sourceRange(member);

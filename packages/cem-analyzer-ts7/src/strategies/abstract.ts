@@ -90,6 +90,8 @@ export interface ComponentFrameworkFragment {
 }
 
 export interface FrameworkStrategyContext {
+  screening?: {files: ReadonlySet<string>; all: readonly string[]};
+  registrationTarget?: (file: SourceFile) => void;
   supplementary?: boolean;
   recovery?: import('../recovery/recovery.js').Recovery;
   program: Program;

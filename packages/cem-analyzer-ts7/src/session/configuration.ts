@@ -29,6 +29,7 @@ export class SessionConfiguration {
   }
   private readonly files = new Map<string, string>();
   private rootFiles: string[] = [];
+  private dependencies: string[] = [];
   private compilerOptions: RawCompilerOptions = {};
   private projectReferences: CreateProgramOptions['projectReferences'];
 
@@ -106,10 +107,16 @@ export class SessionConfiguration {
     );
   }
 
+  get declarationCandidates(): readonly string[] {
+    return this.dependencies;
+  }
+
   createFileSystem(
-    overlays: ReadonlyMap<string, string>
+    overlays: ReadonlyMap<string, string>,
+    declarations?: ReadonlyMap<string, string>
   ): ReturnType<typeof createFileSystemLayer> {
-    const files = new Map(this.files);
+    const files = new Map(declarations);
+    for (const [fileName, text] of this.files) files.set(fileName, text);
     for (const [fileName, text] of overlays) {
       files.set(fileName, text);
     }
@@ -140,6 +147,16 @@ export class SessionConfiguration {
         project.parsedCommandLine.options as RawCompilerOptions
       );
       this.projectReferences = project.parsedCommandLine.projectReferences;
+      if (
+        this.options.eagerness === 'lazy' &&
+        !this.projectReferences?.length &&
+        !this.files.size &&
+        !this.options.symlinks
+      ) {
+        this.dependencies = (await project.program.getSourceFileNames()).filter(
+          (file) => file.includes('/node_modules/') && file.endsWith('.d.ts')
+        );
+      }
     } finally {
       await snapshot.dispose();
     }

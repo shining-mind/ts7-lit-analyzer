@@ -317,6 +317,9 @@ export function compareCli(runs) {
           typescript: requireLegacy('typescript').version,
         },
         helperCount: helpers.length,
+        oneImportMemory: cliTrial('configured', 'memory', {
+          cwd: projects.OneImport,
+        }),
         ts7: Object.fromEntries(
           Object.entries(projects).map(([name, cwd]) => [
             name,

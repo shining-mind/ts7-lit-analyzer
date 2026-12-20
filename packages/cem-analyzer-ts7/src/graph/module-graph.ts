@@ -64,6 +64,7 @@ export interface UnresolvedModule {
 }
 
 export interface ModuleGraph {
+  leaves?: ReadonlySet<string> | undefined;
   rootFiles: string[];
   modules: ModuleRecord[];
   unresolvedModules: UnresolvedModule[];
@@ -71,6 +72,7 @@ export interface ModuleGraph {
 }
 
 export interface ProjectSnapshot {
+  leaves?: ReadonlyMap<string, string> | undefined;
   snapshot: Snapshot;
   project: Project;
 }
@@ -156,6 +158,7 @@ export async function buildModuleGraph(
     const modules = new Map<string, ModuleRecord>();
     const packageHints = new Map<string, PackageHint>();
     let programRootCount = includedRoots.size;
+    let available: Set<string> | undefined;
     const queued = new Set(rootFiles);
     let moduleResolutionFallbackCount = 0;
     let pending = [...rootFiles];
@@ -178,22 +181,45 @@ export async function buildModuleGraph(
         fresh.length &&
         includedRoots.size !== programRootCount
       ) {
-        const next = await options.reload([...includedRoots], current);
-        await retire(current.snapshot);
-        current = next;
-        programRootCount = includedRoots.size;
+        // Reinstalling a large declaration layer on every BFS step can cost
+        // more than decoding its AST. Defer root promotion for known members
+        // until a missing input needs it or the final program is requested.
+        if (current.leaves?.size) {
+          available ??= new Set(
+            await current.project.program.getSourceFileNames()
+          );
+        }
+        if (!available || fresh.some((file) => !available?.has(file))) {
+          const next = await options.reload([...includedRoots], current);
+          await retire(current.snapshot);
+          current = next;
+          available = undefined;
+          programRootCount = includedRoots.size;
+        }
       }
 
       const sources = await mapInBatches(fresh, 64, async (fileName) => {
+        if (current.leaves?.has(fileName)) {
+          return {
+            fileName,
+            sourceFile: undefined,
+            dependencies: [] as ModuleDependency[],
+          };
+        }
         const sourceFile =
           await current.project.program.getSourceFile(fileName);
         if (!sourceFile)
           throw new Error(`Semantic root was not included: ${fileName}`);
-        return {sourceFile, dependencies: [] as ModuleDependency[]};
+        return {
+          fileName: sourceFile.fileName,
+          sourceFile,
+          dependencies: [] as ModuleDependency[],
+        };
       });
 
       const lookups = sources.flatMap((source) => {
-        const {fileName} = source.sourceFile;
+        if (!source.sourceFile) return [];
+        const {fileName, sourceFile, dependencies} = source;
         const previous =
           options.verifyResolutions && !changedFiles.has(fileName)
             ? previousModules.get(fileName)
@@ -202,7 +228,8 @@ export async function buildModuleGraph(
           ? verifiedSpecifiers(source.sourceFile, previous)
           : getModuleSpecifiers(source.sourceFile);
 
-        return specifiers.map((specifier) => ({source, specifier}));
+        const input = {sourceFile, dependencies};
+        return specifiers.map((specifier) => ({source: input, specifier}));
       });
 
       // The resolver is directory-based. Only coalesce identical inputs
@@ -328,7 +355,7 @@ export async function buildModuleGraph(
       for (const fileName of pending) {
         const previous = previousModules.get(fileName);
         if (fresh[cursor] === fileName) {
-          const {sourceFile, dependencies} = sources[cursor++];
+          const {fileName: canonical, dependencies} = sources[cursor++];
           const hint =
             packageHints.get(fileName) ??
             (options.programFiles ? undefined : previous);
@@ -336,7 +363,7 @@ export async function buildModuleGraph(
           // metadata. Reachability and provenance always belong to this graph.
           const prior = previous?.dependencies;
           modules.set(fileName, {
-            fileName: sourceFile.fileName,
+            fileName: canonical,
             ...(hint?.packageName ? {packageName: hint.packageName} : {}),
             ...(hint?.packageVersion
               ? {packageVersion: hint.packageVersion}
@@ -413,9 +440,21 @@ export async function buildModuleGraph(
       current = next;
     }
 
+    if (current.leaves?.size) {
+      const names = new Set<string>(
+        await current.project.program.getSourceFileNames()
+      );
+      for (const name of current.leaves.keys()) {
+        if (modules.has(name) && !names.has(name))
+          throw new Error(`Semantic root was not included: ${name}`);
+      }
+    }
     return {
       ...current,
       graph: {
+        ...(current.leaves?.size
+          ? {leaves: new Set(current.leaves.keys())}
+          : {}),
         rootFiles,
         modules: [...modules.values()],
         unresolvedModules: [...modules.values()].flatMap((module) =>

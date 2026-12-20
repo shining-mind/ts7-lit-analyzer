@@ -336,3 +336,20 @@ The project SHALL measure tag and event completion after edits separately from u
 - **THEN** correct completion results, cold and unchanged controls, median, p95 and variability are observable
 - **AND** separate instrumentation reports index work, resolution checks, class collection, record identity, supplemental parses, source transfers by kind and client traffic
 - **AND** identical series on 9ee2690 and the candidate demonstrate a repeatable reduction for both tags and events measured from edit to a correct result for the current version, excluding stale or empty answers
+
+### Requirement: Cold discovery work controls
+
+The repository SHALL compare heavy and small configured projects without changing selected CLI diagnostics, ranges, input count or status.
+
+#### Scenario: One selection in projects with different dependency cost
+
+- **WHEN** the same file is checked with and without a heavy import in a separate configured root
+- **THEN** serial trials measure cold latency, source transfers, requests, bytes and materialized nodes separately from memory sampling
+- **AND** repeated base and candidate trials of the 29-root one-import control show fewer transferred source trees, fewer materialized nodes and lower cold median latency while the empty-root control keeps identical selection, diagnostic location, file count and exit code
+- **AND** checker-backed regression tests compare indexing and invalidation with the full traversal
+
+#### Scenario: Editor controls use the real project
+
+- **WHEN** a user opens A then B and edits A in a real Extension Development Host
+- **THEN** a registration in an unopened module remains available and measurements distinguish the first index, successor work and transfers
+- **AND** project references, unsaved edits, stale rejection and current diagnostics remain covered
