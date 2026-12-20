@@ -179,3 +179,10 @@ bootstrap and manifest registrations, standalone names and incomplete coverage. 
 manifest. A field in a declaration alone supplies no ordinary attribute.
 The [research comparison](./research/2026-12-17-declaration-metadata-recovery.md)
 explains the difference from the legacy same-name heuristic.
+
+[Go to Definition through declaration maps](../packages/vscode-extension/README.md#go-to-definition-through-declaration-maps)
+is an editor-only refinement of a canonical definition. The
+[linked-package host scenario](../packages/vscode-extension/fixtures/native-preview/verify-navigation.mjs)
+checks source edits before rebuilding, an alias change with identical emitted
+declarations, artifact removal and CLI diagnostics. The CLI and the core
+continue to use the installed package for binding evidence.

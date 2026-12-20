@@ -10,6 +10,16 @@ The [provider suite](fixtures/native-preview/providers.mjs) verifies that an unc
 
 The editor [checks declaration-backed bindings](../../docs/component-registry.md#declaration-backed-dependencies) against supported installed JavaScript and optional local manifests. F12 targets the declaring field. With unknown conversion, hover labels the backing property type separately and completion omits conversion-dependent values. A saved dependency rebuild refreshes open consumers even if their declarations stay unchanged. Editing an unbuilt source file referenced by a declaration map does not replace installed configuration.
 
+### Go to Definition through declaration maps
+
+F12 follows the trailing `sourceMappingURL` of a `.d.ts`, `.d.mts` or `.d.cts` file. For example, `appearance` and `.variant` can both select `Base.variant` in `src/base.ts`, with the decorator in the full target range. Editing only the decorator before rebuilding keeps this link if the identifier still maps exactly. Moving the field, losing the map or failing to verify the owner keeps the link in `dist/base.d.ts`. An unmapped JSDoc name also keeps its declaration link.
+
+Only external version 3 maps and local JS or TS sources inside a workspace folder or the declaring package are eligible. The extension searches up to 12 parent directories for the nearest package manifest and checks containment after resolving symlinks. Relative and absolute `sourceRoot` values, local file URLs and percent escapes are supported. Inline maps, embedded source text, remote paths and implementation maps are ignored. The bundled `@jridgewell/sourcemap-codec` exposes exact segments, including duplicates and gaps that a nearest-entry lookup could hide.
+
+Each request considers up to 64 targets for mapping and reads up to 32 files and 8 MiB in total. Individual maps are limited to 1 MiB and 100,000 mapping parts including line breaks. Sources are limited to 2 MiB. A failed or over-budget candidate retains its declaration link.
+
+The extension caches up to 128 verified links per current project view. File-backed editor text takes priority over disk. Navigation checks the live document identity and version, resolved path, file identity, size and timestamps again before delivery. A new view replaces the cache. Misses are retried on the next request. Full texts, map decodes and independent TS7 syntax trees are released after the request. Navigation never adds these sources to the consumer program.
+
 ## Setup
 
 1. Install and enable [TypeScript Native Preview](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview). Enable `js/ts.experimental.useTsgo`.

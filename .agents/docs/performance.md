@@ -154,3 +154,22 @@ bytes, parses and `confirmedAlias` in separate counter runs. Compare paired
 changes and median absolute deviations. The declaration-only comparison
 includes extra coverage. These are core API measurements and exclude editor
 startup. Keep local measurements outside Git.
+
+### Declaration map navigation
+
+After `pnpm build`, `pnpm perf:setup` and `pnpm --filter ts7-lit-extension build:test`, run
+`node tests/performance/declaration-maps.mjs --baseline` before the provider change.
+Repeat without `--baseline` on the candidate. Use the same driver, pinned Native
+Preview archive and idle desktop. Each arm opens two consumers sharing a
+linked and a copied dependency. The control installs declarations alone.
+The mapped arm also installs the implementation, original sources and emitted
+declaration maps. Compare each arm with its own previous revision.
+
+Three fresh profiles measure launch to driver, opening to accepted analysis,
+the first F12 in each dependency and repeated requests across both consumers.
+A separate disposable extension counts navigation reads, bytes, decoded maps,
+isolated syntax requests and releases, project opens and TS7 client work.
+Counters are cumulative at cold analysis, after both first requests and after
+the warm series. The driver checks exact origin, target and selection, unchanged
+program membership, one resident project and no repeated reads or parsing.
+Keep local output outside Git.
