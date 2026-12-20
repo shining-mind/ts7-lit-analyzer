@@ -29,6 +29,7 @@ export type TestFile = ITestFile | string;
 const projectsDirectory = fileURLToPath(
   new URL('../../../.test-projects/', import.meta.url)
 );
+mkdirSync(projectsDirectory, {recursive: true});
 const processProjectsDirectory = mkdtempSync(join(projectsDirectory, 'run-'));
 
 export function compileFiles(inputFiles: TestFile[] | TestFile = []): {

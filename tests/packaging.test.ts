@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {
+  link,
+  stat,
+  symlink,
+  readlink,
+  readdir,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {test} from 'node:test';
 
@@ -69,6 +80,7 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   );
   const productionDependencies = {
     commander: cliRequire,
+    'jsonc-parser': cliRequire,
     '@jridgewell/sourcemap-codec': extensionRequire,
     semver: extensionRequire,
     'custom-elements-manifest': discoveryRequire,
@@ -85,11 +97,18 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
       ? dependencyRequire.resolve(`${dependencyName}/package.json`)
       : findPackageManifest(dependencyRequire.resolve(dependencyName));
     const output = execFileSync(
-      'pnpm',
-      ['pack', '--pack-destination', archiveDirectory],
+      'npm',
+      [
+        'pack',
+        '--offline',
+        '--ignore-scripts',
+        '--silent',
+        '--pack-destination',
+        archiveDirectory,
+      ],
       {cwd: dirname(dependencyManifest), encoding: 'utf8'}
     );
-    archives.push(output.trim().split('\n').at(-1)!);
+    archives.push(join(archiveDirectory, output.trim().split('\n').at(-1)!));
   }
 
   execFileSync(
@@ -457,6 +476,227 @@ customElements.define('packed-element', PackedElement);`,
     /invalid\.ts:3:19–3:24.*no-incompatible-type-binding/
   );
   assert.match(invalid.stdout, /Checked 1 file\. 1 error/);
+  const root = consumerDirectory;
+  const config = join(root, 'tsconfig.json');
+  const shared = join(root, 'shared.json');
+  const older = join(root, 'older.json');
+  const dataFile = join(root, 'names.json');
+  const first = join(root, 'a.ts');
+  const last = join(root, 'z.ts');
+  const pluginDir = join(root, 'node_modules', 'inert-plugin');
+  await mkdir(pluginDir);
+  await writeFile(
+    join(pluginDir, 'index.js'),
+    "require('node:fs').writeFileSync(__dirname+'/loaded','loaded');"
+  );
+  const options = {
+    name: 'ts7-lit-analyzer',
+    htmlTemplateTags: ['view'],
+    customHtmlData: './names.json',
+    rules: {'no-incompatible-type-binding': 'warn'},
+  };
+  await writeFile(
+    older,
+    JSON.stringify({
+      compilerOptions: {plugins: [{name: 'ts7-lit-analyzer', disable: true}]},
+    })
+  );
+  await writeFile(
+    shared,
+    '// inherited\n' +
+      JSON.stringify({
+        extends: './older',
+        compilerOptions: {plugins: [{name: 'inert-plugin'}, options]},
+      })
+  );
+  await writeFile(
+    config,
+    JSON.stringify({extends: './shared', include: ['*.ts']})
+  );
+  await writeFile(
+    dataFile,
+    JSON.stringify({
+      version: 1.1,
+      tags: [
+        {
+          name: 'button',
+          attributes: [{name: 'tone', values: [{name: 'dark'}]}],
+        },
+      ],
+    })
+  );
+  const source = prelude + '\r\nview`🙂<button tone="other"></button>`;';
+  await writeFile(first, source);
+  await writeFile(last, source);
+  const args = [
+    '--max-warnings',
+    '0',
+    '--fail-fast',
+    '--fail-on-incomplete',
+    '--format',
+    'list',
+    'a.ts',
+    'z.ts',
+  ];
+  const direct = await corePackage.createRegistrySession({
+    mode: 'consumer',
+    eagerness: 'lazy',
+    configFileName: config,
+    currentDirectory: root,
+  });
+  try {
+    const result = await corePackage
+      .createTemplateAnalysisSession(direct, {
+        htmlTemplateTags: options.htmlTemplateTags,
+        rules: options.rules,
+        htmlData: [
+          {tag: 'button', attributes: [{name: 'tone', values: ['dark']}]},
+        ],
+      })
+      .analyzeFile(first);
+    assert.deepEqual(result.issues, []);
+    assert.equal(result.diagnostics.length, 1);
+    const diagnostic = result.diagnostics[0];
+    assert.equal(diagnostic.source, 'no-incompatible-type-binding');
+    assert.equal(diagnostic.severity, 'warning');
+    assert.equal(diagnostic.range.start, source.indexOf('tone'));
+    const check = runCli(...args, '--no-color');
+    assert.equal(check.status, 1);
+    assert.ok(check.stdout.includes(diagnostic.message));
+    assert.match(
+      check.stdout,
+      /a.ts:3:16–3:20.*warning.*no-incompatible-type-binding/
+    );
+    assert.match(check.stdout, /Checked 1 of 2/);
+    const out = join(root, 'ci.txt');
+    await writeFile(out, 'old');
+    const saved = runCli(...args, '--out-file', out);
+    assert.equal(saved.stdout, '');
+    assert.equal(saved.status, 1);
+    assert.equal(await readFile(out, 'utf8'), check.stdout);
+  } finally {
+    await direct.dispose();
+  }
+  const nested = join(root, 'nested');
+  await mkdir(nested);
+  const runNested = (argv: string[], preload: string[] = []) =>
+    spawnSync(process.execPath, [...preload, bin, '--project', '..', ...argv], {
+      cwd: nested,
+      encoding: 'utf8',
+    });
+  const nestedReport = runNested(['../a.ts', '--no-color', '--format', 'list']);
+  assert.equal(nestedReport.status, 0, nestedReport.stderr);
+  assert.match(
+    nestedReport.stdout,
+    /\.\.\/a.ts:3:16–3:20.*warning.*no-incompatible-type-binding/
+  );
+  assert.equal(existsSync(join(pluginDir, 'loaded')), false);
+  const ci = [
+    '../a.ts',
+    '--max-warnings',
+    '0',
+    '--quiet',
+    '--out-file',
+    'result.md',
+    '--format',
+    'markdown',
+    '--debug',
+  ];
+  const result = runNested(ci);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /profile default/);
+  const saved = await readFile(join(nested, 'result.md'), 'utf8');
+  assert.match(saved, /--max-warnings 0/);
+  assert.match(saved, /0 errors. 1 warning/);
+  assert.doesNotMatch(saved, /debug|no-incompatible-type-binding/);
+  await writeFile(
+    join(root, 'issue.ts'),
+    prelude + '\nview`<div>${missing}</div>`;'
+  );
+  for (const enforce of [false, true]) {
+    const gap = runNested([
+      '../issue.ts',
+      ...(enforce ? ['--fail-on-incomplete'] : []),
+    ]);
+    assert.equal(gap.status, enforce ? 1 : 0, gap.stderr);
+    assert.match(gap.stdout, /binding-type-unavailable/);
+    assert.match(gap.stdout, /1 issue/);
+  }
+  const injection = join(nested, 'fail-replace.mjs');
+  await writeFile(
+    injection,
+    "import fs from 'node:fs/promises';import {syncBuiltinESMExports} from 'node:module';fs.rename=async()=>{throw new Error('injected rename failure')};syncBuiltinESMExports();"
+  );
+  const rejected = runNested(ci, ['--import', injection]);
+  assert.equal(rejected.status, 2, rejected.stderr);
+  assert.match(rejected.stderr, /injected rename failure/);
+  assert.equal(rejected.stdout, '');
+  assert.equal(await readFile(join(nested, 'result.md'), 'utf8'), saved);
+  assert.equal(
+    (await readdir(nested)).some((name) => name.startsWith('.lit-')),
+    false
+  );
+  const original = await readFile(shared);
+  await writeFile(
+    shared,
+    JSON.stringify({
+      compilerOptions: {plugins: [{...options, skipCssChecks: true}]},
+    })
+  );
+  const unsupported = runNested(ci);
+  assert.equal(unsupported.status, 2);
+  assert.match(unsupported.stderr, /skipCssChecks/);
+  assert.equal(unsupported.stdout, '');
+  assert.equal(await readFile(join(nested, 'result.md'), 'utf8'), saved);
+  await writeFile(shared, original);
+  const parentLink = join(temporaryDirectory, 'linked');
+  await symlink(root, parentLink, 'dir');
+  for (const file of [first, last, config, shared, older, dataFile]) {
+    const bytes = await readFile(file);
+    const hard = file + '.hard';
+    const soft = file + '.link';
+    await link(file, hard);
+    await symlink(file, soft);
+    for (const output of [
+      file,
+      './node_modules/../' + basename(file),
+      soft,
+      hard,
+      join(parentLink, basename(file)),
+    ]) {
+      const rejected = spawnSync(
+        process.execPath,
+        [
+          bin,
+          ...args,
+          '--rules.no-incompatible-type-binding=error',
+          '--out-file',
+          output,
+        ],
+        {cwd: root, encoding: 'utf8'}
+      );
+      assert.equal(rejected.status, 2, rejected.stderr);
+      assert.equal(rejected.stdout, '');
+      assert.match(rejected.stderr, /--out-file.*conflicts/);
+      assert.deepEqual(await readFile(file), bytes);
+      assert.equal(await readlink(soft), file);
+      assert.equal((await stat(hard)).ino, (await stat(file)).ino);
+    }
+  }
+  assert.equal(
+    (await readdir(root)).some((path) => path.startsWith('.lit-')),
+    false
+  );
+  await writeFile(config, '{"include":["*.ts"]}');
+  assert.equal(runCli('valid.ts').stdout, valid.stdout);
+  assert.equal(runCli('invalid.ts', '--no-color').stdout, invalid.stdout);
+  for (const flag of ['--version', '--help'])
+    assert.equal(
+      spawnSync(process.execPath, [bin, flag], {cwd: temporaryDirectory})
+        .status,
+      0
+    );
 });
 
 function findPackageManifest(entryPoint: string): string {

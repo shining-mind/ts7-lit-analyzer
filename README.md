@@ -24,7 +24,7 @@ The `analyzer-core` package implements a tested, host-independent component regi
 
 The [VS Code extension](packages/vscode-extension/README.md) connects to TypeScript Native Preview and uses the selected SDK (minimum `7.1.0-beta`). It highlights HTML and CSS templates, publishes binding diagnostics and provides markup completion, hover and definition. The [development host tests](docs/research/2026-12-13-native-preview.md) verify unsaved component edits, save-driven analysis, server restart and recovery. The extension rejects stale results. A cancelled request can still run on the native server. The [installed VSIX test](packages/vscode-extension/README.md#build-and-verify-the-installed-vsix) verifies syntax scopes, diagnostics and provider results in isolated profiles.
 
-The CLI and VS Code use the default [core rule policy](packages/analyzer-core/README.md#rule-policy). Both show warnings and errors. See [#26](https://github.com/shining-mind/ts7-lit-analyzer/issues/26) for cross-host evidence, limitations and preliminary performance budgets.
+Without CLI overrides or configured settings, the CLI and VS Code use the default [core rule policy](packages/analyzer-core/README.md#rule-policy). Both show warnings and errors. See [#26](https://github.com/shining-mind/ts7-lit-analyzer/issues/26) for cross-host evidence, limitations and preliminary performance budgets.
 
 See [architecture](docs/architecture.md) for the architecture, milestones, testing strategy and open questions. Remaining package names, copyright ownership and contribution process are pending maintainer decisions.
 
@@ -55,17 +55,17 @@ Checked 1 file. 1 error.
 
 The default `code` format marks the source span. Use `--format list` for compact output, `--format markdown` for tables, `--no-color` to disable terminal styling and `--version` for the installed version.
 
-Directory scans include project-owned JS and TS sources, including JSX, TSX, CommonJS and ES module extensions. They include dotfiles and hidden directories but skip `node_modules` and version control directories. Explicit glob patterns follow Node.js matching rules. Declaration files and dependency sources can supply component types. Selecting either explicitly as a template input fails the run. Overlapping inputs are checked once. The CLI submits the selected files in sorted order as one project batch. Imported, unselected sources can provide metadata without contributing template findings or increasing the checked file count. A failed batch emits no partial report.
+Directory scans include project-owned JS and TS sources, including JSX, TSX, CommonJS and ES module extensions. They include dotfiles and hidden directories but skip `node_modules` and version control directories. Explicit glob patterns follow Node.js matching rules. Declaration files and dependency sources can supply component types. Selecting either explicitly as a template input fails the run. Overlapping inputs are checked once. By default, the CLI submits the selected files in sorted order as one project batch. Imported, unselected sources can provide metadata without contributing template findings or increasing the checked file count. A failed batch emits no partial report.
 
 | Exit | Meaning                                                                                                                                              |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Analysis finished without error diagnostics.                                                                                                         |
-| `1`  | Analysis finished and found binding errors.                                                                                                          |
+| `0`  | Analysis stayed within policy or was explicitly disabled without coverage enforcement.                                                               |
+| `1`  | Errors, exceeded warning budget or requested failure on incomplete or disabled analysis.                                                             |
 | `2`  | The command failed, for example due to invalid arguments, an unmatched glob, an empty selection, a project TS7 could not open or a provider failure. |
 
 For declaration-backed dependencies, the CLI uses the [same metadata evidence](docs/component-registry.md#declaration-backed-dependencies) as the editor. A confirmed name can lack a usable inbound converter. Such checks appear under incomplete coverage. They do not add dependency templates to the selection or suppress independent errors.
 
-Completed reports go to stdout. **Incomplete coverage** lists checks the core could not perform, including unresolved expression types, separately from errors and warnings. Warning-only runs exit 0. These issues can occur even with exit 0. Invocation and execution failures go to stderr. See [CLI parity](docs/parity.md#cli-compatibility) for differences from the legacy analyzer.
+See the [CLI migration guide](packages/analyzer-cli/README.md) for tsconfig settings, custom HTML data and CI policies. Completed reports go to stdout unless redirected with `--out-file`. **Incomplete coverage** lists checks the core could not perform, including unresolved expression types, separately from errors and warnings. Warning-only runs exit 0 by default. These issues can occur even with exit 0. Invocation and execution failures go to stderr. See [CLI parity](docs/parity.md#cli-compatibility) for differences from the legacy analyzer.
 
 ## Development
 
