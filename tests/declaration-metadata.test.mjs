@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict';
+import {
+  appearances,
+  buttonExample,
+  installBundledMixin,
+  thumbnailExample,
+} from './fixtures/bundled-mixin.mjs';
+import {
+  actionExample,
+  actionAttributes,
+  actionVariants,
+  mapsExample,
+  installInheritedStatics,
+} from './fixtures/inherited-statics.mjs';
 import {test} from 'node:test';
 import {SourceMap} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {
+  mkdir,
   mkdtemp,
   readFile,
   realpath,
@@ -16,6 +30,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {
   base,
+  bundleBase,
   fixture,
   sampleManifest,
   separateBase,
@@ -94,6 +109,288 @@ async function setup(t, options = {}) {
 function names(record) {
   return record.declaration.attributes.map((a) => a.name);
 }
+
+for (const mode of modes) {
+  test(
+    mode + ' bundled Boolean bindings follow the installed declaring base',
+    async (t) => {
+      const {app, pkg, dist, check, file, cli} = await setup(t, {
+        installed: true,
+        manifest: true,
+        baseSource: base.replace(
+          "plain = '';",
+          [
+            '@property({type: Boolean}) arrow = false;',
+            '@property({type: Boolean}) modeless = false;',
+          ].join('\n')
+        ),
+      });
+      const {js, declaration, manifest} = await separateBase(
+        pkg,
+        join(app, '../node_modules')
+      );
+      await rm(manifest);
+      await rm(join(pkg, 'custom-elements.json'));
+      const helper = await bundleBase(js);
+      const cards = join(dist, 'cards.js');
+      await writeFile(
+        cards,
+        (await readFile(cards, 'utf8')).replace(
+          /export class Direct extends Base \{\s*\}/,
+          'var _Direct; var Direct = (_Direct = class Direct extends Base {}, _Direct.styles = [Base.styles], _Direct); export {Direct};'
+        )
+      );
+      assert.match(await readFile(cards, 'utf8'), /_Direct\.styles/);
+      const text = [
+        "import {html} from 'lit';",
+        "import {Direct} from 'metadata-kit/cards';",
+        'export const element = Direct;',
+        'html`<x-direct ?a></x-direct><x-direct a></x-direct>',
+        '<x-direct ?arrow=${true} ?m></x-direct><x-direct .modeless=${false}></x-direct>',
+        '<x-direct appearance="bad"></x-direct>`;',
+      ].join('\n');
+      await writeFile(file, text);
+      const original = await readFile(js, 'utf8');
+      const helperText = await readFile(helper, 'utf8');
+      async function verify({record, session}, available) {
+        const offered = async (marker) => {
+          const items = await session.complete(
+            file,
+            text.indexOf(marker) + marker.length
+          );
+          return items
+            .map(({label}) => label)
+            .filter((name) =>
+              ['arrow', 'modeless', 'pending', 'hiddenvalue'].includes(name)
+            );
+        };
+        assert.deepEqual(
+          await offered(' ?a'),
+          available ? ['arrow', 'modeless'] : []
+        );
+        assert.deepEqual(
+          await offered('x-direct a'),
+          available ? ['arrow', 'modeless'] : []
+        );
+        assert.deepEqual(await offered(' ?m'), available ? ['modeless'] : []);
+        const pos = text.indexOf('?arrow=') + 2;
+        assert.equal(!!(await session.hover(file, pos)), available);
+        assert.equal(
+          (await session.definition(file, pos))?.target.fileName,
+          available ? declaration : undefined
+        );
+        assert.equal(
+          (await session.definition(file, text.indexOf('.modeless') + 2)).target
+            .fileName,
+          declaration
+        );
+        assert.equal(names(record).includes('arrow'), available);
+        if (available) {
+          assert.deepEqual(
+            record.bindingEvidence
+              .filter((b) => b.status === 'disabled')
+              .map((b) => b.memberName)
+              .sort(),
+            ['hiddenValue', 'pending']
+          );
+        }
+      }
+      let denied = false;
+      await check(
+        mode,
+        async (context) => {
+          await verify(context, true);
+          async function refresh(available) {
+            await context.registry.update([]);
+            const next = await context.analyze();
+            assert.equal(
+              !!(
+                next.record.analysis.incomplete & AnalysisCapability.attributes
+              ),
+              !available
+            );
+            await verify({...context, ...next}, available);
+            await check(mode, (fresh) => verify(fresh, available), {allowRead});
+          }
+          await writeFile(
+            helper,
+            helperText.replace('return c > 3', 'return c > 4')
+          );
+          await refresh(false);
+          await writeFile(helper, helperText);
+          await refresh(true);
+          denied = true;
+          await refresh(false);
+          denied = false;
+          await refresh(true);
+        },
+        {allowRead}
+      );
+      function allowRead(path) {
+        return path !== helper || !denied;
+      }
+      const report = cli('view.ts');
+      assert.equal(report.status, 1, report.stdout + report.stderr);
+      assert.match(
+        report.stdout,
+        /Incompatible attribute value for 'appearance'/
+      );
+      assert.doesNotMatch(report.stdout, /arrow|modeless/);
+      const decorated = original
+        .replace(
+          'import apply from',
+          "import {customElement} from 'lit/decorators.js';\nimport apply from"
+        )
+        .replace(
+          'export { Base };',
+          'Base = apply([customElement("x-base")], Base); export { Base };'
+        );
+      await writeFile(js, decorated);
+      await check(mode, (ctx) => verify(ctx, true));
+      const direct = original
+        .replace('var _Base;\nvar Base = (_Base = class Base', 'class Base')
+        .replace('}, _Base.styles = [LitElement.styles], _Base);', '}');
+      assert.ok(!direct.includes('_Base'));
+      await writeFile(js, direct);
+      await check(mode, (ctx) => verify(ctx, true));
+      for (const invalid of [
+        direct.replace(
+          'export { Base };',
+          'function replace() {return class Other extends LitElement {}} Base = replace([], Base); export { Base };'
+        ),
+        direct.replace(
+          'export { Base };',
+          'if (true) Base = LitElement; export { Base };'
+        ),
+        original.replace(
+          'apply([',
+          'class Other extends LitElement {} Base.prototype.constructor = Other; apply(['
+        ),
+        direct.replace(
+          'apply([',
+          'class Other extends LitElement {} Base.prototype["constructor"] = Other; apply(['
+        ),
+        decorated.replace('customElement("x-base")', 'unsupported("x-base")'),
+        original.replace('], _Base);', '], LitElement);'),
+        original.replace('_Base.styles', '_Base.properties'),
+        original.replace('_Base.styles', '_Base'),
+        original.replace(
+          'export { Base };',
+          'Base = replace([], Base); export { Base };'
+        ),
+        original.replace(
+          'export { Base };',
+          'if (true) Base = LitElement; export { Base };'
+        ),
+        original.replace(
+          'export { Base };',
+          'Base ||= LitElement; export { Base };'
+        ),
+        original.replaceAll('apply([', 'false && apply(['),
+        original
+          .replace(
+            'var _Base;',
+            'var _Base; const Other = class Base extends LitElement { static properties = { arrow: { type: Boolean } } };'
+          )
+          .replaceAll('Base.prototype,', 'LitElement.prototype,'),
+        original
+          .replace('var Base =', 'var Other =')
+          .replace('export { Base };', 'export { Other as Base };'),
+        original.replaceAll('Base.prototype,', 'LitElement.prototype,'),
+        original.replace('import apply from', 'import {apply} from'),
+        original.replace('var _Base;', 'var _Base; var _Base;'),
+      ]) {
+        assert.notEqual(invalid, original);
+        await writeFile(js, invalid);
+        await check(mode, (ctx) => verify(ctx, false));
+      }
+      const data = sampleManifest('arrow');
+      const entry = data.modules[0].declarations[0];
+      entry.members = [{kind: 'field', name: 'arrow'}];
+      entry.attributes[0].fieldName = 'arrow';
+      await writeFile(manifest, JSON.stringify(data));
+      const property = 'property({ type: Boolean })';
+      for (const enabled of [false, true]) {
+        const decorators = enabled
+          ? property + ', state()'
+          : 'state(), ' + property;
+        const stacked = original.replace(property, decorators);
+        assert.notEqual(stacked, original);
+        await writeFile(js, stacked);
+        await check(mode, async ({record, session}) => {
+          assert.equal(names(record).includes('arrow'), enabled);
+          assert.equal(names(record).includes('modeless'), true);
+          const items = await session.complete(file, text.indexOf(' ?a') + 3);
+          assert.equal(
+            items.some((i) => i.label === 'arrow'),
+            enabled
+          );
+          assert.equal(
+            items.some((i) => i.label === 'modeless'),
+            true
+          );
+        });
+      }
+      await writeFile(js, original);
+      await rm(helper);
+      await rm(manifest);
+      await check(mode, (ctx) => verify(ctx, false));
+      await writeFile(manifest, JSON.stringify(data));
+      await check(mode, async ({record, session}) => {
+        assert.equal(names(record).includes('arrow'), true);
+        assert.equal(
+          (await session.complete(file, text.indexOf(' ?a') + 3)).some(
+            (item) => item.label === 'arrow'
+          ),
+          false
+        );
+      });
+    }
+  );
+}
+
+test('named visits through a barrel do not exhaust the file budget before a later direct import', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  await bundleBase(js);
+  const src = join(app, '../node_modules/wide-export');
+  await mkdir(src);
+  await writeFile(
+    join(src, 'package.json'),
+    JSON.stringify({
+      name: 'wide-export',
+      type: 'module',
+      exports: {'.': {types: './index.d.ts', default: './index.js'}},
+    })
+  );
+  const aliases = Array.from({length: 520}, (_, i) => 'Example' + i);
+  for (const suffix of ['.js', '.d.ts']) {
+    await writeFile(
+      join(src, 'index' + suffix),
+      'export {' + aliases.join(',') + "} from './values.js';"
+    );
+    await writeFile(
+      join(src, 'values' + suffix),
+      aliases
+        .map((alias) =>
+          suffix === '.js'
+            ? 'export const ' + alias + ' = true;'
+            : 'export declare const ' + alias + ': true;'
+        )
+        .join('\n')
+    );
+  }
+  const text =
+    "import 'wide-export';\nimport 'metadata-kit/cards';\nimport {html} from 'lit';\nhtml`<x-direct app></x-direct>`;";
+  await writeFile(file, text);
+  await check('lazy', async ({session, record}) => {
+    assert.ok(names(record).includes('appearance'));
+    assert.ok(
+      (await session.complete(file, text.indexOf('app>') + 3)).some(
+        (i) => i.label === 'appearance'
+      )
+    );
+  });
+});
 
 for (const installed of [false, true]) {
   test(
@@ -1697,4 +1994,1446 @@ test('export conditions follow the actual declaration import usage', async (t) =
       );
     }
   }
+});
+
+for (const mode of modes) {
+  test(
+    mode +
+      ' direct inheritance keeps readonly attributes through an elided barrel',
+    async (t) => {
+      const {app, js, file, check, cli} = await setup(t, {installed: true});
+      const kit = await installBundledMixin(
+        join(app, '../node_modules'),
+        await bundleBase(js)
+      );
+      await writeFile(file, thumbnailExample);
+      const barrel = await readFile(kit.barrel, 'utf8');
+      const observed = [];
+      const attributes = ({view}) => {
+        const record = view.byTagName('x-thumbnail');
+        return record ? names(record).sort() : [];
+      };
+      const expected = [
+        'appearance',
+        'height',
+        'loading',
+        'rounding',
+        'src',
+        'width',
+      ];
+
+      await check(
+        mode,
+        async (c) => {
+          assert.deepEqual(attributes(c), expected);
+          const width = thumbnailExample.indexOf('width="400"');
+          const labelsAt = async (position) =>
+            (await c.session.complete(file, position)).map(
+              (item) => item.label
+            );
+          const attrs = await labelsAt(
+            thumbnailExample.indexOf(' ></x-thumbnail>') + 1
+          );
+          for (const name of expected) {
+            assert.equal(
+              attrs.filter((label) => label === name).length,
+              1,
+              name
+            );
+          }
+          assert.ok(!attrs.includes('internal'));
+          const props = await labelsAt(
+            thumbnailExample.indexOf('.></x-thumbnail>') + 1
+          );
+          assert.ok(props.includes('src'));
+          assert.ok(!props.includes('width'));
+          assert.match(
+            (await c.session.hover(file, width + 1)).signature,
+            /width: number/
+          );
+          assert.equal(
+            (await c.session.definition(file, width + 1)).target.fileName,
+            kit.thumbnailDeclaration
+          );
+
+          const start = observed.length;
+          const text = thumbnailExample.replace('width="400"', 'wi');
+          await c.registry.update([{fileName: file, text}]);
+          assert.deepEqual(attributes(await c.analyze()), expected);
+          assert.ok((await labelsAt(width + 2)).includes('width'));
+          assert.equal(
+            observed.length,
+            start,
+            'local typing reuses the installed artifacts'
+          );
+
+          await writeFile(
+            kit.barrel,
+            barrel.replace('./base.js', './other.js')
+          );
+          await c.registry.update([]);
+          assert.ok(!attributes(await c.analyze()).includes('width'));
+          await writeFile(kit.barrel, barrel);
+          await c.registry.update([]);
+          assert.deepEqual(attributes(await c.analyze()), expected);
+        },
+        {observe: (event) => observed.push(event)}
+      );
+      if (mode === 'eager') {
+        await writeFile(
+          file,
+          thumbnailExample.replace('loading="lazy"', 'appearance="invalid"')
+        );
+        const output = cli('view.ts');
+        assert.equal(output.status, 1, output.stdout + output.stderr);
+        assert.match(output.stdout, /no-incompatible-type-binding/);
+        assert.match(
+          output.stdout,
+          /'width'.*attribute-conversion-unavailable/
+        );
+      }
+    }
+  );
+}
+
+test('bundled class setup preserves independent fields across static additions', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, thumbnailExample);
+  const base = await readFile(kit.base, 'utf8');
+  const thumbnail = await readFile(kit.thumbnail, 'utf8');
+  const read = ({view}) => names(view.byTagName('x-thumbnail')).sort();
+  const expected = [
+    'appearance',
+    'height',
+    'loading',
+    'rounding',
+    'src',
+    'width',
+  ];
+  const version = base.replace(
+    '_Base = Base;',
+    '_Base = Base; _Base.version = 2;'
+  );
+  const helper = join(kit.thumbnail, '../../decorate.js');
+  const chunk = join(helper, '../runtime-8a2.mjs');
+  await cp(helper, chunk);
+  await writeFile(
+    join(kit.base, '../forward.js'),
+    "export {createStyleSheet as default} from './styles.js';"
+  );
+  const unrelated = join(helper, '../unrelated.js');
+  await writeFile(unrelated, 'export default value => value;');
+  const reads = new Set();
+  const allowRead = (path) => {
+    reads.add(path);
+    return true;
+  };
+  for (const [label, parent, child] of [
+    ['new number on the base temporary', version, thumbnail],
+    [
+      'static fields sharing names with instance fields',
+      base + '\n_Base.appearance = "small";',
+      thumbnail.replace(
+        '_Thumbnail.styles',
+        '_Thumbnail.width = 20, _Thumbnail.internal = "other", _Thumbnail.styles'
+      ),
+    ],
+    [
+      'static callback with private state',
+      base + '\nlet count = 0; _Base.next = () => ++count;',
+      thumbnail,
+    ],
+    [
+      'literal keys and a copy of earlier static data',
+      base +
+        '\n_Base["version-id"] = 2; _Base.defaults = {enabled: true}; Base.options = {..._Base.defaults};',
+      thumbnail.replace(
+        '_Thumbnail.styles',
+        '_Thumbnail["preview-label"] = "thumbnail", _Thumbnail.styles'
+      ),
+    ],
+    [
+      'a default import forwarded by the base',
+      base.replace(
+        "{createStyleSheet} from './styles.js'",
+        "createStyleSheet from './forward.js'"
+      ),
+      thumbnail,
+    ],
+    [
+      'an unrelated imported function',
+      base.replace('= createStyleSheet;', '= consume;'),
+      thumbnail,
+    ],
+    [
+      'another helper and arbitrary field names',
+      base
+        .replace('{createStyleSheet}', '{createStyleSheet as render}')
+        .replace('= createStyleSheet;', '= render;')
+        .replace('_Base.createStyleSheet', '_Base.renderAsset'),
+      thumbnail.replace('Base.createStyleSheet', 'Base.renderAsset'),
+    ],
+    [
+      'an unrelated class field and extra forwarding assignment',
+      base.replace(
+        'extends LitElement {}',
+        'extends LitElement { static extension = 5; }'
+      ) + '\n_Base.someExtension = consume;',
+      thumbnail,
+    ],
+    [
+      'a computed value independent of the owner',
+      base +
+        '\n_Base.cache = new Map(); _Base.settings = Object.freeze({name: "custom"});',
+      thumbnail,
+    ],
+    [
+      'static data on the exported binding',
+      base + '\nBase.options = {revision: 2, choices: [true, false, null]};',
+      thumbnail,
+    ],
+    [
+      'static data in a sequence',
+      base,
+      thumbnail.replace(
+        '_Thumbnail.styles',
+        '_Thumbnail.label = "preview", _Thumbnail.styles'
+      ),
+    ],
+    [
+      'a renamed helper module',
+      base.replace('decorate.js', 'runtime-8a2.mjs'),
+      thumbnail.replace('decorate.js', 'runtime-8a2.mjs'),
+    ],
+  ]) {
+    await t.test(label, async () => {
+      assert.ok(parent !== base || child !== thumbnail, label);
+      await writeFile(kit.base, parent);
+      await writeFile(
+        kit.thumbnail,
+        "import other from '../unrelated.js';\nother(1);\n" + child
+      );
+      reads.clear();
+      assert.deepEqual(await check('lazy', read, {allowRead}), expected);
+      assert.ok(!reads.has(unrelated));
+    });
+  }
+});
+
+test('an elided barrel only corroborates the named class in the installed graph', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, thumbnailExample);
+  const declaration = join(kit.barrel, '../index.d.ts');
+  const unused = join(kit.barrel, '../unused.js');
+  await writeFile(unused, 'throw new Error("not imported");');
+  const seen = new Set();
+  const hasWidth = (allowRead = () => true) =>
+    check(
+      'lazy',
+      ({view}) => {
+        const record = view.byTagName('x-thumbnail');
+        return !!record && names(record).includes('width');
+      },
+      {allowRead}
+    );
+
+  const barrel = await readFile(kit.barrel, 'utf8');
+  await writeFile(kit.barrel, barrel + "\nimport './unused.js';");
+  assert.ok(
+    await hasWidth((path) => {
+      seen.add(path);
+      return true;
+    })
+  );
+  assert.ok(seen.has(kit.barrel));
+  assert.ok(!seen.has(unused));
+  assert.ok(!(await hasWidth((path) => path !== kit.barrel)));
+  await writeFile(kit.barrel, barrel);
+
+  const types = await readFile(kit.thumbnailDeclaration, 'utf8');
+  const also = "import Other = require('./base/index.js');\n";
+  for (const source of [also + types, types + also]) {
+    await writeFile(kit.thumbnailDeclaration, source);
+    assert.ok(
+      await hasWidth(),
+      'the extends import selects its own resolution mode'
+    );
+  }
+  await writeFile(kit.thumbnailDeclaration, types);
+
+  for (const [path, original, replacement] of [
+    [declaration, 'export {Base}', 'export type {Base}'],
+    [declaration, 'export {Base}', 'export {type Base}'],
+    [declaration, './base.js', './other.js'],
+    [kit.barrel, 'export {Base};', 'export {Base}; export {Base};'],
+    [kit.thumbnail, './base/base.js', './base/other.js'],
+    [kit.base, 'export {Base}', 'export {Base as Other}'],
+    [kit.base, '= createStyleSheet;', '= rewrite(Base.prototype);'],
+    [kit.base, '= createStyleSheet;', '= (Base.properties = {});'],
+    [
+      kit.base,
+      '= createStyleSheet;',
+      '= (Base.prototype.constructor = Other);',
+    ],
+    [kit.thumbnail, 'import {Base}', 'import type {Base}'],
+    [kit.thumbnailDeclaration, './base/index.js', './base/missing.js'],
+  ]) {
+    await t.test(replacement, async () => {
+      const text = await readFile(path, 'utf8');
+      assert.ok(text.includes(original), original);
+      await writeFile(path, text.replace(original, replacement));
+      try {
+        assert.equal(await hasWidth(), false, replacement);
+      } finally {
+        await writeFile(path, text);
+      }
+    });
+  }
+
+  const direct = await readFile(kit.declaration, 'utf8');
+  const conflict = "export {Other as Base} from './other.js';\n";
+  for (const [order, source] of [
+    ['first', conflict + direct],
+    ['last', direct + conflict],
+  ]) {
+    await t.test('conflicting re-export ' + order, async () => {
+      await writeFile(kit.declaration, source);
+      assert.equal(await hasWidth(), false);
+    });
+  }
+  await writeFile(kit.declaration, direct);
+});
+
+test('type-only use of a declared base retains independently verified runtime imports', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  const button = kit.button.replace(/\.js$/, '.d.ts');
+  for (const path of [kit.thumbnailDeclaration, button]) {
+    const text = await readFile(path, 'utf8');
+    await writeFile(path, text.replace('import {Base}', 'import type {Base}'));
+  }
+  const image = await readFile(kit.thumbnail, 'utf8');
+  for (const [source, tag, field] of [
+    [thumbnailExample, 'x-thumbnail', 'width'],
+    [buttonExample, 'x-button', 'appearance'],
+  ]) {
+    await writeFile(file, source);
+    await check('lazy', ({view}) => {
+      assert.ok(names(view.byTagName(tag)).includes(field), tag);
+    });
+  }
+  await writeFile(kit.thumbnail, "import './base/index.js';\n" + image);
+  await writeFile(file, thumbnailExample);
+  await check('lazy', ({view}) => {
+    assert.ok(names(view.byTagName('x-thumbnail')).includes('width'));
+  });
+});
+
+for (const mode of modes) {
+  test(
+    mode +
+      ' bundled mixin verifies the named input and anonymous base before recovering decorators',
+    async (t) => {
+      const {app, js, file, check, cli} = await setup(t, {installed: true});
+      const modules = join(app, '../node_modules');
+      const kit = await installBundledMixin(modules, await bundleBase(js));
+      const text = buttonExample.replace('appearance=""', 'appearance="bad"');
+      await writeFile(file, text);
+      const verify = async ({view, session}) => {
+        const record = view.byTagName('x-button');
+        assert.ok(record, 'registration from the subclass decorator');
+        assert.deepEqual(names(record).sort(), [
+          'appearance',
+          'disabled',
+          'rounding',
+        ]);
+        const binding = record.bindingEvidence.find(
+          (b) => b.name === 'appearance'
+        );
+        assert.equal(binding.status, 'confirmed');
+        assert.equal(binding.owner, kit.declaration + '#Base');
+        const items = async (needle, delta = 0) => {
+          const i = text.indexOf(needle);
+          assert.ok(i >= 0, needle);
+          return (await session.complete(file, i + needle.length + delta)).map(
+            (item) => item.label
+          );
+        };
+        assert.deepEqual(
+          (await items('<x-button >', -1)).filter((n) =>
+            ['rounding', 'appearance', 'disabled', 'context', 'plain'].includes(
+              n
+            )
+          ),
+          ['disabled', 'appearance', 'rounding']
+        );
+        assert.deepEqual(
+          (await items('<x-button ?')).filter((n) =>
+            ['rounding', 'appearance', 'disabled', 'context', 'plain'].includes(
+              n
+            )
+          ),
+          ['disabled']
+        );
+        assert.deepEqual(
+          (await items('appearance="')).sort(),
+          appearances.toSorted()
+        );
+        assert.deepEqual((await items('rounding="')).sort(), ['big', 'small']);
+        for (const binding of ['.appearance=', 'appearance=']) {
+          const loc = text.indexOf(binding) + 2;
+          const hover = await session.hover(file, loc);
+          assert.match(hover.signature, /Appearance \| undefined/);
+          assert.equal(hover.detail.match(/"[^"]+"/g).length, 14);
+          const link = await session.definition(file, loc);
+          assert.equal(link.target.fileName, kit.declaration);
+        }
+      };
+      await check(mode, async (c) => {
+        await verify(c);
+        const old = await readFile(kit.barrel, 'utf8');
+        await writeFile(kit.barrel, old.replace('./base.js', './other.js'));
+        await c.registry.update([]);
+        const broken = (await c.analyze()).view.byTagName('x-button');
+        assert.ok(!broken || !names(broken).includes('appearance'));
+        await writeFile(kit.barrel, old);
+        await c.registry.update([]);
+        await verify({...c, ...(await c.analyze())});
+      });
+      const output = cli('view.ts');
+      assert.equal(output.status, 1, output.stdout + output.stderr);
+      assert.match(output.stdout, /no-incompatible-type-binding/);
+    }
+  );
+}
+
+for (const mode of modes) {
+  test(
+    mode + ' bundled mixin follows a changed declaration merge in the consumer',
+    async (t) => {
+      const {app, js, file, check} = await setup(t, {installed: true});
+      await installBundledMixin(
+        join(app, '../node_modules'),
+        await bundleBase(js)
+      );
+      const input = (type) =>
+        buttonExample +
+        "\ndeclare module '@demo/buttons/base' { interface Base {proof?:" +
+        type +
+        '} }';
+      const attributes = ({view}) => {
+        const record = view.byTagName('x-button');
+        return record ? names(record).sort() : [];
+      };
+      await writeFile(file, input('string'));
+      const operations = [];
+      await check(
+        mode,
+        async (c) => {
+          const initial = attributes(c);
+          const count = operations.length;
+          await c.registry.update([
+            {
+              fileName: file,
+              text: input('string').replace(
+                'rounding="big"',
+                'rounding="small"'
+              ),
+            },
+          ]);
+          assert.deepEqual(attributes(await c.analyze()), initial);
+          assert.equal(operations.length, count, 'unchanged declaration merge');
+          assert.deepEqual(initial, ['appearance', 'disabled', 'rounding']);
+          for (const type of ['number', 'string']) {
+            const text = input(type);
+            await writeFile(file, text);
+            const fresh = await check(mode, attributes);
+            assert.deepEqual(
+              fresh,
+              type === 'string' ? initial : [],
+              type + ' fresh'
+            );
+            await c.registry.update([{fileName: file, text}]);
+            assert.deepEqual(
+              attributes(await c.analyze()),
+              fresh,
+              type + ' incremental'
+            );
+            assert.deepEqual(attributes(c), initial, 'previous view');
+          }
+        },
+        {observe: (event) => operations.push(event)}
+      );
+    }
+  );
+}
+
+test('bundled mixin verifies named and star exports and the entire constructor shape', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, buttonExample);
+  const barrel = join(kit.mixin, '../index.d.ts');
+  const owner = kit.button.replace(/\.js$/, '.d.ts');
+  const signature = await readFile(kit.mixin, 'utf8');
+  const star = await readFile(barrel, 'utf8');
+  const button = await readFile(owner, 'utf8');
+  await writeFile(join(kit.mixin, '../other.d.ts'), signature);
+  const cases = [
+    [barrel, "export {WithForm,FormFeature} from './feature.js';", true],
+    [
+      barrel,
+      "export type * from './other.js';\nexport {WithForm,FormFeature} from './feature.js';",
+      true,
+    ],
+    [
+      barrel,
+      "export type {WithForm} from './feature.js';\nexport {FormFeature} from './feature.js';",
+      false,
+    ],
+    [barrel, star + "export * from './other.js';", false],
+    [
+      barrel,
+      "export {FormFeature} from './feature.js';\nexport {WithForm} from './other.js';",
+      false,
+    ],
+    [kit.mixin, signature.replace('=> T;', '=> Date;'), false],
+    [owner, button.replace('=> T;', '=> Date;'), false],
+    [kit.mixin, signature.replace('=> T;', '=> {unrelated:T};'), false],
+    [
+      kit.mixin,
+      signature.replace(
+        'abstract new (...args:any[])=>{context?:string;proof?:string}',
+        'string'
+      ),
+      false,
+    ],
+    [kit.mixin, signature.replace(' & T;', ' & Date;'), false],
+    [
+      kit.mixin,
+      signature
+        .replace('WithForm:', 'WithForm:((x:Date)=>Date)&(')
+        .replace(' & T;', ' & T);'),
+      false,
+    ],
+  ];
+  for (const [path, text, available] of cases) {
+    await t.test(text.replace(/\s+/g, ' ').slice(-95), async () => {
+      await writeFile(path, text);
+      try {
+        await check('lazy', (c) =>
+          assert.equal(!!c.view.byTagName('x-button'), available, text)
+        );
+      } finally {
+        await writeFile(
+          path,
+          path === kit.mixin ? signature : path === owner ? button : star
+        );
+      }
+    });
+  }
+});
+test('bundled mixin rejects unverified owner and prototype escapes', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, buttonExample);
+  const button = await readFile(kit.button, 'utf8');
+  const base = await readFile(kit.base, 'utf8');
+  const barrel = await readFile(kit.barrel, 'utf8');
+  await writeFile(
+    join(kit.base, '../impostor.js'),
+    base.replace('{type: String}', '{attribute:"wrong",type:String}')
+  );
+  const checkBase = async () =>
+    check('lazy', (c) => {
+      const record = c.view.byTagName('x-button');
+      return record ? names(record) : [];
+    });
+  const control = await checkBase();
+  assert.ok(control.includes('appearance'));
+  await writeFile(
+    kit.base,
+    base.replace(
+      'export {Base};',
+      'customElements.define("x-base", Base); export {Base};'
+    )
+  );
+  assert.ok(
+    (await checkBase()).includes('appearance'),
+    'verified registry call'
+  );
+  await writeFile(kit.base, base);
+  const styles = '[Base.styles]';
+  const baseStyles = '_Base.styles = [LitElement.styles];';
+  const method = base.replace(
+    'extends LitElement {}',
+    'extends LitElement { static reset() { this.properties = {appearance:{attribute:false}}; } }'
+  );
+  assert.notEqual(method, base);
+  await writeFile(kit.base, method);
+  try {
+    assert.ok((await checkBase()).includes('appearance'), 'unused method');
+    for (const call of ['Base.reset()', 'Base.reset`value`']) {
+      const changed = button.replace(styles, '[' + call + ']');
+      assert.notEqual(changed, button);
+      await writeFile(kit.button, changed);
+      assert.ok(!(await checkBase()).includes('appearance'), call);
+    }
+  } finally {
+    await writeFile(kit.base, base);
+    await writeFile(kit.button, button);
+  }
+
+  for (const [path, needle, replacement] of [
+    [kit.button, "import './base/index.js';", ''],
+    [
+      kit.button,
+      "import {Base} from './base/base.js';",
+      "import {Base} from './base/impostor.js';",
+    ],
+    [
+      kit.button,
+      'WithForm(Base) {}',
+      'WithForm(Base) { static { Button.properties = {appearance:{attribute:false}}; } }',
+    ],
+    [
+      kit.button,
+      'WithForm(Base) {}',
+      'WithForm(Base) { static { if(yes) this.properties = {appearance:{attribute:false}}; } }',
+    ],
+    [
+      kit.button,
+      'WithForm(Base) {}',
+      'WithForm(Base) { static { const x=this.properties={appearance:{attribute:false}}; } }',
+    ],
+    [kit.button, styles, '[rewrite(null, Base.prototype)]'],
+    [kit.button, styles, '[(Base.properties={},Base.styles)]'],
+    [kit.button, styles, '[(_Button.prototype.constructor=Other)]'],
+    [kit.button, styles, '[Base.createStyleSheet(Base.prototype)]'],
+    [kit.button, styles, '[Base.createStyleSheet(Base)]'],
+    [
+      kit.button,
+      styles,
+      '[Base.createProperty("appearance", {attribute:false})]',
+    ],
+    [kit.button, styles, '[Base.finalize`value`]'],
+    [
+      kit.button,
+      styles,
+      '[([Base.createStyleSheet] = [reset]), Base.createStyleSheet()]',
+    ],
+    [
+      kit.button,
+      styles,
+      '[({compile: Base.createStyleSheet} = other), Base.createStyleSheet()]',
+    ],
+    [
+      kit.button,
+      'WithForm(Base) {}',
+      'WithForm(Base) { static createProperty() {} }',
+    ],
+    [
+      kit.button,
+      'WithForm(Base) {}',
+      'WithForm(Base) { static { this.createProperty = () => {}; } }',
+    ],
+    [
+      kit.button,
+      'WithForm(Base) {}',
+      'WithForm(Base) { static { this.prototype.constructor = Other; } }',
+    ],
+    [
+      kit.button,
+      'WithForm(Base) {}',
+      'WithForm(Base) { static { this["elementProperties"].clear(); } }',
+    ],
+    [
+      kit.button,
+      styles,
+      '[(() => { Base.createStyleSheet = other; })(), Base.createStyleSheet(styles)]',
+    ],
+    [kit.button, '_Button.formAssociated', '_Button["properties"]'],
+    [
+      kit.base,
+      'apply([property',
+      '_Base.createProperty = () => {}; apply([property',
+    ],
+    [kit.base, 'apply([property', '_Base.finalize = () => {}; apply([property'],
+    [
+      kit.base,
+      'apply([property',
+      'class Other extends LitElement {} _Base.cache = Object.assign((Base ?? {}).prototype, {constructor: Other}); apply([property',
+    ],
+    [kit.button, styles, '[Object.assign(Base.properties, {})]'],
+    [kit.button, styles, '[(delete Base.properties.appearance)]'],
+    [kit.button, '_Button.formAssociated', '_Button[key]'],
+    [kit.button, '_Button.formAssociated', '_Button.__proto__'],
+    [kit.button, '_Button.formAssociated', '_Button.observedAttributes'],
+    [kit.button, '_Button.formAssociated', '_Button.elementProperties'],
+    [kit.button, '_Button.formAssociated', '_Button.properties'],
+    [kit.base, '[LitElement.styles]', '[rewrite(null,Base.prototype)]'],
+    [kit.base, '[LitElement.styles]', '[(() => { Base.properties = {}; })()]'],
+    [kit.base, baseStyles, '_Base.properties = {};'],
+    [kit.base, baseStyles, '_Base.prototype.constructor = Other;'],
+    [
+      kit.base,
+      'export {Base};',
+      'rewrite(null,Base.prototype); export {Base};',
+    ],
+    [
+      kit.base,
+      'apply([property',
+      'function rewrite(_,C){C.prototype.constructor=class Other extends LitElement{};} rewrite([],Base); apply([property',
+    ],
+    [
+      kit.base,
+      'apply([property',
+      'const fake={define(_,C){C.prototype.constructor=class Other{};}}; fake.define("x-fake",Base); apply([property',
+    ],
+    [
+      kit.base,
+      'apply([property',
+      'rewrite([decorator()],Base); apply([property',
+    ],
+    [
+      kit.base,
+      'apply([property',
+      'const customElements={define(_,C){C.prototype.constructor=class Other{};}}; customElements.define("x-fake",Base); apply([property',
+    ],
+    [
+      kit.base,
+      'apply([property',
+      'fake.registry.define("x-fake",Base); apply([property',
+    ],
+    [
+      kit.base,
+      'apply([property',
+      'function borrow(){ return apply([],Base); } apply([property',
+    ],
+    [
+      kit.button,
+      'Button = apply([customElement',
+      'const props = Button.properties = {appearance:{attribute:false}}; Button = apply([customElement',
+    ],
+    [
+      kit.button,
+      'Button = apply([customElement',
+      'if(yes) Button.properties = {appearance:{attribute:false}}; Button = apply([customElement',
+    ],
+    [
+      kit.base,
+      'apply([property',
+      'function rewrite(_, p){p.constructor=class Other{};} rewrite([],Base.prototype); apply([property',
+    ],
+    [
+      kit.base,
+      'export {Base};',
+      'Base.prototype.constructor = Other; export {Base};',
+    ],
+  ]) {
+    await t.test(replacement || 'missing side-effect import', async () => {
+      const original = path === kit.base ? base : button;
+      const changed = original.replace(needle, replacement);
+      assert.notEqual(changed, original);
+      await writeFile(path, changed);
+      try {
+        const attrs = await checkBase();
+        assert.ok(
+          !attrs.includes('appearance') && !attrs.includes('wrong'),
+          JSON.stringify(attrs)
+        );
+      } finally {
+        await writeFile(path, original);
+      }
+    });
+  }
+  await writeFile(
+    join(kit.base, '../redirect.js'),
+    "export {Base} from './impostor.js';"
+  );
+  await writeFile(
+    kit.button,
+    button
+      .replace("import './base/index.js';", '')
+      .replace('./base/base.js', './base/redirect.js')
+  );
+  assert.ok(
+    !(await checkBase()).includes('wrong'),
+    'a different re-export cannot substitute for a missing barrel'
+  );
+  await writeFile(kit.barrel, barrel.replace('./base.js', './impostor.js'));
+  await writeFile(
+    kit.button,
+    button.replace('./base/base.js', './base/index.js')
+  );
+  assert.ok(
+    !(await checkBase()).includes('wrong'),
+    'matching barrel spellings must also converge'
+  );
+});
+
+test('bundled mixin star traversal shares the distinct declaration budget', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, buttonExample);
+  const barrel = join(kit.mixin, '../index.d.ts');
+  const star = await readFile(barrel, 'utf8');
+  const names = Array.from({length: 513}, (_, index) => 'types' + index);
+  for (const name of names)
+    await writeFile(
+      join(kit.mixin, '../' + name + '.d.ts'),
+      'export type ' + name + '=string;'
+    );
+  const exports = names.map((name) => "export * from './" + name + ".js';");
+  const checkButton = () =>
+    check('lazy', (c) => !!c.view.byTagName('x-button'));
+  await writeFile(barrel, star + exports.join('\n'));
+  assert.equal(await checkButton(), false);
+  await writeFile(barrel, star + exports.slice(0, 4).join('\n'));
+  assert.equal(await checkButton(), true);
+});
+
+for (const mode of modes) {
+  test(
+    mode + ' bundled mixin follows a merge outside the indexed import graph',
+    async (t) => {
+      const {app, js, file, check} = await setup(t, {installed: true});
+      await installBundledMixin(
+        join(app, '../node_modules'),
+        await bundleBase(js)
+      );
+      const input = (type) =>
+        '/// <reference path="./merge.d.ts" />\n' +
+        buttonExample +
+        '\nexport type Proof = ' +
+        type +
+        ';';
+      await writeFile(
+        join(app, 'merge.d.ts'),
+        "import type {Proof} from './view.js'; import '@demo/buttons/base'; declare module '@demo/buttons/base' { interface Base {proof?: Proof} }"
+      );
+      await writeFile(file, input('string'));
+      const matches = (c) => !!c.view.byTagName('x-button');
+      await check(mode, async (c) => {
+        assert.equal(matches(c), true);
+        for (const type of ['number', 'string']) {
+          const text = input(type);
+          await writeFile(file, text);
+          const fresh = await check(mode, matches);
+          assert.equal(fresh, type === 'string', 'fresh ' + type);
+          await c.registry.update([{fileName: file, text}]);
+          assert.equal(matches(await c.analyze()), fresh, 'updated ' + type);
+        }
+      });
+    }
+  );
+}
+
+test('bundled mixin respects static overrides at the actual declaring owner', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, buttonExample);
+  const button = await readFile(kit.button, 'utf8');
+  const base = await readFile(kit.base, 'utf8');
+  const disabled = '{appearance:{attribute:false}}';
+  for (const [source, original, match, write, expected] of [
+    [
+      kit.button,
+      button,
+      'WithForm(Base) {}',
+      'WithForm(Base) {static properties = ' + disabled + ';}',
+      ['disabled', 'rounding'],
+    ],
+    [
+      kit.button,
+      button,
+      'WithForm(Base) {}',
+      'WithForm(Base) {static ["properties"] = ' + disabled + ';}',
+      ['disabled', 'rounding'],
+    ],
+    [
+      kit.button,
+      button,
+      'WithForm(Base) {}',
+      'WithForm(Base) {static get "properties"() {return ' + disabled + ';}}',
+      ['disabled', 'rounding'],
+    ],
+    [
+      kit.button,
+      button,
+      'WithForm(Base) {}',
+      'WithForm(Base) {static {this.properties=' + disabled + ';}}',
+      ['disabled', 'rounding'],
+    ],
+    [
+      kit.button,
+      button,
+      'export {Button};',
+      'Button.properties = ' + disabled + '; export {Button};',
+      ['disabled', 'rounding'],
+    ],
+    [
+      kit.button,
+      button,
+      'export {Button};',
+      'Button["properties"] = ' + disabled + '; export {Button};',
+      ['disabled', 'rounding'],
+    ],
+    [
+      kit.base,
+      base,
+      'export {Base};',
+      "Base.properties = {plain:{attribute:'plain-name',type:Boolean}}; export {Base};",
+      ['appearance', 'disabled', 'plain-name', 'rounding'],
+    ],
+  ]) {
+    await t.test(write, async () => {
+      await writeFile(source, original.replace(match, write));
+      try {
+        await check('lazy', (c) =>
+          assert.deepEqual(names(c.view.byTagName('x-button')).sort(), expected)
+        );
+      } finally {
+        await writeFile(source, original);
+      }
+    });
+  }
+});
+
+test('bundled mixin distinguishes static reads from writes and uses a single installed owner across strategies', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(
+    file,
+    buttonExample +
+      '\nexport const baseExample=html`<x-base appearance="outline"></x-base>`;'
+  );
+  const button = await readFile(kit.button, 'utf8');
+  const base = await readFile(kit.base, 'utf8');
+  for (const statement of [
+    'static { void this.properties; }',
+    'static { if (Button.properties) void Button.properties.appearance; }',
+    'static cache = this.properties;',
+    'static cache = Button.properties = {appearance:{attribute:false}};',
+    'static cache = (this.properties.appearance = {attribute:false});',
+    'static { delete this.properties.appearance; }',
+    'static { Object.assign(this.properties, {appearance:{attribute:false}}); }',
+  ]) {
+    await t.test(statement, async () => {
+      await writeFile(
+        kit.button,
+        button.replace(
+          'WithForm(Base) {}',
+          'WithForm(Base) {' + statement + '}'
+        )
+      );
+      await check('lazy', ({view}) => {
+        const model = view.byTagName('x-button');
+        const safe =
+          !statement.includes('attribute:false') &&
+          !statement.includes('delete');
+        assert.equal(!!model && names(model).includes('appearance'), safe);
+      });
+    });
+  }
+  await writeFile(kit.button, button);
+  await t.test(
+    'a confirmed local variable registers its anonymous class',
+    async () => {
+      await writeFile(
+        kit.base,
+        base.replace(
+          'export {Base};',
+          'customElements.define("x-base", Base); export {Base};'
+        )
+      );
+      await check('lazy', ({view}) => {
+        const record = view.byTagName('x-base');
+        assert.ok(record);
+        assert.equal(record.registrations[0].fileName, kit.base);
+        assert.ok(names(record).includes('appearance'));
+      });
+    }
+  );
+  await t.test(
+    'verified observedAttributes and decorators share the same anonymous base',
+    async () => {
+      await writeFile(
+        kit.base,
+        base.replace(
+          'extends LitElement {}',
+          "extends LitElement {static get observedAttributes(){return ['plain']} get plain(){return true}}"
+        )
+      );
+      for (const mode of modes)
+        await check(mode, ({view}) => {
+          assert.deepEqual(names(view.byTagName('x-button')).sort(), [
+            'appearance',
+            'disabled',
+            'plain',
+            'rounding',
+          ]);
+        });
+    }
+  );
+});
+
+for (const mode of modes) {
+  test(
+    mode +
+      ' static helper inherited across packages leaves all bindings available',
+    async (t) => {
+      const {app, js, file, check, cli} = await setup(t, {installed: true});
+      const kit = await installInheritedStatics(
+        join(app, '../node_modules'),
+        await bundleBase(js)
+      );
+      await writeFile(file, actionExample);
+      const original = await readFile(kit.base, 'utf8');
+
+      function api({view}) {
+        const fields = (tag) => {
+          const record = view.byTagName(tag);
+          assert.ok(record, tag);
+          return names(record).sort();
+        };
+        return {mixed: fields('x-action'), direct: fields('x-simple-action')};
+      }
+      const expected = {
+        mixed: actionAttributes,
+        direct: ['label', 'shape', 'size', 'variant', 'width'],
+      };
+      await check(mode, async (c) => {
+        const labels = async (needle) => {
+          const start = actionExample.indexOf(needle);
+          assert.ok(start >= 0);
+          const items = await c.session.complete(
+            file,
+            start + needle.length - 1
+          );
+          return items.map(({label}) => label);
+        };
+        const verify = async (current) => {
+          assert.deepEqual(api(current), expected);
+          for (const needle of ['<x-action >', '<x-action sha>']) {
+            const all = await labels(needle);
+            for (const attribute of actionAttributes) {
+              assert.equal(
+                all.filter((label) => label === attribute).length,
+                1,
+                attribute
+              );
+            }
+            assert.ok(!all.includes('defaults') && !all.includes('buildtheme'));
+          }
+          const flags = await labels('<x-action ?>');
+          for (const flag of ['busy', 'disabled', 'quiet'])
+            assert.ok(flags.includes(flag));
+          assert.deepEqual(
+            (await labels('variant=""')).sort(),
+            actionVariants.toSorted()
+          );
+          assert.equal((await labels('shape=""')).length, 8);
+          assert.equal((await labels('size=""')).length, 5);
+          for (const binding of ['variant="outline"', '.variant=']) {
+            const offset = actionExample.indexOf(binding) + 2;
+            const hover = await c.session.hover(file, offset);
+            assert.match(hover.signature, /Variant/);
+            assert.equal(hover.detail.match(/"[^"]+"/g).length, 14);
+            assert.equal(
+              (await c.session.definition(file, offset)).target.fileName,
+              kit.declaration
+            );
+          }
+        };
+        await verify(c);
+        await writeFile(kit.base, original + '\n_ActionBase.revision = 42;');
+        await c.registry.update([]);
+        await verify(await c.analyze());
+        assert.deepEqual(await check(mode, api), expected);
+        assert.deepEqual(api(c), expected);
+      });
+      if (mode === 'eager') {
+        await writeFile(
+          file,
+          actionExample.replace('variant="outline"', 'variant="invalid"')
+        );
+        const output = cli('view.ts');
+        assert.equal(output.status, 1, output.stdout + output.stderr);
+        assert.match(
+          output.stdout,
+          /Incompatible attribute value for 'variant'/
+        );
+      }
+    }
+  );
+}
+
+test('inherited static helpers do not hide configuration changes on a decorated owner', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installInheritedStatics(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, actionExample);
+  const original = await readFile(kit.action, 'utf8');
+  const disabled = '{variant:{attribute:false}}';
+  for (const [label, body] of [
+    ['class field', 'static properties = ' + disabled + ';'],
+    [
+      'spread from parent',
+      'static properties = {...super.properties,variant:{attribute:false}};',
+    ],
+    [
+      'literal parent key',
+      'static ["properties"] = {...super["properties"], variant:{attribute:false}};',
+    ],
+    ['literal key', 'static ["properties"] = ' + disabled + ';'],
+    ['getter', 'static get "properties"() { return ' + disabled + '; }'],
+    ['assignment in a block', 'static { this.properties = ' + disabled + '; }'],
+  ]) {
+    await t.test(label, async () => {
+      const next = original.replace(
+        'enhance(ActionBase) {}',
+        'enhance(ActionBase) { ' + body + ' }'
+      );
+      assert.notEqual(next, original);
+      await writeFile(kit.action, next);
+      await check('lazy', ({view}) => {
+        assert.deepEqual(
+          names(view.byTagName('x-action')).sort(),
+          actionAttributes.filter((key) => key !== 'variant')
+        );
+        assert.ok(names(view.byTagName('x-simple-action')).includes('variant'));
+      });
+    });
+  }
+});
+
+for (const mode of modes) {
+  test(
+    mode +
+      ' static maps on direct and mixed children of a decorated base have separate owners',
+    async (t) => {
+      const {app, js, file, check} = await setup(t, {installed: true});
+      await installInheritedStatics(
+        join(app, '../node_modules'),
+        await bundleBase(js)
+      );
+      await writeFile(file, mapsExample);
+      await check(mode, async ({view, session}) => {
+        for (const [tag, expected] of [
+          ['x-mapped-simple', ['label', 'shape', 'size', 'width']],
+          ['x-mapped-action', ['caption', 'shape', 'size', 'width']],
+          ['x-unrelated-action', []],
+        ]) {
+          const owner = view.byTagName(tag);
+          assert.ok(owner, tag);
+          assert.deepEqual(names(owner).sort(), expected, tag);
+          const position =
+            mapsExample.indexOf('<' + tag + ' >') + tag.length + 2;
+          const offered = (await session.complete(file, position)).map(
+            (item) => item.label
+          );
+          const relevant = [
+            'caption',
+            'label',
+            'variant',
+            'shape',
+            'size',
+            'width',
+          ];
+          assert.deepEqual(
+            offered.filter((item) => relevant.includes(item)).sort(),
+            expected,
+            tag
+          );
+        }
+      });
+    }
+  );
+}
+
+test('only an invoked method that changes the parent affects a bundled child', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, buttonExample);
+  const base = await readFile(kit.base, 'utf8');
+  const button = await readFile(kit.button, 'utf8');
+  const mutation = 'properties = {appearance:{attribute:false}};';
+  const hasAppearance = () =>
+    check('lazy', ({view}) => {
+      const current = view.byTagName('x-button');
+      return !!current && names(current).includes('appearance');
+    });
+  const method = (receiver) =>
+    base.replace(
+      'extends LitElement {}',
+      'extends LitElement { static reset() { ' +
+        receiver +
+        '.' +
+        mutation +
+        ' } }'
+    );
+  const assigned = (body) =>
+    base + '\n_Base.reset = function () { ' + body + ' };';
+  for (const [label, source, safe] of [
+    ['anonymous class using its outer name', method('Base'), false],
+    [
+      'static arrow in a class field',
+      base.replace(
+        'extends LitElement {}',
+        'extends LitElement { static reset = () => {this.' + mutation + '}; }'
+      ),
+      false,
+    ],
+    [
+      'function assigned after declaration',
+      assigned('this.' + mutation),
+      false,
+    ],
+    ['assigned function using outer name', assigned('Base.' + mutation), false],
+    [
+      'arrow using the class alias',
+      base + '\n_Base.reset = () => { _Base.' + mutation + ' };',
+      false,
+    ],
+    ['ordinary assigned function', assigned('return this.styles;'), true],
+    ['ordinary static callback', base + '\n_Base.reset = () => "local";', true],
+  ]) {
+    await t.test(label, async () => {
+      assert.notEqual(source, base);
+      await writeFile(kit.base, source);
+      await writeFile(kit.button, button);
+      assert.equal(await hasAppearance(), true, 'unused');
+      for (const path of ['./base/base.js', './base/index.js']) {
+        const next = button
+          .replace("from './base/base.js'", "from '" + path + "'")
+          .replace('[Base.styles]', '[Base.reset()]');
+        assert.notEqual(next, button);
+        assert.ok(next.includes("from '" + path + "'"));
+        await writeFile(kit.button, next);
+        assert.equal(await hasAppearance(), safe, path);
+      }
+    });
+  }
+});
+
+test('static maps require an accepted reactive ancestor after a dependency edit', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installInheritedStatics(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, mapsExample);
+  const source = await readFile(kit.base, 'utf8');
+  const disabled = source.replace(
+    'extends Foundation {}',
+    'extends Foundation { static createProperty() {} }'
+  );
+  assert.notEqual(source, disabled);
+  const inspect = ({view}) =>
+    ['x-mapped-simple', 'x-mapped-action', 'x-unrelated-action'].map((tag) => {
+      const owner = view.byTagName(tag);
+      assert.ok(owner, tag);
+      return names(owner).sort();
+    });
+  const expected = [
+    ['label', 'shape', 'size', 'width'],
+    ['caption', 'shape', 'size', 'width'],
+    [],
+  ];
+  await check('lazy', async (c) => {
+    assert.deepEqual(inspect(c), expected);
+    try {
+      await writeFile(kit.base, disabled);
+      await c.registry.update([]);
+      const now = await c.analyze();
+      assert.deepEqual(inspect(now), [[], [], []]);
+      assert.deepEqual(await check('eager', inspect), [[], [], []]);
+      assert.deepEqual(inspect(c), expected);
+    } finally {
+      await writeFile(kit.base, source);
+    }
+    await c.registry.update([]);
+    assert.deepEqual(inspect(await c.analyze()), expected);
+  });
+});
+
+test('nested image edits distinguish a readonly attribute from property writes', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  const kit = await installBundledMixin(
+    join(app, '../node_modules'),
+    await bundleBase(js)
+  );
+  await writeFile(file, thumbnailExample);
+  const binding = 'width="400"';
+  const start = thumbnailExample.indexOf(binding);
+  assert.ok(start > 0);
+  const observed = [];
+  await check(
+    'lazy',
+    async ({registry, session, analyze}) => {
+      const before = observed.length;
+      for (const prefix of [
+        '',
+        'w',
+        'wi',
+        'wid',
+        'widt',
+        'width',
+        'widt',
+        'wid',
+        'wi',
+        'w',
+        '',
+        '.',
+        '.w',
+        '.width',
+      ]) {
+        const text = thumbnailExample.replace(binding, prefix);
+        await registry.update([{fileName: file, text}]);
+        await analyze();
+        const position = start + prefix.length;
+        const items = await session.complete(file, position);
+        const widths = items.filter((item) => item.label === 'width');
+        if (prefix.startsWith('.')) {
+          assert.equal(widths.length, 0, prefix);
+        } else {
+          assert.equal(widths.length, 1, prefix);
+          const [width] = widths;
+          assert.equal(width.kind, 'attribute');
+          assert.equal(width.insertText, 'width');
+          assert.deepEqual(width.range, {start, end: position});
+          assert.ok(!items.some((item) => item.label === 'loading'));
+          assert.ok(items.some((item) => item.label === 'height'));
+        }
+        assert.equal(
+          observed.length,
+          before,
+          'consumer input must reuse the installed packages'
+        );
+      }
+      for (const text of [
+        thumbnailExample.replace(binding, '.width=${400}'),
+        thumbnailExample,
+      ]) {
+        await registry.update([{fileName: file, text}]);
+        await analyze();
+        assert.match(
+          (await session.hover(file, start + 2)).signature,
+          /width: number/
+        );
+        assert.equal(
+          (await session.definition(file, start + 2)).target.fileName,
+          kit.thumbnailDeclaration
+        );
+      }
+    },
+    {observe: (event) => observed.push(event)}
+  );
+});
+
+test('a missing declaration for a render result leaves readonly attributes usable', async (t) => {
+  const {app, js, file, check} = await setup(t, {installed: true});
+  // A published return type can name a transitive package that the consumer
+  // cannot resolve. Keep that failure outside the complete image fixture.
+  const pkg = join(app, '../node_modules/@demo/preview');
+  await mkdir(pkg, {recursive: true});
+  const declaration = join(pkg, 'index.d.ts');
+  await writeFile(
+    join(pkg, 'package.json'),
+    JSON.stringify({
+      name: '@demo/preview',
+      type: 'module',
+      exports: {'.': {types: './index.d.ts', default: './index.js'}},
+    })
+  );
+  await cp(await bundleBase(js), join(pkg, 'runtime.mjs'));
+  await writeFile(
+    declaration,
+    [
+      "import {LitElement} from 'lit';",
+      'export declare class Preview extends LitElement {',
+      '  readonly width?: number;',
+      '  render(): import("@demo/renderer").TemplateResult<1>;',
+      '}',
+      'declare global { interface HTMLElementTagNameMap {"x-preview": Preview;} }',
+    ].join('\n')
+  );
+  await writeFile(
+    join(pkg, 'index.js'),
+    [
+      "import apply from './runtime.mjs';",
+      "import {LitElement, html} from 'lit';",
+      "import {property} from 'lit/decorators.js';",
+      'export class Preview extends LitElement { render() { return html`<img width=${this.width}>`; } }',
+      "apply([property({type: Number})], Preview.prototype, 'width', void 0);",
+      "customElements.define('x-preview', Preview);",
+    ].join('\n')
+  );
+  const text = [
+    "import {html} from 'lit';",
+    "export {Preview} from '@demo/preview';",
+    'html`<x-preview width="400"></x-preview><x-preview wi></x-preview>`;',
+  ].join('\n');
+  await writeFile(file, text);
+  const position = text.indexOf(' wi>') + 3;
+  const field = text.indexOf('width="400"') + 1;
+  for (const mode of modes)
+    await t.test(mode, async () => {
+      await check(mode, async ({view, session}) => {
+        const record = view.byTagName('x-preview');
+        assert.ok(record);
+        assert.ok(
+          record.analysis.issues.some(
+            (issue) =>
+              issue.code === 'semantic-error-type' &&
+              issue.message.includes('render')
+          ),
+          JSON.stringify(record.analysis.issues)
+        );
+        assert.deepEqual(names(record), ['width']);
+        const items = await session.complete(file, position);
+        const widths = items.filter((item) => item.label === 'width');
+        assert.equal(widths.length, 1);
+        assert.deepEqual(widths[0].range, {start: position - 2, end: position});
+        assert.match(
+          (await session.hover(file, field)).signature,
+          /width: number/
+        );
+        assert.equal(
+          (await session.definition(file, field)).target.fileName,
+          declaration
+        );
+      });
+    });
 });

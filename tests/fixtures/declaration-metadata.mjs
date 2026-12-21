@@ -238,6 +238,44 @@ customElements.define('x-peer', Peer);
 
 export const baseSpecifier = '@demo/base-kit/components/base.js';
 
+/** Repackage the compiler's own helper and class in the supported bundled form. */
+export async function bundleBase(js) {
+  const body = await readFile(js, 'utf8');
+  const match =
+    /^var __decorate = .*?function (\(decorators,[\s\S]*?\n\});\n/.exec(body);
+  assert.ok(match);
+  const helper = resolve(js, '../../helpers/decorate.js');
+  await mkdir(resolve(helper, '..'), {recursive: true});
+  await writeFile(
+    helper,
+    [
+      '//#region runtime',
+      'function __decorate' + match[1],
+      '//#endregion',
+      'export { __decorate as default };',
+    ].join('\n')
+  );
+  const bundled = body
+    .slice(match[0].length)
+    .replace(
+      'export class Base ',
+      'var _Base;\nvar Base = (_Base = class Base '
+    )
+    .replace(
+      '\n}\n__decorate(',
+      '\n}, _Base.styles = [LitElement.styles], _Base);\n__decorate('
+    )
+    .replaceAll('__decorate(', 'apply(');
+  assert.ok(bundled.includes('_Base.styles'));
+  await writeFile(
+    js,
+    "import apply from '../helpers/decorate.js';\n" +
+      bundled +
+      'export { Base };\n'
+  );
+  return helper;
+}
+
 /** Move the compiled base behind a second package's public export. */
 export async function separateBase(pkg, dependencies) {
   const target = join(dependencies, '@demo/base-kit');
