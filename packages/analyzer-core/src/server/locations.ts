@@ -1,10 +1,15 @@
-import {documentedIdentifier} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {
+  readProgramSource,
+  documentedIdentifier,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {API, Program} from 'typescript/async';
 import {
   getJSDocTags,
   isClassDeclaration,
   isGetAccessorDeclaration,
   isIdentifier,
+  isStringLiteralLikeNode,
+  isJSDoc,
   isMethodDeclaration,
   isPropertyDeclaration,
   isSetAccessorDeclaration,
@@ -23,19 +28,22 @@ interface NamedLocation extends DefinitionSpans {
 
 function index(source: SourceFile) {
   const positions = new Map<number, NamedLocation>();
+  const documented = new Map<string, NamedLocation | undefined>();
   const owners = new Map<string, number>();
   const declarations = new Map<string, number>();
 
   function add(node: Node, owner: string, key: string, name: Node) {
     declarations.set(key, (declarations.get(key) ?? 0) + 1);
-    const start = name.getStart(source);
-    positions.set(start, {
-      key,
-      owner,
-      declaration: key,
-      range: {start: node.getStart(source), end: node.end},
-      identifierRange: {start, end: name.end},
-    });
+    if (isIdentifier(name)) {
+      const start = name.getStart(source);
+      positions.set(start, {
+        key,
+        owner,
+        declaration: key,
+        range: {start: node.getStart(source), end: node.end},
+        identifierRange: {start, end: name.end},
+      });
+    }
 
     for (const tag of getJSDocTags(node)) {
       const identifierRange = documentedIdentifier(tag);
@@ -44,13 +52,24 @@ function index(source: SourceFile) {
           identifierRange.start,
           identifierRange.end
         );
-        positions.set(identifierRange.start, {
+        const location = {
           owner,
           declaration: key,
           key: JSON.stringify([key, tag.tagName.text.toLowerCase(), label]),
           range: {start: tag.getStart(source), end: tag.end},
           identifierRange,
-        });
+        };
+        positions.set(identifierRange.start, location);
+
+        const comment = tag.parent;
+        if (comment && isJSDoc(comment)) {
+          const id = JSON.stringify([
+            location.key,
+            comment.getStart(source),
+            comment.end,
+          ]);
+          documented.set(id, documented.has(id) ? undefined : location);
+        }
       }
     }
   }
@@ -71,7 +90,7 @@ function index(source: SourceFile) {
           isSetAccessorDeclaration(member) ||
           isGetAccessorDeclaration(member)
         ) ||
-        !isIdentifier(member.name)
+        (!isIdentifier(member.name) && !isStringLiteralLikeNode(member.name))
       ) {
         continue;
       }
@@ -90,8 +109,7 @@ function index(source: SourceFile) {
     }
   }
 
-  return (offset: number) => {
-    const location = positions.get(offset);
+  function unique(location: NamedLocation | undefined) {
     if (!location) {
       return;
     }
@@ -100,6 +118,12 @@ function index(source: SourceFile) {
       return location;
     }
     return;
+  }
+
+  return {
+    at: (offset: number) => unique(positions.get(offset)),
+    inBlock: (key: string, start: number, end: number) =>
+      unique(documented.get(JSON.stringify([key, start, end]))),
   };
 }
 
@@ -125,16 +149,31 @@ export async function verifyLocations(
     for (const location of locations) {
       let lookup = declarations.get(location.fileName);
       if (!lookup) {
-        const emitted = await program.getSourceFile(location.fileName);
+        const emitted = await readProgramSource(program, location.fileName);
         signal?.throwIfAborted();
-        if (emitted?.isDeclarationFile) {
+        if (
+          emitted?.isDeclarationFile &&
+          !(emitted.flags & NodeFlags.ThisNodeOrAnySubNodesHasError)
+        ) {
           lookup = index(emitted);
           declarations.set(location.fileName, lookup);
         }
       }
 
-      const from = lookup?.(location.identifierRange.start);
-      const to = original(location.originalOffset);
+      const from = lookup?.at(location.identifierRange.start);
+      const {documentation, originalOffset} = location;
+      let to: NamedLocation | undefined;
+      if (!documentation) {
+        to = original.at(originalOffset);
+      } else if (from) {
+        const {generated, originalEnd} = documentation;
+        if (
+          lookup?.inBlock(from.key, generated.start, generated.end) === from
+        ) {
+          to = original.inBlock(from.key, originalOffset, originalEnd);
+        }
+      }
+
       if (
         from &&
         to &&

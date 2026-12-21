@@ -1,7 +1,12 @@
+import {isDeepStrictEqual} from 'node:util';
+import {NodeFlags} from 'typescript/ast';
 import {randomUUID} from 'node:crypto';
 import type {API, Project, Snapshot} from 'typescript/async';
 import {
+  readProgramSource,
   ProjectContext,
+  countWork,
+  withAnalyzerWork,
   type SuppliedProgram,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {
@@ -9,12 +14,16 @@ import type {
   ServerConnection,
   ServerProject,
   ServerProjectOptions,
+  ServerProjectInputs,
 } from './types.js';
 import {ServerSynchronizationError} from './types.js';
 import {createSourceValidator} from './synchronization.js';
+import {ProfileVerification} from './profile-evidence.js';
 import {openPipe} from './pipe.js';
 import {prepareProject, captureInputs} from './project.js';
 
+export type {AnalyzerWork} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+export type {PreparedNames} from '../template/analysis.js';
 export {ServerSynchronizationError} from './types.js';
 
 export type {
@@ -26,6 +35,21 @@ export type {
   ServerProjectInputs,
   ServerProjectAssociation,
 } from './types.js';
+
+function sameConfiguration(
+  current: ServerProjectInputs,
+  prior: ServerProjectInputs
+) {
+  return (
+    current === prior ||
+    (current.configFileName === prior.configFileName &&
+      current.ruleProfile?.key === prior.ruleProfile?.key &&
+      current.configResolutionFiles === prior.configResolutionFiles &&
+      isDeepStrictEqual(current.roots, prior.roots) &&
+      isDeepStrictEqual(current.references, prior.references) &&
+      isDeepStrictEqual(current.extendedConfigs, prior.extendedConfigs))
+  );
+}
 
 /** Attach to an existing TS7 API pipe. The caller owns the server lifecycle. */
 export async function connectToServer(pipe: string): Promise<ServerConnection> {
@@ -49,6 +73,7 @@ class ServerConnectionImpl implements ServerConnection {
   private closing: Promise<void> | undefined;
 
   readonly disconnected: AbortSignal;
+  readonly withWork = withAnalyzerWork;
 
   constructor(client: API<true>, disconnected: AbortSignal) {
     this.disconnected = disconnected;
@@ -58,6 +83,7 @@ class ServerConnectionImpl implements ServerConnection {
   defaultProject(fileName: string, signal?: AbortSignal) {
     return this.track(async () => {
       this.check(signal);
+      countWork('defaultProjects');
       const snapshot = await this.client.getCurrentLanguageServerSnapshot();
       let association;
       try {
@@ -120,7 +146,10 @@ class ServerConnectionImpl implements ServerConnection {
         signal,
         options
       );
-      return owner.context.refresh(acquire, signal ? {signal} : undefined);
+      return owner.context.refresh(acquire, {
+        ...(signal && {signal}),
+        observedEdit: !!options?.documentEdit,
+      });
     });
   }
 
@@ -137,6 +166,7 @@ class ServerConnectionImpl implements ServerConnection {
       client: this.client,
     };
     const absent = new Set(options?.absent);
+    const resolutionChanges = new Set(options?.resolutionChanges);
     const collectTiming = options?.collectTiming;
     const assertCurrent = () => {
       this.check(signal);
@@ -158,6 +188,7 @@ class ServerConnectionImpl implements ServerConnection {
               (candidate) => this.association(candidate).id === association.id
             )
         : undefined;
+      countWork('acquisitions');
       const snapshot = await this.client.getCurrentLanguageServerSnapshot(
         options?.ensureProgram
           ? {ensurePrograms: prior ? [prior.id] : true}
@@ -166,6 +197,7 @@ class ServerConnectionImpl implements ServerConnection {
       );
       try {
         assertCurrent();
+        countWork('ownerChecks');
         const project = await snapshot.getDefaultProjectForFile(first);
         if (!project && expected.has(first))
           throw new ServerSynchronizationError();
@@ -175,20 +207,35 @@ class ServerConnectionImpl implements ServerConnection {
           project.configFileName !== association.configFileName ||
           project.currentDirectory !== association.currentDirectory
         ) {
-          throw new Error('Server project association changed.');
+          throw new ServerSynchronizationError(undefined, 'association');
         }
         for (const file of scope.slice(1)) {
           assertCurrent();
+          countWork('ownerChecks');
           const other = await snapshot.getDefaultProjectForFile(file);
           if (!other && expected.has(file))
             throw new ServerSynchronizationError();
           if (other?.id !== project.id)
-            throw new Error('Server project association changed.');
+            throw new ServerSynchronizationError(undefined, 'association');
         }
-        const candidate = await captureInputs(project);
+        const previous = base?.getProject(project.id);
+        const verification = new ProfileVerification(this.client, expected);
+        const candidate = await captureInputs(
+          project,
+          options?.documentEdit &&
+            options.isCurrent &&
+            !rootCheck &&
+            !resolutionChanges.size &&
+            !absent.size &&
+            !options.ensureProgram
+            ? previous
+            : undefined,
+          verification
+        );
         assertCurrent();
         const extra = await options?.inspectInputs?.(candidate);
         assertCurrent();
+        verification.seal();
 
         for (const [file, text] of extra ?? []) {
           if (expected.has(file) || absent.has(file)) continue;
@@ -197,7 +244,7 @@ class ServerConnectionImpl implements ServerConnection {
         }
         const validate = createSourceValidator(
           project,
-          base?.getProject(project.id),
+          previous,
           scope,
           expected,
           absent,
@@ -207,12 +254,55 @@ class ServerConnectionImpl implements ServerConnection {
         );
         await validate();
         assertCurrent();
+        const edit = options?.documentEdit;
+        const text = edit && expected.get(edit.fileName);
+        const others = (edit?.others ?? []).flatMap((item) => {
+          const value = expected.get(item.fileName);
+          return value === undefined ? [] : [{...item, text: value}];
+        });
+        const local =
+          edit &&
+          others.length === (edit.others?.length ?? 0) &&
+          text !== undefined &&
+          previous &&
+          options?.isCurrent &&
+          !rootCheck &&
+          !resolutionChanges.size &&
+          !absent.size &&
+          !options.ensureProgram &&
+          sameConfiguration(candidate, await captureInputs(previous));
+        if (local && edit.beforeSyntaxRecovery) {
+          const changed = await readProgramSource(
+            project.program,
+            edit.fileName
+          );
+          if (
+            changed &&
+            changed.flags & NodeFlags.ThisNodeOrAnySubNodesHasError
+          ) {
+            await edit.beforeSyntaxRecovery();
+            assertCurrent();
+          }
+        }
         return {
           snapshot,
           project,
           scope,
+          ...(local && {
+            documentEdit: {
+              fileName: edit.fileName,
+              previousText: edit.previousText,
+              baseSnapshotId: edit.baseSnapshotId,
+              ...(edit.observation && {observation: edit.observation}),
+              text,
+              others,
+            },
+          }),
+          ...(resolutionChanges.size && {resolutionChanges}),
           ...(collectTiming !== undefined ? {collectTiming} : {}),
-          metadataOverlays: new Map(options?.expected),
+          metadataOverlays: new Map(
+            options?.metadataOverlays ?? options?.expected
+          ),
           metadataChanged() {
             throw new ServerSynchronizationError();
           },

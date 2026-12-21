@@ -1,6 +1,12 @@
+import type {
+  ObservedTransition,
+  AnalyzerWork,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {SourceRange} from '../contracts.js';
+import type {BuiltinRuleId} from '../template/rules/builtins.js';
+import type {RuleLevel} from '../template/rule-engine/policy.js';
 import type {RegistryView} from '../registry.js';
-import type {TemplateAnalysisSession} from '../template/analysis.js';
+import type {ServerTemplateSession} from '../template/analysis.js';
 
 export interface ServerProjectAssociation {
   readonly id: string;
@@ -10,7 +16,21 @@ export interface ServerProjectAssociation {
 
 /** Immutable file identities for a single committed server program. */
 export interface ServerProjectInputs {
+  /** Normalized rule data only. Raw plugin settings never enter host logs. */
+  readonly ruleProfile?: {
+    readonly key: string;
+    readonly strict: boolean;
+    readonly rules: Readonly<Partial<Record<BuiltinRuleId, RuleLevel>>>;
+    readonly warning?: string;
+  };
+  readonly configResolutionFiles?: readonly string[];
   readonly metadataFiles?: readonly string[];
+  readonly resolutionFiles?: readonly string[];
+  /** A known list requires local root selection and a completed import
+   * index. An absent list cannot exclude a newly created source. */
+  readonly lookupDirectories?: readonly string[];
+  /** Evidence for the input transition, independent of rule publication. */
+  readonly observedTransition?: ObservedTransition;
   readonly sources: readonly string[];
   readonly roots: readonly string[];
   readonly references: readonly string[];
@@ -25,12 +45,17 @@ export interface DefinitionSpans {
 
 export interface MappedLocation extends DefinitionSpans {
   readonly fileName: string;
+  /** Exact identifier start, or the comment start when mapping a JSDoc block. */
   readonly originalOffset: number;
+  readonly documentation?: {
+    readonly generated: SourceRange;
+    readonly originalEnd: number;
+  };
 }
 
 /** An independent registry lifetime with one committed scope at a time. */
 export interface ServerProject {
-  readonly templates: TemplateAnalysisSession;
+  readonly templates: ServerTemplateSession;
   /** Changes with the committed lease, independently of lazy enrichment. */
   inputs(): ServerProjectInputs | undefined;
   /** Read canonical text from this project's leased program, including dependencies. */
@@ -47,10 +72,26 @@ export interface ServerProject {
 }
 
 export interface ServerProjectOptions {
+  /** Observed changes that may redirect imports without changing membership. */
+  readonly resolutionChanges?: ReadonlySet<string>;
+  /** The editor continuously observed all inputs since this verified lease.
+   * Any other contributing event must revoke isCurrent before publication. */
+  readonly documentEdit?: {
+    readonly fileName: string;
+    readonly baseSnapshotId: string;
+    readonly previousText: string;
+    readonly others?: readonly {fileName: string; previousText: string}[];
+    /** Revoked on any subsequent input, for lazy enrichment after admission. */
+    readonly observation?: AbortSignal;
+    /** Let a superseding edit cancel an unstable parse before full reconciliation. */
+    beforeSyntaxRecovery?(): Promise<void>;
+  };
   /** Collect resolution fallback counts. Refresh preserves the committed setting when omitted. */
   readonly collectTiming?: boolean;
   /** Open consumers are required. Other tracked files may belong to a different project. */
   readonly expected?: ReadonlyMap<string, string>;
+  /** Tracked text for supplemental artifacts. Exclude closed-file validation reads. */
+  readonly metadataOverlays?: ReadonlyMap<string, string>;
   /** Recheck expected paths that a configuration glob may have newly admitted. */
   readonly verifyRoots?: ReadonlySet<string>;
   /** Ask the server to update the dirty program on a synchronization retry. */
@@ -68,15 +109,22 @@ export interface ServerProjectOptions {
 
 export class ServerSynchronizationError extends Error {
   readonly fileName?: string;
-  constructor(fileName?: string) {
+  readonly reason: 'source' | 'association';
+
+  constructor(fileName?: string, reason: 'source' | 'association' = 'source') {
     super(
-      'TypeScript has not synchronized the project sources. Save or restart the TypeScript server.'
+      reason === 'association'
+        ? 'Server project association changed.'
+        : 'TypeScript has not synchronized the project sources. Save or restart the TypeScript server.'
     );
+    this.reason = reason;
     if (fileName) this.fileName = fileName;
   }
 }
 
 export interface ServerConnection {
+  /** Optional, operation-local diagnostic accounting. */
+  withWork?<T>(work: AnalyzerWork, run: () => T): T;
   /** Aborted when the underlying API pipe closes, including during pending reads. */
   readonly disconnected: AbortSignal;
   defaultProject(
