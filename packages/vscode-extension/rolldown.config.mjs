@@ -35,7 +35,11 @@ function notices(modules) {
         const read = (file) => readFileSync(join(dir, file), 'utf8');
         const {version} = JSON.parse(read('package.json'));
         const license = read(
-          name === 'vscode-jsonrpc' ? 'License.txt' : 'LICENSE'
+          name === 'vscode-jsonrpc'
+            ? 'License.txt'
+            : name === 'jsonc-parser'
+              ? 'LICENSE.md'
+              : 'LICENSE'
         );
         return [
           name + '@' + version,
@@ -50,6 +54,9 @@ function notices(modules) {
 export default {
   input: 'src/index.ts',
   platform: 'node',
+  // jsonc-parser's UMD entry hides require() behind a factory parameter.
+  // Prefer the package's static module graph in our self-contained bundle.
+  resolve: {mainFields: ['module', 'main']},
   external: (id) => id === 'vscode' || isBuiltin(id),
   output: {
     dir: 'dist',

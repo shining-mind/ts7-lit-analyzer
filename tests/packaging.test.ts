@@ -80,7 +80,7 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   );
   const productionDependencies = {
     commander: cliRequire,
-    'jsonc-parser': cliRequire,
+    'jsonc-parser': coreRequire,
     '@jridgewell/sourcemap-codec': extensionRequire,
     semver: extensionRequire,
     'custom-elements-manifest': discoveryRequire,

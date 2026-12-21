@@ -20,11 +20,16 @@
     "./server": {
       "types": "./dist/server/connection.d.ts",
       "import": "./dist/server/connection.js"
+    },
+    "./project-settings": {
+      "types": "./dist/project-settings/index.d.ts",
+      "import": "./dist/project-settings/index.js"
     }
   },
   "dependencies": {
     "@ts7-lit-analyzer/cem-analyzer-ts7": "workspace:*",
     "custom-elements-manifest": "2.1.0",
+    "jsonc-parser": "3.3.1",
     "parse5": "8.0.1",
     "typescript": "7.1.0-beta"
   }

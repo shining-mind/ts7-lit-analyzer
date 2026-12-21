@@ -2,7 +2,10 @@ import type {ReportDestination} from './output.js';
 import {readFileSync} from 'node:fs';
 import {dirname, isAbsolute, resolve} from 'node:path';
 import type {HtmlAttribute, HtmlScope} from '@ts7-lit-analyzer/analyzer-core';
-import {record, type Settings} from './config.js';
+import {
+  record,
+  type Settings,
+} from '@ts7-lit-analyzer/analyzer-core/project-settings';
 
 function array(value: unknown, key: string): unknown[] {
   if (value === undefined) return [];
