@@ -8,6 +8,7 @@ import {API} from 'typescript/async';
 import {createFileSystemWithLib} from 'typescript/fs';
 
 import {collectFrameworkMetadata} from '../dist/strategies/index.js';
+import {litFrameworkStrategy} from '../dist/strategies/lit.js';
 
 interface TestProject {
   program: Program;
@@ -71,6 +72,51 @@ async function withProject(
     await api.close();
   }
 }
+
+test('supplementary Lit class verification looks up each decorator and receiver once', async (t) => {
+  const text = [
+    "import {LitElement} from 'lit';",
+    "import {customElement as define} from 'lit/decorators.js';",
+    "import {__decorate as apply} from 'tslib';",
+    'var _View;',
+    'var View = (_View = class View extends LitElement {}, _View);',
+    "View = apply([define('x-view')], View);",
+    'export {View};',
+  ].join('\n');
+  await withProject(
+    {'/virtual/index.ts': text},
+    async ({checker, program, sourceFile}) => {
+      const calls: number[] = [];
+      const read = checker.getSymbolAtLocation.bind(checker);
+      t.mock.method(
+        checker,
+        'getSymbolAtLocation',
+        (node: import('typescript/ast').Node) => {
+          calls.push(node.getStart());
+          return read(node);
+        }
+      );
+      const fragments = await litFrameworkStrategy.collect({
+        checker,
+        program,
+        sourceFiles: [sourceFile],
+        supplementary: true,
+      });
+      assert.deepEqual(
+        fragments.flatMap((f) => f.registrations.map((r) => r.tagName)),
+        ['x-view']
+      );
+      const positions = [
+        text.indexOf("define('"),
+        text.indexOf('View);', text.indexOf('apply([')),
+      ];
+      assert.deepEqual(
+        positions.map((start) => calls.filter((n) => n === start).length),
+        [1, 1]
+      );
+    }
+  );
+});
 
 test('composes global, custom-registry, tag-map, and observed-attribute evidence', async () => {
   await withProject(
@@ -515,4 +561,61 @@ test('bounds unknown option writes by member and recovers only proven facts', as
       }
     );
   }
+});
+
+test('shared installed bases resolve each extends expression once', async (t) => {
+  const text = [
+    "import {LitElement} from 'lit';",
+    'class Root extends LitElement {}',
+    'class Shared extends Root {}',
+    'class Primary extends Shared {static properties = {primary: {}};}',
+    'class Secondary extends Shared {static properties = {secondary: {}};}',
+    'class Nested extends Primary {static properties = {...super["properties"], nested: {}};}',
+  ].join('\n');
+  await withProject(
+    {'/virtual/index.ts': text},
+    async ({checker, program, sourceFile}) => {
+      const starts = [...text.matchAll(/extends (\w+)/g)].map(
+        (hit) => hit.index + 'extends '.length
+      );
+      const visits: number[] = [];
+      const read = checker.getSymbolAtLocation.bind(checker);
+      t.mock.method(
+        checker,
+        'getSymbolAtLocation',
+        (node: import('typescript/ast').Node) => {
+          if (
+            node.getSourceFile() === sourceFile &&
+            starts.includes(node.getStart())
+          )
+            visits.push(node.getStart());
+          return read(node);
+        }
+      );
+      const facts = await litFrameworkStrategy.collect({
+        checker,
+        program,
+        sourceFiles: [sourceFile],
+        supplementary: true,
+      });
+      assert.deepEqual(
+        visits.sort((a, b) => a - b),
+        starts
+      );
+      for (const [owner, key] of [
+        ['Primary', 'primary'],
+        ['Secondary', 'secondary'],
+        ['Nested', 'nested'],
+      ] as const) {
+        const fragment = facts.find((f) => f.declaration.exportName === owner);
+        assert.deepEqual(
+          fragment?.evidence
+            .filter((e) => e.kind === 'static-reactive-properties')
+            .map((e) => e.memberName),
+          [key],
+          owner
+        );
+      }
+    }
+  );
 });

@@ -69,6 +69,32 @@ test('range and position queries reuse references within one snapshot without a 
   );
 });
 
+test('registered expression nodes need no repeat source lookup in the same snapshot', async (t) => {
+  const text = 'const value = 1;';
+  await withSemanticTestProgram(
+    {[fileName]: text},
+    async ({program, snapshotId}) => {
+      const semantics = new SnapshotSemantics({program, project, snapshotId});
+      const start = text.indexOf('value');
+      const range = {start, end: start + 5};
+      const node = await semantics.expressionNode(fileName, range);
+      assert.ok(node);
+      const fresh = new SnapshotSemantics({program, project, snapshotId});
+      fresh.registerNodeAtRange(fileName, range, node);
+      const source = t.mock.method(program, 'getSourceFile');
+      assert.equal(await fresh.expressionNode(fileName, range), node);
+      assert.equal(await semantics.expressionNode(fileName, range), node);
+      assert.equal(
+        await semantics.expressionNode(fileName, {start: 1, end: 3}),
+        undefined
+      );
+      assert.equal(source.mock.callCount(), 0);
+      assert.equal(await fresh.expressionNode('/missing.ts', range), undefined);
+      assert.equal(source.mock.callCount(), 1);
+    }
+  );
+});
+
 test('eager inherited member origins are stable and reject conflicting registrations', async () => {
   const source = `class Base extends HTMLElement { count = 1; }
     export class A extends Base { run() {} }

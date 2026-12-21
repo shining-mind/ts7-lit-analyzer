@@ -93,7 +93,7 @@ export function collectClassDocumentation(
   for (const tag of getJSDocTags(declaration)) {
     const tagName = tag.tagName.text.toLowerCase();
     const parsed = parseTag(tag);
-    addEvidence(result.evidence, tag, tagName, parsed.name);
+    const evidence = addEvidence(result.evidence, tag, tagName, parsed.name);
 
     switch (tagName) {
       case 'attr':
@@ -152,6 +152,7 @@ export function collectClassDocumentation(
       case 'fires':
       case 'event': {
         if (parsed.name) {
+          if (parsed.typeText) evidence.documentedEventType = parsed.typeText;
           result.events.push(createEvent(parsed.name, parsed));
         }
         break;
@@ -385,11 +386,17 @@ function collectInlineEvents(
     ) {
       return;
     }
-    if (isCallExpression(node) && isDispatchEventCall(node)) {
+    if (
+      isCallExpression(node) &&
+      isDispatchEventCall(node) &&
+      isPropertyAccessExpression(node.expression) &&
+      isThisExpression(node.expression.expression) &&
+      hasInstanceReceiver(node, declaration)
+    ) {
       const event = getInlineEvent(node);
       if (event) {
         events.push(event.event);
-        if (event.dispatch && hasInstanceReceiver(node, declaration)) {
+        if (event.dispatch) {
           eventDispatches.push(event.dispatch);
         }
 
@@ -447,7 +454,7 @@ function hasInstanceReceiver(
   return false;
 }
 
-function isDispatchEventCall(node: Node): boolean {
+export function isDispatchEventCall(node: Node): boolean {
   return (
     isCallExpression(node) &&
     isPropertyAccessExpression(node.expression) &&
@@ -549,17 +556,31 @@ function addEvidence(
   name?: string,
   memberName?: string,
   kind: 'jsdoc' | 'inline-event' = 'jsdoc'
-): void {
+): DocumentationEvidence {
   const sourceFile: SourceFile = tag.getSourceFile();
   const location = name && documentedName(tag, sourceFile, name);
-  evidence.push({
+  const item: DocumentationEvidence = {
     ...(location && {name, identifierRange: location}),
+    ...(location &&
+    kind === 'jsdoc' &&
+    sourceFile.isDeclarationFile &&
+    tag.parent &&
+    isJSDoc(tag.parent)
+      ? {
+          commentRange: {
+            start: tag.parent.getStart(sourceFile),
+            end: tag.parent.end,
+          },
+        }
+      : {}),
     kind,
     tagName,
     fileName: sourceFile.fileName,
     range: {start: tag.getStart(sourceFile), end: tag.end},
     ...(memberName ? {memberName} : {}),
-  });
+  };
+  evidence.push(item);
+  return item;
 }
 
 export function documentedIdentifier(tag: JSDocTag) {

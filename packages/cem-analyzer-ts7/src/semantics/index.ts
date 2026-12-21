@@ -1,3 +1,4 @@
+import {readProgramSource} from '../work.js';
 import {ClassTargets} from './class-targets.js';
 import {ComponentCollector} from './collector.js';
 import {MemberTypeResolver} from './member-types.js';
@@ -15,7 +16,7 @@ export interface SnapshotServices {
 export function createSnapshotServices(
   options: SnapshotSemanticsOptions
 ): SnapshotServices {
-  const semantics = new SnapshotSemantics(options);
+  const semantics = new SnapshotSemantics(options, readProgramSource);
   const targets = new ClassTargets(semantics);
   return {
     semantics,

@@ -4,6 +4,12 @@ import {isDeepStrictEqual} from 'node:util';
 
 import {API} from 'typescript/async';
 
+import {FragmentIndex} from '../registry/fragments.js';
+import {readProgramSource, countWork} from '../work.js';
+import {lookup, requiredModule} from '../graph/lookup.js';
+import {Contributions} from './contributions.js';
+import {prepareProgramUpdate} from './program-update.js';
+import type {SessionState} from './state.js';
 import {mapInBatches} from '../batches.js';
 import {ComponentRegistry} from '../registry/component-registry.js';
 import type {
@@ -22,6 +28,7 @@ import type {
 } from '../contracts.js';
 import {
   applySuperclassProvenance,
+  applyConsumerExports,
   collectConsumerProvenance,
   createDiscoveryResult,
   getPackageIdentity,
@@ -39,21 +46,27 @@ import {
 import {
   getAffectedModuleFiles,
   manifestChanges,
-  requiredModuleFiles,
   type ProjectSnapshot,
 } from '../graph/module-graph.js';
 import {RegistrationIndex} from '../registry/registration-index.js';
 import {SessionConfiguration} from './configuration.js';
-import {SnapshotFactory, type DiscoverySnapshot} from './snapshot-factory.js';
+import {SnapshotFactory} from './snapshot-factory.js';
 import {ProjectContext, type SuppliedProgram} from './project-context.js';
-import {changedInputs, graphChanges, retainRecords} from './supplied.js';
-import {SnapshotRetention} from './snapshot-retention.js';
-import {assertEnrichmentCurrent, assertNotCancelled} from './operations.js';
-import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
+import {mixedMembers} from './member-order.js';
 import {
-  collectFrameworkMetadata,
-  type ComponentFrameworkFragment,
-} from '../strategies/index.js';
+  directlyReferenced,
+  resolutionFiles,
+  verifyResolutions,
+} from './resolution-inputs.js';
+import {SnapshotRetention} from './snapshot-retention.js';
+import {
+  assertEnrichmentCurrent,
+  assertNotCancelled,
+  needsSuccessor,
+} from './operations.js';
+import {extractTaggedTemplates as extractRecords} from '../templates/index.js';
+import {metadataDocuments} from '../recovery/artifacts.js';
+import {collectFrameworkMetadata} from '../strategies/index.js';
 
 export type {
   ConsumerDiscoveryOptions,
@@ -129,13 +142,6 @@ export interface LazyDiscoverySession extends DiscoverySession {
   materializeTypes(
     options?: DiscoveryOperationOptions
   ): Promise<DiscoveryResult>;
-}
-
-interface SessionState extends DiscoverySnapshot {
-  index?: RegistrationIndex | undefined;
-  fullFragments?: ComponentFrameworkFragment[] | undefined;
-  templates?: Map<string, Promise<TaggedTemplateRecord[]>>;
-  result?: DiscoveryResult;
 }
 
 export async function createDiscoverySession(
@@ -306,11 +312,8 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     }
     const previous = this.state;
     const generation = this.generation;
-    const {snapshot, project} = supplied;
+    const {project} = supplied;
     const configuration = await this.configuration.successor(this.api, project);
-    const scope = supplied.scope.map((name) =>
-      configuration.absolutePath(name)
-    );
     const collectTiming = supplied.collectTiming ?? this.collectTiming;
     const snapshots = new SnapshotFactory(
       this.api,
@@ -320,85 +323,73 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       collectTiming
     );
 
-    const inputs =
-      previous && (await changedInputs(previous.project, project, options));
-    const state: SessionState = await snapshots.build({
-      initial: {snapshot, project},
-      ...(supplied.metadataOverlays
-        ? {metadataOverlays: supplied.metadataOverlays}
-        : {}),
-      graphRoots: scope,
-      indexGraphRoots: configuration.roots,
-      validateSourceFiles: scope,
+    const {state, registry, transition} = await prepareProgramUpdate({
+      project: this.project,
+      registry: this.registry,
+      previous,
+      supplied,
+      configuration,
+      snapshots,
+      options,
+      previousConfiguration: this.configuration,
       overlays: this.overlays,
-      ...(options ? {operation: options} : {}),
-      ...(previous && inputs
-        ? {previous: {snapshot: previous, changedFiles: inputs.files}}
-        : {}),
+      timingChanged: collectTiming !== this.collectTiming,
     });
-    const metadataCurrent = previous?.recovery.artifacts.current(
-      supplied.metadataOverlays ?? this.overlays
+
+    state.metadataOverlays = metadataDocuments(supplied.metadataOverlays);
+    await verifyResolutions(
+      this.api,
+      configuration.compiler,
+      supplied,
+      state,
+      previous
     );
-    const changes =
-      metadataCurrent && previous && inputs
-        ? graphChanges(previous, state, inputs.files)
-        : undefined;
-    if (
-      previous &&
-      inputs &&
-      changes?.length === 0 &&
-      isDeepStrictEqual(configuration.roots, this.configuration.roots)
-    ) {
-      state.index = previous.index?.relocate(inputs.edits);
-      if (state.index) state.recovery = previous.recovery;
+    const reuseRecovery =
+      transition && previous && state.recovery === previous.recovery;
+    const result = this.deriveLazyResult(
+      state,
+      registry,
+      reuseRecovery &&
+        lookup(state.graph).order === lookup(previous.graph).order
+        ? previous.result
+        : undefined
+    );
+    if (reuseRecovery && previous.result?.metadataFiles) {
+      result.metadataFiles = previous.result.metadataFiles;
     }
-    const reuse = !!state.index;
-    if (!state.index) {
-      state.index = new RegistrationIndex();
-      await state.index.refresh(
-        await createMetadataContext(
-          project.program,
-          configuration.roots,
-          state.indexGraph ?? state.graph,
-          {recovery: state.recovery}
-        )
-      );
-    }
-    const registry = new ComponentRegistry(this.project);
-    registry.extendScope(scope);
-    if (previous && changes && inputs && (reuse || !inputs.edits.size)) {
-      await retainRecords(
-        previous,
-        state,
-        changes,
-        this.registry,
-        registry,
-        new Set(inputs.edits.keys())
-      );
-    }
-    const result = this.deriveLazyResult(state, registry);
-    let contributors: ReadonlySet<string> | undefined;
+
+    let needsModule: ((fileName: string) => boolean) | undefined;
     await supplied.validate?.(result, (fileName) => {
       if (state.sourceFiles.has(fileName)) return true;
-      contributors ??= requiredModuleFiles(
+      needsModule ??= requiredModule(
         state.indexGraph ?? state.graph,
         previous?.indexGraph ?? previous?.graph
       );
-      return contributors.has(fileName);
+      return (
+        needsModule(fileName) ||
+        registry.requiresSource(fileName) ||
+        (!configuration.compiler.noResolve &&
+          directlyReferenced(state, fileName, supplied.project.program))
+      );
     });
 
     this.ensureNotDisposed();
     assertNotCancelled(options);
-    if (!state.recovery.artifacts.current()) {
-      supplied.metadataChanged?.();
-      state.recovery.validate();
-    }
+    // A reused recovery can still hold the original document spellings.
+    // Revalidate the candidate's open overlays, including an empty set.
+    if (!reuseRecovery)
+      state.recovery.validate(state.metadataOverlays, () =>
+        supplied.metadataChanged?.()
+      );
     supplied.assertCurrent?.();
     if (this.state !== previous || generation !== this.generation) {
       throw new Error('The project snapshot was superseded.');
     }
     // No awaits between checking ownership and making the complete pair current.
-    this.lazyQueries.registerSuccessors(state, registry.enrichedIds());
+    this.lazyQueries.registerSuccessors(
+      state,
+      registry.enrichedIds(transition ? this.registry : undefined)
+    );
     this.registry = registry;
     this.configuration = configuration;
     this.snapshots = snapshots;
@@ -407,7 +398,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     this.state = state;
     this.generation = result.generation;
     state.result = result;
-    this.context.commit(state, result, supplied);
+    this.context.commit(state, result, supplied, transition);
   }
 
   async collect(options?: DiscoveryOperationOptions): Promise<DiscoveryResult> {
@@ -555,10 +546,11 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
     const previous = this.state;
     let next: SessionState | undefined;
-    const metadataChanged = !previous.recovery.artifacts.current();
+    let metadataChanged = !previous.recovery.artifacts.current();
     let hasNewModules = false;
     try {
       next = await this.buildSnapshot({previous, scope: [...scope], options});
+      metadataChanged ||= !previous.recovery.retainsProof(next.recovery);
       const previousFiles = new Set(
         (previous.indexGraph ?? previous.graph).modules.map(
           (module) => module.fileName
@@ -627,25 +619,55 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         return this.assembleLazyResult(state);
       }
 
-      const context = await createMetadataContext(
-        state.project.program,
-        this.configuration.roots,
-        state.indexGraph ?? state.graph,
-        {
-          recovery: state.recovery,
-          snapshotId: state.snapshotId,
-          baseDocumentationCache: this.baseDocumentationCache,
-        }
-      );
+      const metadata = {
+        recovery: state.recovery,
+        snapshotId: state.snapshotId,
+        baseDocumentationCache: this.baseDocumentationCache,
+      };
+      // Only a framework scan needs the complete list of syntax trees.
+      // Merging cached fragments reads the selected classes on this lease.
+      const context = state.fullFragments
+        ? {
+            ...metadata,
+            program: state.project.program,
+            checker: state.project.checker,
+            sourceFiles: [],
+          }
+        : await createMetadataContext(
+            state.project.program,
+            this.configuration.roots,
+            state.indexGraph ?? state.graph,
+            metadata
+          );
       assertNotCancelled(options);
+      // A full scan can discover writes to a class from another module
+      // which are absent from the registration-only scan.
+      const contributions =
+        state.fullFragments || !state.contributions
+          ? state.contributions
+          : new Contributions();
+      if (!state.fullFragments)
+        contributions?.effects.record(context.sourceFiles);
       const fullFragments =
-        state.fullFragments ?? (await collectFrameworkMetadata(context));
-      const modules = (state.indexGraph ?? state.graph).modules;
+        state.fullFragments ??
+        new FragmentIndex(
+          await collectFrameworkMetadata(
+            contributions
+              ? {
+                  ...context,
+                  bindings: contributions.bindings,
+                  registrationTarget: contributions.registrationTarget,
+                }
+              : context
+          )
+        );
+      const modules = lookup(state.indexGraph ?? state.graph).modules;
       const collected = await mapInBatches(requested, 8, async (id) => {
         assertNotCancelled(options);
         this.assertCurrent(state);
         const entry = state.index?.get(id);
         if (!entry) throw new Error(`Component is not indexed: ${id}`);
+        countWork('enriched');
         const record = await state.collector.collectClassSemantics(
           entry.declaration,
           false
@@ -653,10 +675,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         if (!record)
           throw new Error(`Cannot collect semantics for component: ${id}`);
 
-        const module = modules.find(
-          (candidate) =>
-            candidate.fileName === record.declarationEvidence.fileName
-        );
+        const module = modules.get(record.declarationEvidence.fileName);
         const packageIdentity = module && getPackageIdentity(module);
         if (packageIdentity)
           record.declarationEvidence.package = packageIdentity;
@@ -665,25 +684,47 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
       assertNotCancelled(options);
       this.assertCurrent(state);
+      await contributions?.effects.refine(
+        state.project,
+        new Set(collected.map((record) => record.declarationEvidence.fileName))
+      );
+      const inputs = contributions ? mixedMembers(collected) : undefined;
       const records = await mergeComponentMetadata(
         collected,
         context,
         fullFragments
       );
       for (const record of records) applySuperclassProvenance(record, modules);
-      await collectConsumerProvenance(
-        records,
-        state.graph.modules,
-        state.collector
-      );
+      let aliases = state.consumerExports;
+      if (aliases) {
+        applyConsumerExports(records, aliases);
+      } else {
+        const index = state.index!;
+        const collectedAliases = await collectConsumerProvenance(
+          records,
+          state.graph.modules,
+          state.collector,
+          this.context.supplied ? (id) => index.get(id)?.declaration : undefined
+        );
+        if (this.context.supplied) aliases = collectedAliases;
+      }
 
       assertNotCancelled(options);
       this.assertCurrent(state);
       assertEnrichmentCurrent(this.generation, options);
-      state.recovery.validate();
+      // A verified edit keeps the preceding artifact subscriptions. A new
+      // scan or an unobserved client still needs a complete disk check.
+      if (state.fullFragments && state.observation)
+        state.observation.throwIfAborted();
+      else state.recovery.validate(state.metadataOverlays);
       state.fullFragments = fullFragments;
+      if (contributions) state.contributions = contributions;
+      state.consumerExports = aliases;
       for (const record of records) {
-        this.registry.setEnriched(record);
+        this.registry.setEnriched(
+          record,
+          inputs?.get(record.declarationEvidence.id)
+        );
       }
 
       return this.assembleLazyResult(state);
@@ -729,7 +770,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
       assertNotCancelled(options);
       this.assertCurrent(state);
-      if (query) {
+      if (query && needsSuccessor(options)) {
         this.lazyQueries.track(
           query.reference,
           record.declarationEvidence,
@@ -860,7 +901,9 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
         next.graph,
         [...nextOverlays.keys()],
         next,
-        previous.result && previous.recovery.artifacts.current(nextOverlays)
+        previous.result &&
+          previous.recovery.retainsProof(next.recovery) &&
+          previous.recovery.artifacts.current(nextOverlays)
           ? {
               result: previous.result,
               refreshExports: !!redirected,
@@ -1162,7 +1205,10 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       assertNotCancelled(options);
       // Template source membership excludes explicit package roots.
       this.registry.retainScope(new Set(next.graph.rootFiles));
-      if (!previous.recovery.artifacts.current(nextOverlays)) {
+      if (
+        !previous.recovery.retainsProof(next.recovery) ||
+        !previous.recovery.artifacts.current(nextOverlays)
+      ) {
         for (const owner of previous.recovery.owners.values())
           affectedFiles.add(owner.fragment.declaration.fileName);
       }
@@ -1216,13 +1262,15 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
 
   private deriveLazyResult(
     state: SessionState,
-    registry: ComponentRegistry
+    registry: ComponentRegistry,
+    observations: DiscoveryResult | undefined = state.result
   ): DiscoveryResult {
     const moduleResolutionFallbackCount =
-      state.graph.moduleResolutionFallbackCount === undefined
+      state.observedFallbacks ??
+      (state.graph.moduleResolutionFallbackCount === undefined
         ? undefined
         : state.graph.moduleResolutionFallbackCount +
-          (state.indexGraph?.moduleResolutionFallbackCount ?? 0);
+          (state.indexGraph?.moduleResolutionFallbackCount ?? 0));
     const result = registry.assemble({
       index: state.index!,
       graph: state.indexGraph ?? state.graph,
@@ -1237,12 +1285,15 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     if (this.context.supplied) {
       // Only the scoped graph contributes unresolved imports. Enrichment keeps that graph.
       result.observedImporters =
-        state.result?.observedImporters ??
+        observations?.observedImporters ??
         Object.freeze(state.graph.modules.map((module) => module.fileName));
+      result.resolutionFiles = resolutionFiles(state);
+      result.lookupDirectories = resolutionFiles(state, 'directories');
     }
 
     if (state.recovery.artifacts.observations.size) {
-      result.metadataFiles = state.recovery.artifacts.files();
+      result.metadataFiles =
+        observations?.metadataFiles ?? state.recovery.artifacts.files();
     }
 
     return result;
@@ -1386,7 +1437,7 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
     state: Pick<SessionState, 'project'>,
     fileName: string
   ): Promise<boolean> {
-    const sourceFile = await state.project.program.getSourceFile(fileName);
+    const sourceFile = await readProgramSource(state.project.program, fileName);
     if (!sourceFile || this.isDependencySource(sourceFile.fileName)) {
       return false;
     }

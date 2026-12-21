@@ -5,7 +5,6 @@ import {
   isNamedExports,
   isExportDeclaration,
   isClassDeclaration,
-  isClassExpression,
   isIdentifier,
   isVariableStatement,
   isIntersectionTypeNode,
@@ -16,31 +15,50 @@ import {
   isFunctionDeclaration,
   SyntaxKind,
   type SourceFile,
+  type IntersectionTypeNode,
 } from 'typescript/ast';
-import type {ClassLikeDeclaration} from '../strategies/abstract.js';
+import type {
+  ClassLikeDeclaration,
+  FrameworkStrategy,
+} from '../strategies/abstract.js';
+import {bundledSetup} from './bundled-class.js';
+import {staticSetup, type StaticSetup} from './static-setup.js';
 
-interface Reference {
+export interface Reference {
   name: string;
   from?: string;
   position?: number;
+  typeOnly?: boolean;
 }
+export interface NamedImport extends Reference {
+  from: string;
+  position: number;
+}
+
 export interface ModuleSyntax {
-  imports: Map<string, Reference>;
+  imports: Map<string, NamedImport>;
   exports: Map<string, Reference>;
   classes: Map<string, ClassLikeDeclaration>;
+  setup: Map<string, StaticSetup>;
   bases: Map<string, string>;
+  intersections: Map<string, IntersectionTypeNode>;
   bindings: Set<string>;
   unsafe: Set<string>;
   sideEffects: string[];
   stars: string[];
 }
 
-export function syntax(file: SourceFile) {
+export function syntax(
+  file: SourceFile,
+  strategies: readonly FrameworkStrategy[]
+) {
   const info: ModuleSyntax = {
     imports: new Map(),
     exports: new Map(),
     classes: new Map(),
+    setup: new Map(),
     bases: new Map(),
+    intersections: new Map(),
     bindings: new Set(),
     unsafe: new Set(),
     sideEffects: [],
@@ -50,6 +68,14 @@ export function syntax(file: SourceFile) {
     if (info.bindings.has(name)) info.unsafe.add(name);
     info.bindings.add(name);
   }
+
+  function addExport(name: string, reference: Reference) {
+    if (info.exports.has(name)) {
+      info.unsafe.add(name);
+    }
+    info.exports.set(name, reference);
+  }
+
   function addClass(name: string, node: ClassLikeDeclaration) {
     info.classes.set(name, node);
     const base = node.heritageClauses?.find(
@@ -77,6 +103,9 @@ export function syntax(file: SourceFile) {
             from,
             name,
             position: statement.moduleSpecifier.pos,
+            typeOnly:
+              clause.phaseModifier === SyntaxKind.TypeKeyword ||
+              item.isTypeOnly,
           });
         }
       } else if (names) bind(names.name.text);
@@ -89,11 +118,10 @@ export function syntax(file: SourceFile) {
       if (!statement.exportClause && from) info.stars.push(from);
       if (statement.exportClause && isNamedExports(statement.exportClause)) {
         for (const item of statement.exportClause.elements) {
-          const key = item.name.text;
-          if (info.exports.has(key)) info.unsafe.add(key);
-          info.exports.set(key, {
+          addExport(item.name.text, {
             name: (item.propertyName ?? item.name).text,
-            ...(from ? {from} : {}),
+            ...(from ? {from, position: statement.moduleSpecifier!.pos} : {}),
+            typeOnly: statement.isTypeOnly || item.isTypeOnly,
           });
         }
       }
@@ -104,7 +132,7 @@ export function syntax(file: SourceFile) {
       if (
         statement.modifiers?.some((m) => m.kind === SyntaxKind.ExportKeyword)
       ) {
-        info.exports.set(
+        addExport(
           statement.modifiers.some((m) => m.kind === SyntaxKind.DefaultKeyword)
             ? 'default'
             : name,
@@ -116,21 +144,28 @@ export function syntax(file: SourceFile) {
         if (!isIdentifier(variable.name)) continue;
         const name = variable.name.text;
         bind(name);
-        const init = variable.initializer;
-        if (init && isClassExpression(init)) {
-          addClass(name, init);
+        const bundled = bundledSetup(variable);
+        if (bundled) {
+          const setup = staticSetup(bundled, strategies);
+          if (!setup) {
+            info.unsafe.add(name);
+            continue;
+          }
+          info.setup.set(name, setup);
+          addClass(name, bundled.node);
           if (
             statement.modifiers?.some(
               (m) => m.kind === SyntaxKind.ExportKeyword
             )
           )
-            info.exports.set(name, {name});
+            addExport(name, {name});
         }
         if (variable.type && isIntersectionTypeNode(variable.type)) {
           const bases = variable.type.types.filter(isTypeQueryNode);
-          if (bases.length === 1 && isIdentifier(bases[0].exprName))
+          if (bases.length === 1 && isIdentifier(bases[0].exprName)) {
             info.bases.set(name, bases[0].exprName.text);
-          else info.unsafe.add(name);
+            info.intersections.set(name, variable.type);
+          } else info.unsafe.add(name);
         }
       }
     } else if (isFunctionDeclaration(statement) && statement.name)
@@ -154,7 +189,31 @@ export function syntax(file: SourceFile) {
   // Local re-exports still refer to the imported identity.
   for (const [key, ref] of info.exports) {
     const imported = info.imports.get(ref.name);
-    if (!ref.from && imported) info.exports.set(key, imported);
+    if (!ref.from && imported) {
+      if (info.unsafe.has(ref.name)) {
+        info.unsafe.add(key);
+      }
+      info.exports.set(
+        key,
+        ref.typeOnly ? {...imported, typeOnly: true} : imported
+      );
+    }
   }
   return info;
+}
+
+export function valueExport(info: ModuleSyntax | undefined, name: string) {
+  if (!info || info.unsafe.has(name)) {
+    return;
+  }
+  const ref = info.exports.get(name);
+  return ref?.typeOnly ? undefined : ref;
+}
+
+export function exportedClass(info: ModuleSyntax | undefined, name: string) {
+  const ref = valueExport(info, name);
+  if (!ref || ref.from || info?.unsafe.has(ref.name)) {
+    return;
+  }
+  return info?.classes.has(ref.name) ? ref.name : undefined;
 }

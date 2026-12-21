@@ -14,6 +14,10 @@ export interface SnapshotSemanticsOptions {
   snapshotId: string;
 }
 
+function readSource(owner: Program, path: string) {
+  return owner.getSourceFile(path);
+}
+
 /** One checker context per final snapshot, shared by collection and queries. */
 export class SnapshotSemantics {
   readonly program: Program;
@@ -24,7 +28,12 @@ export class SnapshotSemantics {
   private readonly nodesByRange = new Map<string, Map<string, Node>>();
   private readonly fullyIndexedFiles = new Set<string>();
 
-  constructor({program, project, snapshotId}: SnapshotSemanticsOptions) {
+  private readonly readSource: typeof readSource;
+  constructor(
+    {program, project, snapshotId}: SnapshotSemanticsOptions,
+    reader = readSource
+  ) {
+    this.readSource = reader;
     this.program = program;
     this.checker = program.getProject().checker;
     this.project = project;
@@ -36,7 +45,7 @@ export class SnapshotSemantics {
     fileName: string,
     position: number
   ): Promise<SemanticReference | undefined> {
-    const sourceFile = await this.program.getSourceFile(fileName);
+    const sourceFile = await this.readSource(this.program, fileName);
     const node = sourceFile
       ? findDeepestNodeAtPosition(sourceFile, position)
       : undefined;
@@ -61,7 +70,10 @@ export class SnapshotSemantics {
     fileName: string,
     range: SourceRange
   ): Promise<Node | undefined> {
-    const sourceFile = await this.program.getSourceFile(fileName);
+    const key = `${range.start}:${range.end}`;
+    const registered = this.nodesByRange.get(fileName)?.get(key);
+    if (registered || this.fullyIndexedFiles.has(fileName)) return registered;
+    const sourceFile = await this.readSource(this.program, fileName);
     return sourceFile ? this.nodeAtRange(sourceFile, range) : undefined;
   }
 

@@ -1,3 +1,4 @@
+import {readProgramSource} from '../work.js';
 import {bind} from '../recovery/bindings.js';
 import type {
   Attribute,
@@ -71,7 +72,7 @@ export async function createMetadataContext(
   for (const name of graph.leaves ?? [])
     if (fileNames.delete(name)) screenedFiles.add(name);
   const files = await mapInBatches([...fileNames], 64, (name) =>
-    program.getSourceFile(name)
+    readProgramSource(program, name)
   );
   const sourceFiles = files.filter((file) => file !== undefined);
 
@@ -103,16 +104,19 @@ export async function componentMetadata(
   return {classDeclaration, documentation};
 }
 
+import {FragmentIndex} from '../registry/fragments.js';
+
 export async function mergeComponentMetadata(
   components: readonly WebComponentRecord[],
   context: MetadataContext,
-  collectedFragments?: readonly ComponentFrameworkFragment[]
+  collectedFragments?: readonly ComponentFrameworkFragment[] | FragmentIndex
 ): Promise<WebComponentRecord[]> {
   const fragments =
     collectedFragments ?? (await collectFrameworkMetadata(context));
-  const fragmentsByDeclaration = new Map(
-    fragments.map((fragment) => [fragment.declaration.id, fragment])
-  );
+  const fragmentsByDeclaration =
+    fragments instanceof FragmentIndex
+      ? fragments
+      : new FragmentIndex(fragments);
   const result = await mapInBatches(components, 32, async (component) => {
     const fragment = fragmentsByDeclaration.get(
       component.declarationEvidence.id
@@ -151,7 +155,7 @@ async function mergeComponent(
   documentation: ClassDocumentationFragment | undefined,
   baseDocumentation: readonly BaseDocumentation[],
   context: MetadataContext,
-  fragmentsByDeclaration: ReadonlyMap<string, ComponentFrameworkFragment>
+  fragmentsByDeclaration: FragmentIndex
 ): Promise<WebComponentRecord> {
   const declaration = component.declaration;
   const framework = memberMetadata(
@@ -320,7 +324,7 @@ function memberMetadata(
   component: WebComponentRecord,
   fragment: ComponentFrameworkFragment,
   bases: readonly BaseDocumentation[],
-  fragments: ReadonlyMap<string, ComponentFrameworkFragment>
+  fragments: FragmentIndex
 ) {
   const hierarchy = new Set([
     fragment.declaration.id,
@@ -401,7 +405,7 @@ function memberMetadata(
 }
 
 function findDeclaringFragment(
-  fragments: ReadonlyMap<string, ComponentFrameworkFragment>,
+  fragments: FragmentIndex,
   evidence: DeclarationEvidence,
   memberName: string
 ): ComponentFrameworkFragment | undefined {
@@ -413,7 +417,7 @@ function findDeclaringFragment(
   ) {
     return direct;
   }
-  for (const fragment of fragments.values()) {
+  for (const fragment of fragments.forFile(evidence.fileName)) {
     if (
       fragment.declaration.fileName === evidence.fileName &&
       fragment.declaration.range.start <= evidence.range.start &&
@@ -539,7 +543,7 @@ async function memberNodes(
   const byFile = Map.groupBy(members, (member) => member.declaration.fileName);
   const result = new Map<DeclarationEvidence, Node>();
   for (const [fileName, group] of byFile) {
-    const file = await program.getSourceFile(fileName);
+    const file = await readProgramSource(program, fileName);
     if (!file) continue;
     const pending = Map.groupBy(
       group,
@@ -581,7 +585,7 @@ export async function findEvidenceNode(
   program: Program,
   evidence: DeclarationEvidence
 ): Promise<Node | undefined> {
-  const sourceFile = await program.getSourceFile(evidence.fileName);
+  const sourceFile = await readProgramSource(program, evidence.fileName);
   if (!sourceFile) return undefined;
   function visit(node: Node): Node | undefined {
     if (

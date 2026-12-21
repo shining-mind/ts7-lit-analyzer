@@ -36,3 +36,21 @@ export function assertEnrichmentCurrent(
     throw new Error('Enrichment was superseded by a newer registry view.');
   }
 }
+
+// Template DTOs never expose member handles. Such reads need only the
+// current checker and must not grow the history of public references.
+const local = Symbol('currentSnapshotOnly');
+interface MemberRead extends DiscoveryOperationOptions {
+  [local]?: boolean;
+}
+
+export function currentSnapshotOnly(
+  options?: DiscoveryOperationOptions
+): DiscoveryOperationOptions {
+  const request: MemberRead = {...options, [local]: true};
+  return request;
+}
+
+export function needsSuccessor(options?: MemberRead): boolean {
+  return !options?.[local];
+}

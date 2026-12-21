@@ -4,8 +4,11 @@ import {
   isArrayLiteralExpression,
   isCallExpression,
   isExpressionStatement,
+  isExportDeclaration,
   isGetAccessorDeclaration,
   isIdentifier,
+  isImportDeclaration,
+  isNamedImports,
   isNewExpression,
   isPropertyAccessExpression,
   isPropertyDeclaration,
@@ -13,6 +16,7 @@ import {
   isReturnStatement,
   isSetAccessorDeclaration,
   isStringLiteralLikeNode,
+  isVariableDeclaration,
   SyntaxKind,
   type ArrayLiteralExpression,
   type CallExpression,
@@ -24,6 +28,7 @@ import {
 } from 'typescript/ast';
 
 import {mapInBatches} from '../batches.js';
+import {countWork} from '../work.js';
 import type {RegistrationEvidence} from '../contracts.js';
 import {collectClassDocumentation} from '../discovery/jsdoc.js';
 import {
@@ -42,6 +47,7 @@ import {
   type ComponentFrameworkFragment,
   type FrameworkStrategy,
   type FrameworkStrategyContext,
+  type ImportedRegistration,
   type MutableFragment,
 } from './abstract.js';
 
@@ -52,6 +58,17 @@ interface RegistryBinding {
 
 export class VanillaFrameworkStrategy implements FrameworkStrategy {
   readonly name = 'vanilla';
+
+  staticConfiguration(name: string) {
+    return name === 'observedAttributes' ? ('unsupported' as const) : undefined;
+  }
+
+  isCandidateCall(call: CallExpression) {
+    return (
+      isPropertyAccessExpression(call.expression) &&
+      call.expression.name.text === 'define'
+    );
+  }
 
   index(
     context: FrameworkStrategyContext
@@ -110,7 +127,11 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
     for (const match of matches) {
       if (!match) continue;
       const {declaration, instanceType} = match;
-      const fragment = getOrCreateFragment(fragments, declaration);
+      const fragment = getOrCreateFragment(
+        fragments,
+        declaration,
+        supplementary
+      );
       if (!supplementary) addFramework(fragment, 'vanilla', declaration);
       if (depth === 'full') {
         await collectObservedAttributes(fragment, declaration, instanceType);
@@ -143,20 +164,28 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
           nodes.flatMap((node) => node.variables)
         );
     const calls = nodes.flatMap((node) =>
-      node.calls.filter(
-        (call) =>
-          isPropertyAccessExpression(call.expression) &&
-          call.expression.name.text === 'define'
-      )
+      node.calls.filter(this.isCandidateCall)
     );
     const registrations = await mapInBatches(calls, 128, (call) =>
-      recognizeDefinition(checker, call, registries, supplementary)
+      recognizeDefinition(checker, call, registries, !!supplementary, context)
     );
 
     for (const registration of registrations) {
       if (!registration) continue;
-      context.registrationTarget?.(registration.declaration.getSourceFile());
-      const fragment = getOrCreateFragment(fragments, registration.declaration);
+      const fragment = getOrCreateFragment(
+        fragments,
+        registration.declaration,
+        supplementary
+      );
+      context.registrationTarget?.(
+        fragment.declaration.fileName,
+        registration.evidence.fileName,
+        {
+          id: fragment.declaration.id,
+          evidence: registration.evidence,
+          ...(registration.binding && {binding: registration.binding}),
+        }
+      );
       addUnique(fragment.registrations, registration.evidence);
       addUnique(fragment.evidence, {
         kind: 'registration',
@@ -178,6 +207,7 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
         !member.type
       )
         return undefined;
+      countWork('registrationChecks');
       const type = await checker.getTypeAtLocation(member.type);
       const symbol = await type.getSymbol();
       const declaration = symbol ? await classFromSymbol(symbol) : undefined;
@@ -189,17 +219,25 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
     for (const target of targets) {
       if (!target) continue;
       const {declaration, member, tagName} = target;
-      context.registrationTarget?.(declaration.getSourceFile());
-      const fragment = getOrCreateFragment(fragments, declaration);
+      const fragment = getOrCreateFragment(
+        fragments,
+        declaration,
+        supplementary
+      );
       const {fileName} = member.getSourceFile();
       const range = sourceRange(member);
-      addUnique(fragment.registrations, {
+      const evidence: RegistrationEvidence = {
         tagName,
         fileName,
         range,
         scope: 'global',
         strategy: 'vanilla',
+      };
+      context.registrationTarget?.(fragment.declaration.fileName, fileName, {
+        id: fragment.declaration.id,
+        evidence,
       });
+      addUnique(fragment.registrations, evidence);
       addUnique(fragment.evidence, {
         kind: 'tag-name-map',
         strategy: 'vanilla',
@@ -401,13 +439,63 @@ export function registrationRenames(
     : undefined;
 }
 
+type Bindings = Map<string, ImportedRegistration>;
+
+// A module containing only imports and calls cannot shadow an imported
+// class at a top-level registration site. All other cases still use TS7.
+const importedClasses = new WeakMap<SourceFile, Bindings>();
+function importedClass(call: CallExpression, name: string) {
+  const file = call.getSourceFile();
+  if (!isExpressionStatement(call.parent) || call.parent.parent !== file)
+    return;
+  let bindings = importedClasses.get(file);
+  if (!bindings) {
+    bindings = new Map();
+    const seen = new Set<string>();
+    for (const statement of file.statements) {
+      if (isExpressionStatement(statement) || isExportDeclaration(statement))
+        continue;
+      if (
+        !isImportDeclaration(statement) ||
+        !isStringLiteralLikeNode(statement.moduleSpecifier)
+      ) {
+        bindings.clear();
+        break;
+      }
+      const specifier = statement.moduleSpecifier.text;
+      const clause = statement.importClause;
+      const add = (local: string, imported: string) => {
+        if (seen.has(local)) bindings!.delete(local);
+        else bindings!.set(local, {specifier, name: imported});
+        seen.add(local);
+      };
+      if (clause?.name) add(clause.name.text, 'default');
+      const items = clause?.namedBindings;
+      if (items && isNamedImports(items)) {
+        for (const entry of items.elements)
+          add(entry.name.text, (entry.propertyName ?? entry.name).text);
+      } else if (items) {
+        seen.add(items.name.text);
+        bindings.delete(items.name.text);
+      }
+    }
+    importedClasses.set(file, bindings);
+  }
+  return bindings.get(name);
+}
+
 async function recognizeDefinition(
   checker: Checker,
   call: CallExpression,
   registries: ReadonlyMap<number, RegistryBinding>,
-  supplementary = false
+  supplementary: boolean,
+  context: FrameworkStrategyContext
 ): Promise<
-  | {declaration: ClassLikeDeclaration; evidence: RegistrationEvidence}
+  | {
+      declaration: ClassLikeDeclaration;
+      evidence: RegistrationEvidence;
+      binding?: ImportedRegistration;
+    }
   | undefined
 > {
   if (
@@ -431,6 +519,16 @@ async function recognizeDefinition(
   if (!isIdentifier(receiver)) {
     return undefined;
   }
+  // A look-alike registry can mutate the constructor it receives.
+  // Never borrow its implementation metadata to confirm an attribute.
+  const unverified = () => {
+    if (supplementary)
+      context.rejectSupplement?.(
+        declarationId(call, classArgument.text),
+        'identity'
+      );
+    return undefined;
+  };
   let scope: 'global' | 'custom';
   let registryDeclarationId: string | undefined;
   if (receiver.text === 'customElements') {
@@ -443,15 +541,30 @@ async function recognizeDefinition(
           true
         )
       )
-        return;
+        return unverified();
     }
     scope = 'global';
   } else {
     const symbol = await checker.getSymbolAtLocation(receiver);
-    const binding = symbol ? registries.get(symbol.id) : undefined;
-    if (!binding) {
-      return undefined;
+    let binding = symbol ? registries.get(symbol.id) : undefined;
+    // A global script may supply a registry outside the incrementally
+    // selected files. Consult the current symbol only inside this graph.
+    if (!binding && symbol && context.indexedFiles) {
+      for (const handle of symbol.declarations) {
+        const node = await handle.resolve();
+        if (
+          !node ||
+          !isVariableDeclaration(node) ||
+          !context.indexedFiles.has(node.getSourceFile().fileName)
+        )
+          continue;
+        binding = (await collectRegistryBindings(checker, [node])).get(
+          symbol.id
+        );
+        if (binding) break;
+      }
     }
+    if (!binding) return unverified();
     scope = 'custom';
     registryDeclarationId = declarationId(
       binding.declaration,
@@ -459,21 +572,30 @@ async function recognizeDefinition(
     );
   }
 
-  const declaration = await resolveClassExpression(checker, classArgument);
-  if (!declaration) {
-    return undefined;
-  }
-  return {
-    declaration,
-    evidence: {
-      tagName: tagName.text,
-      fileName: call.getSourceFile().fileName,
-      range: sourceRange(call),
-      scope,
-      ...(registryDeclarationId ? {registryDeclarationId} : {}),
-      strategy: 'vanilla',
-    },
+  const evidence: RegistrationEvidence = {
+    tagName: tagName.text,
+    fileName: call.getSourceFile().fileName,
+    range: sourceRange(call),
+    scope,
+    ...(registryDeclarationId ? {registryDeclarationId} : {}),
+    strategy: 'vanilla',
   };
+  const binding =
+    scope === 'global' &&
+    context.registrationTarget &&
+    importedClass(call, classArgument.text);
+  if (binding && context.retainRegistration?.(binding, evidence)) {
+    countWork('registrationReuses');
+    return;
+  }
+  countWork('registrationChecks');
+  const declaration = await resolveClassExpression(
+    checker,
+    classArgument,
+    supplementary
+  );
+  if (!declaration) return;
+  return {declaration, evidence, ...(binding && {binding})};
 }
 
 function hasVisibilityModifier(node: Node): boolean {

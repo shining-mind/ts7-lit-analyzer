@@ -779,6 +779,16 @@
           },
           "scope": "global",
           "strategy": "vanilla"
+        },
+        {
+          "tagName": "md-filled-button",
+          "fileName": "<fixture>/node_modules/@material/web/button/filled-button.js",
+          "range": {
+            "start": 1207,
+            "end": 1240
+          },
+          "scope": "global",
+          "strategy": "lit"
         }
       ],
       "members": [
@@ -1697,6 +1707,16 @@
           },
           "scope": "global",
           "strategy": "vanilla"
+        },
+        {
+          "tagName": "md-dialog",
+          "fileName": "<fixture>/node_modules/@material/web/dialog/dialog.js",
+          "range": {
+            "start": 1474,
+            "end": 1500
+          },
+          "scope": "global",
+          "strategy": "lit"
         }
       ],
       "members": [
@@ -2333,6 +2353,16 @@
           },
           "scope": "global",
           "strategy": "vanilla"
+        },
+        {
+          "tagName": "md-divider",
+          "fileName": "<fixture>/node_modules/@material/web/divider/divider.js",
+          "range": {
+            "start": 674,
+            "end": 701
+          },
+          "scope": "global",
+          "strategy": "lit"
         }
       ],
       "members": [
@@ -2827,6 +2857,16 @@
           },
           "scope": "global",
           "strategy": "vanilla"
+        },
+        {
+          "tagName": "md-elevation",
+          "fileName": "<fixture>/node_modules/@material/web/elevation/elevation.js",
+          "range": {
+            "start": 603,
+            "end": 632
+          },
+          "scope": "global",
+          "strategy": "lit"
         }
       ],
       "members": [
@@ -3418,6 +3458,16 @@
           },
           "scope": "global",
           "strategy": "vanilla"
+        },
+        {
+          "tagName": "md-focus-ring",
+          "fileName": "<fixture>/node_modules/@material/web/focus/md-focus-ring.js",
+          "range": {
+            "start": 496,
+            "end": 526
+          },
+          "scope": "global",
+          "strategy": "lit"
         }
       ],
       "members": [
@@ -4128,6 +4178,16 @@
           },
           "scope": "global",
           "strategy": "vanilla"
+        },
+        {
+          "tagName": "md-ripple",
+          "fileName": "<fixture>/node_modules/@material/web/ripple/ripple.js",
+          "range": {
+            "start": 906,
+            "end": 932
+          },
+          "scope": "global",
+          "strategy": "lit"
         }
       ],
       "members": [

@@ -43,14 +43,16 @@ export function createDeclarationEvidence(
 
 export function getInheritedFrom(
   declaration: Declaration,
-  className: string
+  ownerId: string
 ): Reference | undefined {
   let current = declaration.parent;
   while (current && current.kind !== SyntaxKind.SourceFile) {
     if (current.kind === SyntaxKind.ClassDeclaration) {
       const name = (current as Declaration & {name?: {text: string}}).name
         ?.text;
-      return name && name !== className ? {name} : undefined;
+      return name && `${current.getSourceFile().fileName}#${name}` !== ownerId
+        ? {name}
+        : undefined;
     }
     current = current.parent;
   }

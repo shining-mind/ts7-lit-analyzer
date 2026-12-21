@@ -4,6 +4,7 @@ import type {
   Event,
 } from 'custom-elements-manifest';
 import {SymbolFlags, TypeFlags} from 'typescript/async';
+import {bundledClass, installedClassName} from '../recovery/bundled-class.js';
 import type {
   Checker,
   IntersectionType,
@@ -13,6 +14,10 @@ import type {
 } from 'typescript/async';
 import {
   isCallExpression,
+  isExpressionWithTypeArguments,
+  isHeritageClause,
+  isTypeQueryNode,
+  isImportTypeNode,
   isClassDeclaration,
   isClassExpression,
   isIdentifier,
@@ -29,6 +34,8 @@ import {
   type ClassExpression,
   type Expression,
   type GetAccessorDeclaration,
+  type SetAccessorDeclaration,
+  type MethodDeclaration,
   type Node,
   type PropertyDeclaration,
   type SourceFile,
@@ -89,10 +96,43 @@ export interface ComponentFrameworkFragment {
   issues: AnalysisIssue[];
 }
 
+export interface ImportedRegistration {
+  specifier: string;
+  name: string;
+}
+
+export interface RegistrationSite {
+  id: string;
+  evidence: RegistrationEvidence;
+  binding?: ImportedRegistration;
+}
+
 export interface FrameworkStrategyContext {
+  bindings?:
+    | {
+        provide(file: string, kind: string, symbol: Symbol): void;
+        matches(kind: string, symbol: Symbol): boolean;
+      }
+    | undefined;
+  selectedFiles?: ReadonlySet<string> | undefined;
+  indexedFiles?: Pick<ReadonlySet<string>, 'has'>;
   screening?: {files: ReadonlySet<string>; all: readonly string[]};
-  registrationTarget?: (file: SourceFile) => void;
+  registrationTarget?: (
+    file: string,
+    from: string,
+    registration?: RegistrationSite
+  ) => void;
+  retainRegistration?: (
+    binding: ImportedRegistration,
+    evidence: RegistrationEvidence
+  ) => boolean;
   supplementary?: boolean;
+  /** Installed call inputs independently verified against declarations. */
+  verifiedBases?: ReadonlyMap<string, string>;
+  installedHeritage?: import('../recovery/heritage.js').InstalledHeritage;
+  readSupplement?: (file: string, specifier: string) => string | undefined;
+  rejectSupplement?: (id: string, reason: 'identity' | 'incomplete') => void;
+  canInheritSupplement?: (id: string) => boolean;
   recovery?: import('../recovery/recovery.js').Recovery;
   program: Program;
   checker: Checker;
@@ -102,6 +142,13 @@ export interface FrameworkStrategyContext {
 export interface FrameworkStrategy {
   readonly name: FrameworkName;
   isFrameworkModule?(specifier: string): boolean;
+  /** Bundled metadata that cannot be treated as unrelated static data.
+   * Direct writes are collected on the exported binding by the strategy. */
+  staticConfiguration?(name: string): 'direct' | 'unsupported' | undefined;
+  /** Can this input supply local member configuration evidence? */
+  mayConfigureMembers?(source: SourceFile): boolean;
+  /** Syntactic screen shared by discovery and implementation-only edits. */
+  isCandidateCall(call: CallExpression): boolean;
   index(
     context: FrameworkStrategyContext
   ): Promise<readonly ComponentFrameworkFragment[]>;
@@ -114,13 +161,35 @@ export interface MutableFragment extends ComponentFrameworkFragment {}
 
 export async function resolveClassExpression(
   checker: Checker,
-  expression: Expression
-): Promise<ClassDeclaration | undefined> {
-  if (!isIdentifier(expression)) {
-    return undefined;
+  expression: Expression,
+  supplementary: boolean
+) {
+  if (!isIdentifier(expression)) return;
+  if (!supplementary) {
+    const target = await referencedSymbol(checker, expression);
+    return target ? classFromSymbol(target) : undefined;
   }
-  const target = await referencedSymbol(checker, expression);
-  return target ? classFromSymbol(target) : undefined;
+  const symbol = await checker.getSymbolAtLocation(expression);
+  if (!symbol) return;
+  // Imported targets can name a class, never the local bundle variable.
+  if (symbol.flags & SymbolFlags.Alias)
+    return classFromSymbol(await checker.getAliasedSymbol(symbol));
+  if (
+    symbol.declarations.length !== 1 ||
+    symbol.declarations[0].kind !== SyntaxKind.VariableDeclaration
+  )
+    return classFromSymbol(symbol);
+  const variable = await symbol.declarations[0].resolve();
+  if (
+    !variable ||
+    !isVariableDeclaration(variable) ||
+    variable.getSourceFile() !== expression.getSourceFile() ||
+    !isIdentifier(variable.name) ||
+    variable.name.text !== expression.text ||
+    variable.end > expression.pos
+  )
+    return;
+  return bundledClass(variable);
 }
 
 export async function classFromSymbol(
@@ -137,7 +206,7 @@ export async function classFromSymbol(
 
 // Index and full scans share work only inside a single checker. A source
 // node alone is not a cache key: TS7 can reuse syntax across snapshots.
-function perChecker<Key extends object, Value>(
+export function perChecker<Key extends object, Value>(
   read: (checker: Checker, key: Key) => Promise<Value>
 ) {
   const snapshots = new WeakMap<Checker, WeakMap<Key, Promise<Value>>>();
@@ -283,6 +352,7 @@ async function getCheckerBaseTypes(
 interface FrameworkNodes {
   classes: ClassLikeDeclaration[];
   calls: CallExpression[];
+  instantiations?: Node[];
   variables: VariableDeclaration[];
   interfaces: InterfaceDeclaration[];
 }
@@ -304,19 +374,32 @@ export function strategyNodes(context: FrameworkStrategyContext) {
       if (isVariableStatement(statement)) {
         for (const variable of statement.declarationList.declarations) {
           nodes.variables.push(variable);
-          if (variable.initializer && isClassExpression(variable.initializer))
-            nodes.classes.push(variable.initializer);
+          const declaration = bundledClass(variable);
+          if (
+            declaration &&
+            isIdentifier(variable.name) &&
+            (!declaration.name || declaration.name.text === variable.name.text)
+          )
+            nodes.classes.push(declaration);
         }
       }
       if (!isExpressionStatement(statement)) continue;
       const expression = statement.expression;
-      const call = isBinaryExpression(expression)
-        ? expression.right
-        : expression;
+      const call =
+        isBinaryExpression(expression) &&
+        expression.operatorToken.kind === SyntaxKind.EqualsToken &&
+        isIdentifier(expression.left)
+          ? expression.right
+          : expression;
       if (isCallExpression(call)) nodes.calls.push(call);
     }
     return nodes;
   });
+}
+
+/** The same syntax supplies registration visitors and framework discovery. */
+export function sourceCalls(file: SourceFile): readonly CallExpression[] {
+  return frameworkNodes(file).calls;
 }
 
 export function frameworkNodes(file: SourceFile): FrameworkNodes {
@@ -333,6 +416,14 @@ export function frameworkNodes(file: SourceFile): FrameworkNodes {
     if (isClassDeclaration(node) || isClassExpression(node))
       nodes.classes.push(node);
     else if (isCallExpression(node)) nodes.calls.push(node);
+    else if (
+      (isTypeQueryNode(node) ||
+        (isImportTypeNode(node) && node.isTypeOf) ||
+        (isExpressionWithTypeArguments(node) &&
+          !isHeritageClause(node.parent))) &&
+      node.typeArguments?.length
+    )
+      (nodes.instantiations ??= []).push(node);
     else if (isVariableDeclaration(node)) nodes.variables.push(node);
     else if (isInterfaceDeclaration(node)) nodes.interfaces.push(node);
     node.forEachChild(visit);
@@ -345,9 +436,10 @@ export function frameworkNodes(file: SourceFile): FrameworkNodes {
 
 export function getOrCreateFragment(
   fragments: Map<string, MutableFragment>,
-  declaration: ClassLikeDeclaration
+  declaration: ClassLikeDeclaration,
+  supplementary = false
 ): MutableFragment {
-  const evidence = declarationEvidence(declaration);
+  const evidence = declarationEvidence(declaration, supplementary);
   const existing = fragments.get(evidence.id);
   if (existing) {
     return existing;
@@ -371,17 +463,21 @@ export function createFragment(evidence: DeclarationEvidence): MutableFragment {
 }
 
 export function declarationEvidence(
-  declaration: ClassLikeDeclaration
+  declaration: ClassLikeDeclaration,
+  supplementary = false
 ): DeclarationEvidence {
+  const name = supplementary
+    ? installedClassName(declaration)
+    : declaration.name;
   const sourceFile = declaration.getSourceFile();
   return {
-    id: declarationId(declaration, declaration.name?.text ?? 'default'),
+    id: declarationId(declaration, name?.text ?? 'default'),
     fileName: sourceFile.fileName,
     range: sourceRange(declaration),
-    ...(declaration.name
+    ...(name
       ? {
-          exportName: declaration.name.text,
-          identifierRange: sourceRange(declaration.name),
+          exportName: name.text,
+          identifierRange: sourceRange(name),
         }
       : {}),
   };
@@ -418,7 +514,11 @@ export function sourceRange(node: Node): SourceRange {
 }
 
 export function isStatic(
-  node: PropertyDeclaration | GetAccessorDeclaration
+  node:
+    | PropertyDeclaration
+    | GetAccessorDeclaration
+    | SetAccessorDeclaration
+    | MethodDeclaration
 ): boolean {
   return (
     node.modifiers?.some(
