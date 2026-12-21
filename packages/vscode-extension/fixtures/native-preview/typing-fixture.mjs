@@ -22,14 +22,14 @@ export async function typingFixture(workspace) {
       join(pkg, name + '.d.ts'),
       `import {LitElement} from 'lit';
 /** @fires {Event} ready */
-export declare class ${name} extends LitElement { count: number }
+export declare class ${name} extends LitElement { count: number; active: boolean }
 declare global { interface HTMLElementTagNameMap { '${tag}': ${name} } }`
     );
     await writeFile(
       join(pkg, name + '.js'),
       `import {LitElement} from 'lit';
 export class ${name} extends LitElement {
-  static properties = { count: {attribute: 'item-count', type: Number} };
+  static properties = { count: {attribute: 'item-count', type: Number}, active: {type: Boolean} };
 }`
     );
   }
@@ -38,10 +38,17 @@ export class ${name} extends LitElement {
   await writeFile(
     join(workspace, 'a.ts'),
     [
-      "import {html} from 'lit';",
+      "import {html, LitElement} from 'lit';",
       "import 'typing-elements';",
-      'export class Demo extends HTMLElement {',
-      "  render(){return html`<x-button  .count=${'bad'} @ready=${() => {}}></x-button><x-card-1></x-card-1>`;}",
+      'export class Demo extends LitElement {',
+      '  static properties = {expanded: {type: Boolean}};',
+      '  expanded = false; expandedUntilDismissed = false;',
+      '  render(){return html`<x-button  .count=${\'bad\'} @ready=${() => {}}></x-button><x-card-1></x-card-1><x-card-2 item-count="123" ?active=${true}></x-card-2><x-demo .expanded=${this.expandedUntilDismissed}></x-demo>`;}',
+      '  /** @attr caption - A caption. */',
+      "  caption = '';",
+      "  reset(): void { if (this.expanded) this.caption = ''; }",
+      '  private select() { if (this.caption) return 1; return 0; }',
+      '  clear(): void { this.reset(); }',
       '}',
       "declare global { interface HTMLElementTagNameMap { 'x-demo': Demo } }",
     ].join('\n')

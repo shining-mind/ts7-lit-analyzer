@@ -40,8 +40,12 @@ test('discovery counts actual recollection separately from identity and rejected
   class ComponentCollector {
     collectClass() {}
   }
+  class TemplateAnalysisSessionImpl {
+    checkFile() {}
+  }
   class Program {
     getResolvedModule() {}
+    getResolvedModuleFromModuleSpecifier() {}
   }
   class API {
     getCurrentLanguageServerSnapshot() {}
@@ -55,6 +59,7 @@ test('discovery counts actual recollection separately from identity and rejected
     Program,
     API,
     TimingCollector,
+    TemplateAnalysisSessionImpl,
   });
   const snapshots = new SnapshotFactory();
   const client = new TimingCollector();
@@ -79,6 +84,11 @@ test('discovery counts actual recollection separately from identity and rejected
   collector.collectClass(button);
   host.publish({}, view(create(3)), 'accepted');
 
+  new TemplateAnalysisSessionImpl().checkFile({fileName: '/src/a.ts'});
+  transfer('frameworkScans', 2);
+  transfer('frameworkScans', 1);
+  transfer('provenanceScans', 4);
+  new Program().getResolvedModuleFromModuleSpecifier();
   transfer('/lib.dom.d.ts', 120);
   transfer('/lib.dom.d.ts', 120);
   transfer('/lib.es5.d.ts', 50);
@@ -91,7 +101,12 @@ test('discovery counts actual recollection separately from identity and rejected
     duplicates: 1,
     nodes: 1,
   });
+  assert.deepEqual(first.checkedFiles, ['a.ts']);
   assert.equal(first.indexPasses, 1);
+  assert.equal(first.frameworkScans, 2);
+  assert.equal(first.frameworkFiles, 3);
+  assert.equal(first.provenanceFiles, 4);
+  assert.equal(first.referenceResolutions, 1);
   assert.equal(first.indexFiles, 2);
   assert.equal(first.client.sourceFilesFetched, 2);
   assert.equal(first.reusedRecords, 0);
@@ -116,7 +131,10 @@ test('discovery counts actual recollection separately from identity and rejected
     duplicates: 0,
     nodes: 0,
   });
+  assert.deepEqual(next.checkedFiles, []);
   assert.equal(next.indexPasses, 0);
+  assert.equal(next.frameworkFiles, 0);
+  assert.equal(next.referenceResolutions, 0);
   assert.equal(next.client.sourceFilesFetched, 1);
   assert.equal(next.reusedRecords, 2);
   assert.equal(next.records['x-table'].reused, false);

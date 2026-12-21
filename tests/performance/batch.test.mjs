@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
 import test from 'node:test';
@@ -47,9 +47,16 @@ test('rule entry captures actual lazy generations and editor retries independent
   );
   const {API} = await import(core.resolve('typescript/async'));
   const {createFileSystemLayer} = await import(core.resolve('typescript/fs'));
-  const config = '/virtual/tsconfig.json';
+  // The server compares its program configuration with the saved profile.
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'lit-batch-config-'))
+  );
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const config = join(root, 'tsconfig.json');
+  const text = JSON.stringify({files});
+  await writeFile(config, text);
   const fileSystem = createFileSystemLayer([
-    [config, JSON.stringify({files})],
+    [config, text],
     ...inputs.map(({text}, i) => [files[i], text]),
     ...largeProject()
       .options.files.slice(0, inputs.length)

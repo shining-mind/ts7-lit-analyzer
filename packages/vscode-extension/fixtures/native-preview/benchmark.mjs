@@ -116,14 +116,27 @@ async function instrumentedExtension(root) {
   if (source.match(nodeHook)?.length !== 3)
     throw new Error('Missing TS7 node counters');
   if (!source.includes(hook)) throw new Error('Missing TS7 source counter');
+  const framework = /async function collectFrameworkMetadata\([^)]*\) \{/;
+  const provenance = /async function collectConsumerProvenance\([^)]*\) \{/;
+  if (!framework.test(source) || !provenance.test(source)) {
+    throw new Error('Missing discovery pass counters');
+  }
   await writeFile(
     path,
     source
+      .replace(
+        framework,
+        '$& observeSource("frameworkScans", context.sourceFiles.length);'
+      )
+      .replace(
+        provenance,
+        '$& observeSource("provenanceScans", modules.length);'
+      )
       .replace(nodeHook, 'observeSource($1.fileName);$&')
       .replace(hook, 'observeSource(this.fileName, data.byteLength);' + hook) +
       `
 import {observeDiscovery} from './discovery-counters.mjs';
-const observeSource = observeDiscovery({ServerAnalysis, SnapshotFactory, RegistrationIndex, ComponentCollector, Program, API, TimingCollector});
+const observeSource = observeDiscovery({ServerAnalysis, SnapshotFactory, RegistrationIndex, ComponentCollector, Program, API, TimingCollector, LazyQueryTracker, TemplateAnalysisSessionImpl});
 `
   );
   return copy;
