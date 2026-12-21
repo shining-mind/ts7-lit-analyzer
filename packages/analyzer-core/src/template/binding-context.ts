@@ -1,3 +1,5 @@
+import {settleAll} from '../settle-all.js';
+import {readProgramSource} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {resolve} from 'node:path';
 import type {Type} from 'typescript/async';
 import type {SnapshotAccess} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
@@ -7,14 +9,7 @@ import type {
   SourceRange,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
-/** Do not release a snapshot while work from a rejected group is still pending. */
-export async function settleAll<T>(operations: Promise<T>[]): Promise<T[]> {
-  const results = await Promise.allSettled(operations);
-  return results.map((result) => {
-    if (result.status === 'rejected') throw result.reason;
-    return result.value;
-  });
-}
+export {settleAll} from '../settle-all.js';
 
 export type ExpressionTypes = Map<string, Promise<Type | undefined>>;
 
@@ -56,7 +51,7 @@ export class BindingContext {
 
   source() {
     this.assertCurrent();
-    return (this.file ??= this.program.getSourceFile(this.fileName));
+    return (this.file ??= readProgramSource(this.program, this.fileName));
   }
 
   get checker() {

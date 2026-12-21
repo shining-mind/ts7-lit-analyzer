@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {
+  withAnalyzerWork,
+  type AnalyzerWork,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {successorView} from '../dist/registry.js';
+import {declarationsIn, evidence} from '../dist/template/semantics/evidence.js';
 
 import {
   AnalysisCapability,
@@ -135,6 +141,96 @@ test('resolves components by registered tag and declaration identity with explic
   assert.equal(view.byDeclarationId(record.declarationEvidence.id), record);
   assert.equal(view.byTagName('x-missing'), undefined);
   assert.equal(view.byDeclarationId('missing#Id'), undefined);
+});
+
+test('registration positions follow moved declarations without retaining old records', () => {
+  const first = makeRecord({
+    name: 'Owner',
+    tagName: 'x-primary',
+    registrations: [
+      {
+        tagName: 'x-alias',
+        fileName: 'register.ts',
+        range: {start: 10, end: 15},
+        scope: 'global',
+        strategy: 'vanilla',
+      },
+    ],
+  });
+  const unrelated = makeRecord({
+    name: 'Other',
+    tagName: 'x-other',
+    fileName: 'other.ts',
+  });
+  const view = createRegistryView(makeResult([first, unrelated]));
+  assert.equal(evidence(view).conflicts.size, 0);
+  const moved = {
+    ...first,
+    declarationEvidence: {
+      ...first.declarationEvidence,
+      range: {start: 20, end: 40},
+    },
+    registrations: first.registrations.map((site) => ({
+      ...site,
+      range: {start: 21, end: 25},
+    })),
+  };
+  const measure = (components: WebComponentRecord[], previous = view) => {
+    const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
+    return withAnalyzerWork(work, () => {
+      const current = successorView(
+        makeResult(components, {generation: previous.generation + 1}),
+        previous
+      );
+      const conflicts = evidence(current).conflicts;
+      return {current, conflicts, counts: work.counts};
+    });
+  };
+  const {current, counts} = measure([moved, unrelated]);
+  assert.equal(counts.lookupRecords, 0);
+  assert.equal(counts.templateLookupRecords, 0);
+  assert.equal(current.byDeclarationId(first.declarationEvidence.id), moved);
+  assert.equal(current.byTagName('x-primary'), moved);
+  assert.equal(current.byTagName('x-alias'), moved);
+  assert.deepEqual(
+    declarationsIn(current, first.declarationEvidence.fileName),
+    [moved]
+  );
+  assert.deepEqual(declarationsIn(view, first.declarationEvidence.fileName), [
+    first,
+  ]);
+  assert.equal(view.byTagName('x-alias'), first);
+  const updated = (
+    site: Partial<WebComponentRecord['registrations'][number]>
+  ) => ({...moved, registrations: [{...moved.registrations[0], ...site}]});
+  const scoped = measure([updated({scope: 'custom'}), unrelated], current);
+  assert.ok(scoped.conflicts.has('x-alias'));
+  const renamed = measure([updated({tagName: 'x-new'}), unrelated], current);
+  assert.equal(renamed.current.byTagName('x-alias'), undefined);
+  assert.equal(
+    renamed.current.byTagName('x-new'),
+    renamed.current.components()[0]
+  );
+  const duplicate = updated({tagName: 'x-other'});
+  const a = measure([duplicate, unrelated], current);
+  const b = measure([unrelated, duplicate], a.current);
+  assert.equal(a.current.byTagName('x-other'), duplicate);
+  assert.equal(b.current.byTagName('x-other'), unrelated);
+  assert.ok(b.conflicts.has('x-other'));
+  const elsewhere = makeRecord({
+    name: 'Elsewhere',
+    tagName: 'x-primary',
+    fileName: 'elsewhere.ts',
+  });
+  const changed = measure([elsewhere, unrelated], current);
+  assert.equal(
+    changed.current.byDeclarationId(first.declarationEvidence.id),
+    undefined
+  );
+  assert.deepEqual(declarationsIn(changed.current, 'elsewhere.ts'), [
+    elsewhere,
+  ]);
+  assert.equal(evidence(current).conflicts.size, 0);
 });
 
 test('resolves attribute aliases to their property', () => {

@@ -1,25 +1,34 @@
-import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
-import type {RegistryView} from '../../registry.js';
+import {countWork} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {registrationLayout, type RegistryView} from '../../registry.js';
 
-/** Reuse only immutable discovery facts. A refreshed view has a different identity. */
+/** Share only positions and names whose keys were verified by the registry. */
 interface Evidence {
-  byFile: Map<string, WebComponentRecord[]>;
+  byFile: Map<string, number[]>;
   conflicts: Set<string>;
 }
 
-const indexes = new WeakMap<RegistryView, Evidence>();
+const indexes = new WeakMap<object, Evidence>();
+
+export function declarationsIn(view: RegistryView, file: string) {
+  const positions = evidence(view).byFile.get(file);
+  const records = view.components();
+  return positions?.map((i) => records[i]) ?? [];
+}
 
 export function evidence(view: RegistryView) {
-  const cached = indexes.get(view);
+  const layout = registrationLayout(view);
+  const cached = indexes.get(layout);
   if (cached) return cached;
-  const byFile = new Map<string, WebComponentRecord[]>();
+  const byFile = new Map<string, number[]>();
   const conflicts = new Set<string>();
 
-  for (const record of view.components()) {
+  const components = view.components();
+  countWork('templateLookupRecords', components.length);
+  for (const [i, record] of components.entries()) {
     const file = record.declarationEvidence.fileName;
     const records = byFile.get(file);
-    if (records) records.push(record);
-    else byFile.set(file, [record]);
+    if (records) records.push(i);
+    else byFile.set(file, [i]);
 
     for (const registration of record.registrations) {
       if (
@@ -31,6 +40,6 @@ export function evidence(view: RegistryView) {
   }
 
   const index = {byFile, conflicts};
-  indexes.set(view, index);
+  indexes.set(layout, index);
   return index;
 }

@@ -1,3 +1,4 @@
+import {readProgramSource} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {
   isImportDeclaration,
   isExportDeclaration,
@@ -35,7 +36,8 @@ export const rule = defineRule({
             continue;
           }
 
-          const source = await context.checks.program.getSourceFile(
+          const source = await readProgramSource(
+            context.checks.program,
             registration.fileName
           );
 
@@ -164,7 +166,7 @@ async function reachability(context: RuleContext, source: SourceFile) {
         continue;
       }
 
-      const next = await context.checks.program.getSourceFile(name);
+      const next = await readProgramSource(context.checks.program, name);
       if (next) {
         pending.push(next);
       } else {

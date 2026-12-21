@@ -14,6 +14,7 @@ import type {
   Slot,
 } from 'custom-elements-manifest';
 
+import {countWork} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {DeclarationEvidence} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 /**
@@ -36,21 +37,74 @@ export interface RegistryView {
   byDeclarationId(declarationId: string): WebComponentRecord | undefined;
 }
 
-export function createRegistryView(result: DiscoveryResult): RegistryView {
-  const byTag = new Map<string, WebComponentRecord>();
-  const byDeclaration = new Map<string, WebComponentRecord>();
-  for (const component of result.components) {
-    byDeclaration.set(component.declarationEvidence.id, component);
-    const tags = new Set<string>();
-    if (component.declaration.tagName) tags.add(component.declaration.tagName);
-    for (const registration of component.registrations) {
-      tags.add(registration.tagName);
-    }
-    for (const tag of tags) {
-      if (!byTag.has(tag)) byTag.set(tag, component);
-    }
+interface Positions {
+  tags: ReadonlyMap<string, number>;
+  declarations: ReadonlyMap<string, number>;
+}
+
+// A position carries no source, type or view. Registration and file lookups
+// can share it across generations whose ordered keys have not changed.
+const positions = new WeakMap<RegistryView, Positions>();
+
+export function registrationLayout(view: RegistryView): object {
+  return positions.get(view) ?? view;
+}
+
+function index(records: readonly WebComponentRecord[]): Positions {
+  countWork('lookupRecords', records.length);
+  const tags = new Map<string, number>();
+  const declarations = new Map<string, number>();
+  for (const [i, record] of records.entries()) {
+    declarations.set(record.declarationEvidence.id, i);
+    const primary = record.declaration.tagName;
+    if (primary && !tags.has(primary)) tags.set(primary, i);
+    for (const {tagName} of record.registrations)
+      if (!tags.has(tagName)) tags.set(tagName, i);
   }
-  return {
+  return {tags, declarations};
+}
+
+function sameKeys(record: WebComponentRecord, prior: WebComponentRecord) {
+  return (
+    record === prior ||
+    (record.declarationEvidence.id === prior.declarationEvidence.id &&
+      record.declarationEvidence.fileName ===
+        prior.declarationEvidence.fileName &&
+      record.declaration.tagName === prior.declaration.tagName &&
+      record.registrations.length === prior.registrations.length &&
+      record.registrations.every(
+        ({tagName, scope}, i) =>
+          tagName === prior.registrations[i].tagName &&
+          scope === prior.registrations[i].scope
+      ))
+  );
+}
+
+/** Only an engine session can supply the preceding immutable result. */
+export function successorView(
+  result: DiscoveryResult,
+  previous?: RegistryView
+): RegistryView {
+  const prior = previous && positions.get(previous);
+  if (prior && previous.project.id === result.project.id) {
+    const records = previous.components();
+    if (
+      records.length === result.components.length &&
+      result.components.every((record, i) => sameKeys(record, records[i]))
+    )
+      return makeView(result, prior);
+  }
+  return createRegistryView(result);
+}
+
+export function createRegistryView(result: DiscoveryResult): RegistryView {
+  return makeView(result, index(result.components));
+}
+
+function makeView(result: DiscoveryResult, layout: Positions): RegistryView {
+  const at = (i: number | undefined) =>
+    i === undefined ? undefined : result.components[i];
+  const view: RegistryView = {
     project: result.project,
     snapshotId: result.snapshotId,
     generation: result.generation,
@@ -64,9 +118,12 @@ export function createRegistryView(result: DiscoveryResult): RegistryView {
       ? {moduleResolutionFallbackCount: result.moduleResolutionFallbackCount}
       : {}),
     components: () => result.components,
-    byTagName: (tagName) => byTag.get(tagName),
-    byDeclarationId: (declarationId) => byDeclaration.get(declarationId),
+    byTagName: (tagName) => at(layout.tags.get(tagName)),
+    byDeclarationId: (declarationId) =>
+      at(layout.declarations.get(declarationId)),
   };
+  positions.set(view, layout);
+  return view;
 }
 
 export function findMember(

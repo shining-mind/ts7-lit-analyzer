@@ -1,3 +1,11 @@
+import {
+  readProgramSource,
+  mayConfigureMembers,
+  countWork,
+  checkConsumer,
+  bindAnalyzerWork,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {bindingOrder} from './binding-order.js';
 import {markupDefinition, type MarkupDefinition} from './markup-definition.js';
 import {markupPosition, type MarkupPosition} from './markup-position.js';
 import {
@@ -17,11 +25,14 @@ import {
 } from './binding-context.js';
 import {RulePolicy} from './rule-engine/policy.js';
 import type {RuleDefinition} from './rule-engine/context.js';
-import {evidence} from './semantics/evidence.js';
+import {declarationsIn} from './semantics/evidence.js';
 import {builtins} from './rules/builtins.js';
 import {runRules} from './rule-engine/runner.js';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
-import {forEnrichment} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {
+  currentSnapshotOnly,
+  forEnrichment,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {
   AnalysisIssue,
   DeclarationEvidence,
@@ -133,6 +144,29 @@ export interface TemplateAnalysisSession {
   current(): TemplateAnalysisResult | undefined;
 }
 
+/** One request for names from current markup. It cannot observe the pending batch. */
+interface PreparedNameRequest {
+  readonly fileName: string;
+  readonly offset: number;
+  readonly signal: AbortSignal;
+  deliver(items: readonly MarkupCompletion[]): void;
+}
+
+/** Attach requests to the lifetime of a single prepared batch. */
+export type PreparedNames = (
+  accept: (request: PreparedNameRequest) => void
+) => () => void;
+
+export interface ServerTemplateSession extends TemplateAnalysisSession {
+  analyzeFiles(
+    fileNames: readonly string[],
+    options?: DiscoveryOperationOptions,
+    pendingNames?: PreparedNames,
+    /** Recheck this entire ordered resident if preparation requires enrichment. */
+    onEnrichment?: readonly string[]
+  ): Promise<readonly TemplateAnalysisResult[]>;
+}
+
 export function createTemplateAnalysisSession(
   registry: RegistrySession,
   options: TemplateAnalysisOptions = {}
@@ -163,9 +197,9 @@ async function mapFiles<Input, Output>(
   return results;
 }
 
-export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
+export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
   private readonly htmlData?: HtmlVocabulary;
-  private readonly policy: RulePolicy;
+  private readonly selectPolicy: () => RulePolicy;
   private readonly published = new WeakSet<TemplateAnalysisResult>();
   private readonly registry: RegistrySession;
   private readonly cache: TemplateDocumentsCache;
@@ -174,11 +208,16 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
   constructor(
     registry: RegistrySession,
     options: TemplateAnalysisOptions,
-    definitions: readonly RuleDefinition[] = builtins
+    definitions: readonly RuleDefinition[] = builtins,
+    selectPolicy?: () => RulePolicy
   ) {
     if (options.htmlData?.length)
       this.htmlData = new HtmlVocabulary(options.htmlData);
-    this.policy = new RulePolicy(definitions, options);
+    if (selectPolicy) this.selectPolicy = selectPolicy;
+    else {
+      const policy = new RulePolicy(definitions, options);
+      this.selectPolicy = () => policy;
+    }
     this.registry = registry;
     this.results = new CurrentResults(registry);
     this.cache = new TemplateDocumentsCache(options);
@@ -220,7 +259,10 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       const projection = await contextFor(this.registry).read(
         view,
         async (access) => {
-          const source = await access.program.getSourceFile(document.fileName);
+          const source = await readProgramSource(
+            access.program,
+            document.fileName
+          );
           access.assertCurrent();
           return source && projectTemplateEdits(document, batch, source.text);
         }
@@ -246,20 +288,37 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
 
   async analyzeFiles(
     fileNames: readonly string[],
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryOperationOptions,
+    pendingNames?: PreparedNames,
+    /** Recheck this entire ordered resident if preparation requires enrichment. */
+    onEnrichment?: readonly string[]
   ): Promise<readonly TemplateAnalysisResult[]> {
     throwIfCancelled(options);
-    const selection = [...fileNames];
+    let selection = [...fileNames];
+    const expanded = onEnrichment && [...onEnrichment];
     if (!selection.length) {
       return Object.freeze([]);
     }
 
     const files = [...new Set(selection)];
-    const initial = await this.admit(files, options);
+    const all = expanded && new Set(expanded);
+    if (all && files.some((file) => !all.has(file))) {
+      throw new Error('Enrichment must retain the initial consumers.');
+    }
+    const context = contextFor(this.registry);
+    // Standalone lazy admission can construct a new program. A server lease
+    // already has a fixed scope, so check siblings only on actual demand.
+    const initial = await this.admit(
+      all && !context.supplied ? [...all] : files,
+      options
+    );
     throwIfCancelled(options);
     assertCurrentView(this.registry, initial);
 
-    return contextFor(this.registry).read(initial, async (access) => {
+    return context.read(initial, async (access) => {
+      // Capture one policy inside the same lease used by preparation,
+      // enrichment and all checks. Keep the document cache across switches.
+      const policy = this.selectPolicy();
       const ensureCurrent = (view: RegistryView) => {
         throwIfCancelled(options);
         access.assertCurrent();
@@ -275,8 +334,14 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
           expressions
         );
 
-      const prepared = await mapFiles(files, (fileName) =>
-        this.prepareFile(fileName, initial, checksFor(fileName), options)
+      let prepared = await mapFiles(files, (fileName) =>
+        this.prepareFile(
+          fileName,
+          initial,
+          checksFor(fileName),
+          policy,
+          options
+        )
       );
 
       ensureCurrent(initial);
@@ -289,6 +354,57 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
 
       let view = initial;
       if (required.size) {
+        // A binding on a complete receiver already has its current owner and
+        // checker. Drain those requests before changing the generation.
+        if (
+          pendingNames &&
+          prepared.some((file) =>
+            file.documents.some((document) =>
+              document.elements.some((element) => {
+                const owner = initial.byTagName(element.tagName);
+                return (
+                  owner &&
+                  capabilityStatus(owner, AnalysisCapability.semantics) !==
+                    'not-collected'
+                );
+              })
+            )
+          )
+        ) {
+          const close = await this.serveNames(
+            pendingNames,
+            prepared,
+            initial,
+            checksFor,
+            ensureCurrent,
+            options,
+            true
+          );
+          await close();
+          ensureCurrent(initial);
+        }
+        // A newly demanded receiver changes the resident generation.
+        // Complete the preparation set before running even the first rule.
+        if (expanded && all) {
+          const prior = new Map(prepared.map((file) => [file.fileName, file]));
+          selection = expanded;
+          if (context.supplied && all.size > files.length) {
+            await this.admit(
+              [...all].filter((file) => !prior.has(file)),
+              options
+            );
+            ensureCurrent(initial);
+          }
+          prepared = await mapFiles(
+            [...all],
+            async (file) =>
+              prior.get(file) ??
+              this.prepareFile(file, initial, checksFor(file), policy, options)
+          );
+          ensureCurrent(initial);
+          for (const {components} of prepared)
+            for (const id of components) required.add(id);
+        }
         view = await (this.registry as LazyRegistrySession).enrich(
           [...required],
           forEnrichment(initial.generation, options)
@@ -306,14 +422,30 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         }
       }
 
-      const results = await mapFiles(prepared, (file) => {
-        const checks = checksFor(file.fileName, file.expressions);
-        file.expressions = undefined;
-        return this.checkFile(file, view, checks, options);
-      });
+      const closeNames =
+        pendingNames && initial === view
+          ? await this.serveNames(
+              pendingNames,
+              prepared,
+              view,
+              checksFor,
+              ensureCurrent,
+              options
+            )
+          : undefined;
+      let results: TemplateAnalysisResult[];
+      try {
+        results = await mapFiles(prepared, (file) => {
+          const checks = checksFor(file.fileName, file.expressions);
+          file.expressions = undefined;
+          return this.checkFile(file, view, checks, policy, options);
+        });
+      } finally {
+        if (closeNames) await closeNames();
+      }
 
       const ordered =
-        files.length === selection.length
+        prepared.length === selection.length
           ? results
           : reorder(results, selection);
 
@@ -326,6 +458,78 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       this.results.publish(view, ordered);
       return Object.freeze(ordered);
     });
+  }
+
+  /** A request may arrive during preparation or while a rule awaits TS7.
+   * Keep the lease until every read settles, even if the batch was cancelled. */
+  private async serveNames(
+    subscribe: PreparedNames,
+    files: readonly PreparedFile[],
+    view: RegistryView,
+    checksFor: (file: string) => BindingContext,
+    ensureCurrent: (view: RegistryView) => void,
+    options?: DiscoveryOperationOptions,
+    beforeEnrichment = false
+  ) {
+    let active = true;
+    const pending = new Set<Promise<void>>();
+    const respond = async (request: PreparedNameRequest) => {
+      ensureCurrent(view);
+      const file = files.find((item) => item.fileName === request.fileName);
+      const position =
+        file && markupPosition(file, request.offset, 'completion');
+      if (
+        !position ||
+        position.kind === 'value' ||
+        (beforeEnrichment &&
+          (position.kind !== 'binding' || !view.byTagName(position.tagName))) ||
+        this.missingReceiver(view, position, 'completion')
+      )
+        return;
+
+      const items = await completeMarkup(position, {
+        checks: checksFor(request.fileName),
+        view,
+        registry: this.registry,
+        options: currentSnapshotOnly(options),
+      });
+      ensureCurrent(view);
+      if (active && !request.signal.aborted) {
+        countWork('preparedNames');
+        request.deliver(deepFreeze(items));
+      }
+    };
+    let stop: (() => void) | undefined;
+    async function close() {
+      active = false;
+      try {
+        stop?.();
+      } finally {
+        if (pending.size) await Promise.allSettled(pending);
+      }
+    }
+    try {
+      stop = subscribe(
+        bindAnalyzerWork((request) => {
+          if (!active || request.signal.aborted) return;
+          const task = respond(request);
+          pending.add(task);
+          // A failed name query still has the regular post-publication path.
+          const settled = () => {
+            pending.delete(task);
+          };
+          void task.then(settled, settled);
+        })
+      );
+    } catch (error) {
+      await close();
+      throw error;
+    }
+    // Let requests already waiting on admission finish their checker calls
+    // before rule traffic competes for the same transport. Later requests
+    // may still join, but cannot extend this initial group.
+    if (pending.size) await Promise.allSettled(pending);
+    return close;
   }
 
   private async admit(
@@ -353,22 +557,25 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     fileName: string,
     view: RegistryView,
     checks: BindingContext,
+    policy: RulePolicy,
     options?: DiscoveryOperationOptions
   ): Promise<PreparedFile> {
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
+    countWork('templateFiles');
     const records = await this.registry.extractTaggedTemplates(
       fileName,
       options
     );
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
+    countWork('templates', records.length);
     const parsed = await this.cache.prepare(records, checks);
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
     let components: string[] = [];
     if (this.registry.eagerness === 'lazy') {
-      const source = this.policy.needs('configurations')
+      const source = policy.needs('configurations')
         ? await checks.source()
         : undefined;
       checks.assertCurrent();
@@ -376,8 +583,8 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       components = requiredComponentIds(
         view,
         parsed.documents,
-        this.policy,
-        source
+        policy,
+        source && mayConfigureMembers(source) ? source.fileName : undefined
       );
     }
 
@@ -393,6 +600,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     {fileName, documents, cssDocuments}: PreparedFile,
     view: RegistryView,
     checks: BindingContext,
+    policy: RulePolicy,
     options?: DiscoveryOperationOptions
   ): Promise<TemplateAnalysisResult> {
     checks.assertCurrent();
@@ -402,15 +610,16 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
       issues.push(...style.issues);
     }
 
+    checkConsumer(fileName);
     const diagnostics = await runRules(
-      this.policy,
+      policy,
       {
         fileName,
         view,
         registry: this.registry,
         checks,
         documents,
-        options,
+        options: currentSnapshotOnly(options),
         htmlData: this.htmlData,
       },
       issues
@@ -443,6 +652,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     throwIfCancelled(options);
     const current = this.results.get(fileName);
     if (current) {
+      countWork('cacheHits');
       return Promise.resolve(current);
     }
     return this.analyzeFile(fileName, options);
@@ -482,6 +692,27 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     );
   }
 
+  private missingReceiver(
+    view: RegistryView,
+    position: MarkupPosition,
+    mode: 'completion' | 'hover' | 'definition'
+  ) {
+    const tag =
+      position.kind === 'value' && position.name === 'slot'
+        ? position.parent
+        : position.tagName;
+    const receiver = tag ? view.byTagName(tag) : undefined;
+    return receiver &&
+      (position.kind !== 'tag' ||
+        (mode === 'definition' &&
+          !receiver.declarationEvidence.identifierRange)) &&
+      this.registry.eagerness === 'lazy' &&
+      capabilityStatus(receiver, AnalysisCapability.semantics) ===
+        'not-collected'
+      ? receiver.declarationEvidence.id
+      : undefined;
+  }
+
   private async query<T>(
     fileName: string,
     offset: number,
@@ -492,6 +723,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     ) => T | Promise<T>,
     mode: 'completion' | 'hover' | 'definition' = 'hover'
   ): Promise<T | undefined> {
+    countWork('queries');
     const result = await this.analysisForFile(fileName, options);
     throwIfCancelled(options);
     let view = assertAnalysisView(this.registry, result);
@@ -499,22 +731,10 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     if (!position) {
       return;
     }
-    const tag =
-      position.kind === 'value' && position.name === 'slot'
-        ? position.parent
-        : position.tagName;
-    const receiver = tag ? view.byTagName(tag) : undefined;
-    if (
-      receiver &&
-      (position.kind !== 'tag' ||
-        (mode === 'definition' &&
-          !receiver.declarationEvidence.identifierRange)) &&
-      this.registry.eagerness === 'lazy' &&
-      capabilityStatus(receiver, AnalysisCapability.semantics) ===
-        'not-collected'
-    ) {
+    const missing = this.missingReceiver(view, position, mode);
+    if (missing) {
       const enriched = await (this.registry as LazyRegistrySession).enrich(
-        [receiver.declarationEvidence.id],
+        [missing],
         forEnrichment(view.generation, options)
       );
       throwIfCancelled(options);
@@ -539,7 +759,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         checks,
         view,
         registry: this.registry,
-        options,
+        options: currentSnapshotOnly(options),
       });
       checks.assertCurrent();
       return answer;
@@ -556,6 +776,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<readonly PropertyCompletionItem[]> {
+    countWork('queries');
     const result = await this.analysisForFile(fileName, options);
     throwIfCancelled(options);
     let view = assertAnalysisView(this.registry, result);
@@ -613,7 +834,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         const type = await this.registry.memberType(
           enriched.declarationEvidence.id,
           member.name,
-          options
+          currentSnapshotOnly(options)
         );
         return {
           name: member.name,
@@ -622,7 +843,8 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
         };
       })
     );
-    items.sort((first, second) => first.name.localeCompare(second.name));
+    const compare = bindingOrder(enriched, '.');
+    items.sort((first, second) => compare(first.name, second.name));
     throwIfCancelled(options);
     assertCurrentView(this.registry, view);
     return deepFreeze(items);
@@ -651,7 +873,7 @@ export class TemplateAnalysisSessionImpl implements TemplateAnalysisSession {
     const type = await this.registry.memberType(
       component.declarationEvidence.id,
       binding.name,
-      options
+      currentSnapshotOnly(options)
     );
     throwIfCancelled(options);
     assertCurrentView(this.registry, view);
@@ -758,15 +980,11 @@ function requiredComponentIds(
   view: RegistryView,
   documents: readonly LitTemplateDocument[],
   policy: RulePolicy,
-  source: {fileName: string; text: string} | undefined
+  configurationFile: string | undefined
 ): string[] {
   const ids = new Set<string>();
-  if (
-    source &&
-    /properties|@|__decorate/.test(source.text) &&
-    policy.needs('configurations')
-  ) {
-    for (const record of evidence(view).byFile.get(source.fileName) ?? []) {
+  if (configurationFile) {
+    for (const record of declarationsIn(view, configurationFile)) {
       if (
         capabilityStatus(record, AnalysisCapability.attributes) ===
         'not-collected'

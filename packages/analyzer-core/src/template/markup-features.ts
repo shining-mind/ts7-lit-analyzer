@@ -1,10 +1,11 @@
+import {bindingOrder} from './binding-order.js';
 import {SymbolFlags, TypeFlags, type Type} from 'typescript/async';
 import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {SourceRange} from '../contracts.js';
 import {findEvent, findMember, resolveAttribute} from '../registry.js';
 import {settleAll} from './binding-context.js';
-import {projectTemplateEdits} from './edit-projection.js';
-import {encodeValue, type MarkupPosition} from './markup-position.js';
+import {valueInserter} from './edit-projection.js';
+import type {MarkupPosition} from './markup-position.js';
 import type {SemanticInput} from './semantics/context.js';
 import {Targets, type AttributeTarget} from './semantics/targets.js';
 import {acceptsBoolean} from './lit-binding.js';
@@ -17,6 +18,8 @@ export interface MarkupCompletion {
   range: SourceRange;
   documentation?: string;
   typeText?: string;
+  /** Component events alone carry a receiver. Documentation is display-only. */
+  componentEvent?: {tagName: string; documentedType?: string};
 }
 
 export interface MarkupHover {
@@ -69,6 +72,17 @@ function bindingKey(raw: string) {
   return /^[.@]/.test(raw) ? raw : raw.replace(/^\?/, '').toLowerCase();
 }
 
+/** Check a bare name, a single initial character, or a run of continuation
+ * characters. The binding modifier is outside the completion range. */
+export function isMarkupCompletionName(
+  text: string,
+  part: 'initial' | 'continuation' | 'name' = 'name'
+): boolean {
+  if (part === 'initial') return /^[\p{L}_$]$/u.test(text);
+  if (part === 'continuation') return /^[\p{L}\d_:.$-]+$/u.test(text);
+  return /^[\p{L}_$][\p{L}\d_:.$-]*$/u.test(text);
+}
+
 export async function completeMarkup(
   position: MarkupPosition,
   input: SemanticInput
@@ -81,12 +95,13 @@ export async function completeMarkup(
     label: string,
     documentation?: string,
     typeText?: string,
-    insertText = label
+    insertText = label,
+    componentEvent?: MarkupCompletion['componentEvent']
   ) {
     if (
       kind !== 'literal' &&
       kind !== 'slot' &&
-      !/^[\p{L}_$][\p{L}\d_:.$-]*$/u.test(label)
+      !isMarkupCompletionName(label)
     ) {
       return;
     }
@@ -97,6 +112,7 @@ export async function completeMarkup(
       insertText,
       ...(documentation ? {documentation} : {}),
       ...(typeText ? {typeText} : {}),
+      ...(componentEvent && {componentEvent}),
     });
   }
 
@@ -116,7 +132,11 @@ export async function completeMarkup(
       }
     }
   }
-  return [...items.values()].sort((a, b) => a.label.localeCompare(b.label));
+  const component = position.kind === 'binding' && targets.component(tag);
+  const compare = component
+    ? bindingOrder(component, modifier)
+    : (a: string, b: string) => a.localeCompare(b);
+  return [...items.values()].sort((a, b) => compare(a.label, b.label));
 }
 
 type AddChoice = (
@@ -124,7 +144,8 @@ type AddChoice = (
   label: string,
   documentation?: string,
   typeText?: string,
-  insertText?: string
+  insertText?: string,
+  componentEvent?: MarkupCompletion['componentEvent']
 ) => void;
 
 async function tagNames(targets: Targets, add: AddChoice) {
@@ -147,11 +168,10 @@ async function valueChoices(
   targets: Targets,
   add: AddChoice
 ) {
-  const {tagName: tag, range} = position;
+  const {tagName: tag, name} = position;
   const component = targets.component(tag);
   const input = targets.context;
 
-  const {name, quote, document, start, end} = position;
   const slot = name === 'slot';
   const mapped = component && resolveAttribute(component, name);
   let values: readonly string[];
@@ -169,25 +189,25 @@ async function valueChoices(
   }
   if (!values.length) return;
   const source = await input.checks.source();
-  if (source) {
-    for (const value of values) {
-      const newText = encodeValue(value, !!quote);
-      if (newText === undefined) {
-        continue;
-      }
-      const projected = projectTemplateEdits(
-        document,
-        [{range: {start, end}, newText}],
-        source.text
-      );
+  const insert =
+    source &&
+    (await valueInserter(position, source.text, async (bare) => {
+      const key = bare.toLowerCase();
       if (
-        projected.ok &&
-        projected.edits[0]?.range.start === range.start &&
-        projected.edits[0]?.range.end === range.end
-      ) {
-        add(slot ? 'slot' : 'literal', value, undefined, undefined, newText);
-      }
-    }
+        !isMarkupCompletionName(bare) ||
+        values.some((value) => value.toLowerCase() === key)
+      )
+        return false;
+      return (
+        !!(component && resolveAttribute(component, key)) ||
+        (await platform(tag)).attributes.has(key)
+      );
+    }));
+  if (!insert) return;
+  for (const value of values) {
+    const newText = insert(value);
+    if (newText !== undefined)
+      add(slot ? 'slot' : 'literal', value, undefined, undefined, newText);
   }
 }
 
@@ -272,6 +292,25 @@ async function eventTypeText(
   return payload && checks.checker.typeToString(payload);
 }
 
+function documentedEventTypes(component: WebComponentRecord) {
+  const events = new Map<string, {depth: number; type: string | undefined}>();
+  for (const entry of component.documentationEvidence ?? []) {
+    if (!entry.name || (entry.tagName !== 'fires' && entry.tagName !== 'event'))
+      continue;
+    const depth = entry.inheritanceDepth ?? 0;
+    const current = events.get(entry.name);
+    if (!current || depth < current.depth) {
+      events.set(entry.name, {depth, type: entry.documentedEventType});
+    } else if (
+      current.depth === depth &&
+      current.type !== entry.documentedEventType
+    ) {
+      current.type = undefined;
+    }
+  }
+  return events;
+}
+
 async function attributeNames(
   position: MarkupPosition,
   targets: Targets,
@@ -290,11 +329,16 @@ async function attributeNames(
     }
     if (component) {
       const events = component.declaration.events ?? [];
+      const documented = documentedEventTypes(component);
       await settleAll(
         events.map(async (event) => {
           if (available(event.name)) {
             const type = await eventTypeText(component, event.name, targets);
-            add('event', event.name, event.description, type);
+            const documentedType = !type && documented.get(event.name)?.type;
+            add('event', event.name, event.description, type, event.name, {
+              tagName: tag,
+              ...(documentedType && {documentedType}),
+            });
           }
         })
       );
@@ -332,30 +376,42 @@ async function attributeNames(
 
 async function aliasDisplay(type: Type, input: SemanticInput) {
   const {checker} = input.checks;
-  const array = type.isTypeReference() && (await checker.isArrayType(type));
-  const element = array ? (await checker.getTypeArguments(type))[0] : type;
-  if (!element) {
-    return;
-  }
+  // An optional member can expose an anonymous union of all alternatives
+  // and undefined. Only expand a named alias the checker can recover.
+  const value =
+    type.isUnionType() && !(await type.getAliasSymbol())
+      ? await checker.getNonNullableType(type)
+      : type;
+  const array = value.isTypeReference() && (await checker.isArrayType(value));
+  const element = array ? (await checker.getTypeArguments(value))[0] : value;
+  if (!element?.isUnionType()) return;
   const alias = await element.getAliasSymbol();
-  if (!alias || !element.isUnionType()) {
-    return;
-  }
+  if (!alias) return;
   const members = await element.getTypes();
   if (
-    members.length > 12 ||
+    members.length > 24 ||
     !members.every((member) => member.isStringLiteralType())
-  ) {
+  )
     return;
+  const literals = [
+    ...new Set(members.map((member) => JSON.stringify(member.value))),
+  ];
+  const prefix = 'type ' + alias.name + ' = ';
+  if (prefix.length + literals.join(' | ').length > 256) return;
+  const lines: string[] = [];
+  let line = prefix + literals[0];
+  for (const literal of literals.slice(1)) {
+    if (line.length + literal.length + 3 <= 72) line += ' | ' + literal;
+    else {
+      lines.push(line);
+      line = '  | ' + literal;
+    }
   }
-  const literals = new Set(
-    members.map((member) => JSON.stringify(member.value))
-  );
-  const detail = 'type ' + alias.name + ' = ' + [...literals].join(' | ');
-  if (detail.length <= 256) {
-    return {detail, display: alias.name + (array ? '[]' : '')};
-  }
-  return undefined;
+  lines.push(line);
+  return {
+    detail: lines.join('\n'),
+    ...(value.id === type.id && {display: alias.name + (array ? '[]' : '')}),
+  };
 }
 
 export async function markupHover(

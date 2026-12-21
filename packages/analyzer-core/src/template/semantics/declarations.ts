@@ -1,6 +1,5 @@
 import {TypeFlags, SymbolFlags} from 'typescript/async';
 import {
-  isCallExpression,
   isClassDeclaration,
   isClassExpression,
   isPropertyDeclaration,
@@ -20,7 +19,8 @@ import type {
   MemberConfiguration,
   WebComponentRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
-import {evidence} from './evidence.js';
+import {sourceCalls} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {declarationsIn} from './evidence.js';
 import {identity, nodeAt} from './nodes.js';
 import type {Targets} from './targets.js';
 
@@ -57,8 +57,7 @@ export function* configurations(
   targets: Targets,
   source: SourceFile
 ): Generator<Configuration> {
-  const records =
-    evidence(targets.context.view).byFile.get(source.fileName) ?? [];
+  const records = declarationsIn(targets.context.view, source.fileName);
 
   for (const record of records) {
     if (!record.memberConfigurations?.length) continue;
@@ -119,22 +118,15 @@ export async function* registrations(
   source: SourceFile
 ): AsyncGenerator<Registration> {
   if (!source.text.includes('define') && !source.text.includes('@')) return;
-  const calls: CallExpression[] = [];
-
-  function visit(node: Node): void {
+  for (const call of sourceCalls(source)) {
     if (
-      isCallExpression(node) &&
-      (isDecorator(node.parent) ||
-        (isPropertyAccessExpression(node.expression) &&
-          node.expression.name.text === 'define'))
+      !isDecorator(call.parent) &&
+      !(
+        isPropertyAccessExpression(call.expression) &&
+        call.expression.name.text === 'define'
+      )
     )
-      calls.push(node);
-    node.forEachChild(visit);
-  }
-
-  visit(source);
-
-  for (const call of calls) {
+      continue;
     const registration = await resolveRegistration(targets, call);
     if (registration) yield registration;
   }

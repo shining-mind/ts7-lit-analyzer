@@ -9,6 +9,10 @@ import {
   type TemplateAnalysisSession,
   type TemplateAnalysisResult,
 } from '@ts7-lit-analyzer/analyzer-core';
+import {
+  withAnalyzerWork,
+  type AnalyzerWork,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {TemplateAnalysisSessionImpl} from '../dist/template/analysis.js';
 import {TemplateDocumentsCache} from '../dist/template/documents.js';
 import {builtins} from '../dist/template/rules/builtins.js';
@@ -185,6 +189,53 @@ for (const mode of ['lazy', 'eager'] as const) {
     }
   );
 }
+
+test('listeners and apparent decorator text leave the enclosing class lazy', async (t) => {
+  const registry = (await fixture(t)) as LazyRegistrySession;
+  const session = createTemplateAnalysisSession(registry, tags);
+  const initial = [
+    "import './cards.js';",
+    'export class Config extends HTMLElement {',
+    '  label = "";',
+    '  render() { return html`<x-a .count=${1} @hide=${this.close}></x-a>`; }',
+    '  close(): void {}',
+    '}',
+    'customElements.define("x-config", Config);',
+  ].join('\n');
+  await registry.collectScope([config]);
+  const check = async (text: string, requested: boolean) => {
+    await registry.update([{fileName: config, text}]);
+    const result = await session.analyzeFile(config);
+    assert.deepEqual(
+      result.diagnostics.map(({source}) => source),
+      requested ? ['no-invalid-attribute-name'] : []
+    );
+    const view = registry.current()!;
+    const collected = (tag: string) =>
+      capabilityStatus(view.byTagName(tag)!, AnalysisCapability.semantics) !==
+      'not-collected';
+    assert.ok(collected('x-a'));
+    assert.equal(collected('x-config'), requested);
+  };
+  await check(initial, false);
+  await check(
+    initial.replace('export class', '@register() export class'),
+    false
+  );
+  await check(initial + '\n__decorate([register("x-config")], Config);', false);
+  await check(
+    initial.replace('label = "";', 'label = "properties"; // __decorate'),
+    false
+  );
+  await check(
+    initial.replace(
+      'label = "";',
+      'static properties = { label: {attribute: "bad name"} }; label = "";'
+    ),
+    true
+  );
+  await check(initial, false);
+});
 
 test('disabled configuration checks leave declaration metadata lazy', async (t) => {
   const registry = (await fixture(t)) as LazyRegistrySession;
@@ -457,6 +508,188 @@ for (const stage of ['prepare', 'check']) {
   }
 }
 
+test('prepared names can join before and during rules without publishing the batch', async (t) => {
+  const registry = (await fixture(t)) as LazyRegistrySession;
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const session = observed(registry, async ({fileName}) => {
+    if (fileName !== a) return;
+    entered.resolve();
+    await resume.promise;
+  });
+  const control = createTemplateAnalysisSession(registry, tags);
+  await control.analyzeFiles([a, b]);
+  const offset = source('a', "'a'").indexOf('.count') + 3;
+  const expected = await control.complete(a, offset);
+  assert.ok(
+    expected.some(
+      (item) => item.label === 'count' && item.typeText === 'number'
+    )
+  );
+  const previous = await session.analyzeFile(b);
+  let prepared: ReturnType<typeof registry.current>;
+  const enrich = t.mock.method(registry, 'enrich');
+  const publish = t.mock.method(TemplateDocumentsCache.prototype, 'publish');
+  const controller = new AbortController();
+  const first = Promise.withResolvers<typeof expected>();
+  const late = Promise.withResolvers<typeof expected>();
+  let accepts:
+    | Parameters<NonNullable<Parameters<typeof session.analyzeFiles>[2]>>[0]
+    | undefined;
+  let closed = false;
+  const ignored: unknown[] = [];
+  const request = {fileName: a, offset, signal: new AbortController().signal};
+  const batchWork: AnalyzerWork = {counts: {}, paths: [], decisions: []};
+  const queryWork: AnalyzerWork = {counts: {}, paths: [], decisions: []};
+  const pending = withAnalyzerWork(batchWork, () =>
+    session.analyzeFiles([a], {signal: controller.signal}, (accept) => {
+      prepared = registry.current();
+      accepts = accept;
+      accept({...request, deliver: first.resolve});
+      accept({
+        ...request,
+        signal: AbortSignal.abort(),
+        deliver: (items) => ignored.push(items),
+      });
+      // Positions in expressions cannot use the name shortcut.
+      accept({
+        ...request,
+        offset: offset + 7,
+        deliver: (items) => ignored.push(items),
+      });
+      return () => {
+        closed = true;
+      };
+    })
+  );
+  const rejected = assert.rejects(pending, /abort/i);
+  try {
+    await entered.promise;
+    assert.ok(accepts);
+    assert.equal(batchWork.counts.preparedNames, 1);
+    withAnalyzerWork(queryWork, () =>
+      accepts!({...request, deliver: late.resolve})
+    );
+    for (const result of await Promise.all([first.promise, late.promise])) {
+      assert.deepEqual(result, expected);
+      assert.ok(Object.isFrozen(result));
+    }
+    assert.equal(batchWork.counts.preparedNames, 2);
+    assert.equal(queryWork.counts.preparedNames, 0);
+    assert.equal(session.current(), previous);
+    assert.equal(registry.current(), prepared);
+    assert.equal(enrich.mock.callCount(), 0);
+    assert.equal(publish.mock.callCount(), 0);
+    controller.abort();
+    accepts({...request, deliver: (items) => ignored.push(items)});
+  } finally {
+    controller.abort();
+    resume.resolve();
+    await rejected;
+  }
+  assert.ok(closed);
+  assert.deepEqual(ignored, []);
+  assert.equal(session.current(), previous);
+  assert.equal(publish.mock.callCount(), 0);
+  assert.deepEqual(await session.complete(a, offset), expected);
+  assert.equal(publish.mock.callCount(), 1);
+});
+
+for (const failure of ['subscribe', 'unsubscribe']) {
+  test(
+    'a failed ' + failure + ' drains prepared name reads without publishing',
+    async (t) => {
+      const registry = (await fixture(t)) as LazyRegistrySession;
+      let duringRules: (() => void) | undefined;
+      const session = observed(registry, () => duringRules?.());
+      const previous = await session.analyzeFile(a);
+      const offset = source('a', "'a'").indexOf('.count') + 3;
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const failed = Promise.withResolvers<void>();
+      const memberType = registry.memberType.bind(registry);
+      let hold = false;
+      t.mock.method(
+        registry,
+        'memberType',
+        async (...args: Parameters<typeof memberType>) => {
+          if (hold) {
+            hold = false;
+            started.resolve();
+            await resume.promise;
+          }
+          return memberType(...args);
+        }
+      );
+      let delivered = false;
+      let done = false;
+      const publish = t.mock.method(
+        TemplateDocumentsCache.prototype,
+        'publish'
+      );
+      const pending = session.analyzeFiles([a], undefined, (accept) => {
+        const request = () => {
+          hold = true;
+          accept({
+            fileName: a,
+            signal: new AbortController().signal,
+            offset,
+            deliver: () => {
+              delivered = true;
+            },
+          });
+        };
+        if (failure === 'subscribe') {
+          request();
+          failed.resolve();
+          throw new Error(failure);
+        }
+        duringRules = request;
+        return () => {
+          failed.resolve();
+          throw new Error(failure);
+        };
+      });
+      const checked = assert
+        .rejects(pending, new RegExp(failure))
+        .finally(() => {
+          done = true;
+        });
+      try {
+        await Promise.race([
+          Promise.all([started.promise, failed.promise]),
+          checked,
+        ]);
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(done, false);
+      } finally {
+        resume.resolve();
+        await checked;
+      }
+      assert.ok(!delivered);
+      assert.equal(publish.mock.callCount(), 0);
+      assert.equal(session.current(), previous);
+    }
+  );
+}
+
+test('a name requiring enrichment stays on the regular query path', async (t) => {
+  const registry = (await fixture(t)) as LazyRegistrySession;
+  const session = new TemplateAnalysisSessionImpl(registry, tags);
+  let attached = false;
+  const [result] = await session.analyzeFiles([a], undefined, () => {
+    attached = true;
+    return () => {};
+  });
+  assert.equal(attached, false);
+  assert.equal(session.current(), result);
+  const items = await session.complete(
+    a,
+    source('a', "'a'").indexOf('.count') + 2
+  );
+  assert.ok(items.some((item) => item.label === 'count'));
+});
+
 test('a concurrent same-snapshot mutation during enrichment cannot be adopted', async (t) => {
   const registry = (await fixture(t)) as LazyRegistrySession;
   const session = createTemplateAnalysisSession(registry, tags);
@@ -542,4 +775,104 @@ test('alternating position queries retain bounded current analyses without movin
   assert.equal(extract.mock.callCount(), 1);
   await registry.dispose();
   assert.equal(session.current(), undefined);
+});
+
+test('a newly demanded receiver expands the batch before rules and checks each consumer once', async (t) => {
+  const registry = (await fixture(t)) as LazyRegistrySession;
+  const checked: {file: string; generation: number}[] = [];
+  const session = observed(registry, ({fileName, view}) => {
+    checked.push({file: fileName, generation: view.generation});
+  });
+  await registry.collectScope([a, b, e]);
+  await session.analyzeFiles([a, b]);
+  checked.length = 0;
+  const enrich = t.mock.method(registry, 'enrich');
+  const results = await session.analyzeFiles([e], undefined, undefined, [
+    a,
+    e,
+    b,
+  ]);
+  assert.equal(enrich.mock.callCount(), 1);
+  assert.deepEqual(
+    results.map((result) => result.fileName),
+    [a, e, b]
+  );
+  const generation = registry.current()!.generation;
+  assert.deepEqual(
+    checked.toSorted((a, b) => a.file.localeCompare(b.file)),
+    [a, b, e].map((file) => ({file, generation}))
+  );
+  checked.length = 0;
+  const next = await session.analyzeFiles([e], undefined, undefined, [a, e, b]);
+  assert.equal(enrich.mock.callCount(), 1);
+  assert.deepEqual(
+    next.map((result) => result.fileName),
+    [e]
+  );
+  assert.deepEqual(checked, [
+    {file: e, generation: registry.current()!.generation},
+  ]);
+});
+
+test('prepared bindings on a verified receiver drain before unrelated enrichment', async (t) => {
+  const registry = (await fixture(t)) as LazyRegistrySession;
+  await registry.collectScope([a, e]);
+  const control = createTemplateAnalysisSession(registry, tags);
+  await control.analyzeFile(a);
+  const position = source('a', "'a'").indexOf('.count') + 3;
+  const expected = await control.complete(a, position);
+  assert.ok(
+    expected.some(
+      (item) => item.label === 'count' && item.typeText === 'number'
+    )
+  );
+  const session = observed(registry, () => {});
+  let base: ReturnType<typeof registry.current>;
+  const events: string[] = [];
+  let returned: typeof expected | undefined;
+  let generation: ReturnType<typeof registry.current>;
+  let during: ReturnType<typeof session.current>;
+  const old = registry.enrich.bind(registry);
+  t.mock.method(registry, 'enrich', (...args: Parameters<typeof old>) => {
+    events.push('enrichment');
+    return old(...args);
+  });
+  const result = await session.analyzeFiles([a, e], {}, (accept) => {
+    base = registry.current();
+    const signal = new AbortController().signal;
+    accept({
+      fileName: a,
+      offset: position,
+      signal,
+      deliver: (items) => {
+        returned = items;
+        during = session.current();
+        generation = registry.current();
+        events.push('binding');
+      },
+    });
+    for (const [fileName, offset] of [
+      [e, position],
+      [a, position - 4],
+      [a, position + 7],
+    ] as const) {
+      accept({
+        fileName,
+        offset,
+        signal,
+        deliver: () => events.push('unexpected'),
+      });
+    }
+    return () => events.push('closed');
+  });
+  assert.deepEqual(events, ['binding', 'closed', 'enrichment']);
+  assert.deepEqual(returned, expected);
+  assert.equal(during, undefined);
+  assert.equal(generation, base);
+  assert.notEqual(registry.current(), base);
+  assert.equal(result.length, 2);
+  assert.deepEqual(await session.complete(a, position), expected);
+  assert.ok(
+    (await session.complete(e, position)).some((item) => item.label === 'count')
+  );
 });

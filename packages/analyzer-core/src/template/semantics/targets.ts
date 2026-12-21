@@ -1,3 +1,4 @@
+import {readProgramSource} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {SymbolFlags, type Type} from 'typescript/async';
 import {
   isClassDeclaration,
@@ -217,7 +218,7 @@ export class Targets {
     const component = this.component(tag);
     if (component) {
       const evidence = component.declarationEvidence;
-      const source = await program.getSourceFile(evidence.fileName);
+      const source = await readProgramSource(program, evidence.fileName);
       const node = source && nodeAt(source, evidence.range);
       if (!node || !(isClassDeclaration(node) || isClassExpression(node)))
         return;

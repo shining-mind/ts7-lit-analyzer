@@ -1,3 +1,4 @@
+import {countWork} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {TaggedTemplateRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import type {BindingContext} from './binding-context.js';
 import {cssTemplate, type CssTemplateDocument} from './css-document.js';
@@ -118,6 +119,7 @@ export class TemplateDocumentsCache {
       return cached;
     }
 
+    countWork('templateParses');
     const document =
       language === 'css'
         ? {styles: [cssTemplate(record, createExpressionMarkers(record))]}

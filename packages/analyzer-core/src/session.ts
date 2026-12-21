@@ -21,11 +21,7 @@ import {
   type TaggedTemplateRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
-import {
-  createRegistryView,
-  findProperty,
-  type RegistryView,
-} from './registry.js';
+import {successorView, findProperty, type RegistryView} from './registry.js';
 import {RegistrySemantics, type SemanticProvider} from './semantics.js';
 import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
@@ -224,7 +220,7 @@ class RegistrySessionImpl implements LazyRegistrySession {
       result &&
       (!this.latest || result.generation > this.latest.generation)
     ) {
-      this.latest = createRegistryView(result);
+      this.latest = successorView(result, this.latest);
     }
 
     return this.latest;
@@ -441,7 +437,7 @@ class RegistrySessionImpl implements LazyRegistrySession {
 
     // An earlier committed mutation may finish cleanup after a later refresh.
     // Return its own evidence without rolling back the active view.
-    const view = createRegistryView(result);
+    const view = successorView(result, this.latest);
     if (!current || result.generation > current.generation) this.latest = view;
     return view;
   }
