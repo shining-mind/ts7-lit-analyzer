@@ -295,6 +295,12 @@ The repository SHALL exercise real compiler-emitted declaration maps, linked and
 - **THEN** results distinguish startup, first and repeated requests, map and source reads, bytes, parsing, native operations and project counts
 - **AND** an ordinary run collects no benchmark instrumentation and a navigation request creates no extra project
 
+#### Scenario: Compiler output has only block mappings for documentation
+
+- **WHEN** the installed extension and the development host navigate an inherited documented event using an unmodified compiler-emitted declaration map
+- **THEN** both select the verified original tag name and preserve its template origin
+- **AND** regression tests verify fallback on invalid block or owner evidence and preserve existing exact name links
+
 ### Requirement: Standalone configured CLI
 
 The packaging suite SHALL exercise the installed executable with only its production graph and a self-contained consumer. It MUST demonstrate configuration, diagnostic parity, status and output routing without workspace resolution, VS Code, a legacy analyzer or any installed language service plugin.
@@ -386,3 +392,180 @@ The Extension Development Host SHALL verify progress and validity using two inde
 - **WHEN** a canonical read on A overlaps an independent snapshot acquisition and query for B on the supported client
 - **THEN** each result belongs to the expected project and releasing B's temporary snapshot leaves A usable
 - **AND** the controlled provider case separately verifies cancellation before release, a finite baseline hold, and a fresh B diagnostic after an onType edit without another provider or an idle flush
+
+### Requirement: Bundled Boolean binding coverage
+
+Tests SHALL exercise consumer-facing bundled bindings with declaration-backed ownership and no manifest.
+
+#### Scenario: Binding names on a derived element
+
+- **WHEN** a verified bundled base provides Boolean fields and the derived component is the only import in a consumer
+- **THEN** ordinary and toggle completions expose eligible names, assigned names are excluded, and navigation reaches the correct declaring base
+- **AND** eager, lazy, CLI and VS Code use the same confirmed facts and preserve negative controls
+
+#### Scenario: The helper alone changes
+
+- **WHEN** a verified helper is modified or denied, then restored without changing the importing JS or declarations
+- **THEN** a live view agrees with fresh collection, rejects stale toggles, preserves independent property navigation and recovers after restoration
+- **AND** an applicable CEM alone can retain a name without proving its Boolean conversion
+
+### Requirement: Event-driven editor performance controls
+
+The repository SHALL exercise a realistic edited component and verify work counts separately from uninstrumented timings. The performance check SHALL fail on a cascade of unchanged dependency work even if the final objects are reused.
+
+#### Scenario: Warm typing and deletion
+
+- **WHEN** the editor inserts and deletes characters in tag, event, attribute and property names after analyzing a configured class with its own reactive field and a packaged dependency
+- **THEN** each result is current and the control observes no project-wide metadata queries, registration or framework scans, unchanged module resolution checks or dependency JS parses
+- **AND** cold, edited and unchanged requests are measured separately with median, p95 and variability, with sustained deletion and cancellation checked independently
+
+#### Scenario: An external change follows local reuse
+
+- **WHEN** the consumer is unchanged and a dependency changes after a sequence of local edits
+- **THEN** the real editor refreshes its observations and reaches the same applicable result as a fresh analysis with the changed dependency
+- **AND** CLI tests run independently of editor events and preserve status, selection, diagnostics and coverage
+
+#### Scenario: Regression budgets apply to useful results
+
+- **WHEN** the default typing benchmark runs in the real Extension Development Host
+- **THEN** it checks the delivered item and replacement range and fails if a documented median or tail latency budget is exceeded, a result is missing or a work counter is absent or out of bounds
+- **AND** time to a current completion is independent of the later verification of current diagnostics
+- **AND** a warm repeated command and a deletion burst have their own budgets, separate from a cold session
+
+#### Scenario: Another keystroke follows the response
+
+- **WHEN** the benchmark sends the next edit immediately after the previous valid answer, without waiting for rule completion, and then erases a binding name in a burst
+- **THEN** the benchmark tracks the entire sequence including cancelled work, validates the final diagnostic state and bounds the latency of each edit and of the final response from the last submitted edit
+
+#### Scenario: A local comparison has both analyzers available
+
+- **WHEN** the same source, positions and edits are exercised against the legacy plugin and the candidate in alternating fresh editor profiles
+- **THEN** compare time to correct tag, event and property names separately for insertion and deletion, with the current version and replacement checked
+- **AND** require lower median and p95 edit latency for each common case and report cold and unchanged controls separately
+- **AND** a missing, incorrect or unmeasured result cannot count as a win
+
+#### Scenario: Delete a complete binding
+
+- **WHEN** the driver erases a full binding including a property read interpolation at key repeat speed, crossing a maximum-wait boundary
+- **THEN** the editor reaches a correct final state without rebuilding unchanged dependencies, consuming a stale checker handle or postponing the next eligible update indefinitely
+
+#### Scenario: New component demand and stable membership
+
+- **WHEN** an edit first requests properties of an indexed dependency, or a scoped package export switches between two existing declaration files behind a nested manifest
+- **THEN** the host verifies the new name and range and measures newly demanded collection separately from repeated work
+- **AND** the redirect test verifies identical program membership and observes both directions without saving or editing the consumer
+
+#### Scenario: An automatic suggestion becomes available
+
+- **WHEN** an active editor receives a binding prefix after whitespace, an event marker, a property marker or a toggle marker before earlier work finishes
+- **THEN** measure the last character through the verified provider list requested by the extension's automatic continuation, including its delay
+- **AND** a missing handoff, incorrect name, incorrect replacement, extra project discovery or a missed latency budget fails the typing check
+- **AND** the measurement excludes rendering and physical keyboard input
+
+#### Scenario: An edited literal with a second tab open
+
+- **WHEN** the real host replaces a literal in A after A and B have both reported binding errors
+- **THEN** the editor discovery control verifies the new Problems text in A, the unchanged error and range in B, one analysis of A alone and the absence of fresh resolution, dependency collection and registration scans
+
+#### Scenario: The host and core share markup name syntax
+
+- **WHEN** an isolated consumer loads the packaged core and its server entry point
+- **THEN** the core entry provides the markup completion name predicate for complete names, initial characters and continuations
+- **AND** the runtime server entry still exports only the connection factory and synchronization error
+
+#### Scenario: An installed implementation is replaced by a link out of its package
+
+- **WHEN** a regular JavaScript implementation becomes a link to the current editor document
+- **THEN** the host withdraws the untrusted alias from completion, hover and navigation while preserving the property diagnostics
+- **AND** restoring the original output restores the alias without reopening the consumer
+
+### Requirement: Reproducible editor change and work controls
+
+The workspace SHALL test warm project updates using real canonical programs, independent work counts and an Extension Development Host. It SHALL detect accidental dependence on project size, stale results and regressions in response time separately.
+
+#### Scenario: Exercise an ordinary TypeScript editing session
+
+- **WHEN** a configured project contains a global map, unrelated declarations and packaged dependencies and the editor changes TypeScript before and after a template, types incomplete code, repairs it, changes an API, edits markup and repeats queries
+- **THEN** the fixture verifies current results and meaningful timing limits separately from discovery counters
+- **AND** ordinary work is bounded by the changed sources and necessary consumers, with unchanged dependencies, import checks, transfers and registrations observed independently
+- **AND** timed runs exclude instrumentation and retain existing template, deletion, automatic and cold controls
+
+#### Scenario: Increase unrelated project size
+
+- **WHEN** the same representative edits run with different numbers of unrelated files and components
+- **THEN** unchanged sources do not cause additional metadata queries, import checks, framework scans or declaration collections on each edit
+- **AND** the tests verify both a bounded edit and a real semantic change against fresh results along with an independent identity control
+- **AND** counters distinguish actual module, edge, export and framework visits from membership listing and materializing the public result
+
+#### Scenario: Audit activity in a debug log
+
+- **WHEN** the extension runs a debug session with open, edit, unchanged query, navigation, overlapping requests, cancellation and save
+- **THEN** the captured work summaries distinguish the responsible files, useful results and skipped work
+- **AND** tests verify representative work counts against independent observations and verify that normal logging omits the new tracing and instrumentation while retaining lifecycle, error and coverage events
+
+#### Scenario: Reproduce the editor workload locally
+
+- **WHEN** a contributor runs the preparation command with a new or empty destination and the pinned fixture dependencies installed
+- **THEN** it creates a runnable local workspace with independent consumers, a configurable unrelated graph and compiled packages without contacting external services or replacing existing files
+- **AND** the manual and automated cases cover an inherited component across package exports, declaration and source navigation, JS binding recovery, independent manifest evidence and a conflict with confirmed JS
+- **AND** source navigation does not add the upstream TypeScript source as a consumer input
+
+#### Scenario: Verify release behavior
+
+- **WHEN** the complete extension is installed in a separate profile
+- **THEN** the editor still provides working diagnostics, hover, navigation and completion with a current SDK
+- **AND** a separate CLI run over the saved sources checks selection, diagnostic rules, messages, ranges, incomplete coverage and status independently of unsaved editor text
+
+#### Scenario: An independent editor comparison
+
+- **WHEN** a contributor has local copies of both extensions, the selected editor and the pinned fixture packages
+- **THEN** the report provides commands to run both analyzers serially in new profiles on the same public workload with a configurable graph, real Material Web imports and compiled inherited components
+- **AND** reported samples require the expected name and replacement, distinguish cold, repeated and edited requests and disclose retries, timing boundaries and differences from the application workload
+
+#### Scenario: Reload with already open editors
+
+- **WHEN** a local editor test restores a window with an active consumer and additional project tabs in a separate profile
+- **THEN** it checks passive analysis, first definition and event completion, tracks time from reload separately from opening a file, and confirms that inactive unloaded tabs cause no extra work before activation
+- **AND** one run waits passively for the first publication and a separate run requests F12 and completion once during connection or routing without waiting for diagnostics or retrying
+- **AND** the fixture includes at least one initially unloaded tab from a different project and checks that it is neither opened nor routed on behalf of the analyzer
+- **AND** automated controls cover later activation of that tab, cancellation and pending association, and keep the installed editor test independent of the development extension
+
+#### Scenario: Unrelated directory activity during typing
+
+- **WHEN** a server-backed editor test creates an unrelated source alongside a project with local roots while ancestor lookup locations are observed
+- **THEN** the edited project keeps its publication and no extra analysis is scheduled for that notification
+- **AND** separate controls retain the first external glob match, missing relative imports, shared directory subscriptions and package replacement
+- **AND** the controls distinguish an unchanged directory link from its replacement, a stale native program from a synchronized retry, and a declaration from a newly created higher priority source
+
+### Requirement: Compiled component editing regression coverage
+
+Public local tests SHALL exercise an installed mixin subclass and unregistered base with separate declarations, JavaScript and re-exports. Both discovery modes and actual editor providers SHALL cover the recovered attributes without relying on private workspaces.
+
+#### Scenario: An installed library is the only source of component bindings
+
+- **WHEN** an offline consumer uses the installed library without its sources or a usable manifest
+- **THEN** tests check exact mappings, literal choices, disabled or unknown controls, optional alias expansion and diagnostic parity with CLI
+- **AND** tests with a misdirected re-export, invalid identity or missing evidence cannot pass by guessing names
+
+#### Scenario: The editor renders and continues a value
+
+- **WHEN** a real Extension Development Host opens the fixture and edits a direct child's slot and a mapped attribute
+- **THEN** tests verify correct automatic requests, current prefixes, exact replacement, event presentation, safely wrappable documentation and complete bounded type details
+- **AND** the installed extension runs an equivalent smoke check without depending on network services
+
+#### Scenario: A lone opening delimiter in a multiline start tag
+
+- **WHEN** a real editor inserts a single opening quote after a known attribute's equals sign before an assigned sibling on its own line
+- **THEN** the test checks current completions and the entire resulting document for both quote styles, including a rapidly typed prefix
+- **AND** negative tests preserve uncertain boundaries and still reject unrelated malformed markup
+
+### Requirement: Reproducible editor profile checks
+
+The repository SHALL exercise rule selection in the public CLI and configured editor with the pinned SDK and no analyzer plugin installed.
+
+#### Scenario: Configuration is the only changed input
+
+- **WHEN** a public fixture uses inherited strict rules and an explicit override and a test changes or clears the profile without changing the source
+- **THEN** automated checks exercise the configured project in a real Extension Development Host and compare findings with CLI behavior
+- **AND** an installed VSIX demonstrates selection of a project rule override without a workspace copy of the analyzer
+- **AND** automated controls cover repeated edits, replacement arrays, invalid profiles and independent projects

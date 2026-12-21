@@ -262,12 +262,12 @@ Changes limited to `analysis.debounceMs` or `analysis.maxWaitMs` SHALL preserve 
 
 ### Requirement: Provider requests during pending analysis
 
-A current, eligible hover, completion or definition request under `onType` SHALL bring its project's pending analysis forward once before reading the result. Provider cancellation MUST NOT delay or duplicate shared analysis. Providers MUST NOT bypass deferred `onSave` work or return stale results.
+A current, eligible hover, completion or definition request under `onType` SHALL bring its project's pending analysis forward once before reading the result. Provider cancellation MUST NOT delay or duplicate shared analysis. Providers MUST NOT bypass deferred `onSave` work or return stale results. Eligible name completions SHALL use independently validated current markup during analysis of a proven local edit.
 
 #### Scenario: Several requests share a pending edit
 
 - **WHEN** eligible requests for the same current revision arrive during debounce or while the run is already due
-- **THEN** one analysis becomes or remains due and each live request can use only a current accepted result
+- **THEN** one analysis becomes or remains due and each live request uses an accepted result or the independently validated name completion for that revision
 
 #### Scenario: A request arrives cancelled or stale
 
@@ -283,6 +283,53 @@ A current, eligible hover, completion or definition request under `onType` SHALL
 
 - **WHEN** an unsaved change is deferred under `onSave` and a provider is requested
 - **THEN** the request returns no stale result and triggers no analysis, even if a previous type-driven run had become due
+
+#### Scenario: An available name does not wait for rules
+
+- **WHEN** a tag, property, attribute, toggle or event request joins a proven local edit during preparation or during the rule pass, the receiver needs no additional enrichment and the rule pass is delayed
+- **THEN** the request returns before the delayed rules finish with the same items, replacement spans and ordering as a normal query after validating the current canonical markup, generation, owner, requesting document and all contributing inputs
+- **AND** the response does not publish an analysis, advance coverage, authorize subsequent requests or release a deferred change
+- **AND** value completion, hover, navigation, new enrichment and unverified inputs still require the normal publication barrier
+
+#### Scenario: More typing overtakes delivery or diagnostics
+
+- **WHEN** a request loses its owner, version, generation or any contributing input before delivery, or the caller cancels
+- **THEN** no obsolete answer is returned and cancellation of one request leaves other live callers and shared analysis intact
+- **AND** a later verified edit of the same document can reuse the last canonical input while a superseded rule pass cannot publish diagnostics or coverage
+
+#### Scenario: Failure follows an independently validated name
+
+- **WHEN** a valid name has been returned and the diagnostic batch subsequently fails, is cancelled, or can only be displayed partially
+- **THEN** the response confers no accepted revision, reusable provider authorization or coverage transition
+- **AND** a later valid publication compares with the last fully accepted coverage
+
+#### Scenario: Another local change supersedes a canonical successor
+
+- **WHEN** A and B have an accepted publication, A receives a verified new lease and a name, and two more edits to A arrive while its rules are running
+- **THEN** the last edit can be verified against that lease without a dependency sweep or separate analysis of the intermediate text
+- **AND** B retains its Problems and the next fully accepted result compares against the last fully accepted history
+- **AND** an intervening contributing change to B or on disk requires normal reconciliation
+
+#### Scenario: A deletion crosses an interpolation
+
+- **WHEN** continuous deletion temporarily breaks TypeScript syntax inside the template and then removes the whole binding
+- **THEN** a due run can inspect the malformed canonical file without accepting it as a local successor, and the next change can cancel unnecessary broad work
+- **AND** the final well-formed file can use the preceding verified lease if all intervening events were local and the new proof succeeds
+- **AND** if typing stops on an uncertain input, ordinary reconciliation runs without requiring a save or another edit
+
+#### Scenario: A new receiver expands a local batch
+
+- **WHEN** one local edit first requires enrichment while a second consumer is open on the same project
+- **THEN** the editor prepares any additional consumers before starting rules and runs each selected file exactly once on the final generation
+- **AND** a subsequent edit with no new demand admits only the edited consumer for template processing while still validating all contributors
+- **AND** the optional expansion can never bypass the fixed server scope, and failure to attach or detach a name request drains started checker reads before the lease ends
+
+#### Scenario: Another consumer has Problems during a substitution edit
+
+- **WHEN** a substitution edit in A is uncertain during debounce and then the canonical successor proves the edit local while B remains unchanged
+- **THEN** the host can restore B's withdrawn Problems from neutral diagnostic data in the same validated publication as A without running B's template rules
+- **AND** it validates B's URI, version, lifetime and contribution before publication and never reuses a prior template result, checker reference or provider authorization
+- **AND** a dependency on changed evidence, a new enrichment or an uncertain change requires checking the affected consumers
 
 ### Requirement: Bounded resident project sessions
 
@@ -497,7 +544,7 @@ Open/change/save/close behavior, visible-only initialization, background-model e
 
 ### Requirement: Batch analysis of current editor consumers
 
-The server-backed editor SHALL submit each scheduled analysis or required interactive refresh as one ordered multi-file analysis of that resident's eligible open consumers. It SHALL reconcile the complete tracked and external input set independently of template selection and display diagnostics only from a fully validated final generation. A local output failure SHALL NOT discard other verified diagnostics or count as a fully accepted publication.
+For scheduled analysis or interactive refresh, the server-backed editor SHALL batch affected open consumers in order. New scopes, uncertain changes or changed shared semantics require all eligible consumers in the resident. It SHALL reconcile all tracked and external inputs regardless of selection and show diagnostics only from a fully validated final generation. A local output failure SHALL NOT discard other verified diagnostics or count as a fully accepted publication.
 
 #### Scenario: Four consumers share one resident
 
@@ -535,6 +582,51 @@ The server-backed editor SHALL submit each scheduled analysis or required intera
 - **THEN** VS Code displays verified diagnostics for A and any valid diagnostics for B, removes obsolete findings and reports the incomplete display
 - **AND** this display cannot advance the accepted revision, authorize a new provider answer or change coverage history
 - **AND** a later valid batch compares coverage with the last fully accepted publication and late cleanup cannot clear it
+
+#### Scenario: An edit is confined to the active template
+
+- **WHEN** after a fully accepted publication a user types or erases characters within one open consumer's static template and the canonical change is proven local
+- **THEN** only that consumer needs a rule pass and unrelated consumers keep current Problems and coverage without an extra check or diagnostic clear
+- **AND** the host validates ownership, observed inputs, all contributing documents and the final generation before acceptance and provider return
+- **AND** any independently demanded lazy enrichment follows existing generation and publication rules
+
+#### Scenario: The editor observes another input
+
+- **WHEN** another contributing document changes or the host observes a disk, configuration, resolution or supplemental change before the local update commits
+- **THEN** the event invalidates the local proof and the next eligible reconciliation includes all potentially affected consumers
+- **AND** cancelled or superseded work cannot clear a newer display, release deferred edits, advance accepted coverage or suppress the additional change
+
+#### Scenario: A package redirect preserves membership
+
+- **WHEN** a declaration or file behind a package export changes target between two existing program members, including outside a workspace or in an excluded directory
+- **THEN** the host covers the resolution inputs independently of recursive workspace exclusions or rejects local reuse when observation is uncertain
+- **AND** a local edit cannot make a late structural notification disappear
+- **AND** if the server still uses the former target, the affected publication waits for synchronization or fails without advancing accepted history
+
+#### Scenario: A physical path or a tentative contributor changes
+
+- **WHEN** a contributor is written through a linked file or directory or the first acquisition observes a package change before publication
+- **THEN** the affected resident revokes the candidate, including events on physical aliases and on the link itself
+- **AND** duplicate notifications for a tracked save do not release deferred work, and unrelated directory entries do not become expected sources
+
+#### Scenario: An observed regular file becomes a link to an open file
+
+- **WHEN** a source or a metadata artifact changes from a regular file to a link to an already tracked document
+- **THEN** the different target invalidates the previous evidence even if the notification now resolves to an open document
+- **AND** a metadata-only path cannot become a program source through that alias, and a link outside the installed package cannot authorize metadata
+- **AND** a notification for the physical file verifies every previously observed source name for it, even when a new program resolves that path to a different open file
+
+#### Scenario: A hidden contributor changes
+
+- **WHEN** a file model without a tab changes and the file contributes to a resident
+- **THEN** the edit disallows local reuse there without scheduling idle analysis or becoming a root or overlay
+- **AND** the next eligible acquisition cannot accept canonical text known to be stale, and unrelated models or virtual URIs do not trigger reconciliation
+
+#### Scenario: Unaffected issues survive a local publication
+
+- **WHEN** A and B have an issue of the same code and a verified local edit fixes A alone
+- **THEN** coverage reports one remaining issue and no recovery, without relabelling a template result from the prior generation
+- **AND** a late change to B's live version rejects publication without advancing accepted history
 
 ### Requirement: Freshness of multi-file editor features
 
@@ -807,3 +899,225 @@ The server-backed host SHALL allow up to two distinct resident runtime owners to
 
 - **WHEN** A and B hold both execution slots with A2 and C queued and B fails
 - **THEN** C can start while A2 remains behind A, and the failure cannot poison later work
+
+### Requirement: Continuous observation of ordinary editor revisions
+
+The editor SHALL account for observed file changes independently of their location, syntax and publication status. A scheduled update of a live resident SHALL validate its contributing documents in one canonical acquisition per attempt. It MUST NOT reacquire a project per unchanged tab solely because an edit is outside a template.
+
+#### Scenario: An edit outside existing markup
+
+- **WHEN** a user edits ordinary TypeScript, creates a first template, changes several regions, undoes a change or pauses while typing incomplete syntax
+- **THEN** the update still identifies the actual changed input or inputs against the last committed program
+- **AND** analysis of unaffected project dependencies does not restart because of the location of the caret
+- **AND** the current diagnostics and eligible providers agree with analysis on the current text
+
+#### Scenario: The editor coalesces changes and saves
+
+- **WHEN** several changes in one or more tracked files are coalesced, formatted on save, saved under either trigger policy or superseded before publication
+- **THEN** the next eligible acquisition accounts for all committed and outstanding edits without releasing deferred changes prematurely
+- **AND** an identical save verifies current ownership, text and observation without repeating discovery or a previously accepted rule pass only when the entire resident is unchanged since full acceptance
+- **AND** saving unchanged B under `onSave` still reconciles an outstanding edit to A when that edit affects the resident
+- **AND** duplicate disk notifications cannot release a deferred edit or discard another observed change
+
+#### Scenario: Shared changes outlive an intermediate commit
+
+- **WHEN** A changes a property type and commits a new program, then a later edit to A cancels the checks before B receives its new result
+- **THEN** the next current publication still checks B against the changed API including when B has no import of A or had no previous error
+- **AND** no intermediate, rejected or partial publication changes accepted coverage or makes stale queries current
+
+#### Scenario: A local implementation and a shared signature
+
+- **WHEN** A and B have current diagnostics and a method implementation in A changes without changing observable semantics outside A
+- **THEN** proven independent B needs no rule pass and retains its verified findings
+- **AND** when A instead changes an inferred return type, registration, inherited API or global input, every potentially affected consumer is reconciled in one batch
+
+#### Scenario: Subscriptions survive a verified update
+
+- **WHEN** a local update is followed by the replacement of an observed source or metadata artifact with a link to an editor document
+- **THEN** the prior observation includes the original physical identity and the replacement cannot be suppressed as a duplicate save
+- **AND** changes of scope, project, configuration, resolution or connection cannot inherit observation from a different owner
+
+#### Scenario: An import changes membership during an interactive edit
+
+- **WHEN** a new import brings in another source, a change arrives while the previous program is retiring, or the next edit supersedes rule evaluation
+- **THEN** the live subscription retains its pre-event targets until its successor takes over and a replacement cannot go unnoticed during handoff
+- **AND** a verified, continuously observed successor can be the basis for the next edit even when membership changed and its rules were cancelled
+- **AND** all outstanding consumer checks still run before current publication
+- **AND** resolving a concurrent unrelated tab for admission cannot repeat physical lookups for the retained membership or bypass the work counters
+
+#### Scenario: A linked dependency and a new shared file
+
+- **WHEN** a tracked JavaScript document names a contributing package artifact through a different directory link
+- **THEN** a change, save or close reconciles its current text in the permitted package without making it a project root
+- **AND** a tracked notification only counts as a duplicate for a resident that already knows the input
+- **AND** creating a source under a shared configuration glob still updates an affected resident which has not seen the file yet, even if a different project already owns its tab
+
+#### Scenario: An installed artifact changes without a workspace notification
+
+- **WHEN** a resident desktop project observes an installed JavaScript or manifest file on a local disk and the workspace glob skips the first replacement
+- **THEN** a directory observation still invalidates the dependent project and restores verified bindings on the next replacement
+- **AND** overlapping notifications for one disk version do not require multiple complete analyses
+- **AND** ordinary input does not poll artifacts and disposing the last owner releases the subscription
+
+#### Scenario: An ancestor directory serves only package lookups
+
+- **WHEN** a configured project observes a parent directory for a manifest, package candidate or link and an unrelated source appears beside the project
+- **THEN** a supplemental directory notification alone cannot invalidate its current results when the compiler root selection and module lookups exclude that location
+- **AND** the same directory can remain relevant to another resident without leaking that resident's work to the first
+- **AND** the named lookup inputs, their physical aliases and the links themselves remain observed
+- **AND** duplicate notifications about a directory link with unchanged identity and target cause no analysis, while replacing that link still revalidates the inputs behind it
+
+#### Scenario: The first source outside a workspace appears
+
+- **WHEN** a source appears in an observed directory that can satisfy a root pattern, project reference, missing source or module lookup, including a previously unresolved relative import
+- **THEN** the affected resident reconciles that change even if the directory previously had no selected source
+- **AND** the workspace watch, uncertain configurations, incomplete graph evidence and pending acquisitions retain conservative invalidation
+- **AND** a physical event for the first declaration in a linked package also verifies the observed logical lookup, while a symlink of a single manifest cannot imply that siblings are linked
+
+### Requirement: Relevant interactive work
+
+The editor SHALL avoid starting or advancing project work for a position known to be outside supported templates. It MUST preserve automatic names, immediate eligible requests and current version checks, including during pending analysis.
+
+#### Scenario: A method follows a template
+
+- **WHEN** the caret is in ordinary method code after a previously accepted template and the editor requests hover, definition or completion at a known non-template position
+- **THEN** that request neither promotes pending analysis nor acquires a snapshot or runs template rules
+- **AND** a valid request in current markup, including a new or nested template, still works
+
+#### Scenario: An observed change has a shared semantic impact
+
+- **WHEN** a caller is waiting for binding names in current markup, the canonical successor has validated the changed inputs and every contributor is current
+- **THEN** available binding names from that generation can be delivered before unrelated enrichment or rules even when several consumers need checking
+- **AND** a missing receiver, a need to enrich that receiver, deferred edits, stale input and uncertain observation can never use this permission
+- **AND** diagnostics, value completion, hover and navigation retain their publication requirements
+
+### Requirement: Correlated work summaries in debug Output
+
+At `debug` the extension SHALL identify the initiating action and file, the work performed, the elapsed time and the outcome for analysis and provider operations. Correlation SHALL keep shared work distinct from a request waiting on it. Summaries MUST exclude source text and avoid instrumentation in normal mode.
+
+#### Scenario: Open and type
+
+- **WHEN** a user opens a consumer, types several characters, saves and closes it
+- **THEN** the log identifies document events, versions, affected residents and which revisions ran, coalesced or were deferred
+- **AND** each executed run reports the reason, acquisition attempts, files examined, import checks, index and registration work, semantic collection, dependency parsing, template work and acceptance or failure
+- **AND** a fallback explains why broad work was required and a cancelled attempt cannot be reported as a successful update
+- **AND** a bounded list identifies the consumers actually checked with their total, and the log distinguishes logical checks from transport and unavailable measurements from zero
+
+#### Scenario: Inspect a feature
+
+- **WHEN** the user requests hover, definition or completion on a current document or while a revision is pending
+- **THEN** debug output identifies the kind, file, position, outcome, duration and related project revision
+- **AND** it distinguishes a prepared response, an ordinary query, additional enrichment or rechecking, and an irrelevant or cancelled request
+- **AND** counters count actual work without attributing another resident's operations or counting shared analysis twice
+- **AND** `packageProbes` counts filesystem existence checks for package owners and importer scopes separately from native module resolutions
+
+#### Scenario: Concurrent operations at one position
+
+- **WHEN** two requests of the same kind at the same position share work in one revision, one caller cancels and a separate resident runs
+- **THEN** each request has its own identifier and terminal outcome and can be correlated with the shared run and its initiating or coalesced events
+- **AND** the request distinguishes waiting from its own work, and can report empty results, lookup counts and cache use without claiming the editor displayed the response
+- **AND** the run can report zero fresh resolutions on a graph with a nonzero historical fallback count
+
+#### Scenario: Disable tracing
+
+- **WHEN** logging changes from debug to normal while analysis or a provider request is in flight
+- **THEN** subsequent operations do not start diagnostic counters or timers and no late debug summary is emitted in normal mode
+
+#### Scenario: Routing and admission overlap edits
+
+- **WHEN** an opening document changes before ownership is known, or a request arrives while rules are running
+- **THEN** debug summaries relate the edits to the correct document lifetime and the work of a prepared request to the shared run that served it
+- **AND** when a save-only candidate first admits a contributor that was edited after the last trigger, that edit remains deferred until the next eligible trigger
+
+#### Scenario: Coalesced changes and a newly inserted template
+
+- **WHEN** two files change in one batch and the user requests binding names in the first file before diagnostics settle
+- **THEN** any checked consumer with a fully available receiver can use the prepared response under the same validity guards
+- **AND** inserting the first template can trigger ordinary automatic names before the old debounce deadline, without starting analysis for a known method position
+
+### Requirement: Restored editor tabs and first interactive requests
+
+The host SHALL analyze a restored, supported active document without requiring a focus change, save or keystroke. Restoring clean, inactive tab descriptors without text models MUST NOT force the editor to load each file. Live supported documents in tabs, dirty inputs and split editors remain subject to ordinary tracking and contribution checks.
+
+#### Scenario: An editor restores several projects
+
+- **WHEN** an active consumer is restored alongside clean inactive tab descriptors without loaded models
+- **THEN** the active project receives its initial analysis without loading, routing or scanning the dormant files merely because they have tab descriptors
+- **AND** when another tab materializes, its current document is tracked once, including when tab state and model availability arrive in either order
+- **AND** a dirty inactive tab or a visible split with a loaded document retains its normal analysis and overlay behavior
+
+#### Scenario: The editor asks for a feature during startup
+
+- **WHEN** a provider receives a live request within plausible template markup before the current connection or the document's initial association finishes
+- **THEN** it can join that bounded startup work and use its first current result without another editor command, duplicate project analysis or unconditional project scan
+- **AND** cancellation releases only the waiting request, and close, replacement, supersession, unavailability and disposal cannot deliver obsolete results or strand a request
+- **AND** ordinary TypeScript text, unrelated documents and deferred save-only changes cannot start or promote analysis through that wait
+
+#### Scenario: The editor model arrives after native initialization
+
+- **WHEN** native initialization had to wait for a supported document and the first supported editor model becomes available without a further focus event
+- **THEN** the host resumes initialization and analyzes the tracked document without another action
+- **AND** a late association for a different tab cannot take active-project priority from the current tab
+
+#### Scenario: A user edits before the first publication
+
+- **WHEN** an edit supersedes the first analysis and the user invokes a provider on the new version before the typing delay expires
+- **THEN** the eligible pending check is promoted under the same rules as later requests, including after an interpolation containing a nested template
+- **AND** a cancelled request and an edit deferred by the save trigger do not promote it
+
+#### Scenario: Debug a request during initialization
+
+- **WHEN** a provider waits for a connection or first publication in debug mode
+- **THEN** the feature summary includes that wait in response time and identifies the startup portion separately, without charging the provider for shared analysis
+- **AND** cancellation during connection can be distinguished from an ordinary empty result, even if an owning run is unavailable
+- **AND** no timer or startup record is required in normal mode
+
+### Requirement: Project-scoped rule updates
+
+The editor SHALL keep the active rule profile and template results consistent with the accepted TS7 project. Reading or validating configuration MUST NOT become per-keystroke or per-feature work.
+
+#### Scenario: A parent changes during analysis
+
+- **WHEN** a root or inherited configuration switches the profile for two open files during a pending analysis, even though the plugin name is unchanged
+- **THEN** only the latest verified profile may supply current results for those consumers and no finding from the obsolete policy survives the accepted publication
+- **AND** another project's profile and accepted answers remain independent, including across default-project changes and reconnection
+
+#### Scenario: Unchanged configuration during ordinary edits
+
+- **WHEN** the active project and configuration remain continuously observed while a user edits a method or a template and requests completion, hover and definition
+- **THEN** profile selection adds no configuration file reads, parsing, discovery traversal or repeated rule sessions
+- **AND** the existing onSave deferral, cancellation, ownership checks and debug work accounting remain in force
+
+#### Scenario: An exported configuration is redirected
+
+- **WHEN** two package subpaths supply different JSONC profiles with the same plugin name and their export targets are swapped or restored without changing the set of program configurations
+- **THEN** each saved change takes effect after synchronization with the owning TS7 project
+- **AND** relevant package manifests and missing nearer candidates are observed as resolution inputs and only configurations belonging to the current program can supply profile values
+- **AND** unprovable resolution falls back to defaults with feedback instead of retaining the previous policy
+- **AND** unsaved JSON edits alone need no editor overlay
+
+#### Scenario: The server keeps an old plugin object
+
+- **WHEN** a saved configuration belonging to this program differs from its cached copy only in the analyzer entry and the current TS7 SDK independently confirms the saved JSONC
+- **THEN** the editor can use the saved rule profile without modifying any server buffer or opening another compiler program
+- **AND** a different non-analyzer plugin, inheritance edge, compiler option or source selection still requires a synchronized program
+- **AND** a mismatch with the SDK, a malformed JSONC document or an unrelated file cannot supply replacement configuration evidence
+
+#### Scenario: The policy changes before an interrupted publication
+
+- **WHEN** the server commits the new program, runs checks under the new policy and publication is cancelled, rejected or partial
+- **THEN** the new policy has not established a baseline for sibling reuse or warning deduplication
+- **AND** the next successful publication checks all open consumers that lack current findings, including an unchanged sibling after a local edit or save
+
+#### Scenario: An observed path changes during setup or through a link
+
+- **WHEN** a root, inherited config, manifest or previously missing resolution candidate changes after the first read and before its watch takes over
+- **THEN** the host rejects that candidate and cannot accept a profile from the stale read
+- **AND** later saves, replacement or removal reported by physical path or directory link revalidate the corresponding config names used by TS7
+- **AND** requests issued in parallel under a single program lease finish before it is released even when one read fails
+
+#### Scenario: An old program survives a gap in observation
+
+- **WHEN** a new observation starts while the project service still exposes an inherited configuration that is no longer readable or present
+- **THEN** the old program text alone cannot establish the saved profile and a later synchronized configuration can recover
+- **AND** changing between an inherited and an explicit analyzer entry can use SDK-confirmed settings only when the effective entries of all other plugins, including those masked by the local array, are unchanged

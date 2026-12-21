@@ -344,9 +344,9 @@ For each supported HTML definition backed by a declaration file, the extension S
 
 #### Scenario: A map is unusable
 
-- **WHEN** a map or its local source is missing, malformed, unreadable, stale, unsupported or ambiguous, or the selected segment is unmapped or outside the file
+- **WHEN** a map or its local source is missing, malformed, unreadable, stale, unsupported or ambiguous, or the selected segment is explicitly unmapped or outside the file
 - **THEN** the original declaration URI, full range, selection and template origin remain usable
-- **AND** a nearby mapping or text match cannot authorize navigation, and a map cannot fabricate a missing canonical definition
+- **AND** a nearby mapping or text match cannot authorize navigation, and a map cannot fabricate a missing canonical definition. Missing name segments in documentation are handled only by the verified block rule below
 
 #### Scenario: Only the unbuilt decorator changes
 
@@ -360,6 +360,24 @@ For each supported HTML definition backed by a declaration file, the extension S
 - **WHEN** the mapped position now points to a renamed member, a different owner with the same spelling, a comment or an unrelated declaration
 - **THEN** F12 stays on the declaration even if the previous source name appears elsewhere
 - **AND** after a rebuild with a verifiable current map, the next current request selects the new source location
+
+#### Scenario: An emitted documentation block has no segment for its name
+
+- **WHEN** a canonical named JSDoc target has no segment for its name and the declaration map identifies both exact boundaries of the enclosing comment in one local source
+- **AND** the declaration and source syntax establish the same unique class or member owner and a single tag with that kind and name in each corresponding block
+- **THEN** F12 selects the named tag in that source and preserves the full tag range and the original template selection
+- **AND** two different tag kinds sharing a name can produce distinct ordered links, while two occurrences of the same kind and name in one block cannot disambiguate each other
+
+#### Scenario: An exact documentation name segment is present
+
+- **WHEN** the emitted name has its own segment
+- **THEN** a verified direct link remains usable even if a block endpoint is missing
+- **AND** an explicitly unmapped or invalid name segment, mismatched name or incorrect direct owner preserves the declaration even if both endpoints would otherwise verify
+
+#### Scenario: A comment cannot be matched reliably
+
+- **WHEN** the emitted name has no segment and a block endpoint is missing, points to another block or file, or the matching tag is missing, ambiguous or belongs to another declaration
+- **THEN** the original declaration target survives independently of other links, and unrelated text matches or near offsets supply no destination
 
 ### Requirement: Current opening tag suggestions during rapid typing
 
@@ -375,3 +393,135 @@ The editor SHALL support explicit completion and automatic opening tag suggestio
 
 - **WHEN** the cursor moves away, the active document changes, the extension stops or the prefix becomes invalid
 - **THEN** no late completion replaces text or opens suggestions in the wrong context
+
+### Requirement: Component-first binding suggestions
+
+VS Code SHALL preserve the core binding priority with explicit completion sort keys for equally matching suggestions without changing label, insertion, modifier, replacement range, kind or documentation.
+
+#### Scenario: Request binding names after a modifier
+
+- **WHEN** the user requests event, property, ordinary attribute or boolean attribute names in a Lit opening tag
+- **THEN** editor sort keys put own names before inherited names and existing platform choices last, including after a bare event modifier
+- **AND** typing a specific prefix can still select a platform name and accepting an item preserves surrounding text
+
+### Requirement: Current binding suggestions during rapid typing
+
+In recognized HTML, VS Code SHALL offer current automatic binding suggestions when typing a name after whitespace or a modifier with automatic trigger characters enabled. It MUST verify the current kind and replacement range before showing a retried list.
+
+#### Scenario: An attribute after indentation
+
+- **WHEN** a user types a prefix of a confirmed component attribute on a new indented line in its start tag without pressing a manual completion shortcut
+- **THEN** the matching attribute can be accepted with one replacement of the prefix and all surrounding text intact
+- **AND** this also works when typing advances faster than the preceding space trigger
+
+#### Scenario: A binding prefix overtakes its trigger
+
+- **WHEN** a user types the first letters of a property, toggle or event while the request for its modifier is pending
+- **THEN** a current list supports accepting the requested binding, preserving the existing modifier exactly once
+- **AND** irrelevant completions, such as a plain attribute inside an expression or a duplicate binding already assigned elsewhere on that element, are excluded
+
+#### Scenario: A retry loses its context
+
+- **WHEN** the caret leaves the prefix, the editor changes, a request becomes stale, the edit is deferred, or automatic trigger suggestions are disabled
+- **THEN** the extension does not open a late list for that prefix or change the text
+- **AND** an eligible explicit request still works with automatic triggers disabled
+
+#### Scenario: An unrelated change is waiting for reconciliation
+
+- **WHEN** a recognized start tag was available before another edit required a full project refresh, and the user immediately starts an attribute after existing whitespace
+- **THEN** the preceding template location may schedule a request, even while the old answers are invalid
+- **AND** only a current, fully checked answer can trigger the list after reconciliation
+
+#### Scenario: A binding contains additional name characters
+
+- **WHEN** a growing prefix includes an underscore, an internal dot or a supported Unicode letter
+- **THEN** the editor uses the same name characters as core and preserves any leading modifier during insertion
+- **AND** a valid list for one version cannot replace the final list after further typing
+
+### Requirement: Readable event and hover information
+
+The editor SHALL identify component event suggestions with the receiving tag and show available event type text beside it. Hover and suggestion documentation SHALL allow ordinary word wrapping and stay untrusted.
+
+#### Scenario: An inherited event has a documented type
+
+- **WHEN** a base documents `@fires {CustomEvent<void>} show` on a component used as `x-popover`
+- **THEN** the suggestion presents `x-popover · CustomEvent<void>` on the right, with the description in the item documentation
+- **AND** a verified checker type takes precedence, a missing type leaves just the tag, and accepting inserts the event name after exactly one modifier
+- **AND** a documentation-only type supplies no checker evidence
+
+#### Scenario: Two components share a DOM name
+
+- **WHEN** an image declares `abort` and an unrelated popover only inherits the DOM event
+- **THEN** the popover shows the DOM item once without the image description or a component label
+- **AND** a component redeclaring an inherited or native name shows one suggestion with its most specific applicable details
+- **AND** equivalent or conflicting documentation never creates another insertion candidate or a type from an unrelated receiver
+
+#### Scenario: Documentation spans several lines
+
+- **WHEN** native or component documentation contains a long paragraph, Markdown syntax, an apparent command link and a line break
+- **THEN** ordinary spaces admit line wrapping, explicit line breaks survive and the text cannot issue commands or supply active markup
+- **AND** a long alias detail can wrap between complete literals while preserving a short signature
+
+### Requirement: Automatic direct-child value suggestions
+
+VS Code SHALL keep automatic suggestions available for supported static attribute and slot values while typing in recognized markup. Retrying a cancelled delimiter or continuing inside an empty value MUST use a current, exactly replaceable value and respect the document's automatic suggestion setting.
+
+#### Scenario: A slot assigns content to its parent
+
+- **WHEN** a direct child `<slot slot="">` or `<span slot="">` follows an expression in a popover declaring a named slot `trigger`
+- **THEN** entering the quotes, including a paired insertion, or typing `tr` before the first request finishes can offer `trigger` without a manual shortcut
+- **AND** choosing it preserves the child, both quotes and all surrounding text
+- **AND** an ordinary confirmed string attribute supports the same continuation for literal choices
+
+#### Scenario: A value is unfinished or unsafe
+
+- **WHEN** an unquoted value is being typed after an equals sign
+- **THEN** an unambiguous single-line static prefix with a safe replacement offers matching values and an unterminated quoted value never consumes a later quote
+- **AND** no completion consumes following markup, expressions or adjacent attributes
+- **AND** indirect descendants, dynamic values, non-template strings, stale selections and disabled automatic triggers never cause an unrelated automatic list
+
+#### Scenario: The user moves into an empty assignment
+
+- **WHEN** automatic trigger suggestions are enabled and the user types or returns the caret immediately after an empty equals sign or between empty quotes on a known ordinary attribute or direct child's slot
+- **THEN** the current list can be shown without retyping the delimiter, including when another assigned attribute follows on the next line
+- **AND** a rapid prefix supersedes the delimiter request and only a current result at the actual caret can cause a list
+- **AND** accepting a value never duplicates quotes, opens a second list for the completed value or edits the next attribute
+- **AND** typing, returning or invoking manually cannot bypass a deferred edit or the normal value publication barrier
+
+#### Scenario: Quotes are not automatically paired
+
+- **WHEN** a user types `trigger="` on a line followed by `placement="bottom-start"` with no automatic closing quote
+- **THEN** the editor offers the current literal choices after the quote and as a prefix is typed, including after returning to the empty value
+- **AND** accepting `click` yields `trigger="click"` and preserves the following line, with no duplicate quote or retrigger after acceptance
+- **AND** manual completion works with automatic triggers disabled
+
+### Requirement: Rule profile from the owning project
+
+The editor SHALL interpret the unique effective `compilerOptions.plugins` entry named `ts7-lit-analyzer` as data. It SHALL use the CLI's strict profile, deprecated rule aliases, level normalization and explicit per-rule precedence without executing plugin code or requiring any plugin package.
+
+#### Scenario: An inherited profile changes the editor's rule levels
+
+- **WHEN** a configured project inherits a JSONC plugin entry with `strict: true`, `skipUnknownTags: true` and an explicit `no-unknown-tag-name: error` override
+- **THEN** a verified unknown tag is an error, a strict-only unknown property is a warning, and an event with no declaration remains unchecked unless explicitly enabled
+- **AND** the same source and rule configuration produce the same diagnostic IDs, severities and ranges as the CLI without flags
+
+#### Scenario: Plugin arrays replace inherited arrays
+
+- **WHEN** bases provide different plugin arrays, including a package base and unrelated plugins
+- **THEN** the last explicit array wins, a base without an array preserves the earlier selection, and a child's own array replaces all bases
+- **AND** an empty array, only `ts-lit-plugin`, an absent entry or an inferred project selects the existing defaults independently of TypeScript's `compilerOptions.strict`
+
+#### Scenario: A profile is malformed and repaired
+
+- **WHEN** the effective profile has duplicate analyzer entries, an invalid strict value or alias, or an unknown, unsupported or invalid rule override
+- **THEN** the editor uses the default profile without partial overrides, identifies the project and problem once in Output and keeps individual editor features available
+- **AND** correcting the profile restores the configured behavior without reactivation and permits a later recurrence to be reported
+- **AND** the CLI retains its usage failure for invalid configuration
+
+#### Scenario: Settings outside the editor rule profile
+
+- **WHEN** an analyzer entry specifies a valid profile alongside CLI, HTML data, tag recognition, logging, disable or unknown top-level settings
+- **THEN** only `strict`, supported aliases and `rules` affect editor policy, no external HTML data is opened and existing host preferences remain in force
+- **AND** `skipTypeChecking` covers the same seven rules as in the CLI and explicit levels still win
+- **AND** an override of `[2]` is an error level while a string `"2"` or a `no-invalid-css` override is invalid
+- **AND** configuration feedback never copies raw setting values or source text to Output
