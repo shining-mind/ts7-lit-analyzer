@@ -12,7 +12,11 @@ import {
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
-import {decode, encode} from '@jridgewell/sourcemap-codec';
+import {
+  assertBlockMap,
+  bundledBindings,
+  documentedBase,
+} from '../helpers/declaration-fixture.js';
 import {runTests} from '@vscode/test-electron';
 import {
   configure,
@@ -75,11 +79,8 @@ async function fixture(root: string) {
     repository,
     'tests/fixtures/declaration-metadata.mjs'
   );
-  const {fixture: buildFixture, base} = await import(fixtureModule);
-  const baseSource = base.replace(
-    'export class Base',
-    '/** @fires {CustomEvent<void>} reset - Reset event. */\nexport class Base'
-  );
+  const {fixture: buildFixture, base, bundleBase} = await import(fixtureModule);
+  const baseSource = documentedBase(base);
   const app = await buildFixture(build, {
     installed: true,
     declarationMap: true,
@@ -92,31 +93,27 @@ async function fixture(root: string) {
   await cp(join(installed, 'src'), join(target, 'src'), {recursive: true});
   await rm(join(target, 'dist/cards.d.ts.map'));
 
-  // TypeScript emits no exact segment for this documentation name. Supply
-  // a controlled one alongside the real compiler mappings for fields.
-  const path = join(target, 'dist/base.d.ts');
-  const emitted = await readFile(path, 'utf8');
-  const data = JSON.parse(await readFile(path + '.map', 'utf8'));
-  const mappings = decode(data.mappings);
-  function reset(text: string) {
-    const lines = text.split('\n');
-    const line = lines.findIndex((value) => value.includes('@fires'));
-    assert.ok(line >= 0);
-    return {line, column: lines[line]!.indexOf('reset')};
-  }
-  const generated = reset(emitted);
-  const original = reset(baseSource);
-  mappings[generated.line] = [
-    [generated.column, 0, original.line, original.column],
-  ];
-  await writeFile(
-    path + '.map',
-    JSON.stringify({...data, mappings: encode(mappings)})
+  const helper = await bundleBase(join(target, 'dist/base.js'));
+  const {installBundledMixin, buttonExample, thumbnailExample} = await import(
+    join(repository, 'tests/fixtures/bundled-mixin.mjs')
   );
+  await installBundledMixin(join(workspace, 'node_modules'), helper);
+  await writeFile(join(workspace, 'src/thumbnail.ts'), thumbnailExample);
+  await writeFile(
+    join(workspace, 'src/button.ts'),
+    buttonExample + '\nhtml`<x-not-installed></x-not-installed>`;\n'
+  );
+  const {installInheritedStatics, actionExample, mapsExample} = await import(
+    join(repository, 'tests/fixtures/inherited-statics.mjs')
+  );
+  await installInheritedStatics(join(workspace, 'node_modules'), helper);
+  await writeFile(join(workspace, 'src/action.ts'), actionExample);
+  await writeFile(join(workspace, 'src/maps.ts'), mapsExample);
+  await assertBlockMap(target);
   const markup = await readFile(join(app, 'view.ts'), 'utf8');
   await writeFile(
     join(workspace, 'src/metadata.ts'),
-    markup.replace('<x-direct ', '<x-direct @reset=${() => {}} ')
+    markup.replace('`;', bundledBindings + '\n`;')
   );
   await rm(build, {recursive: true, force: true});
   await writeFile(
@@ -124,6 +121,9 @@ async function fixture(root: string) {
     JSON.stringify({
       compilerOptions: {
         strict: true,
+        plugins: [
+          {name: 'ts7-lit-analyzer', rules: {'no-unknown-tag-name': [2]}},
+        ],
         target: 'ESNext',
         module: 'NodeNext',
         types: [],
@@ -138,6 +138,7 @@ async function fixture(root: string) {
 export async function verifyInstalled(archive: string) {
   const native = await nativePreview();
   ensureLitFixture();
+  ensureLitFixture('webcomponents');
   const root = await mkdtemp(join(tmpdir(), 'lit-installed-'));
   const original = process.cwd();
   try {
@@ -167,6 +168,10 @@ export async function verifyInstalled(archive: string) {
     );
     const tests = join(driver, 'installed.mjs');
     await copyFile(join(import.meta.dirname, 'installed-driver.js'), tests);
+    await copyFile(
+      join(extensionRoot, 'fixtures/native-preview/verify-actions.mjs'),
+      join(driver, 'verify-actions.mjs')
+    );
     const product = join(root, 'product.vsix');
     await copyFile(archive, product);
     const flags = await installExtensions(root, native, product);
@@ -200,6 +205,10 @@ export async function verifyInstalled(archive: string) {
         },
       });
     }
+    const {verifyReload} = await import(
+      join(extensionRoot, 'fixtures/native-preview/reload.mjs')
+    );
+    await verifyReload(root, native.executable);
   } finally {
     process.chdir(original);
     await rm(root, {recursive: true, force: true, maxRetries: 3});

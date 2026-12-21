@@ -91,10 +91,10 @@ export async function configure(profile: string, sdk?: string) {
   return settings;
 }
 
-export function ensureLitFixture() {
-  const legacy = join(repository, 'tests/fixtures/legacy');
-  if (!existsSync(join(legacy, 'node_modules/lit/package.json'))) {
-    execFileSync('pnpm', ['--dir', legacy, 'install', '--frozen-lockfile'], {
+export function ensureLitFixture(name: 'legacy' | 'webcomponents' = 'legacy') {
+  const fixture = join(repository, 'tests/fixtures', name);
+  if (!existsSync(join(fixture, 'node_modules/lit/package.json'))) {
+    execFileSync('pnpm', ['--dir', fixture, 'install', '--frozen-lockfile'], {
       cwd: repository,
       stdio: 'inherit',
     });
@@ -104,6 +104,7 @@ export function ensureLitFixture() {
 if (import.meta.main) {
   const native = await nativePreview();
   ensureLitFixture();
+  if (process.argv[2] !== '--mocha') ensureLitFixture('webcomponents');
   if (process.argv[2] === '--mocha') {
     const dir = await mkdtemp(join(tmpdir(), 'lit-mocha-'));
     try {

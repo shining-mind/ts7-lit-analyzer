@@ -243,7 +243,12 @@ async function verifyMetadata(workspace: vscode.Uri) {
   );
   for (const [name, path, identifier, full] of [
     ['x-direct', 'dist/cards.d.ts', 'Direct', /^export declare class Direct/],
-    ['reset', 'src/base.ts', 'reset', /^@fires .*reset - Reset event\./],
+    [
+      'reset',
+      'src/base.ts',
+      'reset',
+      /^@fires \{CustomEvent<void>\} reset - Reset event\.\n \* $/,
+    ],
   ] as const) {
     const at = doc.positionAt(doc.getText().indexOf(name) + 1);
     const links = await execute<vscode.DefinitionLink[]>(
@@ -260,6 +265,41 @@ async function verifyMetadata(workspace: vscode.Uri) {
     assert.equal(target.getText(link.targetSelectionRange), identifier);
     assert.match(target.getText(link.targetRange), full);
     assert.ok(link.targetRange.contains(link.targetSelectionRange!));
+  }
+  for (const [marker, included, excluded] of [
+    ['x-direct tr>', ['trigger', 'arrow'], []],
+    ['x-direct arr>', ['arrow'], []],
+    ['x-direct ?>', ['arrow', 'modeless'], ['trigger']],
+    ['arrow ?>', ['modeless'], ['arrow']],
+    ['?arrow=${true} ?m>', ['modeless'], ['arrow']],
+    ['x-direct @>', ['show', 'position-updated', 'reset', 'abort'], []],
+  ] as const) {
+    const start = doc.getText().indexOf(marker);
+    assert.ok(start >= 0);
+    const list = await execute<vscode.CompletionList>(
+      'vscode.executeCompletionItemProvider',
+      uri,
+      doc.positionAt(start + marker.length - 1)
+    );
+    for (const name of included) {
+      const items = list.items.filter(
+        (item) =>
+          (typeof item.label === 'string' ? item.label : item.label.label) ===
+          name
+      );
+      assert.equal(items.length, 1, marker + ' ' + name);
+      if (marker === 'x-direct @>' && name !== 'abort') {
+        const custom = items[0]!;
+        assert.ok(typeof custom.label === 'object');
+        assert.equal(custom.label.description, 'x-direct · CustomEvent<void>');
+        assert.equal(custom.insertText, name);
+        const dom = list.items.find((item) => item.label === 'abort');
+        assert.ok(dom?.sortText && items[0]!.sortText! < dom.sortText);
+      }
+    }
+    for (const name of excluded) {
+      assert.ok(!list.items.some((item) => item.label === name));
+    }
   }
   for (const tag of ['x-direct', 'x-mixed', 'x-reexport']) {
     const start = doc.getText().indexOf('<' + tag + ' ');
@@ -303,6 +343,105 @@ async function verifyMetadata(workspace: vscode.Uri) {
     assert.ok(
       !list.items.some(
         (i) => i.label === 'hiddenvalue' || i.label === 'pending'
+      )
+    );
+  }
+}
+
+async function verifyThumbnail(workspace: vscode.Uri) {
+  const uri = vscode.Uri.joinPath(workspace, 'src/thumbnail.ts');
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc, {preview: false});
+  const width = doc.getText().indexOf('width="400"');
+  assert.ok(width >= 0);
+  const item = await until('readonly attribute on a nested image', async () => {
+    const result = await vscode.commands.executeCommand<vscode.CompletionList>(
+      'vscode.executeCompletionItemProvider',
+      uri,
+      doc.positionAt(width + 2)
+    );
+    return result.items.find((candidate) => candidate.label === 'width');
+  });
+  const range =
+    item.range instanceof vscode.Range ? item.range : item.range?.replacing;
+  assert.ok(range);
+  assert.equal(doc.getText(range), 'width');
+  assert.equal(item.insertText, 'width');
+}
+
+async function verifyButton(workspace: vscode.Uri) {
+  const uri = vscode.Uri.joinPath(workspace, 'src/button.ts');
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc, {preview: false});
+  const text = doc.getText();
+  const execute = vscode.commands.executeCommand;
+  const items = async (needle: string) => {
+    const start = text.indexOf(needle);
+    assert.ok(start >= 0);
+    const list = await execute<vscode.CompletionList>(
+      'vscode.executeCompletionItemProvider',
+      uri,
+      doc.positionAt(start + needle.length - 1)
+    );
+    return list.items;
+  };
+  await until('inherited attributes', async () => {
+    const labels = (await items('<x-button >')).map((i) => i.label);
+    return (
+      ['disabled', 'appearance', 'rounding'].every((name) =>
+        labels.includes(name)
+      ) &&
+      !labels.includes('plain') &&
+      !labels.includes('context')
+    );
+  });
+  const configured = await until('configured rule override', () =>
+    vscode.languages
+      .getDiagnostics(uri)
+      .find(
+        (d) =>
+          d.source === 'ts7-lit-analyzer' &&
+          d.code === 'no-unknown-tag-name' &&
+          doc.getText(d.range) === 'x-not-installed'
+      )
+  );
+  assert.equal(configured.severity, vscode.DiagnosticSeverity.Error);
+  const choices = (await items('appearance=""')).filter(
+    (i) => i.kind === vscode.CompletionItemKind.EnumMember
+  );
+  assert.equal(choices.length, 14);
+  assert.ok(
+    choices.some((i) => i.label === 'outline' && i.insertText === 'outline')
+  );
+  for (const name of ['.appearance', 'appearance="outline"']) {
+    const pos = doc.positionAt(text.indexOf(name) + 2);
+    const hover = await execute<vscode.Hover[]>(
+      'vscode.executeHoverProvider',
+      uri,
+      pos
+    );
+    assert.ok(
+      hover.some((h) =>
+        h.contents.some(
+          (c) =>
+            typeof c !== 'string' &&
+            c.value.includes('Appearance | undefined') &&
+            c.value.includes('type Appearance =') &&
+            c.value.includes('\n  | ') &&
+            c.value.match(/"[^"]+"/g)?.length === 14
+        )
+      )
+    );
+    const links = await execute<vscode.DefinitionLink[]>(
+      'vscode.executeDefinitionProvider',
+      uri,
+      pos
+    );
+    assert.equal(links.length, 1);
+    assert.equal(
+      links[0]!.targetUri.fsPath,
+      await realpath(
+        join(workspace.fsPath, 'node_modules/@demo/buttons/dist/base/base.d.ts')
       )
     );
   }
@@ -448,6 +587,12 @@ async function verify() {
     assert.equal(document.getText(range), 'co');
     await verifyExpressions(workspace);
     await verifyMetadata(workspace);
+    const {verifyActions} = await import(
+      join(import.meta.dirname, 'verify-actions.mjs')
+    );
+    await verifyActions(vscode.Uri.joinPath(workspace, 'src'), until);
+    await verifyThumbnail(workspace);
+    await verifyButton(workspace);
     console.log(
       'Installed VSIX passed SDK, diagnostic, hover, definition, correction and completion',
       extension.extensionPath
