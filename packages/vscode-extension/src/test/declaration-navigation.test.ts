@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, realpath, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {encode} from '@jridgewell/sourcemap-codec';
+import {encode, type SourceMapSegment} from '@jridgewell/sourcemap-codec';
 import {Range, Uri, type TextDocument} from 'vscode';
 import {definitionLinks} from '../host/declaration-navigation.js';
 import {NavigationFiles} from '../host/navigation-files.js';
@@ -39,7 +39,15 @@ suite('Navigation delivery', () => {
     const project = candidate(texts);
     const range = {start: 4, end: 4 + comment.length};
     const identifierRange = {start: selection, end: selection + name.length};
-    const target = {id: 'a', fileName: file, range, identifierRange};
+    const target = {
+      kind: 'jsdoc' as const,
+      tagName: 'fires',
+      name,
+      commentRange: {start: 0, end: original.indexOf('*/') + 2},
+      fileName: file,
+      range,
+      identifierRange,
+    };
     const origin = new Range(7, 3, 7, 8);
     const documents: TextDocument[] = [];
     const controller = new AbortController();
@@ -83,6 +91,50 @@ suite('Navigation delivery', () => {
       verified: () => verified,
     };
   }
+
+  test('only an absent name segment can use both exact comment boundaries', async () => {
+    const f = await fixture();
+    const start = f.target.identifierRange.start;
+    const end = f.original.indexOf('*/') + 2;
+    const opening: SourceMapSegment = [0, 0, 0, 0];
+    const closing: SourceMapSegment = [end, 0, 0, end];
+    const seen: number[] = [];
+    f.project.verifyLocations = async (_file, _text, locations) =>
+      locations.map(({originalOffset, documentation}) => {
+        seen.push(originalOffset);
+        if (!documentation) return;
+        assert.deepEqual(documentation, {
+          generated: {start: 0, end},
+          originalEnd: end,
+        });
+        return f.target;
+      });
+
+    async function check(segments: SourceMapSegment[], valid = false) {
+      await writeFile(
+        f.map,
+        JSON.stringify({
+          version: 3,
+          sources: ['a.ts', 'other.ts'],
+          names: ['wrong'],
+          mappings: encode([segments]),
+        })
+      );
+      assert.equal(await f.destination(), valid ? f.source : f.file);
+    }
+
+    await check([opening, closing], true);
+    await check([opening]);
+    await check([closing]);
+    await check([opening, [end]]);
+    await check([opening, [end, 0, 0, end + 1]]);
+    await check([opening, [end, 1, 0, end]]);
+    await check([opening, [start], closing]);
+    await check([opening, [start, 0, 0, start, 0], closing]);
+    await check([opening, [start, 0, 0, end], closing]);
+    await check([opening, [start, 0, 0, start + 1], closing]);
+    assert.deepEqual(seen, [0, start + 1]);
+  });
 
   test('preserves ordered partial links, deduplicates final selections and shares syntax work', async () => {
     const f = await fixture();

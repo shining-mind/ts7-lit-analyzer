@@ -77,6 +77,12 @@ function inspect(
 /** One request owns full texts and decoded maps. Only stamps and weak
  * references to live editors may outlive the request. */
 export class NavigationFiles {
+  private work:
+    import('@ts7-lit-analyzer/analyzer-core/server').AnalyzerWork | undefined;
+  account(work: import('@ts7-lit-analyzer/analyzer-core/server').AnalyzerWork) {
+    this.work = work;
+  }
+
   private remaining = 8 * 1024 * 1024;
   private readonly inputs = new Map<string, NavigationInput>();
   private readonly reads = new Map<string, Promise<string>>();
@@ -140,6 +146,10 @@ export class NavigationFiles {
     let pending = this.reads.get(input.file);
     if (!pending) {
       if (this.reads.size >= 32) throw new Error('Too many navigation inputs');
+      if (this.work) {
+        const key = map ? 'mapReads' : 'sourceReads';
+        this.work.counts[key] = (this.work.counts[key] ?? 0) + 1;
+      }
       pending = this.readText(
         input.file,
         input,

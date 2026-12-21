@@ -1,15 +1,17 @@
 import type {
   MarkupDefinition,
+  MarkupDefinitionTarget,
   RegistryView,
   SourceRange,
 } from '@ts7-lit-analyzer/analyzer-core';
 import type {
+  AnalyzerWork,
   DefinitionSpans,
   MappedLocation,
   ServerProject,
 } from '@ts7-lit-analyzer/analyzer-core/server';
 import {Position, Range, Uri, type DefinitionLink} from 'vscode';
-import {mapPath, sourceOffset} from './declaration-map.js';
+import {type decodeMap, mapPath, sourceOffset} from './declaration-map.js';
 import {NavigationFiles, type NavigationInput} from './navigation-files.js';
 
 interface Verified {
@@ -61,6 +63,47 @@ function link(file: string, text: string, spans: DefinitionSpans) {
   };
 }
 
+function mappedTarget(
+  locate: NonNullable<ReturnType<typeof decodeMap>>,
+  map: string,
+  declaration: string,
+  text: string,
+  target: MarkupDefinitionTarget,
+  generated: Position,
+  identifier: SourceRange
+) {
+  function at(position: Position, name = '') {
+    return locate(map, declaration, position.line, position.character, name);
+  }
+
+  if (locate.hasSegment(generated.line, generated.character)) {
+    const start = at(generated, text.slice(identifier.start, identifier.end));
+    return start && {start};
+  }
+  if (!('kind' in target) || target.kind !== 'jsdoc') {
+    return;
+  }
+
+  // These offsets only identify candidates. Both syntax trees must confirm
+  // the exact block and a unique named tag on the same declaration.
+  const block = target.commentRange;
+  if (
+    !block ||
+    block.start < 0 ||
+    block.start >= target.range.start ||
+    block.end <= target.range.end ||
+    block.end > text.length
+  ) {
+    return;
+  }
+  const start = at(position(text, block.start));
+  const end = at(position(text, block.end));
+  if (start && end && start.source === end.source) {
+    return {start, block, end};
+  }
+  return;
+}
+
 /** Resolve independently so one broken package cannot suppress its siblings.
  * Only syntax checks for the same physical source are batched together. */
 export async function definitionLinks(
@@ -68,8 +111,10 @@ export async function definitionLinks(
   definition: MarkupDefinition,
   originSelectionRange: Range,
   signal: AbortSignal,
-  files = new NavigationFiles()
+  files = new NavigationFiles(),
+  work?: AnalyzerWork
 ) {
+  if (work) files.account(work);
   const view = project.current();
   if (!view) return;
   const cache = cacheFor(project, view);
@@ -102,6 +147,7 @@ export async function definitionLinks(
     if (candidates.length > 64) continue;
 
     try {
+      if (work) work.counts.mapLookups = (work.counts.mapLookups ?? 0) + 1;
       const path = mapPath(fileName, text);
       if (!path) continue;
       const declaration = files.declaration(fileName, text);
@@ -118,21 +164,26 @@ export async function definitionLinks(
         files.current(cached.source)
       ) {
         files.input(cached.source.path, roots);
+        if (work)
+          work.counts.navigationHits = (work.counts.navigationHits ?? 0) + 1;
         candidate.verified = cached;
         continue;
       }
 
       const locate = await files.map(map);
       signal.throwIfAborted();
-      const generated = fallback.targetSelectionRange.start;
-      const original = locate?.(
+      if (!locate) continue;
+      const mapped = mappedTarget(
+        locate,
         map.file,
         declaration.file,
-        generated.line,
-        generated.character,
-        text.slice(identifierRange.start, identifierRange.end)
+        text,
+        target,
+        fallback.targetSelectionRange.start,
+        identifierRange
       );
-      if (!original) continue;
+      if (!mapped) continue;
+      const original = mapped.start;
       const source = files.input(original.source, roots);
       let group = groups.get(source.file);
       if (!group) {
@@ -145,14 +196,27 @@ export async function definitionLinks(
         original.line,
         original.column
       );
-      if (originalOffset !== undefined) {
-        group.pending.push({
-          candidate,
-          source,
-          map,
-          location: {fileName, range, identifierRange, originalOffset},
-        });
+      if (originalOffset === undefined) continue;
+      let documentation: MappedLocation['documentation'];
+      if (mapped.block && mapped.end) {
+        const {line, column} = mapped.end;
+        const originalEnd = sourceOffset(group.text, line, column, true);
+        if (originalEnd === undefined || originalEnd <= originalOffset)
+          continue;
+        documentation = {generated: mapped.block, originalEnd};
       }
+      group.pending.push({
+        candidate,
+        source,
+        map,
+        location: {
+          fileName,
+          range,
+          identifierRange,
+          originalOffset,
+          ...(documentation && {documentation}),
+        },
+      });
     } catch {
       signal.throwIfAborted();
     }

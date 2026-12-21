@@ -902,8 +902,25 @@ async function verifyScheduling(document) {
           );
         });
 
+        const revision = runtime.revision;
+        if (late && process.env.LIT_PARITY_ROOT) {
+          // The parent is observed for package lookups. A new source beside
+          // this project's local include patterns cannot change its program.
+          const parent = vscode.Uri.file(process.env.LIT_PARITY_ROOT);
+          assert.equal(
+            vscode.Uri.joinPath(parent, 'project').fsPath,
+            root().fsPath
+          );
+          await writeFile(
+            vscode.Uri.joinPath(parent, 'sibling.ts').fsPath,
+            'export const other = 1;',
+            {flag: 'wx'}
+          );
+        }
         await delay(550);
         await scheduler.settled();
+        assert.equal(runtime.revision, revision);
+        assert.equal(runtime.pending, undefined);
         assert.equal(events.at(-1), 'barrier');
       } finally {
         gate.resolve();
@@ -1292,4 +1309,8 @@ async function verifyProviders(events) {
     [app, legacy, mixed].every((doc) => !findings(doc).length)
   );
   console.log('Providers passed across edits, restart and close');
+}
+
+export function completionLabel(item) {
+  return typeof item.label === 'string' ? item.label : item.label.label;
 }

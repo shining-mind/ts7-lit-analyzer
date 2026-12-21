@@ -1,4 +1,8 @@
-import {base} from '../../../../tests/fixtures/declaration-metadata.mjs';
+import {
+  assertBlockMap,
+  bundledBindings,
+  documentedBase,
+} from '../../.test-dist/helpers/declaration-fixture.js';
 import {
   appendFile,
   readFile,
@@ -12,7 +16,11 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runTests} from '@vscode/test-electron';
-import {fixture} from '../../../../tests/fixtures/declaration-metadata.mjs';
+import {
+  base,
+  bundleBase,
+  fixture,
+} from '../../../../tests/fixtures/declaration-metadata.mjs';
 import {
   configure,
   extensionRoot,
@@ -30,18 +38,13 @@ try {
     mapped && !process.env.MAP_REPORT && !process.argv.includes('--baseline');
   const app = await fixture(root, {
     ...(extended && {
-      baseSource: base
-        .replace(
-          'export class Base',
-          '/** @fires {CustomEvent<void>} reset - Reset event. */\nexport class Base'
-        )
-        .replace(
-          "  plain = '';",
-          `  plain = '';
+      baseSource: documentedBase(base).replace(
+        "  plain = '';",
+        `  plain = '';
   @property({type: Boolean, attribute:'is-disabled'}) disabled = false;
   get count(){return 1;}
   async refresh(){return 1;}`
-        ),
+      ),
     }),
     count: 2,
     declarationMap: mapped,
@@ -49,6 +52,8 @@ try {
     peer: true,
   });
   if (extended) {
+    await bundleBase(join(root, 'library/dist/base.js'));
+    await assertBlockMap(join(root, 'library'));
     const file = join(app, 'view.ts');
     const text = await readFile(file, 'utf8');
     await writeFile(
@@ -56,6 +61,7 @@ try {
       text.replace(
         '`;',
         [
+          bundledBindings,
           '<x-direct ?is-disabled=${true} .refresh=${null} .count=${1} @reset=${null}></x-direct>',
           '<x-direct .newField=${1} variant-name="compact"></x-direct>',
           '<x-direct ></x-direct>`;',
