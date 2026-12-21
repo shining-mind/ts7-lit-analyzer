@@ -48,6 +48,7 @@ for (const name of [
                 'export class RelativePattern {}',
                 'export class Uri {}',
                 'export class TabInputText {}',
+                'export class EventEmitter {}',
               ].join('\n'),
               shortCircuit: true,
             };

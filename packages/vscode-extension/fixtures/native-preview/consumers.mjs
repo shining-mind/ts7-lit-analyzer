@@ -53,8 +53,8 @@ export async function run() {
       for (const uri of uris) record('clear', uri);
     });
     const publish = output.publish.bind(output);
-    output.publish = (results, versions) => {
-      const outcome = publish(results, versions);
+    output.publish = (results, versions, ...other) => {
+      const outcome = publish(results, versions, ...other);
       const accepted = outcome === true || outcome.status === 'accepted';
       if (accepted)
         record('accepted', results[0].fileName, results[0].generation);

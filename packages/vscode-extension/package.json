@@ -20,6 +20,10 @@
     "TypeScriptTeam.native-preview"
   ],
   "activationEvents": [
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
     "onStartupFinished"
   ],
   "contributes": {

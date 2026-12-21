@@ -59,6 +59,37 @@ function client(): ServerConnection & {closed: number} {
 }
 
 suite('Native-preview connection', () => {
+  test('resumes a waiting SDK on the first editor model only once', async () => {
+    const events = new EventEmitter<TypeScriptSDK>();
+    const current = client();
+    let file = '';
+    let connections = 0;
+    const owner = new NativeConnection(
+      {onLanguageServerInitialized: events.event},
+      () => file,
+      () => {},
+      async () => {
+        connections++;
+        return current;
+      }
+    );
+    try {
+      events.fire(sdk('7.1.0-beta'));
+      await tick();
+      owner.resume();
+      assert.equal(connections, 0);
+      file = '/workspace/active.ts';
+      owner.resume();
+      owner.resume();
+      await tick();
+      assert.equal(owner.current(), current);
+      assert.equal(connections, 1);
+    } finally {
+      await owner.dispose();
+      events.dispose();
+    }
+  });
+
   test('only treats transport errors as disconnects', () => {
     const wrapped = new Error('RPC failed', {
       cause: Object.assign(new Error(), {code: -32099}),

@@ -170,6 +170,52 @@ try {
       await rename(workspace, target);
     }
     if (selective) {
+      const consumer = join(workspace, 'redirect');
+      const router = join(consumer, 'node_modules', '@test', 'router');
+      await mkdir(join(router, 'dist'), {recursive: true});
+      await writeFile(
+        join(router, 'package.json'),
+        JSON.stringify({
+          name: '@test/router',
+          version: '1.0.0',
+          exports: {
+            './choice.js': './dist/left.js',
+            './a.js': './dist/left.js',
+            './b.js': './dist/right.js',
+          },
+        })
+      );
+      await writeFile(join(router, 'dist/package.json'), '{}');
+      for (const field of ['left', 'right']) {
+        await writeFile(
+          join(router, 'dist', field + '.d.ts'),
+          'export declare class Side extends HTMLElement { ' +
+            field +
+            ': number }'
+        );
+      }
+      await writeFile(
+        join(consumer, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            module: 'NodeNext',
+            target: 'ESNext',
+            types: [],
+          },
+          files: ['app.ts'],
+        })
+      );
+      await writeFile(
+        join(consumer, 'app.ts'),
+        [
+          "import {html} from 'lit';",
+          "import '@test/router/a.js'; import '@test/router/b.js';",
+          "import {Side} from '@test/router/choice.js';",
+          "customElements.define('x-choice',Side);",
+          'html`<x-choice .></x-choice>`;',
+        ].join('\n')
+      );
       const observer = join(workspace, 'observer');
       await mkdir(observer);
       await writeFile(join(observer, 'index.ts'), 'export {};');

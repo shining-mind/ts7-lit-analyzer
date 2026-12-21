@@ -77,10 +77,10 @@ export class NativeConnection {
   }
 
   resume(): void {
-    if (this.waiting && this.editorFile()) this.start(this.waiting);
+    if (this.waiting && this.editorFile()) this.start(this.waiting, true);
   }
 
-  private start(sdk: TypeScriptSDK): void {
+  private start(sdk: TypeScriptSDK, resuming = false): void {
     if (this.closing) return;
     this.waiting = undefined;
     this.attempt?.abort();
@@ -88,7 +88,8 @@ export class NativeConnection {
     this.attempt = attempt;
     const previous = this.active;
     this.active = undefined;
-    this.report({status: 'connecting'});
+    // Waiting for the first editor is part of the same connection attempt.
+    if (!resuming) this.report({status: 'connecting'});
     const {signal} = attempt;
     // A dead pipe may never reply to a pending operation. Allow a new epoch
     // to start immediately, but retain cleanup for deactivation.

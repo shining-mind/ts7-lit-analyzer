@@ -8,10 +8,12 @@ import type {
   ServerProject,
   ServerProjectInputs,
 } from '@ts7-lit-analyzer/analyzer-core/server';
+import type {DocumentEdit, PublishedEvidence} from './editor-changes.js';
 import type {CoverageSummary} from './coverage.js';
 import type {DocumentTracker, TrackedDocument} from './documents.js';
 import type {CoordinatorLogger} from './logging.js';
 import type {HostProjectAssociation} from './project-router.js';
+import type {InputSubscription} from './project-watches.js';
 import type {AnalysisRun} from './run-acceptance.js';
 
 export interface PendingAnalysis {
@@ -51,14 +53,20 @@ export class ProjectRuntime {
   serverProject: ServerProject | undefined;
   candidateInputs: ServerProjectInputs | undefined;
   reactivating = false;
-  watches: {dispose(): void} | undefined;
+  watches: InputSubscription | undefined;
   readonly removedSources = new Set<string>();
   readonly externalSources = new Set<string>();
   deferred = false;
   structuralChange = false;
+  hiddenChange = false;
+  readonly resolutionChanges = new Set<string>();
   diskVersions = new Map<string, string>();
   readonly restoreFiles = new Set<string>();
   acceptedRun: AnalysisRun | undefined;
+  acceptedProfileKey: string | undefined;
+  profileWarning: string | undefined;
+  pendingEdit: DocumentEdit | undefined;
+  published = new Map<string, PublishedEvidence>();
   coverage: CoverageSummary | undefined;
 
   async release(): Promise<void> {
@@ -72,6 +80,8 @@ export class ProjectRuntime {
     this.coverage = undefined;
     this.restoreFiles.clear();
     this.structuralChange = false;
+    this.hiddenChange = false;
+    this.resolutionChanges.clear();
     this.view = undefined;
     await this.releaseSession();
   }
@@ -82,6 +92,10 @@ export class ProjectRuntime {
     this.session = undefined;
     this.serverProject = undefined;
     this.acceptedRun = undefined;
+    this.acceptedProfileKey = undefined;
+    this.profileWarning = undefined;
+    this.pendingEdit = undefined;
+    this.published.clear();
     await session?.dispose();
   }
   appliedOverlays = new Map<string, string>();

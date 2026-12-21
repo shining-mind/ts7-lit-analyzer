@@ -103,6 +103,9 @@ export class ProjectAssociationRegistry {
     this.activeProjectKey = runtime.association.key;
     runtime.lastUsed = Date.now();
     runtime.resident = true;
+    // Keep focus while waiting for a save. An empty deferred project
+    // needs no slot and must not interrupt a project that still has one.
+    if (this.serverBacked && runtime.deferred) return;
     const candidate = this.needsEviction(runtime)
       ? this.evictionCandidate(runtime)
       : undefined;

@@ -11,7 +11,7 @@ import {
   EditorAnalysisCoordinator,
   type OrchestrationDiagnostic,
 } from './host/coordinator.js';
-import {isSupported} from './host/documents.js';
+import {editorFile, isSupported} from './host/documents.js';
 import {ExtensionLogger} from './host/logging.js';
 import {
   NativeConnection,
@@ -39,7 +39,9 @@ export async function activate(
   let coordinator: EditorAnalysisCoordinator | undefined;
   let closing = false;
   const draining = new Set<Promise<void>>();
-  const providers = new LitProviders(() => coordinator);
+  const providers = new LitProviders(() => coordinator, logger);
+  providers.startup.connecting();
+  let firstInitialization = true;
 
   function stop() {
     const previous = coordinator;
@@ -58,8 +60,13 @@ export async function activate(
     if (closing) return;
     if (state.status !== 'ready') {
       stop();
-      if (state.status === 'unavailable')
+      if (state.status === 'unavailable') {
+        providers.startup.reset();
         logger.error('server.unavailable', {message: state.message});
+      } else if (!firstInitialization) {
+        providers.startup.connecting();
+      }
+      firstInitialization = false;
       return;
     }
     const {connection} = state;
@@ -75,13 +82,8 @@ export async function activate(
       logger,
     });
     coordinator.initialize();
+    providers.startup.ready();
     logger.normal('server.ready');
-  }
-
-  function editorFile() {
-    const active = window.activeTextEditor?.document;
-    if (active && isSupported(active)) return active.fileName;
-    return workspace.textDocuments.find(isSupported)?.fileName ?? '';
   }
 
   const extension = extensions.getExtension<NativeAPI>(
@@ -93,6 +95,7 @@ export async function activate(
       throw new Error('Missing native-preview API');
     owner = new NativeConnection(api, editorFile, report);
   } catch {
+    providers.startup.reset();
     logger.error('server.unavailable', {
       message:
         'Install and enable TypeScript Native Preview with TypeScript 7.1.0-beta or newer, then reload the window.',
@@ -101,6 +104,10 @@ export async function activate(
 
   const subscriptions = [
     window.onDidChangeActiveTextEditor(() => owner?.resume()),
+    workspace.onDidOpenTextDocument((document) => {
+      if (isSupported(document)) owner?.resume();
+    }),
+    window.tabGroups.onDidChangeTabs(() => owner?.resume()),
     workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('ts7LitAnalyzer')) {
         const settings = readSettings();
@@ -114,6 +121,7 @@ export async function activate(
   let cleanup: Promise<void> | undefined;
   async function close() {
     closing = true;
+    providers.startup.reset();
     for (const subscription of subscriptions) subscription.dispose();
     stop();
     await Promise.all([...draining, owner?.dispose()]);

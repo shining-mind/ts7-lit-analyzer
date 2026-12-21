@@ -21,6 +21,8 @@ export interface TrackedDocument {
 export interface DocumentTrackerListener {
   opened(document: TrackedDocument): void;
   changed(document: TrackedDocument): void;
+  /** A non-tab contributor can revoke evidence, but is never a tracked input. */
+  untracked?(file: string): void;
   saved(document: TrackedDocument): void;
   closed(document: TrackedDocument): void;
 }
@@ -56,6 +58,16 @@ export class DocumentTracker implements Disposable {
         for (const tab of event.opened) {
           if (tab.input instanceof TabInputText) {
             void this.openTab(tab);
+          }
+        }
+        for (const tab of event.changed) {
+          if (
+            tab.input instanceof TabInputText &&
+            (tab.isActive || tab.isDirty)
+          ) {
+            const key = tab.input.uri.toString(true);
+            if (!this.open.has(key) && this.openTabs.get(key)?.has(tab))
+              void this.openTab(tab);
           }
         }
         for (const tab of event.closed) {
@@ -131,6 +143,8 @@ export class DocumentTracker implements Disposable {
       tracked.isDirty = true;
       this.dirty.set(tracked.uri, tracked);
       this.listener.changed(tracked);
+    } else if (!this.disposed && isSupported(document)) {
+      this.listener.untracked?.(document.fileName);
     }
   }
 
@@ -158,9 +172,17 @@ export class DocumentTracker implements Disposable {
       return;
     }
 
+    // A restored tab need not have a model yet. Asking VS Code to open it
+    // starts a TypeScript project even if the user never visits that tab.
+    // Keep the subscription so either a model or activation can wake it.
+    if (!tab.isActive && !tab.isDirty) return;
     try {
       const document = await workspace.openTextDocument(tab.input.uri);
-      if (!this.disposed && this.openTabs.has(key)) {
+      if (
+        !this.disposed &&
+        this.openTabs.get(key)?.has(tab) &&
+        !document.isClosed
+      ) {
         this.openDocument(document);
       }
     } catch {
@@ -233,6 +255,20 @@ export class DocumentTracker implements Disposable {
     }
     return tracked;
   }
+}
+
+/** Only a model in an editor tab may start a TypeScript project. */
+export function editorFile(): string {
+  const tabs = new Set<string>();
+  for (const group of window.tabGroups.all)
+    for (const {input} of group.tabs)
+      if (input instanceof TabInputText && input.uri.scheme === 'file')
+        tabs.add(input.uri.toString(true));
+  const eligible = (document: TextDocument) =>
+    isSupported(document) && tabs.has(document.uri.toString(true));
+  const current = window.activeTextEditor?.document;
+  if (current && eligible(current)) return current.fileName;
+  return workspace.textDocuments.find(eligible)?.fileName ?? '';
 }
 
 export function isSupported(document: TextDocument): boolean {
