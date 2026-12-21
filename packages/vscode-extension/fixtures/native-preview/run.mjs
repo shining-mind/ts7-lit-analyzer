@@ -24,7 +24,8 @@ import {
 const markup = process.argv.includes('--markup');
 const matrix = process.argv.includes('--matrix');
 const consumers = matrix || process.argv.includes('--consumers');
-const selective = process.argv.includes('--selective');
+const isolation = process.argv.includes('--isolation');
+const selective = isolation || process.argv.includes('--selective');
 const providers =
   markup || consumers || selective || process.argv.includes('--providers');
 const native = await nativePreview();
@@ -169,6 +170,52 @@ try {
       await rename(workspace, target);
     }
     if (selective) {
+      const consumer = join(workspace, 'redirect');
+      const router = join(consumer, 'node_modules', '@test', 'router');
+      await mkdir(join(router, 'dist'), {recursive: true});
+      await writeFile(
+        join(router, 'package.json'),
+        JSON.stringify({
+          name: '@test/router',
+          version: '1.0.0',
+          exports: {
+            './choice.js': './dist/left.js',
+            './a.js': './dist/left.js',
+            './b.js': './dist/right.js',
+          },
+        })
+      );
+      await writeFile(join(router, 'dist/package.json'), '{}');
+      for (const field of ['left', 'right']) {
+        await writeFile(
+          join(router, 'dist', field + '.d.ts'),
+          'export declare class Side extends HTMLElement { ' +
+            field +
+            ': number }'
+        );
+      }
+      await writeFile(
+        join(consumer, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            module: 'NodeNext',
+            target: 'ESNext',
+            types: [],
+          },
+          files: ['app.ts'],
+        })
+      );
+      await writeFile(
+        join(consumer, 'app.ts'),
+        [
+          "import {html} from 'lit';",
+          "import '@test/router/a.js'; import '@test/router/b.js';",
+          "import {Side} from '@test/router/choice.js';",
+          "customElements.define('x-choice',Side);",
+          'html`<x-choice .></x-choice>`;',
+        ].join('\n')
+      );
       const observer = join(workspace, 'observer');
       await mkdir(observer);
       await writeFile(join(observer, 'index.ts'), 'export {};');
@@ -210,6 +257,11 @@ try {
           ...settings,
           'editor.wordBasedSuggestions': 'off',
           'editor.suggestSelection': 'first',
+          'editor.quickSuggestions': {
+            comments: 'off',
+            strings: 'off',
+            other: 'off',
+          },
         })
       );
     }
@@ -244,6 +296,7 @@ try {
               TS_API_TIMING_DIR: process.env.TS_API_TIMING_DIR ?? '',
             }
           : {}),
+        LIT_ISOLATION: isolation ? '1' : '0',
         LIT_SELECTIVE_BASELINE:
           selective && process.argv.includes('--baseline') ? '1' : '0',
         LIT_PROBE_BUNDLED: bundled ? '1' : '0',

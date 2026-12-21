@@ -187,7 +187,7 @@ The CLI SHALL use the same verified dependency metadata and checker evidence as 
 
 - **WHEN** a CLI selection uses `appearance` with a valid CEM mapping to `variant` and no independent attribute evidence
 - **THEN** a declaration-only install recognizes the alias and reports any missing required conversion separately
-- **AND** a denied read or unsupported installed transform yields incomplete attribute coverage without a speculative unknown-name finding
+- **AND** a denied read or unsupported installed transform retains the independently matched manifest alias, reports remaining gaps and produces no speculative unknown-name or incompatible-value finding
 - **AND** a readable implementation that verifies the mapping and String conversion clears those gaps for a compatible string literal
 
 #### Scenario: The installed alias supersedes field documentation

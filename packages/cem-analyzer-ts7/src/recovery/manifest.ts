@@ -6,7 +6,7 @@ export interface Hint {
   memberName: string;
   fileName: string;
   names: Set<string>;
-  inherited?: {name: string; path: string};
+
   description?: string;
 }
 
@@ -101,6 +101,10 @@ export function readManifest(
 
 export type Manifest = ReturnType<typeof readManifest>;
 
+export function hintKey(member: string, path: string, owner: string) {
+  return JSON.stringify([member, path, owner]);
+}
+
 export function hints(manifest: Manifest, path: string, name: string) {
   const records = manifest?.modules
     .get(path)
@@ -121,11 +125,7 @@ export function hints(manifest: Manifest, path: string, name: string) {
     inherited: unknown
   ) {
     if (typeof memberName !== 'string' || !memberName) return;
-    const item: Hint = result.get(memberName) ?? {
-      memberName,
-      fileName,
-      names: new Set(),
-    };
+    let key = hintKey(memberName, path, name);
     if (inherited !== undefined) {
       if (
         !object(inherited) ||
@@ -136,12 +136,17 @@ export function hints(manifest: Manifest, path: string, name: string) {
         return;
       const path = local(root, root, inherited.module);
       if (!path) return;
-      item.inherited = {name: inherited.name, path};
+      key = hintKey(memberName, path, inherited.name);
     }
+    const item: Hint = result.get(key) ?? {
+      memberName,
+      fileName,
+      names: new Set(),
+    };
     if (typeof alias === 'string' && alias) item.names.add(alias);
     if (typeof description === 'string' && description)
       item.description ??= description;
-    result.set(memberName, item);
+    result.set(key, item);
   }
   if (Array.isArray(record.members)) {
     for (const field of record.members) {

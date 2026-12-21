@@ -11,7 +11,7 @@ export interface MarkupPosition extends MarkupToken {
 }
 
 export function markupPosition(
-  result: TemplateAnalysisResult,
+  result: Pick<TemplateAnalysisResult, 'documents'>,
   offset: number,
   mode: 'completion' | 'hover' | 'definition'
 ): MarkupPosition | undefined {
@@ -30,9 +30,18 @@ export function markupPosition(
   }
   const {mappings, virtualText} = document;
   const at = mapSourcePosition(mappings, offset);
-  const before = at
-    ? undefined
-    : mapSourcePosition(mappings, offset - 1)?.virtualPosition;
+  // A raw CR or CRLF maps to an enclosing LF. The left edge immediately
+  // a value prefix can still be an exact edit. The projection verifies
+  // the source whitespace before allowing a repair at the end of a line.
+  const newline =
+    mode === 'completion' &&
+    at?.mapping.kind === 'enclosing' &&
+    at.mapping.sourceRange.start === offset &&
+    virtualText[at.mapping.virtualRange.start] === '\n';
+  const before =
+    at && !newline
+      ? undefined
+      : mapSourcePosition(mappings, offset - 1)?.virtualPosition;
   const cursor =
     at?.virtualPosition ?? (before === undefined ? undefined : before + 1);
   if (cursor === undefined) {
@@ -40,9 +49,20 @@ export function markupPosition(
   }
 
   const completion = mode === 'completion';
-  const token = new HtmlScanner().tokenAt(virtualText, cursor);
+  const token = new HtmlScanner().tokenAt(
+    virtualText,
+    cursor,
+    completion && document.issues.length > 0
+  );
   if (
     !token ||
+    (newline &&
+      !token.missingClosingQuote &&
+      !(
+        token.kind === 'value' &&
+        token.start === token.end &&
+        virtualText[cursor - 1] === '='
+      )) ||
     (!completion &&
       ((token.kind === 'value' &&
         (mode !== 'definition' || token.name !== 'slot')) ||

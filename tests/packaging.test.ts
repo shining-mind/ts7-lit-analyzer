@@ -80,7 +80,7 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   );
   const productionDependencies = {
     commander: cliRequire,
-    'jsonc-parser': cliRequire,
+    'jsonc-parser': coreRequire,
     '@jridgewell/sourcemap-codec': extensionRequire,
     semver: extensionRequire,
     'custom-elements-manifest': discoveryRequire,
@@ -287,6 +287,14 @@ customElements.define('packed-element', PackedElement);`,
     ).href
   );
   assert.equal(corePackage.analyzerPackageVersion, '0.0.0');
+  const {isMarkupCompletionName} = corePackage;
+  assert.equal(isMarkupCompletionName('élève_1.ready'), true);
+  assert.equal(isMarkupCompletionName('@ready'), false);
+  assert.equal(isMarkupCompletionName('é', 'initial'), true);
+  assert.equal(isMarkupCompletionName('.', 'initial'), false);
+  assert.equal(isMarkupCompletionName('.item_1', 'continuation'), true);
+  assert.equal(isMarkupCompletionName(' ', 'continuation'), false);
+
   const packedMarkup = [
     'export class PackedElement extends HTMLElement {',
     '  static properties={mode:{attribute:"draggable",type:String}};',

@@ -4,6 +4,7 @@ import {
   type SourceFile,
 } from 'typescript/ast';
 
+import {readProgramSource, countWork} from '../work.js';
 import {mapInBatches} from '../batches.js';
 import {
   frameworkNodes,
@@ -40,17 +41,57 @@ export const builtInFrameworkStrategies: readonly FrameworkStrategy[] = [
   litFrameworkStrategy,
 ];
 
+/** Only exclude a source when no built-in strategy can supply a write. */
+export function mayConfigureMembers(source: SourceFile) {
+  return (
+    !source.isDeclarationFile &&
+    builtInFrameworkStrategies.some((strategy) =>
+      strategy.mayConfigureMembers?.(source)
+    )
+  );
+}
+
 export async function collectFrameworkMetadata(
   context: FrameworkStrategyContext,
   strategies: readonly FrameworkStrategy[] = builtInFrameworkStrategies,
   depth: 'index' | 'full' = 'full'
 ): Promise<ComponentFrameworkFragment[]> {
+  countWork('strategyFiles', context.sourceFiles.length);
+  // A class that looks inert in isolation may inherit HTMLElement via a
+  // merged interface or module augmentation. Re-run ordinary classification
+  // if another file registers a declaration from a screened input.
+  const {screening, ...ordinary} = context;
+  let externalTarget = false;
+  const scan: FrameworkStrategyContext = screening
+    ? {
+        ...ordinary,
+        registrationTarget(file: string, from: string, site) {
+          context.registrationTarget?.(file, from, site);
+          if (screening.files.has(file)) externalTarget = true;
+        },
+      }
+    : context;
   const fragments = new Map<string, ComponentFrameworkFragment>();
   for (const strategy of strategies) {
     const collected =
       depth === 'index'
-        ? await strategy.index(context)
-        : await strategy.collect(context);
+        ? await strategy.index(scan)
+        : await strategy.collect(scan);
+    if (
+      screening &&
+      (externalTarget ||
+        collected.some((f) => screening.files.has(f.declaration.fileName)))
+    ) {
+      // Registration order breaks ties between duplicate tag names.
+      const all = await mapInBatches(screening.all, 64, (name) =>
+        readProgramSource(context.program, name)
+      );
+      return collectFrameworkMetadata(
+        {...ordinary, sourceFiles: all.filter((file) => file !== undefined)},
+        strategies,
+        depth
+      );
+    }
     for (const fragment of collected) {
       const existing = fragments.get(fragment.declaration.id);
       if (existing) {
@@ -82,10 +123,22 @@ export async function collectFrameworkMetadata(
     }
   }
 
+  // Resolve ownership after declaration pairing and before inheritance.
+  // Supplementary writes carry their own evidence through recovery.
+  for (const fragment of canonicalFragments.values()) {
+    for (const write of fragment.configurationWrites ?? []) {
+      if (write.kind === 'member') {
+        write.configuration.owner = fragment.declaration.id;
+      }
+    }
+  }
+
   await context.recovery?.supplement(
+    context.checker,
     context.sourceFiles,
     canonicalFragments,
-    strategies
+    strategies,
+    context.selectedFiles
   );
   // Project once after pairing JS with declarations. Inheritance can replace
   // these mappings without losing independent facts such as observed names.

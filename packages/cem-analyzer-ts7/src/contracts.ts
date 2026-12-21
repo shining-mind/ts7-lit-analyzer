@@ -21,9 +21,13 @@ export interface DocumentationEvidence {
   fileName: string;
   range: SourceRange;
   memberName?: string;
+  /** Exact enclosing block for named targets in emitted declarations. */
+  commentRange?: SourceRange;
   /** Explicit API name in this JSDoc tag, independent of any TS member. */
   name?: string;
   identifierRange?: SourceRange;
+  /** An explicitly documented event type, never semantic evidence. */
+  documentedEventType?: string;
   /** Zero for the component itself, one for its nearest base. */
   inheritanceDepth?: number;
 }
@@ -68,6 +72,8 @@ export interface MemberOptionEvidence {
 }
 
 export interface MemberConfiguration {
+  /** Canonical class that wrote this configuration in the consumer program. */
+  owner?: string;
   /** Supplementary syntax with no checker symbol in the consumer program. */
   supplemental?: true;
   memberName: string;
@@ -187,6 +193,11 @@ export interface DiscoveryResult {
   /** Supplied programs include all scoped modules checked for unresolved imports. */
   observedImporters?: readonly string[];
   metadataFiles?: readonly string[];
+  /** Files that can redirect a resolution without changing the source set. */
+  resolutionFiles?: readonly string[];
+  /** Additional source search locations for a supplied program, including
+   * relative imports with no resolved file in this snapshot. */
+  lookupDirectories?: readonly string[];
   project: ProjectIdentity;
   snapshotId: string;
   generation: number;

@@ -1,4 +1,5 @@
 import type {
+  MarkupCompletion,
   SourceRange,
   TemplateAnalysisResult,
 } from '@ts7-lit-analyzer/analyzer-core';
@@ -18,14 +19,18 @@ import {
   type HoverProvider,
   type TextDocument,
 } from 'vscode';
+import {NameContinuation} from './name-continuation.js';
+import {FeatureStartup} from './feature-startup.js';
+import {EditorWork, type FeatureKind} from './work.js';
+import type {CoordinatorLogger} from './logging.js';
 import type {EditorAnalysisCoordinator} from './coordinator.js';
 import {definitionLinks} from './declaration-navigation.js';
-import type {TrackedDocument} from './documents.js';
 import type {
-  Feature,
-  Publication,
-  PublicationResult,
-} from './server-analysis.js';
+  ServerProject,
+  AnalyzerWork,
+} from '@ts7-lit-analyzer/analyzer-core/server';
+import type {TrackedDocument} from './documents.js';
+import type {Publication, PublicationResult} from './server-analysis.js';
 
 const kinds = {
   property: CompletionItemKind.Property,
@@ -50,6 +55,54 @@ function range(document: TextDocument, span: SourceRange) {
     document.positionAt(span.start),
     document.positionAt(span.end)
   );
+}
+
+function documentation(text: string) {
+  // appendText escapes Markdown, but also makes every space nonbreaking.
+  // Protect literal entities first, then restore only generated spaces.
+  const body = new MarkdownString().appendText(text.replaceAll('&', '&amp;'));
+  body.value = body.value.replaceAll('&nbsp;', ' ');
+  return body;
+}
+
+function completions(
+  document: TextDocument,
+  items: readonly MarkupCompletion[]
+) {
+  const width = String(items.length).length;
+  return items.map((item, index) => {
+    // VS Code discards suggestions with a blank label.
+    const completion = new CompletionItem(item.label || '""', kinds[item.kind]);
+    if (item.componentEvent) {
+      const {tagName, documentedType} = item.componentEvent;
+      const type = (item.typeText ?? documentedType)
+        ?.replace(/\s+/g, ' ')
+        .trim();
+      completion.label = {
+        label: item.label,
+        description: type ? tagName + ' · ' + type : tagName,
+      };
+    }
+    completion.range = range(document, item.range);
+    completion.insertText = item.insertText;
+    if (
+      item.kind === 'event' ||
+      item.kind === 'property' ||
+      item.kind === 'attribute' ||
+      item.kind === 'toggle'
+    ) {
+      // Preserve core order for equally matching suggestions.
+      completion.sortText = String(index).padStart(width, '0');
+    }
+
+    if (item.typeText) {
+      completion.detail = item.typeText;
+    }
+    if (item.documentation) {
+      completion.documentation = documentation(item.documentation);
+    }
+    return completion;
+  });
 }
 
 function renderDiagnostic(
@@ -90,16 +143,101 @@ export class LitProviders implements Publication, Disposable {
   readonly hover: HoverProvider;
   private readonly diagnostics = languages.createDiagnosticCollection(source);
   private readonly registrations: Disposable[];
+  private readonly continuation: NameContinuation;
 
-  constructor(current: () => EditorAnalysisCoordinator | undefined) {
+  readonly startup: FeatureStartup;
+  constructor(
+    current: () => EditorAnalysisCoordinator | undefined,
+    logger?: CoordinatorLogger
+  ) {
+    const startup = (this.startup = new FeatureStartup(current));
+    // Wait only on the cold path. Attach the total time to the eventual
+    // request, including a cancellation before a coordinator was available.
+    function admission(
+      document: TextDocument,
+      offset: number,
+      token: CancellationToken,
+      kind: FeatureKind
+    ) {
+      const version = document.version;
+      const wait = logger?.debugEnabled
+        ? {session: logger.debugSession, started: performance.now()}
+        : undefined;
+      const candidate = startup.owner(document, offset, token);
+      if (candidate && !(candidate instanceof Promise))
+        return {owner: candidate, wait: undefined};
+
+      // The document can acquire an owner while a request waits for the
+      // server. Never attribute a cancelled wait to a replacement connection.
+      const session = startup.session;
+      function rejected(reason: 'skipped' | 'stale') {
+        if (!wait || !logger) return;
+        const owner =
+          session === startup.session &&
+          document.version === version &&
+          !document.isClosed
+            ? current()
+            : undefined;
+        const trace = owner
+          ? owner.beginFeature(document.uri, kind, version, offset, wait)
+          : new EditorWork(logger).feature(
+              undefined,
+              kind,
+              document.fileName,
+              version,
+              offset,
+              wait
+            );
+        trace?.finish(token.isCancellationRequested ? 'cancelled' : reason);
+      }
+      if (!candidate) {
+        rejected('skipped');
+        return;
+      }
+      return candidate.then((owner) => {
+        if (
+          owner &&
+          owner === current() &&
+          version === document.version &&
+          !document.isClosed
+        )
+          return {owner, wait};
+        rejected('stale');
+        return undefined;
+      });
+    }
+
     async function request<T extends object | undefined>(
       document: TextDocument,
       token: CancellationToken,
-      feature: Feature<T | (() => T)>
+      kind: 'hover' | 'definition',
+      offset: number,
+      feature: (
+        project: ServerProject,
+        signal: AbortSignal,
+        work?: AnalyzerWork
+      ) => Promise<T | (() => T)>
     ) {
-      const owner = current();
-      if (!owner || token.isCancellationRequested) return;
       const version = document.version;
+      const candidate = admission(document, offset, token, kind);
+      const currentRequest =
+        candidate instanceof Promise ? await candidate : candidate;
+      if (!currentRequest) return;
+      const {owner, wait} = currentRequest;
+      const trace = owner.beginFeature(
+        document.uri,
+        kind,
+        version,
+        offset,
+        wait
+      );
+      if (
+        token.isCancellationRequested ||
+        !owner.mayContainTemplate(document.uri, offset)
+      ) {
+        trace?.finish(token.isCancellationRequested ? 'cancelled' : 'skipped');
+        return;
+      }
       let valid: (() => boolean) | undefined;
       const controller = new AbortController();
       const subscription = token.onCancellationRequested(() =>
@@ -111,21 +249,30 @@ export class LitProviders implements Publication, Disposable {
           version,
           controller.signal,
           async (project, signal) => {
-            const value = await feature(project, signal);
+            const value = await feature(project, signal, trace?.work);
             // Capture the view after possible lazy enrichment, before a
             // queued successor can replace the result of this request.
             valid = owner.featureGuard(document.uri);
             return value;
-          }
+          },
+          trace
         );
         if (
           owner === current() &&
           valid?.() &&
           !token.isCancellationRequested &&
           document.version === version
-        )
-          return typeof result === 'function' ? result() : result;
+        ) {
+          const value = typeof result === 'function' ? result() : result;
+          const count = Array.isArray(value) ? value.length : value ? 1 : 0;
+          trace?.finish(count ? 'returned' : 'empty', count);
+          return value;
+        }
+        trace?.finish(token.isCancellationRequested ? 'cancelled' : 'stale');
         return undefined;
+      } catch (error) {
+        trace?.finish(token.isCancellationRequested ? 'cancelled' : 'failed');
+        throw error;
       } finally {
         subscription.dispose();
       }
@@ -134,59 +281,116 @@ export class LitProviders implements Publication, Disposable {
     this.hover = {
       provideHover(document, position, token) {
         const offset = document.offsetAt(position);
-        return request(document, token, async (project, signal) => {
-          const hover = await project.templates.hover(
-            document.fileName,
-            offset,
-            {signal}
-          );
-          if (!hover) return;
-          const body = new MarkdownString().appendCodeblock(
-            hover.signature,
-            'typescript'
-          );
-          if (hover.detail) {
-            body.appendCodeblock(hover.detail, 'typescript');
+        return request(
+          document,
+          token,
+          'hover',
+          offset,
+          async (project, signal) => {
+            const hover = await project.templates.hover(
+              document.fileName,
+              offset,
+              {signal}
+            );
+            if (!hover) return;
+            const body = new MarkdownString().appendCodeblock(
+              hover.signature,
+              'typescript'
+            );
+            if (hover.detail) {
+              body.appendCodeblock(hover.detail, 'typescript');
+            }
+            if (hover.documentation)
+              body.appendMarkdown(
+                '\n\n' + documentation(hover.documentation).value
+              );
+            return new Hover(body, range(document, hover.range));
           }
-          if (hover.documentation)
-            body.appendText('\n\n' + hover.documentation);
-          return new Hover(body, range(document, hover.range));
-        });
+        );
       },
     };
 
+    const continuation = new NameContinuation(current);
+    this.continuation = continuation;
     this.registrations = [
+      this.continuation,
       languages.registerCompletionItemProvider(
         selector,
         {
-          provideCompletionItems(document, position, token) {
+          async provideCompletionItems(document, position, token, context) {
             const offset = document.offsetAt(position);
-            if (!current()?.mayContainTemplate(document.uri, offset)) return;
-            return request(document, token, async (project, signal) => {
-              const items = await project.templates.complete(
-                document.fileName,
-                offset,
-                {signal}
-              );
-              return items.map((item) => {
-                // VS Code discards suggestions with a blank label.
-                const completion = new CompletionItem(
-                  item.label || '""',
-                  kinds[item.kind]
+            const version = document.version;
+            const candidate = admission(document, offset, token, 'completion');
+            const currentRequest =
+              candidate instanceof Promise ? await candidate : candidate;
+            if (!currentRequest) return;
+            const {owner, wait} = currentRequest;
+            if (
+              token.isCancellationRequested ||
+              !owner.mayContainTemplate(document.uri, offset)
+            ) {
+              owner
+                .beginFeature(
+                  document.uri,
+                  'completion',
+                  document.version,
+                  offset,
+                  wait
+                )
+                ?.finish(
+                  token.isCancellationRequested ? 'cancelled' : 'skipped'
                 );
-                completion.range = range(document, item.range);
-                completion.insertText = item.insertText;
-                if (item.typeText) {
-                  completion.detail = item.typeText;
+              return;
+            }
+            const ready = continuation.take(document, offset);
+            if (ready) {
+              const trace = owner.beginFeature(
+                document.uri,
+                'completion',
+                document.version,
+                offset,
+                wait
+              );
+              if (trace) {
+                trace.mode = 'continuation';
+                trace.finish(ready.length ? 'returned' : 'empty', ready.length);
+              }
+              continuation.offered(document, offset, ready);
+              return completions(document, ready);
+            }
+            const finish =
+              context.triggerCharacter === '<'
+                ? continuation.track(document, offset)
+                : undefined;
+            try {
+              const controller = new AbortController();
+              const subscription = token.onCancellationRequested(() =>
+                controller.abort()
+              );
+              try {
+                const answer = await owner.completion(
+                  document.uri,
+                  version,
+                  offset,
+                  controller.signal,
+                  wait
+                );
+                if (
+                  owner === current() &&
+                  !token.isCancellationRequested &&
+                  document.version === version &&
+                  answer?.valid()
+                ) {
+                  continuation.offered(document, offset, answer.items);
+                  return completions(document, answer.items);
                 }
-                if (item.documentation) {
-                  completion.documentation = new MarkdownString().appendText(
-                    item.documentation
-                  );
-                }
-                return completion;
-              });
-            });
+                return undefined;
+              } finally {
+                subscription.dispose();
+              }
+            } finally {
+              finish?.();
+            }
           },
         },
         '<',
@@ -202,60 +406,86 @@ export class LitProviders implements Publication, Disposable {
       languages.registerDefinitionProvider(selector, {
         provideDefinition(document, position, token) {
           const offset = document.offsetAt(position);
-          return request(document, token, async (project, signal) => {
-            const definition = await project.templates.definition(
-              document.fileName,
-              offset,
-              {signal}
-            );
-            if (!definition) return;
-            return definitionLinks(
-              project,
-              definition,
-              range(document, definition.originRange),
-              signal
-            );
-          });
+          return request(
+            document,
+            token,
+            'definition',
+            offset,
+            async (project, signal, work) => {
+              const definition = await project.templates.definition(
+                document.fileName,
+                offset,
+                {signal}
+              );
+              if (!definition) return;
+              return definitionLinks(
+                project,
+                definition,
+                range(document, definition.originRange),
+                signal,
+                undefined,
+                work
+              );
+            }
+          );
         },
       }),
     ];
   }
 
-  publish(
-    results: readonly TemplateAnalysisResult[],
+  current(documents: readonly TrackedDocument[]) {
+    return this.liveDocuments(documents) instanceof Map;
+  }
+
+  outdated(documents: readonly TrackedDocument[]) {
+    const checked = this.liveDocuments(documents);
+    return checked instanceof Map ? undefined : checked.uri;
+  }
+
+  private liveDocuments(
     documents: readonly TrackedDocument[]
-  ): PublicationResult {
-    let skippedDiagnostics = 0;
-    const entries: [Uri, Diagnostic[]][] = [];
+  ):
+    | Map<string, TextDocument>
+    | Extract<PublicationResult, {status: 'rejected'}> {
     // A source-control model can share the file name of a tracked editor.
     // analyzeScope verifies result order, so keep each captured URI paired
     // with its result instead of choosing a model by path.
     const open = new Map(
       workspace.textDocuments.map((doc) => [doc.uri.toString(true), doc])
     );
-    for (const [index, result] of results.entries()) {
-      const expected = documents[index];
-      if (!expected || expected.fileName !== result.fileName) {
-        return {
-          status: 'rejected',
-          reason: 'untrackedResult',
-          fileName: result.fileName,
-        };
-      }
+    for (const expected of documents) {
       const document = open.get(expected.uri);
       if (!document || document.version !== expected.version) {
         return {
           status: 'rejected',
           reason: document ? 'versionMismatch' : 'missingDocument',
-          fileName: result.fileName,
+          fileName: expected.fileName,
           uri: expected.uri,
           expectedVersion: expected.version,
           ...(document && {currentVersion: document.version}),
         };
       }
+    }
+    return open;
+  }
 
+  publish(
+    results: readonly TemplateAnalysisResult[],
+    documents: readonly TrackedDocument[],
+    retained: readonly TrackedDocument[] = [],
+    restore?: ReadonlyMap<string, TemplateAnalysisResult['diagnostics']>
+  ): PublicationResult {
+    let skippedDiagnostics = 0;
+    const entries: [Uri, Diagnostic[]][] = [];
+    const open = this.liveDocuments([...documents, ...retained]);
+    if (!(open instanceof Map)) return open;
+    const append = (
+      expected: TrackedDocument,
+      items: TemplateAnalysisResult['diagnostics']
+    ) => {
+      const document = open.get(expected.uri)!;
       const diagnostics: Diagnostic[] = [];
-      for (const item of result.diagnostics) {
+      for (const item of items) {
         const diagnostic = renderDiagnostic(
           document,
           expected.text.length,
@@ -268,7 +498,23 @@ export class LitProviders implements Publication, Disposable {
         diagnostics.push(diagnostic);
       }
       entries.push([document.uri, diagnostics]);
+    };
+    for (const [index, result] of results.entries()) {
+      const expected = documents[index];
+      if (!expected || expected.fileName !== result.fileName) {
+        return {
+          status: 'rejected',
+          reason: 'untrackedResult',
+          fileName: result.fileName,
+        };
+      }
+      append(expected, result.diagnostics);
     }
+    if (restore)
+      for (const expected of retained) {
+        const items = restore.get(expected.uri);
+        if (items) append(expected, items);
+      }
 
     this.diagnostics.set(entries);
     return skippedDiagnostics
@@ -285,6 +531,7 @@ export class LitProviders implements Publication, Disposable {
   }
 
   dispose(): void {
+    this.startup.dispose();
     for (const registration of this.registrations) registration.dispose();
     this.diagnostics.dispose();
   }

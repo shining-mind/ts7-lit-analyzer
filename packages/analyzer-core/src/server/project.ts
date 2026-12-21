@@ -1,43 +1,136 @@
+import {isDeepStrictEqual} from 'node:util';
+import {isAbsolute} from 'node:path';
 import {verifyLocations} from './locations.js';
 import type {API, Project} from 'typescript/async';
 import {
+  readProgramSource,
   suppliedSourceNames,
+  countWork,
   type ProjectContext,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {openRegistry} from '../session.js';
-import {createTemplateAnalysisSession} from '../template/analysis.js';
+import {TemplateAnalysisSessionImpl} from '../template/analysis.js';
+import {projectProfile, type ProfileVerification} from './profile.js';
+import {RulePolicy} from '../template/rule-engine/policy.js';
+import {builtins} from '../template/rules/builtins.js';
 import type {ServerProject, ServerProjectInputs} from './types.js';
 
 // The committed context selects the project synchronously, including while its
 // predecessor is retiring. Never key evidence by a reusable native project ID.
 const inputs = new WeakMap<Project, ServerProjectInputs>();
 
+/** Only exclude an outside source if ordinary config selection and
+ * module lookup are both bounded. Existing roots alone cannot rule out
+ * the first match of a parent glob or an inherited include. */
+function localSelection(project: Project) {
+  // TS7 rewrites inherited include/files relative to the owning config.
+  const {raw, options, errors} = project.parsedCommandLine;
+  if (
+    !project.configFileName ||
+    !raw ||
+    typeof raw !== 'object' ||
+    errors?.length ||
+    ('extends' in raw && !('include' in raw || 'files' in raw)) ||
+    options.paths ||
+    options.rootDirs ||
+    options.typeRoots ||
+    options.moduleSuffixes ||
+    ('compilerOptions' in raw &&
+      raw.compilerOptions &&
+      typeof raw.compilerOptions === 'object' &&
+      'baseUrl' in raw.compilerOptions)
+  )
+    return false;
+  const local = (paths: unknown) =>
+    Array.isArray(paths) &&
+    paths.every(
+      (path) =>
+        typeof path === 'string' &&
+        !isAbsolute(path) &&
+        !path.split(/[\\/]/).includes('..') &&
+        !path.includes('${')
+    );
+  return (
+    (!('include' in raw) || local(raw.include)) &&
+    (!('files' in raw) || local(raw.files))
+  );
+}
+
+export function projectRoots(project: Project): readonly string[] {
+  return inputs.get(project)?.roots ?? project.parsedCommandLine.fileNames;
+}
+
+function sameMembership(before: readonly string[], after: readonly string[]) {
+  if (before.length !== after.length) return false;
+  if (before.every((file, i) => after[i] === file)) return true;
+  const remaining = new Set(before);
+  return after.every((file) => remaining.delete(file)) && !remaining.size;
+}
+
 export async function captureInputs(
-  project: Project
+  project: Project,
+  previous?: Project,
+  verification?: ProfileVerification
 ): Promise<ServerProjectInputs> {
   const cached = inputs.get(project);
   if (cached) return cached;
   const {configFileName, parsedCommandLine: config} = project;
+  // Only a continuously observed document edit can carry configuration
+  // evidence. A same-name parent or a manifest edit can change the profile.
+  const prior = previous && inputs.get(previous);
+  const observed =
+    prior &&
+    previous &&
+    prior.configFileName === configFileName &&
+    isDeepStrictEqual(config.raw, previous.parsedCommandLine.raw) &&
+    isDeepStrictEqual(config.options, previous.parsedCommandLine.options)
+      ? prior
+      : undefined;
   const parents =
-    configFileName &&
+    observed?.extendedConfigs ??
+    (configFileName &&
     config.raw &&
     typeof config.raw === 'object' &&
     'extends' in config.raw
       ? (await project.program.getConfigFileNames()).filter(
           (file) => file !== configFileName
         )
-      : [];
-  const evidence = Object.freeze({
-    sources: await suppliedSourceNames(project.program),
-    roots: Object.freeze([...config.fileNames]),
-    references: Object.freeze(
-      (config.projectReferences ?? []).map((ref) => ref.path)
-    ),
-    extendedConfigs: Object.freeze(parents),
-    ...(configFileName ? {configFileName} : {}),
-  });
-  inputs.set(project, evidence);
-  return evidence;
+      : []);
+  const ordered = (paths: readonly string[], before?: readonly string[]) =>
+    before && isDeepStrictEqual(paths, before)
+      ? before
+      : Object.freeze([...paths]);
+  const roots = ordered(config.fileNames, prior?.roots);
+  const references = ordered(
+    (config.projectReferences ?? []).map((ref) => ref.path),
+    prior?.references
+  );
+  const extendedConfigs = ordered(parents, prior?.extendedConfigs);
+  const {ruleProfile, configResolutionFiles} =
+    observed ?? (await projectProfile(project, extendedConfigs, verification));
+  const stable =
+    observed &&
+    roots === observed.roots &&
+    references === observed.references &&
+    extendedConfigs === observed.extendedConfigs &&
+    configFileName === observed.configFileName;
+  const sources = await suppliedSourceNames(project.program);
+  // Import order controls discovery precedence. It cannot change which
+  // physical paths are watched when the exact membership is unchanged.
+  const current =
+    stable && sameMembership(observed.sources, sources)
+      ? observed
+      : Object.freeze({
+          sources,
+          roots,
+          references,
+          extendedConfigs,
+          ...(ruleProfile && {ruleProfile}),
+          ...(configResolutionFiles && {configResolutionFiles}),
+          ...(configFileName ? {configFileName} : {}),
+        });
+  inputs.set(project, current);
+  return current;
 }
 
 export async function prepareProject(
@@ -61,15 +154,63 @@ export async function prepareProject(
     context
   );
 
+  let last: ServerProjectInputs | undefined;
+  let lastProject: Project | undefined;
+  let lastSelection: ServerProjectInputs | undefined;
+  let localRoots = false;
+  let rules: {key: string | undefined; policy: RulePolicy} | undefined;
+  const selectPolicy = () => {
+    const active = context.supplied?.project;
+    const profile = active && inputs.get(active)?.ruleProfile;
+    if (!rules || rules.key !== profile?.key)
+      rules = {
+        key: profile?.key,
+        policy: new RulePolicy(builtins, profile ?? {}),
+      };
+    return rules.policy;
+  };
   const session: ServerProject = {
-    templates: createTemplateAnalysisSession(registry),
+    templates: new TemplateAnalysisSessionImpl(
+      registry,
+      {},
+      builtins,
+      selectPolicy
+    ),
     current: () => registry.current(),
     inputs() {
       const current = context.supplied?.project;
       const base =
         current && registry.current() ? inputs.get(current) : undefined;
-      const metadataFiles = context.committedResult?.metadataFiles;
-      return base && metadataFiles ? {...base, metadataFiles} : base;
+      if (!base || !current) return;
+      if (base !== lastSelection) {
+        lastSelection = base;
+        localRoots = localSelection(current);
+      }
+      const {
+        metadataFiles,
+        resolutionFiles: files,
+        lookupDirectories: directories,
+      } = context.committedResult ?? {};
+      const lookupDirectories = localRoots ? directories : undefined;
+      const resolutionFiles = files?.length ? files : undefined;
+      if (
+        current === lastProject &&
+        last &&
+        last.metadataFiles === metadataFiles &&
+        last.lookupDirectories === lookupDirectories &&
+        last.resolutionFiles === resolutionFiles
+      )
+        return last;
+      const {observedTransition} = context;
+      lastProject = current;
+      last = {
+        ...base,
+        ...(metadataFiles && {metadataFiles}),
+        ...(resolutionFiles && {resolutionFiles}),
+        ...(lookupDirectories && {lookupDirectories}),
+        ...(observedTransition && {observedTransition}),
+      };
+      return last;
     },
     async verifyLocations(fileName, text, locations, signal) {
       const view = registry.current();
@@ -78,6 +219,7 @@ export async function prepareProject(
       }
 
       return context.read(view, async (access) => {
+        countWork('sourceVerification', locations.length);
         const results = await verifyLocations(
           client,
           access.program,
@@ -102,7 +244,7 @@ export async function prepareProject(
       const view = registry.current();
       if (!view) throw new Error('Server project is inactive.');
       return context.read(view, async (access) => {
-        const source = await access.program.getSourceFile(fileName);
+        const source = await readProgramSource(access.program, fileName);
         access.assertCurrent();
         return source?.text;
       });

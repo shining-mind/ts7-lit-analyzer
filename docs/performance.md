@@ -175,3 +175,9 @@ Cold lazy admission now retains the initial configuration-root program for the f
 ### Fifth and sixth review checks
 
 For scanner and cold-overlay changes, run `pnpm perf parser template edit lazy` before and after the change. For cold-scope ownership, queueing, and cancellation changes, run the complete `pnpm perf` set serially before and after. Compare terminal results in the task report rather than committing a new timing table. The deterministic cold-validation race is covered by `packages/cem-analyzer-ts7/test/template-session.test.ts`; concurrent extraction, reader ownership, atomic publication, cancellation, and disposal are covered by `packages/cem-analyzer-ts7/test/cold-lazy-concurrency.test.ts`.
+
+### Typing in a component method
+
+Run `pnpm perf editor-typing` with the [editor prerequisites](../.agents/docs/performance.md#optional-host-and-memory-scenarios). Use the same driver for both revisions. Each of five isolated profiles opens one render method with an unchanged global tag map and a packaged JS dependency. The fixture checks the control diagnostic and a recovered attribute alias, then inserts and removes one letter in a tag and an event. Each edit must produce the expected item kind, spelling, insertion and current replacement range. The endpoint is the provider response. Widget rendering is outside the measurement.
+
+The report separates open-to-diagnostic time, edits by kind and unchanged requests. A sixth instrumented process observes index passes, edge checks, class collection, the identity of the enriched control component and supplemental JS parses. Decoded source counts and bytes include repeated transfers. The full client traffic also includes other requests. Stable project checks can still require TS7 resolution calls.

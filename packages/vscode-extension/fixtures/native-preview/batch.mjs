@@ -101,7 +101,7 @@ async function interrupt(project, files, refresh) {
   const controller = new AbortController();
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
-  const visitors = project.templates.policy.active;
+  const visitors = project.templates.selectPolicy().active;
   // Hold a real rule traversal open until the host cancels or refresh commits.
   visitors.push({
     id: 'test-interruption',

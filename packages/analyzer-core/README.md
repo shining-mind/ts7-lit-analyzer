@@ -16,6 +16,8 @@ The package entry point exports:
 - virtual-template construction, Lit document parsing, expression markers, and bidirectional source-position mapping utilities;
 - adopted discovery, component-record, provenance, tagged-template, and overlay contracts from `cem-analyzer-ts7`.
 
+Use `isMarkupCompletionName(text)` to check a bare name without its binding modifier. Pass `'initial'` to test the first character or `'continuation'` for subsequent characters. A matching prefix still needs an eligible markup position.
+
 The exported TypeScript declarations are the API reference. This guide does not duplicate individual method signatures. Core returns data only: CLI formatting, VS Code provider registration, LSP messages, and native-preview transport belong to their host integrations. The built-in checks support session-specific rule levels.
 
 ## Migrating binding consumers
@@ -42,7 +44,9 @@ try {
 }
 ```
 
-On the server entry point, `ServerProject.inputs()` describes the committed program's source names, roots, configuration and project references. These identities include files outside the template selection. Recheck them after refresh. Inferred projects and ambiguous paths require conservative handling. Pass current contributing text in `expected` and deleted paths in `absent` when opening or refreshing. A synchronization mismatch leaves the committed view and its input evidence intact.
+On the server entry point, `ServerProject.inputs()` describes the committed program's source names, roots, configuration and project references. These identities include files outside the template selection. Recheck them after refresh. Inferred projects and ambiguous paths require conservative handling. Pass current contributing text in `expected` and deleted paths in `absent` when opening or refreshing. When `expected` includes restored disk text, also supply `metadataOverlays` with just the open documents. This keeps closed tabs out of package metadata recovery. Otherwise the server uses `expected` for both purposes. A synchronization mismatch leaves the committed view and its input evidence intact.
+
+A continuously observing editor can supply `documentEdit` with the committed base snapshot, previous text and every other pending change. It must revoke the operation on any unaccounted input. The supplied program still checks scope, ownership and current contents. After refresh, `observedTransition` on the committed inputs describes semantic impact separately from whether the watched membership stayed the same. A committed lease alone never establishes diagnostic acceptance. Without this evidence the server reconciles the program independently.
 
 For newly created files, also pass their paths in `verifyRoots`. If an expected path is missing from a configured program, the server client parses its configuration once per candidate to check for new root matches. A match blocks publication until the canonical program contains the expected text.
 

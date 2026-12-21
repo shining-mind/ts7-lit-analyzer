@@ -4,6 +4,7 @@ import {ProjectRuntime} from './project-runtime.js';
 import type {HostProjectAssociation, ProjectRouter} from './project-router.js';
 
 export interface ProjectAssociationRegistryOptions {
+  serverBacked?: boolean;
   router: ProjectRouter;
   logger: CoordinatorLogger;
   isDisposed(): boolean;
@@ -23,6 +24,8 @@ export class ProjectAssociationRegistry {
   readonly runtimes = new Map<string, ProjectRuntime>();
   activeProjectKey: string | undefined;
 
+  private readonly serverBacked: boolean;
+  private readonly reservations = new WeakSet<ProjectRuntime>();
   private readonly routing = new Map<string, Promise<void>>();
   private readonly router: ProjectRouter;
   private readonly logger: CoordinatorLogger;
@@ -33,6 +36,7 @@ export class ProjectAssociationRegistry {
   private readonly isDocumentOpen: (document: TrackedDocument) => boolean;
 
   constructor(options: ProjectAssociationRegistryOptions) {
+    this.serverBacked = !!options.serverBacked;
     this.router = options.router;
     this.logger = options.logger;
     this.isDisposed = options.isDisposed;
@@ -58,18 +62,53 @@ export class ProjectAssociationRegistry {
     await pending;
   }
 
+  // A routed but deferred server document has no session. Reserve a
+  // slot before the first await and hold it through asynchronous creation.
+  private occupies(runtime: ProjectRuntime, incoming: ProjectRuntime): boolean {
+    return (
+      runtime.resident &&
+      (!this.serverBacked ||
+        runtime === incoming ||
+        !!runtime.serverProject ||
+        this.reservations.has(runtime))
+    );
+  }
+
+  needsEviction(incoming: ProjectRuntime): boolean {
+    let count = 0;
+    for (const runtime of this.runtimes.values()) {
+      if (
+        this.occupies(runtime, incoming) &&
+        ++count > this.maxResidentProjects()
+      )
+        return true;
+    }
+    return false;
+  }
+
+  async admit(
+    runtime: ProjectRuntime,
+    operation: () => Promise<void>
+  ): Promise<void> {
+    this.reservations.add(runtime);
+    try {
+      await operation();
+    } finally {
+      this.reservations.delete(runtime);
+    }
+  }
+
   /** Marks a runtime active and immediately cancels its LRU eviction candidate. */
   activate(runtime: ProjectRuntime): void {
     this.activeProjectKey = runtime.association.key;
     runtime.lastUsed = Date.now();
     runtime.resident = true;
-    const residentCount = this.runtimes
-      .values()
-      .reduce((count, candidate) => count + (candidate.resident ? 1 : 0), 0);
-    const candidate =
-      residentCount > this.maxResidentProjects()
-        ? this.evictionCandidate(runtime)
-        : undefined;
+    // Keep focus while waiting for a save. An empty deferred project
+    // needs no slot and must not interrupt a project that still has one.
+    if (this.serverBacked && runtime.deferred) return;
+    const candidate = this.needsEviction(runtime)
+      ? this.evictionCandidate(runtime)
+      : undefined;
 
     if (candidate) {
       this.invalidate?.(candidate);
@@ -87,7 +126,7 @@ export class ProjectAssociationRegistry {
   async makeResident(runtime: ProjectRuntime): Promise<void> {
     const residents = this.runtimes
       .values()
-      .filter((candidate) => candidate.resident)
+      .filter((candidate) => this.occupies(candidate, runtime))
       .toArray();
     for (
       let count = residents.length;
@@ -138,7 +177,7 @@ export class ProjectAssociationRegistry {
       .values()
       .filter(
         (candidate) =>
-          candidate.resident &&
+          this.occupies(candidate, runtime) &&
           candidate !== runtime &&
           candidate.association.key !== this.activeProjectKey
       )

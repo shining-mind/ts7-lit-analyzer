@@ -24,6 +24,7 @@ const extra = new Map([
   ['cli-compare', () => compareCli(runs)],
   ['memory', coreMemory],
   ['editor', () => editorBenchmark(runs, metadata.repeats)],
+  ['editor-typing', () => editorBenchmark(runs, 10, 'typing')],
   ['editor-discovery', () => editorBenchmark(runs, 1, 'discovery')],
 ]);
 const supported = [...scenarios, ...extra.keys()];

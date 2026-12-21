@@ -1,4 +1,5 @@
 import type {SourceRange} from '../contracts.js';
+import {encodeValue, type MarkupPosition} from './markup-position.js';
 import type {CssTemplateDocument} from './css-document.js';
 import {
   type LitElementRecord,
@@ -7,7 +8,7 @@ import {
   visitElements,
 } from './lit-document.js';
 import {matchedNames} from './static-names.js';
-import {virtualCharacterIndex} from './source-map.js';
+import {mapVirtualPosition, virtualCharacterIndex} from './source-map.js';
 import {parseFragment} from 'parse5';
 
 export interface TemplateEdit {
@@ -176,14 +177,132 @@ function preservesHtmlRegions(
   );
 }
 
+// When a value is missing the parser can consume the *next* attribute
+// as its value, producing errors if that attribute also has an equals sign.
+// Prove one repair on a private copy. This does not authorize general edits.
+async function canSupplyQuotes(
+  position: MarkupPosition,
+  source: string,
+  isBareSibling: (name: string) => Promise<boolean>
+) {
+  const {document, start, end, quote, startTagStart, tagName, name, range} =
+    position;
+  const {virtualText: text, mappings, issues} = document;
+  const delimiter = quote ?? '=';
+  const repair = quote ?? '""';
+  const shift = start + repair.length - end;
+  if (
+    text[start - 1] !== delimiter ||
+    source[range.start - 1] !== delimiter ||
+    issues.some((i) => i.code !== 'html-parse-error')
+  )
+    return false;
+  const suffix = text.slice(end);
+  const next = end + (/^[\t\n\f\r ]*/.exec(suffix)?.[0].length ?? 0);
+  const rawNext = mapVirtualPosition(mappings, next)?.sourcePosition;
+  if (
+    rawNext === undefined ||
+    !/^[\t\n\f\r ]*$/.test(source.slice(range.end, rawNext))
+  )
+    return false;
+  const tagEnd = /^\/?>/.test(text.slice(next));
+  if (!tagEnd && next === end) return false;
+
+  let valid = true;
+  let matched = false;
+  let bare: string | undefined;
+  const preview = parseFragment(text.slice(0, start) + repair + suffix, {
+    sourceCodeLocationInfo: true,
+    onParseError() {
+      valid = false;
+    },
+  });
+  visitElements(preview, (element) => {
+    const location = element.sourceCodeLocation;
+    if (
+      location?.startTag?.startOffset !== startTagStart ||
+      element.tagName !== tagName
+    )
+      return;
+    const attr = location.attrs?.[name.toLowerCase()];
+    matched =
+      attr?.endOffset === start + repair.length &&
+      element.attrs.some(
+        (item) => item.name === name.toLowerCase() && item.value === ''
+      );
+    if (!matched || tagEnd) return;
+    const neighbor = Object.values(location.attrs ?? {}).find(
+      (item) => item.startOffset === next + shift
+    );
+    if (!neighbor) {
+      valid = false;
+      return;
+    }
+    const token = text.slice(next, neighbor.endOffset - shift);
+    if (!token.includes('=')) bare = token;
+  });
+  if (!valid || !matched) return false;
+  // A bare word can also be the old value. Only a distinct known
+  // attribute starting on another line can be treated as a sibling.
+  return (
+    bare === undefined ||
+    (/[\r\n]/.test(text.slice(start, next)) && isBareSibling(bare))
+  );
+}
+
+/** Prepare the projection once for all choices at this cursor. */
+export async function valueInserter(
+  position: MarkupPosition,
+  source: string,
+  isBareSibling: (name: string) => Promise<boolean>
+) {
+  const {document, start, end, quote, range} = position;
+  const missing = position.missingClosingQuote || (!quote && start === end);
+  if (
+    missing
+      ? !(await canSupplyQuotes(position, source, isBareSibling))
+      : document.issues.length
+  )
+    return;
+  return (value: string) => {
+    const encoded = encodeValue(value, missing || !!quote);
+    if (encoded === undefined) return;
+    const newText = !missing
+      ? encoded
+      : quote
+        ? encoded + quote
+        : '"' + encoded + '"';
+    const result = projectExactEdits(
+      document,
+      [{range: {start, end}, newText}],
+      source
+    );
+    if (
+      result.ok &&
+      result.edits[0]?.range.start === range.start &&
+      result.edits[0]?.range.end === range.end
+    )
+      return newText;
+    return;
+  };
+}
+
 export function projectTemplateEdits(
+  document: EditableDocument,
+  input: readonly TemplateEdit[],
+  source: string
+): EditProjection {
+  if (document.issues.length) return {ok: false, reason: 'uncertain'};
+  return projectExactEdits(document, input, source);
+}
+
+function projectExactEdits(
   document: EditableDocument,
   input: readonly TemplateEdit[],
   source: string
 ): EditProjection {
   const {virtualText, templateRange} = document;
   if (
-    document.issues.length ||
     source[templateRange.end - 1] !== '`' ||
     ('hasStaticValueUncertainty' in document &&
       document.hasStaticValueUncertainty)

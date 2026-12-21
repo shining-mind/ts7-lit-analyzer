@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {basename, join, dirname} from 'node:path';
-import {readFile, writeFile, rename, symlink, rm} from 'node:fs/promises';
+import {readFile, writeFile, symlink, rm} from 'node:fs/promises';
 import * as vscode from 'vscode';
 import {
   findings,
@@ -45,7 +45,7 @@ export async function run() {
   }
   const inputs = runtime.serverProject
     .inputs()
-    .sources.filter((p) => /\/(library|metadata-kit)\//.test(p))
+    .sources.filter((p) => /\/(library|metadata-kit|base-kit)\//.test(p))
     .map((file) => basename(file))
     .sort();
   console.log('Dependency inputs', JSON.stringify(inputs));
@@ -133,13 +133,33 @@ export async function run() {
   }
 
   if (matrix) {
-    const baseFile = join(dirname(doc.fileName), '../library/dist/base.js');
+    const baseFile = join(
+      dirname(doc.fileName),
+      linked
+        ? '../library/dist/base.js'
+        : '../node_modules/@demo/base-kit/dist/base.js'
+    );
     const original = await readFile(baseFile, 'utf8');
     const targets = runtime.serverProject.inputs().metadataFiles;
     assert.ok(targets.some((p) => p.endsWith('/dist/base.js')));
     const old = source.indexOf('appearance=') + 1;
     const fresh = source.indexOf('variant-name=') + 1;
     const selection = source.lastIndexOf(' ></x-direct>') + 1;
+    const choices = async () => {
+      const values = await execute(
+        'CompletionItem',
+        source.indexOf('"compact"') + 1
+      );
+      return values.items
+        .filter(
+          (item) =>
+            item.kind === vscode.CompletionItemKind.EnumMember &&
+            typeof item.insertText === 'string'
+        )
+        .map((item) => item.label)
+        .sort();
+    };
+    assert.deepEqual(await choices(), ['compact', 'wide']);
     const query = async (label, content, expected) => {
       const prior = runtime.serverProject.current();
       if (typeof content === 'function') await content();
@@ -233,29 +253,27 @@ export async function run() {
         ''
       );
     } else {
-      await query('unverified output', 'export class Base {}', '');
-      const dist = dirname(baseFile);
-      const entryPoints = ['cards.js', 'index.js'].map((file) =>
-        join(dist, file)
-      );
-      await query(
-        'declaration-only CEM',
-        async () => {
-          for (const entry of entryPoints)
-            await rename(entry, entry + '.saved');
-        },
-        'appearance'
-      );
+      await query('unverified output', 'export class Base {}', 'appearance');
       const [hover] = (await inspect(old)).hover;
       assert.match(hover, /Property .variant/);
       assert.doesNotMatch(hover, /appearance:/);
+      assert.deepEqual(await choices(), []);
       await query(
-        'denied implementation',
+        'disabled mapping',
+        original.replace("attribute: 'appearance'", 'attribute: false'),
+        ''
+      );
+      await query('declaration-only CEM', () => rm(baseFile), 'appearance');
+      await query(
+        'malformed implementation',
+        'export class Base {',
+        'appearance'
+      );
+      await query(
+        'escaping implementation',
         async () => {
           await rm(baseFile);
           await symlink(doc.fileName, baseFile);
-          for (const entry of entryPoints)
-            await rename(entry + '.saved', entry);
         },
         ''
       );

@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 
-import {DocumentTracker, type TrackedDocument} from '../host/documents.js';
-import {EditorAnalysisCoordinator} from '../host/coordinator.js';
+import {
+  DocumentTracker,
+  editorFile,
+  type TrackedDocument,
+} from '../host/documents.js';
+import {
+  EditorAnalysisCoordinator,
+  type CoordinatorLogger,
+} from '../host/coordinator.js';
 import {LitProviders} from '../host/providers.js';
+import {FeatureStartup} from '../host/feature-startup.js';
 import {candidate, project} from './server-project.js';
 import {SpawnedProjectRouter} from './spawned-project-router.js';
 
@@ -68,7 +76,370 @@ function lifecycleTracker(events: string[]): DocumentTracker {
   });
 }
 
+async function startupFixture(
+  trigger: 'onType' | 'onSave' = 'onType',
+  debounceMs = 100,
+  logger?: CoordinatorLogger
+) {
+  await closeEditor();
+  const uri = fixtureUri('inferred', 'startup.ts');
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc, {preview: false});
+  const route = Promise.withResolvers<void>();
+  const acquire = Promise.withResolvers<void>();
+  const counts = {routes: 0, projects: 0, publications: 0};
+  const coordinator = new EditorAnalysisCoordinator({
+    ...(logger && {logger}),
+    settings: {
+      trigger,
+      debounceMs,
+      maxWaitMs: Math.max(debounceMs, 500),
+      collectTiming: false,
+      maxResidentProjects: 1,
+    },
+    router: {
+      async associate() {
+        counts.routes++;
+        await route.promise;
+        return {
+          key: project.id,
+          kind: 'configured',
+          project,
+          currentDirectory: project.currentDirectory,
+        };
+      },
+    },
+    server: {
+      current: () => true,
+      disconnected: () => assert.fail('unexpected disconnect'),
+      connection: {
+        disconnected: new AbortController().signal,
+        async defaultProject() {
+          return project;
+        },
+        async openProject() {
+          counts.projects++;
+          await acquire.promise;
+          return candidate(
+            new Map(
+              vscode.workspace.textDocuments.map((d) => [
+                d.fileName,
+                d.getText(),
+              ])
+            )
+          );
+        },
+        async refreshProject() {
+          assert.fail('duplicate startup run');
+        },
+        async dispose() {},
+      },
+      output: {
+        clear() {},
+        publish() {
+          counts.publications++;
+          return {status: 'accepted'};
+        },
+      },
+    },
+  });
+  let active: EditorAnalysisCoordinator | undefined;
+  const startup = new FeatureStartup(() => active);
+  const requester = new vscode.CancellationTokenSource();
+  const offset = doc.getText().indexOf('counter');
+  assert.ok(offset > 0);
+  startup.connecting();
+  return {
+    doc,
+    counts,
+    coordinator,
+    startup,
+    route,
+    acquire,
+    first: (at = offset, token = requester.token) =>
+      startup.owner(doc, at, token),
+    connect() {
+      active = coordinator;
+      startup.ready();
+    },
+    async dispose() {
+      startup.dispose();
+      route.resolve();
+      acquire.resolve();
+      await coordinator.dispose();
+      requester.dispose();
+      await closeEditor();
+    },
+  };
+}
+
 suite('Editor document tracking and routing', () => {
+  test('first requests wait for the same connection and document route without reviving stale work', async () => {
+    const fixture = await startupFixture();
+    const {coordinator, doc, counts, startup, first} = fixture;
+    const cancelled = new vscode.CancellationTokenSource();
+    try {
+      assert.equal(first(1), undefined);
+      assert.equal(first(doc.getText().length), undefined);
+      const old = first();
+      startup.connecting();
+      assert.equal(await old, undefined);
+      const one = first();
+      const two = first(undefined, cancelled.token);
+      assert.ok(one instanceof Promise);
+      fixture.connect();
+      const beforeTracking = first();
+      assert.ok(beforeTracking instanceof Promise);
+      coordinator.initialize();
+      const three = first();
+      assert.ok(three instanceof Promise);
+      assert.equal(counts.routes, 1);
+      cancelled.cancel();
+      assert.equal(await two, undefined);
+      let answered = false;
+      void one.then(() => {
+        answered = true;
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(!answered);
+      fixture.route.resolve();
+      fixture.acquire.resolve();
+      for (const result of [one, beforeTracking, three])
+        assert.equal(await result, coordinator);
+      await coordinator.idle();
+      assert.equal(first(), coordinator);
+      // The first association and the pre-acquisition ownership check.
+      assert.deepEqual(counts, {routes: 2, projects: 1, publications: 1});
+      assert.ok(coordinator.snapshot().runtimes[0]?.acceptedRevision);
+    } finally {
+      cancelled.dispose();
+      await fixture.dispose();
+    }
+  });
+
+  test('traces startup waiting once and keeps cancelled requests separate from the shared analysis', async () => {
+    const entries: {
+      event: string;
+      fields: Readonly<Record<string, unknown>>;
+    }[] = [];
+    const logger = {
+      debugEnabled: true,
+      debugSession: Symbol(),
+      normal() {},
+      verbose() {},
+      error() {},
+      debug(event: string, fields: Readonly<Record<string, unknown>> = {}) {
+        entries.push({event, fields});
+      },
+    };
+    const fixture = await startupFixture('onType', 100, logger);
+    const {coordinator, doc, counts} = fixture;
+    let active: EditorAnalysisCoordinator | undefined;
+    const providers = new LitProviders(() => active, logger);
+    const token = new vscode.CancellationTokenSource();
+    const cancelled = new vscode.CancellationTokenSource();
+    const position = doc.positionAt(doc.getText().indexOf('counter'));
+    const hover = (source = token) =>
+      providers.hover.provideHover(doc, position, source.token);
+    const observations = () =>
+      entries.filter((e) => e.event === 'work.feature').map((e) => e.fields);
+    try {
+      providers.startup.connecting();
+      const abandoned = hover();
+      logger.debugSession = Symbol();
+      const early = hover();
+      const joining = new vscode.CancellationTokenSource();
+      const waiting = hover(joining);
+      const stopped = hover(cancelled);
+      cancelled.cancel();
+      await stopped;
+      assert.deepEqual(
+        observations().map((f) => f.outcome),
+        ['cancelled']
+      );
+      active = coordinator;
+      coordinator.initialize();
+      providers.startup.ready();
+      fixture.route.resolve();
+      await waitFor(() => counts.projects === 1, 'first acquisition');
+      joining.cancel();
+      await waiting;
+      joining.dispose();
+      const other = new vscode.CancellationTokenSource();
+      const tracked = hover(other);
+      other.cancel();
+      await tracked;
+      other.dispose();
+      await hover(cancelled);
+      await providers.hover.provideHover(doc, doc.positionAt(1), token.token);
+      fixture.acquire.resolve();
+      await Promise.all([abandoned, early]);
+      assert.equal(counts.publications, 1);
+      const visits = observations();
+      assert.deepEqual(
+        visits.map((v) => v.outcome),
+        [
+          'cancelled',
+          'cancelled',
+          'cancelled',
+          'cancelled',
+          'skipped',
+          'skipped',
+        ]
+      );
+      const report = visits.at(-1)!;
+      for (const field of ['project', 'run', 'revision']) {
+        assert.equal(visits[0]?.[field], undefined);
+        for (const row of visits.slice(1))
+          assert.equal(row[field], report[field]);
+      }
+      // An untagged literal is ruled out by the first template analysis.
+      assert.equal(report.outcome, 'skipped');
+      assert.equal(report.kind, 'hover');
+      assert.ok(report.run);
+      assert.equal(
+        report.run,
+        entries.find((e) => e.event === 'work.analysis')?.fields.id
+      );
+      assert.ok(typeof report.startupMs === 'number' && report.startupMs > 0);
+      assert.ok(
+        typeof report.responseMs === 'number' &&
+          report.responseMs >= report.startupMs
+      );
+      assert.ok(!JSON.stringify(visits).includes('<x-counter'));
+      await hover();
+      assert.equal(observations().length, 7);
+      assert.equal(observations().at(-1)?.startupMs, undefined);
+    } finally {
+      token.dispose();
+      cancelled.dispose();
+      providers.dispose();
+      await fixture.dispose();
+    }
+  });
+
+  test('a second visible file can supersede the first acquisition without losing the first request', async () => {
+    const fixture = await startupFixture();
+    const {coordinator, counts, first, doc} = fixture;
+    try {
+      const answer = first();
+      assert.ok(answer instanceof Promise);
+      let answered = false;
+      void answer.then(() => {
+        answered = true;
+      });
+      coordinator.initialize();
+      fixture.connect();
+      fixture.route.resolve();
+      await waitFor(() => counts.projects === 1, 'first acquisition');
+      const sibling = await vscode.workspace.openTextDocument(
+        fixtureUri('inferred', 'index.ts')
+      );
+      await vscode.window.showTextDocument(sibling, {
+        preview: false,
+        viewColumn: vscode.ViewColumn.Two,
+      });
+      await waitFor(
+        () => coordinator.snapshot().runtimes[0]?.openFiles.length === 2,
+        'second association'
+      );
+      assert.ok(!answered);
+      fixture.acquire.resolve();
+      assert.equal(await answer, coordinator);
+      assert.ok(coordinator.featureGuard(doc.uri)());
+      await coordinator.idle();
+      assert.equal(counts.projects, 2);
+      assert.equal(counts.publications, 1);
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
+  test('a request after an edit promotes its first onType publication and respects nested literals', async () => {
+    const fixture = await startupFixture('onType', 10000);
+    const {coordinator, counts, first, doc} = fixture;
+    const event = () => first(doc.getText().indexOf('@hide') + 1);
+    try {
+      const prior = event();
+      assert.ok(prior instanceof Promise);
+      const afterTag = first(doc.getText().indexOf('@ready') + 1);
+      assert.ok(afterTag instanceof Promise);
+      assert.equal(first(doc.getText().indexOf('=> name') + 4), undefined);
+      assert.equal(first(doc.getText().lastIndexOf('.length') + 2), undefined);
+      assert.equal(
+        first(doc.getText().indexOf('value}></x-counter>') + 2),
+        undefined
+      );
+      coordinator.initialize();
+      fixture.connect();
+      fixture.route.resolve();
+      await waitFor(() => counts.projects === 1, 'first acquisition');
+      const editor = vscode.window.visibleTextEditors.find(
+        (e) => e.document === doc
+      )!;
+      assert.ok(
+        await editor.edit((edit) => edit.insert(doc.positionAt(0), ' '))
+      );
+      assert.equal(await prior, undefined);
+      assert.equal(await afterTag, undefined);
+      const project = coordinator.initialOwner(doc.uri)!;
+      assert.equal(first(doc.getText().lastIndexOf('.length') + 2), undefined);
+      assert.equal(project.pending?.due, false);
+      const cancel = new vscode.CancellationTokenSource();
+      cancel.cancel();
+      first(undefined, cancel.token);
+      cancel.dispose();
+      assert.equal(project.pending?.due, false);
+      const answer = event();
+      assert.equal(project.pending?.due, true);
+      fixture.acquire.resolve();
+      assert.equal(await answer, coordinator);
+      assert.ok(coordinator.featureGuard(doc.uri)());
+      assert.equal(counts.publications, 1);
+    } finally {
+      if (doc.isDirty)
+        await vscode.commands.executeCommand('workbench.action.files.revert');
+      await fixture.dispose();
+    }
+  });
+
+  for (const reason of ['close', 'disconnect', 'edit'] as const) {
+    test(
+      'releases the first provider on ' + reason + ' during acquisition',
+      async () => {
+        const fixture = await startupFixture('onSave');
+        const {coordinator, counts, first, startup, doc} = fixture;
+        try {
+          coordinator.initialize();
+          fixture.connect();
+          fixture.route.resolve();
+          await waitFor(() => counts.projects === 1, 'acquisition');
+          const answer = first();
+          assert.ok(answer instanceof Promise);
+          if (reason === 'close') await closeEditor();
+          else if (reason === 'disconnect') startup.reset();
+          else {
+            const editor = vscode.window.visibleTextEditors.find(
+              (e) => e.document === doc
+            )!;
+            assert.ok(
+              await editor.edit((edit) => edit.insert(doc.positionAt(0), ' '))
+            );
+            assert.equal(first(), coordinator);
+          }
+          assert.equal(await answer, undefined);
+          assert.equal(counts.publications, 0);
+        } finally {
+          if (doc.isDirty)
+            await vscode.commands.executeCommand(
+              'workbench.action.files.revert'
+            );
+          await fixture.dispose();
+        }
+      }
+    );
+  }
+
   test('tracks open, dirty, save, and close with URI versions', async () => {
     const uri = fixtureUri('app', 'index.ts');
     const original = Buffer.from(
@@ -186,8 +557,8 @@ suite('Editor document tracking and routing', () => {
           },
           output: {
             clear: (uris) => output.clear(uris),
-            publish(results, versions) {
-              const result = output.publish(results, versions);
+            publish(...args) {
+              const result = output.publish(...args);
               attempts.push(result.status);
               return result;
             },
@@ -237,6 +608,7 @@ suite('Editor document tracking and routing', () => {
     const otherBackgroundUri = fixtureUri('inferred', 'index.ts');
     const visibleUri = fixtureUri('second', 'index.ts');
     await vscode.workspace.openTextDocument(backgroundUri);
+    assert.equal(editorFile(), '');
     await vscode.window.showTextDocument(
       await vscode.workspace.openTextDocument(visibleUri),
       {preview: false}
@@ -250,6 +622,7 @@ suite('Editor document tracking and routing', () => {
         'visible document initialization'
       );
       assert.equal(tracker.get(backgroundUri), undefined);
+      assert.equal(editorFile(), visibleUri.fsPath);
       assert.deepEqual(
         tracker.documents().map((document) => document.uri),
         [visibleUri.toString(true)]

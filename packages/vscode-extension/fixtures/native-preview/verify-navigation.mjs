@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {readFile, rm, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import * as vscode from 'vscode';
-import {change, findings, until} from './providers.mjs';
+import {completionLabel, change, findings, until} from './providers.mjs';
 
 export async function verifyNavigation(host, runtime, doc, root) {
   const pkg = join(root, 'library');
@@ -127,6 +127,95 @@ export async function verifyNavigation(host, runtime, doc, root) {
     assert.ok(!project().inputs().sources.includes(source));
   }
 
+  async function bundled(available) {
+    for (const [prefix, span, expected, excluded] of [
+      ['x-direct tr>', 'tr', ['trigger'], []],
+      ['x-direct arr>', 'arr', ['arrow'], []],
+      ['x-direct trigger=', 'trigger', ['trigger'], ['modeless', 'arrow']],
+      ['manual" arrow ', 'arrow', ['arrow'], ['trigger', 'modeless']],
+      ['x-direct ?>', '', ['arrow', 'modeless'], ['trigger']],
+      ['?arrow=${true} ?m>', 'm', ['modeless'], ['arrow']],
+      ['arrow ?>', '', ['modeless'], ['arrow']],
+    ]) {
+      const match = markup.indexOf(prefix);
+      assert.ok(match >= 0);
+      const offset = match + prefix.length - 1;
+      const list = await execute('CompletionItem', offset);
+      for (const name of expected) {
+        const items = list.items.filter(
+          (item) => completionLabel(item) === name
+        );
+        assert.equal(items.length, available ? 1 : 0, prefix + ' ' + name);
+        if (available) {
+          const range = items[0].range;
+          assert.equal(doc.getText(range.replacing ?? range), span);
+        }
+      }
+      for (const name of excluded) {
+        assert.ok(
+          !list.items.some((item) => completionLabel(item) === name),
+          prefix + ' ' + name
+        );
+      }
+    }
+
+    const names = (
+      await execute(
+        'CompletionItem',
+        markup.indexOf('x-direct @>') + 'x-direct @'.length
+      )
+    ).items;
+    const rank = (name) =>
+      names.find((item) => completionLabel(item) === name)?.sortText;
+    for (const name of ['reset', 'show', 'position-updated']) {
+      assert.ok(rank(name) < rank('abort'), name);
+    }
+    const slots = await execute(
+      'CompletionItem',
+      markup.indexOf('slot="he') + 'slot="he'.length
+    );
+    assert.ok(slots.items.some((item) => item.label === 'heading'));
+    await check(
+      markup.indexOf('reset='),
+      'reset',
+      source,
+      'reset',
+      /^@fires \{CustomEvent<void>\} reset - Reset event\.\n \* $/
+    );
+    const arrow = markup.indexOf('?arrow=') + 1;
+    if (available) {
+      await check(arrow, 'arrow', source, 'arrow', /^@property.*arrow/);
+    } else {
+      await check(arrow, 'arrow');
+    }
+  }
+
+  await bundled(true);
+  const helper = join(pkg, 'helpers/decorate.js');
+  const implementation = await readFile(helper, 'utf8');
+  for (const restored of [false, true]) {
+    const prior = project().current();
+    await writeFile(
+      helper,
+      restored
+        ? implementation
+        : implementation.replace('return c > 3', 'return c > 4')
+    );
+    await until('helper availability ' + restored, async () => {
+      await host.orchestration.idle();
+      const current = project()?.current();
+      return (
+        current &&
+        current !== prior &&
+        current
+          .byTagName('x-direct')
+          ?.declaration.attributes?.some((a) => a.name === 'arrow') === restored
+      );
+    });
+    await bundled(restored);
+    await check(property, 'variant', source, 'variant', /^@property/);
+  }
+
   const before = cli();
   const view = project().current();
   for (const [tag, name, path] of [
@@ -180,13 +269,6 @@ export async function verifyNavigation(host, runtime, doc, root) {
     source,
     'count',
     /^get count\(\){return 1;}$/
-  );
-  await check(
-    markup.indexOf('reset='),
-    'reset',
-    declaration,
-    'reset',
-    /^@fires .*reset/
   );
   await bindings('appearance');
 

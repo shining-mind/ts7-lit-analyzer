@@ -335,7 +335,7 @@ Rules SHALL distinguish a confirmed binding, proven absence and incomplete evide
 
 - **WHEN** a valid manifest is the only evidence for the alias and resolution proves no implementation is installed
 - **THEN** the rule recognizes the alias and reports only any required conversion check that lacks evidence
-- **AND** if the implementation instead resolves but cannot establish the mapping, the name check is incomplete without an unknown-attribute or incompatible-value diagnostic
+- **AND** if the implementation instead resolves but cannot establish the mapping, the independently verified manifest name is still recognized, with the same conversion constraints and no speculative diagnostic
 - **AND** a verified rename or explicit disabling alone causes no incomplete check for the displaced name under complete coverage
 
 ### Requirement: Session-local HTML vocabulary

@@ -1,21 +1,21 @@
+import {readProgramSource} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {isDeepStrictEqual} from 'node:util';
 import type {API, Project} from 'typescript/async';
 import type {DiscoveryResult} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import {ServerSynchronizationError, type ServerProjectInputs} from './types.js';
 
-function addContributors(files: Set<string>, result: DiscoveryResult) {
-  for (const record of result.components) {
-    files.add(record.declarationEvidence.fileName);
-    for (const member of record.members) files.add(member.declaration.fileName);
-    for (const entry of record.registrations) files.add(entry.fileName);
-    for (const entry of record.memberConfigurations ?? [])
-      files.add(entry.fileName);
-    for (const entry of record.eventDispatches ?? []) files.add(entry.fileName);
-    for (const entry of record.documentationEvidence ?? [])
-      files.add(entry.fileName);
-    for (const entry of record.consumerProvenance ?? [])
-      files.add(entry.module);
+import {configSource} from './profile.js';
+import {projectRoots} from './project.js';
+
+const pathIndexes = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+function includes(paths: readonly string[], file: string) {
+  let index = pathIndexes.get(paths);
+  if (!index) {
+    index = new Set(paths);
+    pathIndexes.set(paths, index);
   }
+  return index.has(file);
 }
 
 // A glob can lose a tracked root without a change to the project's selection.
@@ -43,46 +43,54 @@ export function createSourceValidator(
   rootCheck?: {files: ReadonlySet<string>; client: API<true>}
 ) {
   const required = new Set(scope);
-  const sourceFor = (file: string) =>
-    file === inputs.configFileName || inputs.extendedConfigs.includes(file)
-      ? project.program.getConfigSourceFile(file)
-      : project.program.getSourceFile(file);
-  let roots: Set<string> | undefined;
+  const sourceFor = (file: string) => {
+    if (
+      file === inputs.configFileName ||
+      inputs.extendedConfigs.includes(file)
+    ) {
+      return configSource(project, file);
+    }
+    return readProgramSource(project.program, file);
+  };
+  const missing = new Set<string>();
   let configuredRoots: Set<string> | undefined;
 
   function requiredRoot(file: string): boolean {
-    if (!roots) {
-      roots = new Set(project.parsedCommandLine.fileNames);
-      if (previous && project.configFileName) {
-        const old = rootSelection(previous);
-        const current = rootSelection(project);
-        if (!old || !current || isDeepStrictEqual(old, current)) {
-          for (const name of previous.parsedCommandLine.fileNames)
-            roots.add(name);
-        }
-      }
-    }
-    return roots.has(file);
+    if (includes(inputs.roots, file)) return true;
+    if (!previous || !project.configFileName) return false;
+    const prior = projectRoots(previous);
+    if (prior === inputs.roots || !includes(prior, file)) return false;
+    const old = rootSelection(previous);
+    const current = rootSelection(project);
+    return !old || !current || isDeepStrictEqual(old, current);
   }
 
   return async (
     result?: DiscoveryResult,
     requiresSource?: (fileName: string) => boolean
   ): Promise<void> => {
+    // Preflight and discovery share an immutable program. Revisit only
+    // missing expectations. Discovery can make an absent source mandatory.
+    if (result) {
+      for (const file of missing) {
+        assertCurrent();
+        if (
+          result.metadataFiles &&
+          includes(result.metadataFiles, file) &&
+          !includes(inputs.sources, file)
+        )
+          continue;
+        if (requiresSource?.(file)) throw new ServerSynchronizationError(file);
+      }
+      return;
+    }
     for (const file of absent) {
       assertCurrent();
       if (expected.has(file) || (await sourceFor(file)))
         throw new ServerSynchronizationError();
     }
-    if (!expected.size) return;
-    if (result) addContributors(required, result);
     for (const [file, text] of expected) {
       assertCurrent();
-      if (
-        result?.metadataFiles?.includes(file) &&
-        !inputs.sources.includes(file)
-      )
-        continue;
       const source = await sourceFor(file);
       if (source) {
         if (
@@ -90,14 +98,12 @@ export function createSourceValidator(
         ) {
           throw new ServerSynchronizationError(file);
         }
-        required.add(file);
-      } else if (
-        required.has(file) ||
-        requiresSource?.(file) ||
-        requiredRoot(file)
-      ) {
+        continue;
+      }
+      if (required.has(file) || requiredRoot(file))
         throw new ServerSynchronizationError(file);
-      } else if (project.configFileName && rootCheck?.files.has(file)) {
+      missing.add(file);
+      if (project.configFileName && rootCheck?.files.has(file)) {
         // A new glob match can be missing from both the program and its
         // cached roots. A fresh parse can veto the snapshot. Only the
         // canonical program can supply the source for analysis.

@@ -1,3 +1,6 @@
+import {SourceOwners} from './source-owners.js';
+import {readProgramSource, countWork} from '../work.js';
+import {Relocation} from './relocation.js';
 import {isDeepStrictEqual} from 'node:util';
 
 import type {Program} from 'typescript/async';
@@ -5,6 +8,7 @@ import {isClassDeclaration, isClassExpression} from 'typescript/ast';
 
 import {mapInBatches} from '../batches.js';
 import type {ModuleGraph} from '../graph/module-graph.js';
+import type {TemplateEdit} from '../templates/method-edit.js';
 import type {DeclarationEvidence, RegistrationEvidence} from '../contracts.js';
 import {collectClassDocumentation} from '../discovery/jsdoc.js';
 import {findEvidenceNode} from '../discovery/metadata.js';
@@ -27,12 +31,19 @@ export interface RegistrationIndexEntry {
   description?: string;
 }
 
+function* evidenceFiles(entry: RegistrationIndexEntry) {
+  yield entry.declaration.fileName;
+  for (const item of entry.registrations) yield item.fileName;
+  for (const item of entry.evidence) yield item.fileName;
+}
+
 /**
  * Project-wide syntactic registration facts without member types. Enrichment
  * and the full metadata merge remain the correctness authority for semantics.
  */
 export class RegistrationIndex {
-  private readonly entries = new Map<string, RegistrationIndexEntry>();
+  private sources = new SourceOwners();
+  private entries = new Map<string, RegistrationIndexEntry>();
 
   get size(): number {
     return this.entries.size;
@@ -77,8 +88,8 @@ export class RegistrationIndex {
     if (changedFiles.some((file) => !indexed.has(file))) return false;
 
     const updates = await mapInBatches(changedFiles, 32, async (file) => {
-      const old = await before.program.getSourceFile(file);
-      const current = await after.program.getSourceFile(file);
+      const old = await readProgramSource(before.program, file);
+      const current = await readProgramSource(after.program, file);
       if (old?.fileName !== file || current?.fileName !== file)
         return undefined;
       const edits = registrationRenames(old, current);
@@ -91,6 +102,7 @@ export class RegistrationIndex {
     }
 
     this.entries.clear();
+    this.sources = previous.sources.fork();
     for (const entry of previous.values()) {
       const {declaration} = entry;
       if (!entry.registrations.some((item) => files.has(item.fileName))) {
@@ -120,13 +132,93 @@ export class RegistrationIndex {
     return true;
   }
 
+  replace(
+    selected: ReadonlySet<string>,
+    patch: RegistrationIndex,
+    order: ReadonlyMap<string, number>
+  ) {
+    const next = new RegistrationIndex();
+    const priority = (entry: RegistrationIndexEntry) =>
+      entry.frameworks.includes('vanilla') ? 0 : 1;
+    const compare = (a: RegistrationIndexEntry, b: RegistrationIndexEntry) =>
+      priority(a) - priority(b) ||
+      (order.get(a.declaration.fileName) ?? Infinity) -
+        (order.get(b.declaration.fileName) ?? Infinity) ||
+      a.declaration.range.start - b.declaration.range.start;
+    const replacements = [...patch.values()];
+    next.sources = this.sources.fork();
+    for (const id of this.sources.affected(selected)) {
+      const entry = this.entries.get(id)!;
+      if (selected.has(entry.declaration.fileName))
+        next.sources.remove(id, evidenceFiles(entry));
+    }
+    for (const entry of replacements)
+      next.sources.add(entry.declaration.id, evidenceFiles(entry));
+    // An import can move an earlier registration behind another one. The
+    // declaration and its evidence remain reusable in their new order.
+    const retained = [...this.entries].filter(
+      ([, entry]) => !selected.has(entry.declaration.fileName)
+    );
+    if (
+      retained.some(
+        ([, entry], i) => i > 0 && compare(retained[i - 1][1], entry) > 0
+      )
+    )
+      retained.sort((a, b) => compare(a[1], b[1]));
+    let i = 0;
+    for (const [id, entry] of retained) {
+      while (i < replacements.length && compare(replacements[i], entry) < 0) {
+        const value = replacements[i++];
+        next.entries.set(value.declaration.id, value);
+      }
+      next.entries.set(id, entry);
+    }
+    for (; i < replacements.length; i++) {
+      const value = replacements[i];
+      next.entries.set(value.declaration.id, value);
+    }
+    return next;
+  }
+
+  /** Move neutral UTF-16 evidence without modifying the preceding view. */
+  relocate(
+    edits: ReadonlyMap<string, TemplateEdit>
+  ): RegistrationIndex | undefined {
+    if (!edits.size) return this;
+    const affected = this.sources.affected(edits.keys());
+    if (!affected.size) return this;
+    const relocation = new Relocation(edits);
+    const next = new RegistrationIndex();
+    next.sources = this.sources.fork();
+    next.entries = new Map(this.entries);
+    for (const id of affected) {
+      const entry = this.entries.get(id)!;
+      next.entries.set(id, {
+        ...entry,
+        declaration: relocation.shifted(entry.declaration),
+        registrations: entry.registrations.map(relocation.shifted),
+        evidence: entry.evidence.map(relocation.shifted),
+      });
+    }
+    return relocation.valid ? next : undefined;
+  }
+
   async refresh(context: FrameworkStrategyContext): Promise<void> {
     const fragments = await collectFrameworkMetadata(
       context,
       undefined,
       'index'
     );
+    await this.read(context, fragments);
+  }
+
+  async read(
+    context: FrameworkStrategyContext,
+    fragments: readonly import('../strategies/index.js').ComponentFrameworkFragment[]
+  ) {
+    countWork('indexFiles', context.sourceFiles.length);
     this.entries.clear();
+    this.sources = new SourceOwners();
     for (const fragment of fragments) {
       const documentation = await classDocumentation(
         context.program,
@@ -138,7 +230,7 @@ export class RegistrationIndex {
       ) {
         const tagName =
           documentation?.tagName ?? fragment.registrations[0]?.tagName;
-        this.entries.set(fragment.declaration.id, {
+        const entry: RegistrationIndexEntry = {
           declaration: fragment.declaration,
           frameworks: [...fragment.frameworks],
           registrations: [...fragment.registrations],
@@ -148,7 +240,9 @@ export class RegistrationIndex {
           ...(documentation?.description
             ? {description: documentation.description}
             : {}),
-        });
+        };
+        this.entries.set(fragment.declaration.id, entry);
+        this.sources.add(fragment.declaration.id, evidenceFiles(entry));
       }
     }
   }

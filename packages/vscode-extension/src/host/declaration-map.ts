@@ -90,7 +90,7 @@ export function decodeMap(text: string) {
     }
   }
 
-  return (
+  const locate = (
     map: string,
     declaration: string,
     line: number,
@@ -117,18 +117,29 @@ export function decodeMap(text: string) {
       return;
     return {source, line: segment[2], column: segment[3]};
   };
+  return Object.assign(locate, {
+    hasSegment: (line: number, column: number) =>
+      lines[line]?.some((segment) => segment[0] === column) ?? false,
+  });
 }
 
-export function sourceOffset(text: string, line: number, column: number) {
+export function sourceOffset(
+  text: string,
+  line: number,
+  column: number,
+  exclusiveEnd = false
+) {
   let start = 0;
   let current = 0;
   for (const match of text.matchAll(/\r\n|[\n\r]/g)) {
     if (current === line)
-      return start + column < match.index ? start + column : undefined;
+      return start + column < match.index + Number(exclusiveEnd)
+        ? start + column
+        : undefined;
     start = match.index + match[0].length;
     current++;
   }
-  return current === line && start + column < text.length
+  return current === line && start + column < text.length + Number(exclusiveEnd)
     ? start + column
     : undefined;
 }

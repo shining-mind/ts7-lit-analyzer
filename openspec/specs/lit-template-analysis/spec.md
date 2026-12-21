@@ -891,7 +891,7 @@ Core SHALL use confirmed names independently of conversion and write eligibility
 
 #### Scenario: An unverifiable CEM mapping cannot authorize an edit
 
-- **WHEN** the installed implementation cannot substantiate a CEM-only alias and no independent evidence confirms it
+- **WHEN** the manifest cannot establish a unique applicable package, module or owner for the alias and no independent evidence confirms it
 - **THEN** core withholds ordinary and toggle candidates, value choices, attribute hover and attribute definition for that alias
 - **AND** the declared property remains independently available
 
@@ -900,3 +900,153 @@ Core SHALL use confirmed names independently of conversion and write eligibility
 - **WHEN** a consumer requests ordinary completion on an empty tag for a verified implicit or enabled `readOnly`
 - **THEN** the only candidate for that field is `readonly` and its definition selects `readOnly`
 - **AND** explicit `isReadOnly` replaces that candidate with the exact configured alias, while a declaration-only field without attribute evidence contributes neither name
+
+### Requirement: Opening tag insertion positions
+
+Completion SHALL offer one candidate per applicable native and indexed custom name immediately after a bare opening delimiter in a known HTML text region.
+
+#### Scenario: An empty name before whitespace or template end
+
+- **WHEN** the caret follows `<` before a newline, indentation, a space or the closing template delimiter, at top level or inside a parent
+- **THEN** candidates include `div`, `button`, `input` and an indexed `x-card` once each with a zero-width source range at the caret
+- **AND** completing a partially typed name replaces the mapped name only and preserves both the delimiter and adjacent source
+
+#### Scenario: Ineligible regions
+
+- **WHEN** the same character occurs inside a comment, CSS, the TypeScript part of an interpolation, an ambiguous static substitution or unrelated TypeScript
+- **THEN** no opening tag items are produced and existing binding contexts retain their original semantics
+- **AND** an independently recognized nested HTML template inside an interpolation still offers opening names
+
+### Requirement: Component binding completion priority
+
+Core SHALL order applicable event, property, attribute and boolean attribute names by component origin. Own declarations precede inherited declarations, followed by platform names. Each group SHALL be alphabetical and contain only currently eligible items.
+
+#### Scenario: An opening tag mixes inherited and local APIs
+
+- **WHEN** a component declares an event, writable field and Boolean alias, and its base declares alphabetically earlier alternatives
+- **THEN** each applicable binding list places local names first, inherited names next and any standard DOM choices last
+- **AND** aliases follow their binding evidence and documented or dispatched events retain their origins even when the base shares a file with the component
+
+#### Scenario: A component redeclares a name
+
+- **WHEN** a component event is also available on a base or the platform
+- **THEN** the most specific applicable entry appears once with its component details
+- **AND** assigned bindings remain excluded, native-only names keep alphabetical order, and tag, slot and literal completions are unchanged
+
+#### Scenario: An alias is configured on a different class from its field
+
+- **WHEN** a subclass supplies a new Boolean alias for an inherited property
+- **THEN** the ordinary and Boolean alias rank as local, but the field stays inherited in both complete and completeProperties
+- **AND** an inherited binding on a locally redeclared field keeps its inherited priority when the effective mapping still comes from the base
+
+#### Scenario: Evidence occurs at multiple depths
+
+- **WHEN** an event dispatched locally has inherited documentation and a DOM namesake
+- **THEN** the single component event takes local priority without changing its documentation or definition
+
+### Requirement: Current name queries within a prepared editor batch
+
+A prepared server batch SHALL answer eligible name queries from its current markup and stable generation during checking, using the ordinary completion semantics. A response MUST NOT expose a pending result, a document, a semantic handle or an edit capability, publish a cache entry, start another batch or enrich the registry. Cancellation and supersession MUST preserve atomic batch publication.
+
+#### Scenario: Requests before and after preparation
+
+- **WHEN** a caller requests available names before a verified local batch has prepared its markup and another caller joins while its rule pass is delayed
+- **THEN** each live caller can receive the same names, metadata and replacement spans before the rule pass finishes
+- **AND** a cancelled request cannot affect another caller or change the current analysis or eligibility of edit projections
+- **AND** if the lease or generation changes, pending answers are discarded
+
+#### Scenario: A batch is superseded after name delivery
+
+- **WHEN** a prepared name has been delivered and the batch fails or a later input overtakes its rule pass
+- **THEN** pending template results and cache entries remain unpublished and future queries cannot read the failed preparation
+- **AND** the batch retains outstanding reads on the captured lease until settlement
+
+### Requirement: Independent prepared binding queries
+
+A prepared server batch SHALL distinguish work required by the requested receiver from unrelated semantic demands. It MAY use the currently verified generation for a waiting binding name request before starting unrelated enrichment. The query MUST use current markup and current checker semantics, complete on the captured generation and leave publication, enrichment and cancellation ownership with the original batch.
+
+#### Scenario: Two receivers have independent demand
+
+- **WHEN** the current view already supplies one receiver and another needs enrichment
+- **THEN** a waiting binding query for the available receiver can return the same items, types and ranges as the subsequent full result before enrichment
+- **AND** no pending query can start another enrichment, return names for the missing receiver or expose a value, a tag list subject to change or an unverified type
+- **AND** any started reads drain on the original lease before enrichment or retirement and a superseded generation cannot answer
+
+### Requirement: Demand for declaration checks
+
+Lazy template analysis SHALL request declaration configuration evidence only when the enabled rules and the current source syntax allow a local configuration. The framework strategy owns this syntax check. A candidate does not prove a binding. Actual configuration, inheritance, owner and checker semantics remain authoritative.
+
+#### Scenario: An event listener is the only at sign
+
+- **WHEN** a component renders another component using an event and contains no member configuration syntax
+- **THEN** the event can require metadata from its receiver without requiring semantic collection of the enclosing class
+- **AND** strings, comments and template text that resemble compiler helpers or static property names cannot independently cause that collection
+- **AND** an edit moving a later method of the unrequested class incurs no checker order request for that class
+
+#### Scenario: A real declaration also needs analysis
+
+- **WHEN** a field decorator, supported compiled decorator or static property map can provide local configuration
+- **THEN** lazy diagnostics on the file agree with eager diagnostics even with no consumer of the class in the template
+- **AND** requiring the same class from another consumer, or introducing or removing configuration, still gives the current checker result and declaration ranges
+
+### Requirement: Complete details for optional literal aliases
+
+Hover SHALL expand an exact string literal alias of up to 24 alternatives and 256 characters of unwrapped detail, including when a member is optional. The displayed signature MUST preserve the checker's optionality and array shape. The expansion MUST represent only the named alias and never present a subset as exhaustive.
+
+#### Scenario: An inherited member has fourteen alternatives
+
+- **WHEN** an installed base declares `appearance?: Appearance` with fourteen string alternatives within the display budget and a confirmed attribute
+- **THEN** property and known string attribute hovers retain `Appearance | undefined` when the checker includes undefined
+- **AND** the detail gives all fourteen distinct literals for Appearance, with line breaks allowed between alternatives
+- **AND** literal suggestions and assignment checks retain their original conversion and checker semantics
+
+#### Scenario: Unproven names and unsupported shapes
+
+- **WHEN** a type contains other alternatives, the alias cannot be identified, or its expansion is complex, recursive or above either budget
+- **THEN** the signature remains available without a partial or guessed expansion
+
+### Requirement: Component origin of event choices
+
+An applicable declared, inherited or dispatched component event SHALL carry the receiving tag for presentation. Only an event backed by the component SHALL carry this evidence.
+
+#### Scenario: The receiver has inherited and built-in events
+
+- **WHEN** a derived component inherits a documented event and redeclares a DOM name alongside native-only events
+- **THEN** the component choices identify the derived tag, the name collision appears once, and the native-only choices carry no component origin
+- **AND** ordering, description, applicable type, insertion and replacement are preserved for prepared and settled requests
+
+#### Scenario: Several sources share a spelling
+
+- **WHEN** event documentation at equal priority gives conflicting types or gives no explicit type and no usable dispatch evidence exists
+- **THEN** the receiving tag remains available without a fabricated type and navigation retains distinct documented targets of equal priority
+- **AND** a verified dispatch type takes precedence over documentation for display
+
+### Requirement: Bounded replacement of a static value
+
+Core SHALL constrain explicit and automatic edits to a single proven value on the current element. Only the directly enclosing component can supply named slot choices.
+
+#### Scenario: Editing a complete or unquoted slot assignment
+
+- **WHEN** a direct child slot or span follows an expression and assigns `slot="tr|ash"`, `slot='tr|ash'` or `slot=tr|>` where the vertical bar marks the caret
+- **THEN** accepting `trigger` replaces the whole value and preserves the delimiters, adjacent expressions and surrounding tree when reparsed
+
+#### Scenario: A following quote belongs to something else
+
+- **WHEN** an opening quote has no proven value boundary, including `slot="tr| title="A">` or `slot="tr|><span title="A">`
+- **THEN** core refuses the ambiguous replacement for explicit and automatic requests even if the entire range would fit one source mapping
+
+#### Scenario: An empty assignment precedes another attribute
+
+- **WHEN** the caret follows an empty equals sign directly before a tag end or before whitespace and a following attribute, including `trigger=|` followed by a new line and `placement="bottom"` or `modeless`
+- **THEN** a verified completion inserts a double-quoted value at the caret and leaves the following attribute untouched, even if the missing value caused a recoverable parse error
+- **AND** the same choice between existing quotes inserts only the encoded contents, and an existing unquoted prefix stays unquoted
+- **AND** an existing value after whitespace, uncertain mapping, adjacent expression, unrelated parse issue or unprovable boundary cannot authorize this insertion
+- **AND** the recovery applies only to the current completion and cannot clear diagnostic or coverage issues or authorize an unrelated edit
+
+#### Scenario: An opening quote precedes a separate attribute line
+
+- **WHEN** a single or double quote follows an ordinary assignment, the caret immediately follows that quote or a static prefix and the next line starts a separate assigned attribute, a known bare sibling or the end of the start tag
+- **THEN** a verified completion can replace just the prefix and supply one matching closing quote at the cursor when the private parse proves the boundary
+- **AND** an existing closing delimiter, ambiguous multiline content, uncertain source mapping, another syntax error or a mixed expression never permits that repair
+- **AND** `trigger="cl|` followed by `placement='bottom-start'">` on a new line already has a closing quote and cannot authorize a repair
+- **AND** a slot assignment still requires an existing direct-parent proof, and no other operation can use that preview as valid input

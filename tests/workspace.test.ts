@@ -34,6 +34,7 @@ for (const name of [
             return {
               format: 'module',
               source: [
+                'export const commands = {};',
                 'export const workspace = {};',
                 'export const window = {};',
                 'export const extensions = {}, languages = {}, ExtensionMode = {};',
@@ -47,6 +48,7 @@ for (const name of [
                 'export class RelativePattern {}',
                 'export class Uri {}',
                 'export class TabInputText {}',
+                'export class EventEmitter {}',
               ].join('\n'),
               shortCircuit: true,
             };

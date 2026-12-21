@@ -310,7 +310,7 @@ The successor module graph SHALL retain unchanged per-file resolution edges and 
 
 #### Scenario: Unchanged importer
 
-- **WHEN** an overlay changes a file without changing another importer
+- **WHEN** all dependencies of an importer previously resolved to files and an overlay changes neither the importer nor its resolution inputs
 - **THEN** the successor reuses the unchanged importer's resolution edges and does not resolve its module specifiers again
 
 #### Scenario: Import removal prunes the graph
@@ -320,7 +320,7 @@ The successor module graph SHALL retain unchanged per-file resolution edges and 
 
 ### Requirement: Resolution input invalidation
 
-External dependency edges SHALL record package manifests used during resolution. After any non-empty overlay update, unresolved dependencies SHALL be retried. An importer SHALL also be re-resolved when a recorded resolution input changes, even if its source text is unchanged.
+External dependency edges SHALL record package manifests used during resolution. Relative CommonJS directory imports SHALL account for a possible package.json even when the file is absent. After any non-empty overlay update, unresolved dependencies SHALL be retried. An importer SHALL also be re-resolved when a recorded resolution input changes, even if its source text is unchanged.
 
 #### Scenario: Missing import target is created
 
@@ -331,6 +331,23 @@ External dependency edges SHALL record package manifests used during resolution.
 
 - **WHEN** an overlay changes a package manifest used by an unchanged importer
 - **THEN** the successor re-resolves that importer and replaces the old target and component with the newly resolved target
+
+#### Scenario: An overlay introduces a relative directory manifest
+
+- **WHEN** an unchanged CommonJS consumer resolves require('./lib') through lib/index.js and an overlay adds lib/package.json with main pointing at ./other.js
+- **THEN** eager and scoped lazy discovery resolve the new module, expose its registration and remove the previous registration unless another root or import still reaches it
+- **AND** replacing and removing the overlay follow current resolution, including a return to the index fallback
+- **AND** affected semantics and inherited documentation agree with fresh discovery, unrelated records retain identity, and previous views remain unchanged
+
+#### Scenario: NodeNext ESM keeps directory import semantics
+
+- **WHEN** a NodeNext ESM consumer imports the same relative directory before and after the manifest overlay
+- **THEN** discovery does not introduce a CommonJS fallback and preserves unresolved import coverage
+
+#### Scenario: An unchanged class has another registration site
+
+- **WHEN** a manifest redirects registration of the same independently reachable class to a different tag or removes its final registration
+- **THEN** both eager and enriched lazy results match fresh discovery for the current tag and registration evidence even when the class identifier stays the same
 
 ### Requirement: Deferred lazy initialization
 
@@ -1199,7 +1216,7 @@ Discovery SHALL use supported local Custom Elements Manifests to supplement expl
 #### Scenario: An installed implementation cannot verify a CEM-only alias
 
 - **WHEN** the same manifest and declaration are paired with unsupported decorator output, opaque or malformed JS, a denied read or an exhausted resource budget
-- **THEN** discovery withholds the CEM-only `appearance` mapping and dependent conversion and reports incomplete attribute coverage
+- **THEN** discovery accepts the independently validated unique `appearance` binding with manifest provenance, leaves unsupported conversion unknown and reports remaining gaps in coverage
 - **AND** the property's type, documentation and canonical ranges survive independently
 - **AND** an inability to establish whether a runtime candidate exists cannot be treated as proof of absence
 
@@ -1214,6 +1231,36 @@ Discovery SHALL use supported local Custom Elements Manifests to supplement expl
 - **WHEN** a manifest omits an accessor alias, is missing at an advertised location, is malformed or has an unsupported schema
 - **THEN** independent declarations and confirmed documentation remain available
 - **AND** a supported installed implementation can still supply the missing alias
+
+#### Scenario: Explicit names are independently applicable
+
+- **WHEN** installed JS proves one rename and a state or disabled field but cannot establish a third binding on an inherited field
+- **THEN** only the verified rename and the unique applicable manifest mapping for the third field survive, with their respective origins
+- **AND** ambiguous owners, invalid manifests, mismatched package instances, competing names and unsupported guesses from a bare property provide no binding
+- **AND** module paths and local inherited references must identify the installed module within that package, so an unmatched source path cannot authorize a fact or discard a valid sibling
+
+#### Scenario: A base is imported through a public package subpath
+
+- **WHEN** the installed derived declaration extends a class imported from another package through an exports subpath, even if the application imports only the derived package
+- **THEN** discovery follows the TS7 resolution edge of that declaration and the corresponding installed package conditions to the runtime and manifest of the selected base
+- **AND** missing or stale manifest superclass references cannot redirect this edge, and another installed copy cannot supply the facts
+- **AND** recovery respects local path, access, size, cycle and depth limits even if JavaScript cannot be read
+
+#### Scenario: An override has unresolved options
+
+- **WHEN** an opaque helper on the declaring base leaves its CEM alias usable but a nearer class has a proven configuration write whose unresolved options can replace that mapping
+- **THEN** the inherited alias and guessed default are withheld with incomplete coverage, preserving independent fields and the canonical property type
+
+#### Scenario: An unresolved same-owner option provides no verified name
+
+- **WHEN** the declaring class itself has an unresolved option or opaque property map and the validated manifest identifies its own field
+- **THEN** the name is usable without promising unsupported conversion, subject to nearer overrides and independent conflicts
+
+#### Scenario: Different paths to the same declaring base
+
+- **WHEN** one barrel cannot establish the base runtime but another entry proves it, or different module conditions share a declaration
+- **THEN** import order cannot suppress a verified binding, and each declaring import uses its own TS7 resolution mode
+- **AND** a package-local inherited reference cannot cross into another package even if the package is installed in a nested directory
 
 ### Requirement: Verified local implementation metadata
 
@@ -1296,3 +1343,335 @@ For each supplied program discovery SHALL identify the modules covered by its un
 - **WHEN** A is the only consumer and an edit removes its last path to an importer C
 - **THEN** the successor excludes C even if the configured program still contains C
 - **AND** the preceding result retains its original coverage and issues
+
+### Requirement: Static template edits in component methods
+
+For a supplied project, discovery SHALL reuse the verified registration index and recovered dependency facts across a proven static tag or event edit inside a method returning a tagged template, including with unchanged substitutions and a global tag map. It MUST preserve canonical semantics and evidence ranges.
+
+#### Scenario: An edit shifts later declarations
+
+- **WHEN** a user inserts or removes characters in a static tag or event in such a method, changing the offsets of a following registration and declaration
+- **THEN** the successor agrees with fresh discovery, including UTF-16 declaration, identifier, registration and navigation ranges
+- **AND** unrelated enriched dependency records retain identity without a full indexing pass or reparsing unchanged packaged JS
+- **AND** the previous view retains its original ranges
+
+#### Scenario: A second input or the program changes
+
+- **WHEN** an edit also changes registration logic, expressions, global declarations, imports, resolution, configuration, membership or supplemental metadata
+- **THEN** discovery invalidates affected facts or falls back to fresh discovery and exposes only validated current results
+- **AND** cancellation cannot publish partial evidence
+
+### Requirement: Conservative cold registration indexing
+
+Lazy discovery SHALL avoid transferring full syntax for proven declaration leaves during project-wide indexing while retaining the complete canonical program, module identity, edge closure, provenance and checker access. A file name, size, extension or disk reread alone MUST NOT be sufficient evidence.
+
+#### Scenario: An unselected root imports large declarations
+
+- **WHEN** a configured project contains a large independent declaration namespace with no discovery contributions or outgoing imports
+- **THEN** the host can avoid its AST for graph construction and registration scans when it supplies the exact validated contents to the same TS7 program
+- **AND** the declaration remains usable by the checker for the selected consumer and on-demand semantic queries
+
+#### Scenario: Unopened registration and uncertain syntax
+
+- **WHEN** an unselected module supplies a decorator, definition, global tag map, declaration evidence, dependency re-export, or an import that could reach one
+- **THEN** discovery retains the same indexed registrations, issues, package and declaration targets as the complete scan
+- **AND** uncertain syntax, unavailable input identity or a possible contribution falls back to ordinary discovery
+
+#### Scenario: Changes and supplied projects
+
+- **WHEN** an overlay changes or restores a candidate, a reference redirects it or a supplied server project contains unsaved text
+- **THEN** only evidence valid for that build is used and the next committed view agrees with fresh discovery
+- **AND** cancelled or superseded work leaves the published generation intact, and no supplemental program or scope reduction is used for screening
+
+#### Scenario: An independent registration survives screening and enrichment
+
+- **WHEN** a selected consumer has no import path to a separate registering root with a re-export, and another dependency is an inert declaration
+- **THEN** the lazy index and enriched members agree with unscreened discovery before and after an overlay introduces an import type and tag map into the declaration and is removed
+- **AND** resolution gaps, checker authority, package provenance, overlay reporting and stale reference behavior remain unchanged
+
+### Requirement: Validation of resident library inputs
+
+Discovery SHALL retain complete library semantics on supplied projects. It MAY arrange reads for reuse through supported client APIs. It MUST NOT infer content equality from paths, metadata flags, project identifiers or the prior existence of a cache entry.
+
+#### Scenario: An unchanged standard library survives a refresh
+
+- **WHEN** B opens after A in the same project and both rely on registrations from an unopened module
+- **THEN** the engine allows the client to carry unchanged library inputs across acquisition without preloading all libraries on cold admission
+- **AND** it validates both programs, preserves unchanged edges and enriched records and checks each template on the current canonical program
+
+#### Scenario: A library or global input changes
+
+- **WHEN** compiler library settings, library replacement contents at the same path or ambient declarations change
+- **THEN** current registration, coverage and queried member semantics agree with fresh discovery even if no input is retained
+- **AND** insufficient evidence forces ordinary verification or a safe rebuild
+
+#### Scenario: A refresh loses its owner
+
+- **WHEN** cancellation, supersession, disconnect or failure interrupts preparation
+- **THEN** the owner drains pending reads, keeps the previous published view intact while leased and cannot commit stale results
+- **AND** a reconnected client starts from its own evidence
+
+### Requirement: Mapping owner for binding presentation
+
+Discovery SHALL retain the canonical declaring class of effective reactive configurations separately from the owner of the TypeScript field.
+
+#### Scenario: An in-program compiled decorator follows a class
+
+- **WHEN** a supported decorator call following a subclass configures a Boolean alias on an inherited field
+- **THEN** the effective mapping identifies the subclass and the field still identifies the base
+- **AND** supplementary JS mappings retain their verified declaration-backed owner
+
+#### Scenario: The subclass and its base have the same class name
+
+- **WHEN** a subclass extends an aliased import with the same original name from another module
+- **THEN** its inherited members retain their distinct origin and a merged local interface alone does not establish inheritance
+
+### Requirement: Verified bundled class and decorator identity
+
+The discovery engine SHALL support an exported named class in a verified local assignment sequence and the Lit strategy SHALL recognize an explicitly verified local OXC decorator helper in a supplementary program. All checks MUST preserve existing artifact boundaries and declaration authority.
+
+#### Scenario: An installed base uses bundled Boolean decorators
+
+- **WHEN** a consumer imports a subclass whose base is resolved through a package subpath and the installed modules return the same named class temporary after static initialization
+- **AND** a verified local default helper applies an imported Lit property decorator with an unshadowed Boolean constructor to the declared base prototype
+- **THEN** the inherited mapping and Boolean conversion are confirmed without a manifest and independently verified negative bindings remain disabled
+
+#### Scenario: An identity check fails
+
+- **WHEN** the sequence returns another class, rewrites the temporary, assigns a static property map between initialization and return, conflicts with the exported outer binding even under an identical inner class name, or the helper import does not identify a supported implementation within the package
+- **THEN** no unverified runtime fact becomes authoritative and a bare declaration cannot create an attribute
+- **AND** a changed, missing or denied helper is re-evaluated under the same access and invalidation rules as other artifacts
+
+#### Scenario: An earlier barrel re-exports hundreds of names
+
+- **WHEN** more than 512 distinct names from a single module precede a direct component import and the finite file, byte and named traversal budgets are respected
+- **THEN** the direct component can still recover confirmed attributes, with the original file and byte limits enforced independently of the number of exported names
+
+#### Scenario: A verified helper applies several decorators
+
+- **WHEN** an installed class uses an array of supported Lit decorators in a verified legacy helper call
+- **THEN** the last array entry executes first and the final applied configuration determines the attribute for that field, independently of sibling fields and stale manifest hints
+- **AND** an unverified replacement of the exported class or a rewritten prototype constructor invalidates the receiver for direct classes and bundled classes alike
+
+### Requirement: Bounded discovery on observed editor edits
+
+When a continuously observed editor supplies a local document change on the exact preceding lease, discovery SHALL validate that change against its canonical successor. For a proven template-only change it SHALL reuse unchanged resolution edges, registrations and dependency metadata without checking every source, resolving unchanged imports or recollecting unrelated classes. It SHALL preserve isolated checker ownership, UTF-16 evidence and lazy semantics.
+
+#### Scenario: An enriched owner contains the edited method
+
+- **WHEN** a resident application component with reactive metadata and a global tag map receives a static edit in its rendered tag, event or property name
+- **THEN** discovery neither requests source metadata per project file nor resolves the project's unchanged imports nor traverses all framework sources and consumer exports again
+- **AND** unchanged dependency records retain identity, moved declarations, configuration and documentation have correct current ranges and results match fresh discovery
+- **AND** current types come from the new checker and the prior view remains unchanged
+
+#### Scenario: Local evidence is unavailable or superseded
+
+- **WHEN** a change can alter declarations, registration, import targets, another source, package artifacts, roots, options or the current lease, or the host lacks continuous observation
+- **THEN** discovery reconciles the uncertain inputs using the canonical program and does not infer a local edit from file paths, versions or the server project identifier
+- **AND** normal server refresh, eager and lazy overlays, CLI selection and checker behavior remain independent of editor-only evidence
+
+#### Scenario: Nested static names and simple binding removal
+
+- **WHEN** a recognized nested template receives a static edit or a user removes a simple property read interpolation from a method's returned template with a verified fixed tag result
+- **THEN** the successor agrees with fresh discovery and keeps unchanged dependency facts without a new import or registration pass
+- **AND** ambiguity, a changed invocation or registration, a changed declaration or an uncertain tag signature cannot authorize that reuse
+
+#### Scenario: Long-running typing does not retain private queries
+
+- **WHEN** a template session checks and completes the same fields through many editor revisions
+- **THEN** the work of transferring member references does not grow with past internal operations
+- **AND** explicitly returned public references for unchanged members retain their existing lazy successor behavior
+
+#### Scenario: An edit demands a new indexed receiver
+
+- **WHEN** a local name edit requires the first semantic collection of another component after the project has collected framework facts and export aliases
+- **THEN** only the requested class needs collection and new type queries use the current checker without rescanning unrelated modules, exports or registrations
+- **AND** applicable aliases, inheritance and package provenance agree with fresh discovery even after later edits change the scope or graph
+
+#### Scenario: The importing package owns the route
+
+- **WHEN** a package changes a self-reference in `exports` or an internal name in `imports` and the old and new targets remain members behind another distribution manifest
+- **THEN** the observed routing inputs include the importing package and nearer candidates, and a known stale resolution cannot authorize the next generation
+- **AND** fresh resolution only vetoes an inconsistent program and never supplies types, declarations or alternate results
+
+#### Scenario: An existing substitution changes in a standalone or nested template
+
+- **WHEN** an observed edit changes a simple literal or property read inside a standalone tag expression or a tag returned directly by a callback, with an unchanged, non-generic, fixed tag result
+- **THEN** discovery validates the changed source with its new checker and reuses the unchanged registration, resolution and component facts
+- **AND** an edit affecting an enclosing event declaration, a callable expression, export or ambiguous signature receives ordinary reconciliation
+
+### Requirement: Dependency-directed reconciliation of observed sources
+
+For an observed source change within a live server project, discovery SHALL verify the changed inputs on the canonical successor and invalidate evidence according to its dependencies. The cost of validation MUST NOT include source or metadata queries per unchanged program file, verification of every unchanged import or reprocessing all unchanged framework and implementation inputs solely because a document changed.
+
+#### Scenario: An ordinary edit with a global map
+
+- **WHEN** a caller changes a condition, local variable, comment, whitespace, helper, method or expression, including in a component with an unchanged global tag map
+- **THEN** the unchanged resolution inputs and dependency facts survive and only changed or affected sources need examination
+- **AND** a method with a stable explicit result and no changed public or discovery evidence preserves unrelated semantics and member origins
+- **AND** later declarations, inherited evidence and navigation ranges remain current in UTF-16 and earlier snapshots remain unchanged
+
+#### Scenario: A declaration or registration changes
+
+- **WHEN** a source adds, changes or removes a member, alias, documentation, emitted event, decorator or registration, including a registration targeting a class in another file
+- **THEN** the current registration order, old and new targets, visibility, source ranges, inheritance, consumer exports and eligible records agree with fresh discovery
+- **AND** unchanged dependency JavaScript, unrelated declarations and verified import edges are not reevaluated merely because one contribution changed
+- **AND** a newly registered class is discoverable even if it had no former registry entry
+
+#### Scenario: A type changes indirectly
+
+- **WHEN** a method, helper or base changes an inferred type available through imports, a re-export, inheritance or a global declaration
+- **THEN** previous semantic references to affected members expire and new queries use the current checker, including for a consumer without an explicit import
+- **AND** when influence cannot be isolated, shared semantics are revalidated without treating unchanged routing or installed implementations as changed
+
+#### Scenario: The editor observes unfinished code
+
+- **WHEN** a user leaves incomplete method or class syntax, removes a registration while typing, repairs the source or undoes a multi-location edit
+- **THEN** the recovered syntax has the same applicable registrations and issues as fresh discovery on that text
+- **AND** a parse error alone cannot justify rechecking every dependency, retaining an obsolete declaration or publishing a superseded result
+
+#### Scenario: Import reachability changes
+
+- **WHEN** an import changes to a different target, becomes unresolved, appears or disappears, including between existing project members
+- **THEN** only changed importers and newly required or uncertain resolution inputs need fresh resolution
+- **AND** both graphs reflect actual reachability, including newly reachable classes, removed aliases, unresolved import coverage and changes of package provenance
+- **AND** registration, recovery and subscription inputs are current even if some former endpoints remain in the canonical program
+- **AND** a verified membership change caused by adding or removing the only import path does not require resolving every unrelated importer
+
+#### Scenario: Real uncertainty
+
+- **WHEN** configuration, an ambient resolution input, unexplained membership, package identity, ownership, uncontrolled disk changes or insufficient source evidence invalidate a reuse proof
+- **THEN** the engine reconciles every uncertain dependency and may perform broad work when no narrower proof exists
+- **AND** it preserves cancellation, transactional publication, stale reference rejection and the standalone overlay and CLI semantics
+
+#### Scenario: Indirect declarations outside the registration graph
+
+- **WHEN** a canonical program contains a source through a reference directive or an ambient type package, and that source can transmit a change to an indexed class or registration
+- **THEN** the update accounts for the dependency, including type-only re-exports, UMD names, generic tag-map entries and effective declaration merging order
+- **AND** a signature input alone adds no discovery roots, registrations or import coverage
+- **AND** the engine does not read all such inputs again on each verified edit
+
+#### Scenario: A reference changes target without changing project membership
+
+- **WHEN** a refresh loses continuous observation and an import in a global declaration resolves to a different file while both possible targets remain in the canonical program
+- **THEN** a previously enriched component receiving members through that declaration agrees with a fresh query and its obsolete member origins expire
+- **AND** identical source contents or membership cannot by themselves establish that the binding stayed the same
+- **AND** subsequent observed edits with stable resolution evidence do not repeat reference discovery
+
+#### Scenario: A package change precedes the server update
+
+- **WHEN** an import through a global reference uses a package export and a change to the routing manifest precedes the server updating its choice
+- **AND** the route can be a typed import or a side-effect-only import that loads a global writer without exposing a type in its importer
+- **THEN** the routed package inputs are observed even if a nested manifest is closer to the declaration
+- **AND** a conflicting native lookup vetoes the stale candidate and a synchronized candidate restores correct results without treating reference-only files as component discovery roots
+
+#### Scenario: A type argument or route changes classification
+
+- **WHEN** a generic superclass consumes a mapped type whose value changes in another file
+- **THEN** component classification follows the effective superclass, including disappearance and reappearance of a component
+- **AND** if an import edit instead changes an open project source into an external library, incremental adoption enforces the same scope requirements as a fresh acquisition
+
+#### Scenario: A shift leaves some evidence unchanged
+
+- **WHEN** a bare import, whitespace or an edit in a registration file moves declaration ranges
+- **THEN** member order and attached documentation agree with the new checker and syntax tree
+- **AND** moving a declaration end or changing the encoded width while keeping the same editor offsets preserves fresh checker order for mixed-source classes, including when two imports exchange widths on opposite sides of a class
+- **AND** a neutral change to a registration file leaves unchanged external member origins eligible for a new checker lookup
+
+#### Scenario: An installed artifact has multiple editor spellings
+
+- **WHEN** a program supplies an overlay through a linked package directory and recovery reads the same physical artifact through its installed path
+- **THEN** the current overlay applies only to a permitted artifact, including when its alias changes target or the overlay is removed
+- **AND** conflicting aliases cannot authorize a binding, escapes from the package remain blocked, and an overlay does not add a compiler root
+- **AND** two targets inside the same package remain distinct even if the overlay text and its logical name do not change
+- **AND** unchanged tracked text under continuous observation requires no repeated path resolution on an unrelated edit, and unrelated JavaScript changes do not recheck every installed artifact
+
+#### Scenario: An unobserved refresh changes the set of open scripts
+
+- **WHEN** a refresh reuses installed metadata and an unrelated script alias closes or opens
+- **THEN** final validation and later enrichment check the candidate's actual open documents, including an empty set
+- **AND** redirecting a newly opened alias onto an artifact during validation prevents admission and preserves the published snapshot
+- **AND** a closed alias cannot veto a current result after it changes target
+
+#### Scenario: A type depends on the tag map without calling a function
+
+- **WHEN** a changed tag mapping affects a type through a standard DOM alias, a generic function instantiation or a specialized type query
+- **THEN** members and superclass classification agree with fresh discovery, including after undo
+- **AND** references to affected members expire even if an independent call in the same file has a stable primitive signature
+
+#### Scenario: Import edits change where a future source can be found
+
+- **WHEN** a supplied program adds a relative lookup in a different directory without changing project membership
+- **THEN** its input evidence accounts for that directory even when the lookup fails or is visible only in an indexed or reference-only file
+- **AND** removal of one of two uses preserves the other contribution, removal of the final use releases it and the preceding result remains immutable
+- **AND** this observation adds no module resolution or import-coverage entries
+
+#### Scenario: An observed source arrives before the native program catches up
+
+- **WHEN** a disk event can satisfy a missing reference or package import, or can shadow an existing declaration with a higher priority source
+- **THEN** a candidate still reporting the superseded input cannot replace the accepted discovery snapshot
+- **AND** verification is limited to surviving uses of the affected location with the native resolution mode, including CommonJS directory imports and relative type directives
+- **AND** once TS7 observes the new source the retried result agrees with fresh discovery
+- **AND** editing a relative lookup alone does not search for an unchanged package again
+- **AND** a lower priority type declaration, a different spelling on a case-sensitive server and a path reference ignored under `noResolve` cannot veto a current program
+
+#### Scenario: Another file uses an observed package
+
+- **WHEN** another importer in the same directory uses an observed package or one of its subpaths during continuous editing
+- **THEN** it shares the active search for that package root and the importing package scope without repeating their filesystem probes
+- **AND** moving a file between the indexed and reference-only sets keeps observations of unrelated surviving importers
+- **AND** releasing the final use expires the search, and reintroducing it observes any intervening package installation
+
+### Requirement: Installed base identity through a bundled mixin
+
+For declaration-backed components, discovery SHALL recover confirmed facts on an exported class and its uniquely declared base when an installed implementation applies an imported, base-preserving mixin to that base. A flattened import and a barrel MUST establish the same installed export inside the existing trusted package boundary. Declaration ownership, helper verification, artifact budgets and precedence rules remain in force.
+
+#### Scenario: An installed implementation bypasses a barrel
+
+- **WHEN** a declaration extends a constructor intersection with one `typeof Base` and the installed JS calls a single matching imported mixin with that named base
+- **AND** the declaration imports Base from a barrel which the JS also loads and whose corresponding named export resolves to the same module and export used directly by the call
+- **THEN** a verified property decorator on a direct anonymous class assigned to the exported Base variable contributes its mapping to the subclass
+- **AND** a verified property on the subclass also applies when its named class initializer returns the same temporary after initializing form association, styles and shadow root options
+- **AND** an ordinary field or a field decorated only by an unrelated library supplies no implicit attribute
+
+#### Scenario: A route or class cannot be proved
+
+- **WHEN** a barrel or its direct target disagrees, a name is shadowed, multiple bases are possible, a mixin does not preserve its argument, the class or prototype is replaced, or an initializer mutates property metadata outside a supported shape
+- **THEN** no unverified owner or binding is admitted from that route
+- **AND** independently verified declarations and unrelated owners remain available
+
+#### Scenario: A watched barrel changes
+
+- **WHEN** a confirmed re-export is redirected or restored while the consumer stays open
+- **THEN** recovery re-evaluates the affected relationship against current installed artifacts
+- **AND** typing in an unrelated consumer template does not reread or reparse those artifacts
+
+#### Scenario: The mixin is re-exported
+
+- **WHEN** the installed call names a mixin exported through a declaration barrel, including a star export
+- **THEN** its selected module, resolution mode and package instance must identify one exported value and its single parameter must be the same type parameter preserved by the constructor intersection
+- **AND** the additional instance declaration must be identical to the one in the subclass declaration, even if a different package copy has a structurally equal namesake
+- **AND** type-only exports, ambiguous stars, incompatible overloads and unresolved or shadowed bindings cannot verify this route
+
+#### Scenario: The subclass registration is available only in JS
+
+- **WHEN** the component decorator alone registers `x-b`, the anonymous class is assigned to Base, and a private alias initializes its styles after declaration
+- **THEN** the tag and inherited attribute `appearance` are available without a tag map, consumer registration or manifest and the field retains its declaring Base location
+- **AND** assignments through the alias to a prototype constructor or property metadata, including a nested mutation inside a styles initializer, cannot establish this identity
+
+### Requirement: Receiver-specific event evidence
+
+Discovery SHALL retain explicit event type documentation as presentation evidence distinct from the default event shape. It SHALL associate inferred dispatches only with the instance that issues them.
+
+#### Scenario: An instance forwards a notification to another object
+
+- **WHEN** a method calls `other.dispatchEvent`, a nested class emits its own event, or a static method dispatches on the constructor
+- **THEN** none of these calls contributes its name, type, documentation or source range to the enclosing component instance
+- **AND** supported instance dispatches and explicit class documentation remain available
+
+#### Scenario: An installed anonymous class supplies evidence to multiple strategies
+
+- **WHEN** a verified local class variable has a DOM registration or an observed attribute with a public accessor in addition to Lit property metadata
+- **THEN** its verified variable name identifies the same declaring owner for every participating strategy
+- **AND** reading an installed property map in a static block cannot hide an otherwise valid binding
+- **AND** an unverified mutation in a static initializer or block must not leave the old mapping confirmed

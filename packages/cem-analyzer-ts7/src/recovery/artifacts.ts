@@ -1,3 +1,4 @@
+import {countWork} from '../work.js';
 import {
   realpathSync,
   statSync,
@@ -37,17 +38,70 @@ export function json(text: string | undefined) {
 }
 
 type Artifact =
-  {status: 'absent' | 'blocked'} | {status: 'read'; text: string; file: string};
+  | {status: 'absent' | 'blocked'; invalidPath?: boolean}
+  | {status: 'read'; text: string; file: string};
 interface Observation {
   root: string;
   stamp: string;
   result: Artifact;
 }
 
+function metadataPath(file: string) {
+  return /\.(?:[cm]?js|json)$/.test(file);
+}
+
+function overlayTarget(name: string) {
+  try {
+    countWork('physicalChecks');
+    return realpathSync.native(name);
+  } catch {
+    return name;
+  }
+}
+
+/** Keep only supplemental documents on the discovery state. */
+export function metadataDocuments(overlays?: ReadonlyMap<string, string>) {
+  const documents = new Map<string, string>();
+  if (overlays) {
+    for (const [name, text] of overlays)
+      if (metadataPath(name)) documents.set(name, text);
+  }
+  return documents;
+}
+
+// Editor documents may use a different package link than the consumer.
+// Resolve only supplemental inputs and never use an overlay to select a
+// file. The permitted package and artifact are established by inspect.
+class ArtifactOverlays {
+  readonly documents: ReadonlyMap<string, string>;
+  private targets?: Map<string, {text: string | null; aliases: string[]}>;
+
+  constructor(overlays: ReadonlyMap<string, string>) {
+    this.documents = metadataDocuments(overlays);
+  }
+
+  get(file: string) {
+    if (!this.documents.size) return;
+    if (!this.targets) {
+      this.targets = new Map();
+      for (const [name, text] of this.documents) {
+        const target = overlayTarget(name);
+        const previous = this.targets.get(target);
+        if (!previous) this.targets.set(target, {text, aliases: [name]});
+        else {
+          previous.aliases.push(name);
+          if (previous.text !== text) previous.text = null;
+        }
+      }
+    }
+    return this.targets.get(file);
+  }
+}
+
 function inspect(
   root: string,
   path: string,
-  overlays: ReadonlyMap<string, string>,
+  overlays: ArtifactOverlays,
   options: MetadataOptions
 ) {
   if (!inside(root, path)) return;
@@ -62,11 +116,19 @@ function inspect(
       if (parent !== root && !inside(root, parent)) return;
       file = path;
     }
-    if (!inside(root, file) || options.allowRead?.(file) === false) return;
-    const text = overlays.get(file) ?? overlays.get(path);
-    if (text !== undefined) return {file, text, stamp: 'overlay:' + text};
+    if (!inside(root, file)) return;
+    if (options.allowRead?.(file) === false) return {stamp: 'denied'};
+    const input = overlays.get(file);
+    if (input) {
+      const {aliases, text} = input;
+      const identity = JSON.stringify([file, aliases]);
+      if (text === null)
+        return {stamp: 'conflicting-overlays:' + identity, aliases};
+      return {file, text, aliases, stamp: 'overlay:' + identity + text};
+    }
     const stat = statSync(file, {bigint: true});
-    if (!stat.isFile() || stat.size > 1_048_576n) return;
+    if (!stat.isFile()) return;
+    if (stat.size > 1_048_576n) return {stamp: 'oversize'};
     return {
       file,
       stamp: [file, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join('|'),
@@ -99,25 +161,24 @@ function readLocal(file: string, remaining: number) {
 export class Artifacts {
   readonly observations = new Map<string, Observation>();
   readonly options: MetadataOptions;
-  private readonly overlays: ReadonlyMap<string, string>;
+  private readonly overlays: ArtifactOverlays;
+  private readonly inputs = new Set<string>();
   private bytes = 0;
   constructor(options: MetadataOptions, overlays: ReadonlyMap<string, string>) {
     this.options = options;
-    this.overlays = new Map(
-      [...overlays].filter(([name]) => /\.(?:[cm]?js|json)$/.test(name))
-    );
+    this.overlays = new ArtifactOverlays(overlays);
   }
   releaseText() {
     for (const entry of this.observations.values())
       if (entry.result.status === 'read') entry.result.text = '';
   }
   read(root: string, path: string): Artifact {
-    const blocked = {status: 'blocked'} as const;
+    const blocked = {status: 'blocked', invalidPath: true} as const;
     const prior = this.observations.get(path);
     if (prior) return prior.root === root ? prior.result : blocked;
     if (this.observations.size >= 512) return blocked;
     const info = inspect(root, path, this.overlays, this.options);
-    let result: Artifact = blocked;
+    let result: Artifact = info ? {status: 'blocked'} : blocked;
     if (info?.file && this.bytes < 8_388_608) {
       try {
         const text = info.text ?? readLocal(info.file, 8_388_608 - this.bytes);
@@ -132,6 +193,9 @@ export class Artifacts {
         /* A failed read is never evidence of absence. */
       }
     } else if (info?.stamp === 'absent') result = {status: 'absent'};
+    this.inputs.add(path);
+    if (info?.file) this.inputs.add(info.file);
+    for (const alias of info?.aliases ?? []) this.inputs.add(alias);
     this.observations.set(path, {
       root,
       result,
@@ -139,8 +203,29 @@ export class Artifacts {
     });
     return result;
   }
-  current(overlays = this.overlays) {
+  matchesOverlays(
+    overlays: ReadonlyMap<string, string> = new Map(),
+    previous: ReadonlyMap<string, string> = this.overlays.documents
+  ) {
+    if (this.options.allowRead) return this.current(overlays);
+    if (!this.observations.size) return true;
+    // During continuous observation a change to an unrelated JS tab
+    // needs at most a check of that spelling. Resolve candidate aliases
+    // against the inputs we read, including conflicting and retired names.
+    for (const path of previous.keys()) {
+      if (!overlays.has(path) && this.inputs.has(path)) return false;
+    }
+    for (const [path, text] of overlays) {
+      if (!metadataPath(path) || previous.get(path) === text) continue;
+      if (this.inputs.has(path) || this.inputs.has(overlayTarget(path)))
+        return false;
+    }
+    return true;
+  }
+  current(documents: ReadonlyMap<string, string> = this.overlays.documents) {
+    const overlays = new ArtifactOverlays(documents);
     for (const [path, {root, stamp}] of this.observations) {
+      countWork('artifactChecks');
       if (
         (inspect(root, path, overlays, this.options)?.stamp ?? 'blocked') !==
         stamp
@@ -150,12 +235,6 @@ export class Artifacts {
     return true;
   }
   files() {
-    return [
-      ...new Set(
-        [...this.observations].flatMap(([path, {result}]) =>
-          result.status === 'read' ? [path, result.file] : [path]
-        )
-      ),
-    ];
+    return [...this.inputs];
   }
 }

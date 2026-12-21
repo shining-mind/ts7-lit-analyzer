@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict';
-import {workspace, languages} from 'vscode';
-import {mkdtemp, writeFile, rm, symlink, realpath} from 'node:fs/promises';
+import {workspace, languages, WorkspaceEdit, Uri, Range} from 'vscode';
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  rm,
+  symlink,
+  realpath,
+} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {sourceName} from '../host/project-inputs.js';
+import {observedPaths, sourceName} from '../host/project-inputs.js';
 import {ProjectWatches} from '../host/project-watches.js';
 import {LitProviders} from '../host/providers.js';
 import type {TemplateAnalysisResult} from '@ts7-lit-analyzer/analyzer-core';
 import {
   ServerSynchronizationError,
   type ServerProject,
+  type AnalyzerWork,
 } from '@ts7-lit-analyzer/analyzer-core/server';
 import {project, candidate, view} from './server-project.js';
 import {ProjectRuntime} from '../host/project-runtime.js';
@@ -342,6 +350,43 @@ suite('Canonical server analysis', () => {
       documents[1].version = second.version;
       await publish('first', 'valid');
       assert.deepEqual(events, []);
+      assert.deepEqual(messages(second), ['valid']);
+      const a = documents[0]!;
+      const b = documents[1]!;
+      const items = runtime.published.get(b.fileName)!.diagnostics;
+      const updated = {
+        ...(await candidate().templates.analyzeFile(a.fileName)),
+        diagnostics: [],
+      };
+      output.clear([b.uri]);
+      const restore = new Map([[b.uri, items]]);
+      assert.equal(
+        output.publish(
+          [updated],
+          [a],
+          [{...b, version: b.version + 1}],
+          restore
+        ).status,
+        'rejected'
+      );
+      assert.deepEqual(messages(first), ['valid']);
+      assert.deepEqual(messages(second), []);
+      assert.equal(
+        output.publish([updated], [a], [b], restore).status,
+        'accepted'
+      );
+      assert.deepEqual(messages(first), []);
+      assert.deepEqual(messages(second), ['valid']);
+      const invalid = {...items[0]!, range: {start: 1, end: b.text.length + 1}};
+      assert.deepEqual(
+        output.publish(
+          [updated],
+          [a],
+          [b],
+          new Map([[b.uri, [...items, invalid]]])
+        ),
+        {status: 'partial', skippedDiagnostics: 1}
+      );
       assert.deepEqual(messages(second), ['valid']);
       const accepted = runtime.acceptedRevision;
       const previous = runtime.coverage;
@@ -877,6 +922,65 @@ suite('External contributor lifecycle', () => {
     await rm(root, {recursive: true, force: true});
   });
 
+  test('observed membership checks only added physical paths and retires unused directory links', async () => {
+    const real = join(root, 'actual');
+    const link = join(root, 'link');
+    await mkdir(real);
+    await symlink(real, link);
+    const files = Array.from({length: 64}, (_, i) => join(link, i + '.ts'));
+    await Promise.all(files.map((path) => writeFile(path, 'export {};')));
+    const original = {
+      sources: files,
+      roots: [],
+      references: [],
+      extendedConfigs: [],
+      metadataFiles: [join(root, 'custom-elements.json')],
+      resolutionFiles: [join(root, 'package.json')],
+    };
+    const watches = new ProjectWatches(() => {});
+    const work: AnalyzerWork = {counts: {}, paths: [], decisions: []};
+    const extra = join(root, 'extra.ts');
+    await writeFile(extra, 'export {};');
+    const owners = watches['directories'];
+    try {
+      const first = watches.retain(original, [], undefined, work);
+      assert.ok(work.counts.physicalChecks! >= 64);
+      const old = observedPaths(original);
+      assert.ok(owners.has(real) && owners.has(link));
+      assert.equal(sourceName(original, join(real, '0.ts')), files[0]);
+      const added = {...original, sources: [extra, ...files.toReversed()]};
+      work.counts.physicalChecks = 0;
+      const second = watches.retain(added, [], original, work);
+      first.dispose();
+      assert.equal(work.counts.physicalChecks, 1);
+      assert.ok(owners.has(real) && owners.has(link));
+      assert.equal(sourceName(added, join(real, '0.ts')), files[0]);
+      const reduced = {...added, sources: [extra]};
+      work.counts.physicalChecks = 0;
+      const third = watches.retain(reduced, [], added, work);
+      second.dispose();
+      assert.equal(work.counts.physicalChecks, 0);
+      assert.ok(!owners.has(real) && !owners.has(link));
+      assert.equal(owners.size, 1);
+      assert.equal(observedPaths(original), old);
+      assert.ok(old.paths.has(join(real, '0.ts')));
+      assert.equal(sourceName(reduced, join(real, '0.ts')), undefined);
+      assert.ok(!observedPaths(reduced).links.size);
+      const separate = watches.retain(
+        {...original, sources: [...files], roots: []},
+        [],
+        original,
+        work
+      );
+      assert.ok(work.counts.physicalChecks >= 64);
+      separate.dispose();
+      third.dispose();
+      assert.equal(owners.size, 0);
+    } finally {
+      watches.dispose();
+    }
+  });
+
   test('one directory watch survives replacement, link aliases and the last deletion', async () => {
     const source = join(root, 'external.ts');
     const alias = join(root, 'alias.ts');
@@ -908,6 +1012,149 @@ suite('External contributor lifecycle', () => {
       watches.dispose();
     }
   });
+
+  test('watches a source named through a leaf link in both directions and checks canonical text', async () => {
+    const target = join(root, 'target');
+    const packageDir = join(root, 'pkg');
+    await mkdir(target);
+    await mkdir(packageDir);
+    const file = join(target, 'original.ts');
+    const alias = join(packageDir, 'linked.ts');
+    await writeFile(file, 'changed');
+    await symlink(file, alias);
+    const inputs = {
+      sources: [alias, app],
+      roots: [app],
+      references: [],
+      extendedConfigs: [],
+    };
+    assert.equal(sourceName(inputs, file), alias);
+    assert.equal(sourceName(inputs, alias), alias);
+    const watches = new ProjectWatches(() => {});
+    const {analysis, run, session, published} = fixture();
+    analysis.watches = watches;
+    run.runtime.restoreFiles.add(file);
+    try {
+      analysis['host'].connection.openProject = async (
+        _owner,
+        _files,
+        _signal,
+        options
+      ) => {
+        const extra = await options!.inspectInputs!(inputs);
+        assert.equal(extra?.get(alias), 'changed');
+        return session;
+      };
+      await analysis.execute(run);
+      assert.equal(published.length, 1);
+      const owners = watches['directories'];
+      assert.ok(owners.has(target));
+      assert.ok(owners.has(packageDir));
+      await run.runtime.release();
+      assert.equal(owners.size, 0);
+    } finally {
+      watches.dispose();
+    }
+  });
+
+  test('watches a directory link itself as well as its contributing file', async () => {
+    const target = join(root, 'actual');
+    const alias = join(root, 'alias');
+    await mkdir(target);
+    await symlink(target, alias, 'dir');
+    const file = join(target, 'component.ts');
+    await writeFile(file, 'source');
+    const logical = join(alias, 'component.ts');
+    const inputs = {
+      sources: [logical],
+      roots: [],
+      references: [],
+      extendedConfigs: [],
+    };
+    const watches = new ProjectWatches(() => {});
+    try {
+      const current = watches.retain(inputs, []);
+      const owners = watches['directories'];
+      assert.ok(owners.has(root));
+      assert.ok(owners.has(alias));
+      assert.ok(owners.has(target));
+      assert.equal(sourceName(inputs, file), logical);
+      current.dispose();
+      assert.equal(owners.size, 0);
+    } finally {
+      watches.dispose();
+    }
+  });
+
+  for (const first of [
+    'disk',
+    'buffer',
+    'admission',
+    'admission with disk event',
+  ])
+    test(
+      'a dirty hidden contributor vetoes older disk text, first ' + first,
+      async () => {
+        const source = join(root, 'hidden.ts');
+        await writeFile(source, 'old');
+        const model = await workspace.openTextDocument(Uri.file(source));
+        const {analysis, session, run, published} = fixture();
+        const inputs = {
+          sources: [app, source],
+          roots: [app],
+          references: [],
+          extendedConfigs: [],
+        };
+        const edit = new WorkspaceEdit();
+        edit.replace(
+          model.uri,
+          new Range(model.positionAt(0), model.positionAt(3)),
+          'new'
+        );
+        const late = first.startsWith('admission');
+        const change = async () => {
+          assert.ok(await workspace.applyEdit(edit));
+          assert.ok(model.isDirty);
+        };
+        if (first === 'disk' || first === 'admission with disk event')
+          run.runtime.restoreFiles.add(source);
+        if (!late) {
+          await change();
+          run.runtime.hiddenChange = true;
+        }
+        if (first === 'buffer') run.runtime.restoreFiles.add(source);
+        let attempts = 0;
+        analysis['host'].connection.openProject = async (
+          _owner,
+          files,
+          _signal,
+          options
+        ) => {
+          attempts++;
+          assert.deepEqual(files, [app]);
+          if (late && attempts === 1) await change();
+          const extra = await options!.inspectInputs!(inputs);
+          assert.ok(!options!.expected!.has(source));
+          assert.equal(extra?.get(source), 'new');
+          // The first lease still has the text from before the model update.
+          if (late && attempts === 1)
+            throw new ServerSynchronizationError(source);
+          return session;
+        };
+        try {
+          await analysis.execute(run);
+          assert.equal(attempts, late ? 2 : 1);
+          assert.equal(published.length, 1);
+          assert.deepEqual(
+            published[0]!.map((result) => result.fileName),
+            [app]
+          );
+        } finally {
+          await run.runtime.release();
+          await model.save();
+        }
+      }
+    );
 
   test('reactivation checks current disk text and preserves tracked overlays', async () => {
     const {analysis, session, run, doc, published} = fixture();

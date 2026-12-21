@@ -1,3 +1,5 @@
+import {installedHeritage, type InstalledHeritage} from './heritage.js';
+import {readProgramSource} from '../work.js';
 import {createFileSystem} from 'typescript/fs';
 import {mapInBatches} from '../batches.js';
 import {ScriptTarget} from 'typescript/ast';
@@ -5,6 +7,7 @@ import {ModuleKind, type API} from 'typescript/async';
 import {
   mergeFragment,
   type FrameworkStrategy,
+  type FrameworkStrategyContext,
   type MutableFragment,
 } from '../strategies/abstract.js';
 
@@ -12,7 +15,14 @@ import {
 export async function collectSupplementary(
   api: API<boolean>,
   files: ReadonlyMap<string, string>,
-  strategies: readonly Pick<FrameworkStrategy, 'collect'>[]
+  strategies: readonly Pick<FrameworkStrategy, 'collect'>[],
+  access: Pick<
+    FrameworkStrategyContext,
+    | 'readSupplement'
+    | 'rejectSupplement'
+    | 'verifiedBases'
+    | 'canInheritSupplement'
+  > & {verifyHeritage?(ancestors: InstalledHeritage): void} = {}
 ) {
   const results = new Map<string, MutableFragment>();
   if (!files.size) return results;
@@ -39,16 +49,23 @@ export async function collectSupplementary(
     if (!program) throw new Error('Missing supplementary program.');
     const checker = program.getProject().checker;
     const sources = await mapInBatches(rootFiles, 128, (path) =>
-      program.getSourceFile(path)
+      readProgramSource(program, path)
     );
     const sourceFiles = sources.filter((f) => f !== undefined);
+    const {verifyHeritage, ...options} = access;
+    const context: FrameworkStrategyContext = {
+      program,
+      checker,
+      sourceFiles,
+      supplementary: true,
+      ...options,
+    };
+    if (verifyHeritage) {
+      context.installedHeritage = await installedHeritage(context);
+      verifyHeritage(context.installedHeritage);
+    }
     for (const strategy of strategies) {
-      const fragments = await strategy.collect({
-        program,
-        checker,
-        sourceFiles,
-        supplementary: true,
-      });
+      const fragments = await strategy.collect(context);
       for (const fragment of fragments) {
         const key = fragment.declaration.id;
         const current = results.get(key);

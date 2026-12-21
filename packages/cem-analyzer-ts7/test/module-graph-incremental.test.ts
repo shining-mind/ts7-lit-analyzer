@@ -151,3 +151,38 @@ async function createProgramSnapshot(
   const project: Project = program.getProject();
   return {snapshot, project};
 }
+
+test('screening does not hide a missing semantic root after promotion', async () => {
+  const api = new API({cwd: '/virtual', runExternalCode: false});
+  const absent = '/virtual/missing.d.ts';
+  const leaves = new Map([
+    [absent, 'declare namespace Missing {} export = Missing;'],
+  ]);
+  try {
+    const initial = await createProgramSnapshot(api, new Map(), [
+      consumerFileName,
+    ]);
+    await assert.rejects(
+      buildModuleGraph({
+        api,
+        initial: {...initial, leaves},
+        rootFiles: [absent],
+        initialProgramRoots: [consumerFileName, absent],
+        compilerOptions,
+        fileExists: () => true,
+        reload: async (_roots, base) => ({
+          ...(await createProgramSnapshot(
+            api,
+            new Map(),
+            [consumerFileName],
+            base
+          )),
+          leaves,
+        }),
+      }),
+      /Semantic root was not included: .*missing.d.ts/
+    );
+  } finally {
+    await api.close();
+  }
+});

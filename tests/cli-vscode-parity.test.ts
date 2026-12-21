@@ -22,8 +22,14 @@ test('CLI and VS Code agree on registrations and a referenced count binding', as
     ['--filter', 'ts7-lit-extension', 'run', 'test:providers:built', workspace],
     {
       cwd: repository,
+      env: {...process.env, LIT_PARITY_ROOT: root},
       stdio: 'inherit',
     }
+  );
+
+  assert.equal(
+    await readFile(join(root, 'sibling.ts'), 'utf8'),
+    'export const other = 1;'
   );
 
   const reports = JSON.parse(

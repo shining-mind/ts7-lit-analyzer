@@ -55,7 +55,7 @@ export function prepareWorkspace(dir, host) {
 // again, even if the checker can answer from a cache without any RPC.
 export function traceRules(session) {
   const entries = [];
-  const rule = session.policy.active.find((item) => item.create);
+  const rule = session.selectPolicy().active.find((item) => item.create);
   const create = rule.create;
   rule.create = function (context, reporter) {
     entries.push({

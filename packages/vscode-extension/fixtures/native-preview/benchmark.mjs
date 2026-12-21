@@ -1,6 +1,7 @@
+import {typingFixture} from './typing-fixture.mjs';
 import {discoveryFixture} from './discovery-fixture.mjs';
 import {
-  appendFile,
+  readFile,
   copyFile,
   mkdir,
   mkdtemp,
@@ -33,10 +34,13 @@ try {
     join(workspace, 'node_modules/lit'),
     'dir'
   );
+  const typing = process.argv[4] === 'typing';
   const discovery = process.argv[4] === 'discovery';
-  const files = discovery
-    ? await discoveryFixture(workspace)
-    : await counterFixture(workspace, legacy);
+  const files = typing
+    ? await typingFixture(workspace)
+    : discovery
+      ? await discoveryFixture(workspace)
+      : await counterFixture(workspace, legacy);
 
   await writeFile(
     join(workspace, 'tsconfig.json'),
@@ -56,14 +60,15 @@ try {
   await runTests({
     ...testHost(native.executable, [workspace, ...flags]),
     extensionDevelopmentPath:
-      discovery && process.env.TS_API_TIMING_DIR
+      (discovery || typing) && process.env.TS_API_TIMING_DIR
         ? await instrumentedExtension(root)
         : extensionRoot,
     extensionTestsPath: join(
       import.meta.dirname,
-      discovery ? 'discovery.mjs' : 'performance.mjs'
+      typing ? 'typing.mjs' : discovery ? 'discovery.mjs' : 'performance.mjs'
     ),
     extensionTestsEnv: {
+      LIT_PERF_TYPING: typing ? '1' : '',
       LIT_PERF_SDK: sdk,
       LIT_PERF_REPORT: process.argv[2],
       LIT_PERF_REPEATS: process.argv[3],
@@ -104,11 +109,34 @@ async function instrumentedExtension(root) {
     join(import.meta.dirname, 'discovery-counters.mjs'),
     join(copy, 'dist/discovery-counters.mjs')
   );
-  await appendFile(
-    join(copy, 'dist/index.js'),
-    `
+  const path = join(copy, 'dist/index.js');
+  const source = await readFile(path, 'utf8');
+  const hook = 'timing?.recordSourceFileFetched(';
+  const nodeHook = /\b(sf|this)\._timing\?\.recordMaterialization\(\);/g;
+  if (source.match(nodeHook)?.length !== 3)
+    throw new Error('Missing TS7 node counters');
+  if (!source.includes(hook)) throw new Error('Missing TS7 source counter');
+  const framework = /async function collectFrameworkMetadata\([^)]*\) \{/;
+  const provenance = /async function collectConsumerProvenance\([^)]*\) \{/;
+  if (!framework.test(source) || !provenance.test(source)) {
+    throw new Error('Missing discovery pass counters');
+  }
+  await writeFile(
+    path,
+    source
+      .replace(
+        framework,
+        '$& observeSource("frameworkScans", context.sourceFiles.length);'
+      )
+      .replace(
+        provenance,
+        '$& observeSource("provenanceScans", modules.length);'
+      )
+      .replace(nodeHook, 'observeSource($1.fileName);$&')
+      .replace(hook, 'observeSource(this.fileName, data.byteLength);' + hook) +
+      `
 import {observeDiscovery} from './discovery-counters.mjs';
-observeDiscovery({ServerAnalysis, SnapshotFactory, RegistrationIndex, ComponentCollector, Program, API, TimingCollector});
+const observeSource = observeDiscovery({ServerAnalysis, SnapshotFactory, RegistrationIndex, ComponentCollector, Program, API, TimingCollector, LazyQueryTracker, TemplateAnalysisSessionImpl});
 `
   );
   return copy;

@@ -1,6 +1,5 @@
 import {
   isArrowFunction,
-  isComputedPropertyName,
   isFunctionExpression,
   isIdentifier,
   isMethodDeclaration,
@@ -14,21 +13,11 @@ import {
   type Node,
 } from 'typescript/ast';
 
+import {literalKey} from '../recovery/bundled-class.js';
 import type {MemberConfiguration, MemberOptionEvidence} from '../contracts.js';
 import {sourceRange, type MutableFragment} from './abstract.js';
 
 const optionNames = ['attribute', 'state', 'reflect', 'type', 'converter'];
-
-export function literalKey(node: Node): string | undefined {
-  if (isIdentifier(node) || isStringLiteralLikeNode(node)) return node.text;
-  if (
-    isComputedPropertyName(node) &&
-    isStringLiteralLikeNode(node.expression)
-  ) {
-    return node.expression.text;
-  }
-  return undefined;
-}
 
 function referenceName(node: Node): string | undefined {
   const parts: string[] = [];

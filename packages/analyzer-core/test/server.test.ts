@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict';
 import {test, type TestContext} from 'node:test';
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  realpath,
+  rm,
+} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {API} from 'typescript/async';
 import type {LazyRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
+import {createSourceValidator} from '../dist/server/synchronization.js';
+import {captureInputs} from '../dist/server/project.js';
+import {ProfileVerification} from '../dist/server/profile-evidence.js';
 import {TemplateDocumentsCache} from '../dist/template/documents.js';
 import {createFileSystemLayer} from 'typescript/fs';
 import {
@@ -47,6 +60,25 @@ async function fixture(t: TestContext) {
     ],
     [loose, 'export const x=1;'],
   ]);
+  // Use the fixture filesystem for virtual projects and the real files for
+  // tests that deliberately let saved configuration diverge from the SDK.
+  const readSaved = ProfileVerification.prototype.readSaved;
+  t.mock.method(
+    ProfileVerification.prototype,
+    'readSaved',
+    async function (this: ProfileVerification, file: string) {
+      if (
+        file.startsWith('/app/') ||
+        file.startsWith('/second/') ||
+        file.startsWith('/lib/')
+      ) {
+        const text = this.expected.get(file) ?? sources.get(file);
+        assert.ok(text !== undefined, file);
+        return text;
+      }
+      return readSaved.call(this, file);
+    }
+  );
   // Substitute the transport and snapshot acquisition while using real TS7 programs.
   // The integration probe exercises the real pipe and server.
   const api = new API<true>({cwd: '/', runExternalCode: false});
@@ -152,6 +184,130 @@ test('mapped syntax selects only matching named declarations without adopting so
   );
 });
 
+test('mapped comments require exact blocks and unique tags on the same owner', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const fileName = '/app/node_modules/widget/index.d.ts';
+  const emitted = [
+    '/**',
+    ' * @event done - Alternate',
+    ' * @fires done - Finished',
+    ' */',
+    'export declare class Widget {',
+    '  /** @attr key */',
+    '  value: string;',
+    '  /** @attr data-mode */',
+    "  'data-mode': string;",
+    '}',
+    '/**',
+    ' * @slot list',
+    ' * @slot list',
+    ' */',
+    'export declare class Duplicate {}',
+  ].join('\n');
+  sources.set(fileName, emitted);
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const project = await connection.openProject(association, [app]);
+  const path = '/lib/author.ts';
+  const source = emitted
+    .replaceAll('declare ', '')
+    .replace('Alternate', 'Other 😀')
+    .replaceAll('\n', '\r\n');
+  function request(tag: string, name: string, current = source) {
+    const start = emitted.indexOf(tag);
+    const id = emitted.indexOf(name, start);
+    const end = emitted.indexOf('*/', start);
+    const opening = emitted.lastIndexOf('/**', start);
+    const next = emitted.indexOf('@', start + 1);
+    const originalOffset = current.lastIndexOf('/**', current.indexOf(tag));
+    return {
+      fileName,
+      range: {start, end: next >= 0 && next < end ? next : end},
+      identifierRange: {start: id, end: id + name.length},
+      originalOffset,
+      documentation: {
+        generated: {start: opening, end: end + 2},
+        originalEnd: current.indexOf('*/', originalOffset) + 2,
+      },
+    };
+  }
+  const fire = request('@fires', 'done');
+  const event = request('@event', 'done');
+  const attr = request('@attr', 'key');
+  const locations = await project.verifyLocations(path, source, [
+    fire,
+    event,
+    attr,
+    request('@slot', 'list'),
+    {...fire, originalOffset: fire.originalOffset + 1},
+    {
+      ...fire,
+      documentation: {
+        ...fire.documentation,
+        originalEnd: fire.documentation.originalEnd - 1,
+      },
+    },
+    {
+      ...fire,
+      documentation: {
+        ...fire.documentation,
+        generated: attr.documentation.generated,
+      },
+    },
+  ]);
+  assert.deepEqual(
+    locations.map((location) => location?.identifierRange.start),
+    [
+      source.indexOf('done', source.indexOf('@fires')),
+      source.indexOf('done', source.indexOf('@event')),
+      source.indexOf('key'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]
+  );
+  assert.equal(
+    source.slice(locations[0]!.range.start, locations[0]!.range.end).trim(),
+    '@fires done - Finished'
+  );
+  const unique = source.replace(' * @slot list\r\n', '');
+  assert.deepEqual(
+    await project.verifyLocations(path, unique, [
+      request('@slot', 'list', unique),
+    ]),
+    [undefined]
+  );
+  for (const changed of [
+    source.replace('Widget', 'Drawer'),
+    source.replace('@fires done', '@fires sent'),
+    source.replace('@event', '@fires'),
+    source.replace('@fires', '@event'),
+    source + ' class Widget {}',
+  ]) {
+    assert.deepEqual(await project.verifyLocations(path, changed, [fire]), [
+      undefined,
+    ]);
+  }
+  assert.deepEqual(
+    await project.verifyLocations(path, source.replace('value:', 'other:'), [
+      attr,
+    ]),
+    [undefined]
+  );
+  assert.deepEqual(
+    await project.verifyLocations(
+      path,
+      source.replace('value: string;', "value: string; 'value': string;"),
+      [attr]
+    ),
+    [undefined]
+  );
+  const literal = request('@attr data-mode', 'data-mode');
+  const [quoted] = await project.verifyLocations(path, source, [literal]);
+  assert.equal(quoted?.identifierRange.start, source.indexOf('data-mode'));
+});
+
 test('syntax leases drain on cancellation and disposal and survive a failed parse', async (t) => {
   const {connection, api} = await fixture(t);
   const association = await connection.defaultProject(app);
@@ -218,6 +374,12 @@ test('server scopes adopt the selected project, its references and imported decl
     one.templates.analyzeFiles([app, component]),
     /scope|project source/i
   );
+  for (const expanded of [[app], [], [component, app]]) {
+    await assert.rejects(
+      one.templates.analyzeFiles([component], undefined, undefined, expanded),
+      /scope|project source|initial consumers/i
+    );
+  }
   assert.equal(one.current(), view);
   assert.equal(one.templates.current(), undefined);
   const first = await one.templates.analyzeFile(app);
@@ -839,6 +1001,27 @@ test('import coverage commits with each server view and remains independent acro
   assert.equal(independent.observedImporters?.includes(extra), false);
   assert.ok(second.inputs()?.sources.includes(extra));
 
+  const registry = Reflect.get(
+    first.templates,
+    'registry'
+  ) as LazyRegistrySession;
+  const admit = t.mock.method(registry, 'collectScope');
+  const local = await first.templates.analyzeFiles(
+    [app],
+    undefined,
+    undefined,
+    [extra, app]
+  );
+  assert.deepEqual(
+    local.map((result) => result.fileName),
+    [app]
+  );
+  assert.deepEqual(
+    admit.mock.calls.map((call) => call.arguments[0]),
+    [[app]]
+  );
+  admit.mock.restore();
+
   await first.templates.analyzeFiles([app, extra]);
   const accepted = first.current()!;
   assert.equal(accepted.observedImporters, original.observedImporters);
@@ -1088,3 +1271,631 @@ test('extended configuration evidence and source expectations share the candidat
     ServerSynchronizationError
   );
 });
+
+test('observed importer order is distinct from subscription membership', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const x = '/app/x.ts',
+    y = '/app/y.ts',
+    extra = '/app/extra.ts';
+  for (const [path, name] of [
+    [x, 'X'],
+    [y, 'Y'],
+    [extra, 'Extra'],
+  ])
+    sources.set(
+      path,
+      'export class ' +
+        name +
+        " extends HTMLElement {} customElements.define('x-" +
+        name.toLowerCase() +
+        "'," +
+        name +
+        ');'
+    );
+  const prefix = "import './x.js'; import './y.js';";
+  sources.set(app, prefix);
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const project = await connection.openProject(association, [app]);
+  const prior = project.inputs()!;
+  const before = project.current()!;
+  const update = async (text: string) => {
+    const previousText = sources.get(app)!;
+    sources.set(app, text);
+    await connection.refreshProject(project, [app], undefined, {
+      documentEdit: {
+        fileName: app,
+        baseSnapshotId: project.current()!.snapshotId,
+        previousText,
+      },
+      expected: new Map([[app, text]]),
+      isCurrent: () => true,
+    });
+    return project.inputs()!;
+  };
+  const reverse = "import './y.js'; import './x.js';";
+  const reOrdered = await update(reverse);
+  assert.ok(reOrdered.observedTransition?.stableInputs);
+  assert.deepEqual(new Set(reOrdered.sources), new Set(prior.sources));
+  assert.equal(reOrdered.sources, prior.sources);
+  assert.equal(reOrdered.roots, prior.roots);
+  assert.notEqual(project.current(), before);
+  const added = await update(reverse + " import './extra.js';");
+  assert.notEqual(added.sources, reOrdered.sources);
+  assert.ok(added.sources.includes(extra));
+  assert.equal(added.extendedConfigs, prior.extendedConfigs);
+  assert.equal(added.roots, prior.roots);
+  assert.ok(project.current()?.byTagName('x-extra'));
+  const removed = await update(reverse);
+  assert.ok(!removed.sources.includes(extra));
+  assert.ok(!project.current()?.byTagName('x-extra'));
+  assert.ok(added.sources.includes(extra));
+});
+
+test('unrelated open tabs require one lookup and no traversal of the published records', async (t) => {
+  const {acquire, sources} = await fixture(t);
+  const snapshot = await acquire();
+  try {
+    const project = (await snapshot.getDefaultProjectForFile(app))!;
+    const expected = new Map([
+      [app, sources.get(app)!],
+      [second, sources.get(second)!],
+    ]);
+    const reads = t.mock.method(project.program, 'getSourceFile');
+    const validate = createSourceValidator(
+      project,
+      undefined,
+      [app],
+      expected,
+      new Set(),
+      await captureInputs(project),
+      () => {}
+    );
+    await validate();
+    const records = t.mock.fn(() => []);
+    const view = {
+      get components() {
+        return records();
+      },
+    } as unknown as NonNullable<Parameters<typeof validate>[0]>;
+    await validate(view, () => false);
+    assert.equal(records.mock.callCount(), 0);
+    assert.equal(
+      reads.mock.calls.filter((call) => call.arguments[0] === second).length,
+      1
+    );
+    // Negative evidence is valid only for this candidate. An input discovered
+    // during the second phase is still mandatory.
+    await assert.rejects(
+      validate(view, (file) => file === second),
+      ServerSynchronizationError
+    );
+  } finally {
+    await snapshot.dispose();
+  }
+});
+
+test('project rule profile follows the owning lease across JSONC, multiple bases and rejected refreshes', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const base = '/app/levels.json';
+  const fallback = '/app/defaults.json';
+  const plugin = {
+    name: 'ts7-lit-analyzer',
+    strict: true,
+    skipUnknownTags: true,
+    rules: {'no-unknown-tag-name': [2]},
+  };
+  const json = (plugins: unknown[]) =>
+    '{// Project settings\n"compilerOptions":{"plugins":' +
+    JSON.stringify(plugins) +
+    ',},}';
+  const root = (plugins?: unknown[]) =>
+    JSON.stringify({
+      extends: ['./defaults', './levels.json', './extra.json'],
+      compilerOptions: {strict: true, plugins},
+      files: ['app.ts'],
+    });
+  sources.set(appConfig, root());
+  sources.set(
+    fallback,
+    json([{...plugin, strict: false, rules: {'no-unknown-event': true}}])
+  );
+  sources.set(base, json([plugin]));
+  sources.set('/app/extra.json', '{"compilerOptions":{"skipLibCheck":true}}');
+  const code = [
+    "import {html} from 'lit-html';",
+    'html`<x-absent></x-absent><button .excess=${1} @mystery=${() => {}}></button>`;',
+  ].join('\n');
+  for (const file of [app, second, loose]) sources.set(file, code);
+  sources.set(
+    '/node_modules/lit-html/package.json',
+    '{"name":"lit-html","types":"index.d.ts"}'
+  );
+  sources.set(
+    '/node_modules/lit-html/index.d.ts',
+    'export declare function html(strings: TemplateStringsArray, ...values: unknown[]): unknown;'
+  );
+  async function open(file: string) {
+    const association = await connection.defaultProject(file);
+    assert.ok(association);
+    const session = await connection.openProject(association, [file]);
+    const findings = async () => {
+      const [result] = await session.templates.analyzeFiles([file]);
+      assert.equal(result.documents.length, 1);
+      return result.diagnostics
+        .map(({source, severity}) => [source, severity])
+        .sort();
+    };
+    return {session, findings};
+  }
+  const {session, findings} = await open(app);
+  const configured = [
+    ['no-unknown-property', 'warning'],
+    ['no-unknown-tag-name', 'error'],
+  ];
+  assert.deepEqual(await findings(), configured);
+  const initial = session.templates;
+  for (const other of [second, loose])
+    assert.deepEqual(await (await open(other)).findings(), []);
+  const refresh = (file: string, text: string) =>
+    connection.refreshProject(session, [app], undefined, {
+      expected: new Map([[file, text]]),
+    });
+  const update = (file: string, text: string) => {
+    sources.set(file, text);
+    return refresh(file, text);
+  };
+  const changed = json([{name: plugin.name, rules: {'no-unknown-event': 1}}]);
+  await assert.rejects(refresh(base, changed), ServerSynchronizationError);
+  assert.equal(session.templates, initial);
+  assert.deepEqual(await findings(), configured);
+  await update(base, changed);
+  assert.equal(session.templates, initial);
+  assert.deepEqual(await findings(), [['no-unknown-event', 'warning']]);
+  for (const plugins of [
+    [],
+    [{name: 'ts-lit-plugin', strict: true}],
+    [{name: 'other'}],
+  ]) {
+    await update(appConfig, root(plugins));
+    assert.deepEqual(await findings(), []);
+  }
+  await update(
+    appConfig,
+    root([
+      {
+        ...plugin,
+        disable: true,
+        htmlTemplateTags: ['other'],
+        customHtmlData: ['missing.json'],
+        unknown: true,
+        logging: 0,
+      },
+    ])
+  );
+  assert.deepEqual(await findings(), configured);
+  await update(appConfig, root());
+  await update(base, json([plugin]));
+  assert.deepEqual(await findings(), configured);
+});
+
+test('project rule profile rejects invalid overrides as a whole and uses CLI aliases without leaking settings', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const analyzer = {name: 'ts7-lit-analyzer', strict: true};
+  const json = (plugins: unknown[]) =>
+    JSON.stringify({
+      compilerOptions: {strict: true, plugins},
+      files: ['app.ts'],
+    });
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const session = await connection.openProject(association, [app]);
+  async function configure(...plugins: unknown[]) {
+    const text = json(plugins);
+    sources.set(appConfig, text);
+    await connection.refreshProject(session, [app], undefined, {
+      expected: new Map([[appConfig, text]]),
+    });
+    const profile = session.inputs()!.ruleProfile;
+    assert.ok(profile);
+    assert.ok(Object.isFrozen(profile) && Object.isFrozen(profile.rules));
+    return profile;
+  }
+  for (const plugins of [
+    [analyzer, analyzer],
+    [{...analyzer, strict: 'private'}],
+    [{...analyzer, skipUnknownSlots: 'private'}],
+    [{...analyzer, rules: 'private'}],
+    [
+      {
+        ...analyzer,
+        rules: {'no-unknown-event': true, 'no-unknown-tag-name': '2'},
+      },
+    ],
+    [{...analyzer, rules: {'no-unknown-event': [0, 2]}}],
+    [{...analyzer, rules: {'no-invalid-css': 2}}],
+    [{...analyzer, rules: {'no-private-rule': true}}],
+  ]) {
+    const bad = await configure(...plugins);
+    assert.equal(bad.strict, false);
+    assert.deepEqual(bad.rules, {});
+    assert.ok(bad.warning);
+    assert.doesNotMatch(JSON.stringify(bad), /private/);
+  }
+  const enabled = await configure({
+    ...analyzer,
+    skipTypeChecking: true,
+    checkUnknownEvents: true,
+    rules: {
+      'no-incompatible-type-binding': [2],
+      'no-unknown-tag-name': ['warning'],
+    },
+  });
+  assert.equal(enabled.strict, true);
+  assert.equal(enabled.warning, undefined);
+  assert.deepEqual(enabled.rules, {
+    'no-unknown-event': 'warn',
+    'no-unknown-tag-name': 'warn',
+    'no-invalid-boolean-binding': 'off',
+    'no-noncallable-event-binding': 'off',
+    'no-boolean-in-attribute-binding': 'off',
+    'no-complex-attribute-binding': 'off',
+    'no-nullable-attribute-binding': 'off',
+    'no-incompatible-type-binding': 'error',
+    'no-incompatible-property-type': 'off',
+  });
+});
+
+test('project rule profile can accept saved plugin data only with same SDK and compiler input proof', async (t) => {
+  const {connection, sources, api} = await fixture(t);
+  const parent = '/app/base.json';
+  sources.set(
+    appConfig,
+    JSON.stringify({extends: './base.json', files: ['app.ts']})
+  );
+  const plugin = {name: 'ts7-lit-analyzer', strict: true};
+  const other = {name: 'another', value: 1};
+  const initial = {
+    compilerOptions: {
+      strict: true,
+      plugins: [other, {...plugin, strict: false}],
+    },
+  };
+  const updated = {compilerOptions: {strict: true, plugins: [other, plugin]}};
+  sources.set(parent, JSON.stringify(initial));
+  const owner = await connection.defaultProject(app);
+  assert.ok(owner);
+  const session = await connection.openProject(owner, [app]);
+  assert.equal(session.inputs()?.ruleProfile?.strict, false);
+  let current: unknown = initial;
+  const sdk = t.mock.method(api, 'readConfigFile', async (file: string) => {
+    assert.equal(file, parent);
+    return {config: current};
+  });
+  const refresh = (text: string) =>
+    connection.refreshProject(session, [app], undefined, {
+      expected: new Map([[parent, text]]),
+    });
+  const saved = '// Editor settings\n' + JSON.stringify(updated);
+  await assert.rejects(refresh(saved), ServerSynchronizationError);
+  const first = session.current();
+  current = updated;
+  await refresh(saved);
+  assert.equal(session.inputs()?.ruleProfile?.strict, true);
+  assert.notEqual(session.current(), first);
+  assert.equal(sdk.mock.callCount(), 2);
+  const accepted = session.inputs();
+  const after = session.current();
+  for (const incompatible of [
+    {...updated, extends: 'next'},
+    {...updated, include: ['a.ts']},
+    {compilerOptions: {...updated.compilerOptions, strict: false}},
+    {
+      compilerOptions: {
+        ...updated.compilerOptions,
+        plugins: [{...other, value: 2}, plugin],
+      },
+    },
+  ]) {
+    current = incompatible;
+    await assert.rejects(
+      refresh(JSON.stringify(incompatible)),
+      ServerSynchronizationError
+    );
+    assert.equal(session.current(), after);
+    assert.equal(session.inputs(), accepted);
+  }
+  current = updated;
+  await assert.rejects(refresh(saved + 'broken'), ServerSynchronizationError);
+  assert.equal(sdk.mock.callCount(), 2);
+  await refresh(JSON.stringify(initial));
+  assert.equal(session.inputs()?.ruleProfile?.strict, false);
+});
+
+async function staleConfig(t: TestContext, initial: string) {
+  const {sources, connection, api} = await fixture(t);
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'lit-saved-profile-'))
+  );
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const base = join(root, 'policy.json');
+  sources.set(appConfig, JSON.stringify({extends: base, files: ['app.ts']}));
+  sources.set(base, initial);
+  await writeFile(base, initial);
+  const sdk = t.mock.method(api, 'readConfigFile', async (file: string) => {
+    assert.equal(file, base);
+    return {config: JSON.parse(await readFile(file, 'utf8'))};
+  });
+  const owner = await connection.defaultProject(app);
+  assert.ok(owner);
+  return {
+    connection,
+    base,
+    open: () => connection.openProject(owner, [app]),
+    sdk,
+  };
+}
+
+for (const plugins of [
+  undefined,
+  [],
+  [{name: 'ts7-lit-analyzer', strict: false}],
+]) {
+  test(
+    'project rule profile revalidates the first saved setting on a new lease from ' +
+      JSON.stringify(plugins),
+    async (t) => {
+      const initial = JSON.stringify({compilerOptions: {plugins}}).replace(
+        'ts7-lit-analyzer',
+        'ts7-lit-\\u0061nalyzer'
+      );
+      const {open, base, connection, sdk} = await staleConfig(t, initial);
+      const first = await open();
+      assert.equal(first.inputs()?.ruleProfile?.strict, false);
+      const text = JSON.stringify({
+        compilerOptions: {plugins: [{name: 'ts7-lit-analyzer', strict: true}]},
+      });
+      await writeFile(base, text);
+      await connection.refreshProject(first, [app], undefined, {
+        expected: new Map([[base, text]]),
+      });
+      assert.equal(first.inputs()?.ruleProfile?.strict, true);
+      await first.dispose();
+      const next = await open();
+      assert.equal(next.inputs()?.ruleProfile?.strict, true);
+      assert.equal(sdk.mock.callCount(), 2);
+    }
+  );
+}
+
+test('project rule profile distinguishes a missing array from a replacement that drops an inherited plugin', async (t) => {
+  const {sources, connection, api} = await fixture(t);
+  const root = {extends: './base.json', files: ['app.ts']};
+  sources.set(appConfig, JSON.stringify(root));
+  sources.set(
+    '/app/base.json',
+    JSON.stringify({
+      compilerOptions: {
+        plugins: [{name: 'other'}, {name: 'ts7-lit-analyzer', strict: true}],
+      },
+    })
+  );
+  const owner = await connection.defaultProject(app);
+  assert.ok(owner);
+  const session = await connection.openProject(owner, [app]);
+  assert.equal(session.inputs()?.ruleProfile?.strict, true);
+  const updated = {...root, compilerOptions: {plugins: []}};
+  const sdk = t.mock.method(api, 'readConfigFile', async () => ({
+    config: updated,
+  }));
+  await assert.rejects(
+    connection.refreshProject(session, [app], undefined, {
+      expected: new Map([[appConfig, JSON.stringify(updated)]]),
+    }),
+    ServerSynchronizationError
+  );
+  assert.equal(sdk.mock.callCount(), 0);
+  assert.equal(session.inputs()?.ruleProfile?.strict, true);
+});
+
+test('project rule profile seals saved evidence after candidate watches attach', async (t) => {
+  const config = (strict: boolean) =>
+    JSON.stringify({
+      compilerOptions: {plugins: [{name: 'ts7-lit-analyzer', strict}]},
+    });
+  const {base, connection, open} = await staleConfig(t, config(false));
+  const session = await open();
+  const prior = session.current();
+  let changed = false;
+  await assert.rejects(
+    connection.refreshProject(session, [app], undefined, {
+      async inspectInputs() {
+        if (!changed) {
+          changed = true;
+          await writeFile(base, config(true));
+        }
+        return undefined;
+      },
+    }),
+    ServerSynchronizationError
+  );
+  assert.ok(changed);
+  assert.equal(session.current(), prior);
+  await connection.refreshProject(session, [app]);
+  assert.equal(session.inputs()?.ruleProfile?.strict, true);
+});
+
+test('project rule profile drains concurrent configuration reads before releasing the snapshot', async (t) => {
+  const {connection, sources, acquire, reads} = await fixture(t);
+  sources.set(
+    appConfig,
+    JSON.stringify({extends: './base.json', files: ['app.ts']})
+  );
+  sources.set('/app/base.json', '{}');
+  const owner = await connection.defaultProject(app);
+  assert.ok(owner);
+  const lease = await acquire();
+  reads.mock.mockImplementationOnce(async () => lease);
+  const project = await lease.getDefaultProjectForFile(app);
+  assert.ok(project);
+  const pending = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const dispose = t.mock.method(lease, 'dispose');
+  t.mock.method(
+    project.program,
+    'getConfigSourceFile',
+    async (file: string) => {
+      if (file === appConfig) throw Error('config unavailable');
+      entered.resolve();
+      await pending.promise;
+      return undefined;
+    }
+  );
+  const rejected = assert.rejects(
+    connection.openProject(owner, [app]),
+    /config unavailable/
+  );
+  await entered.promise;
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(dispose.mock.callCount(), 0);
+  } finally {
+    pending.resolve();
+    await rejected;
+  }
+  assert.equal(dispose.mock.callCount(), 1);
+});
+
+test('project rule profile rejects an unreadable or removed base instead of resurrecting an old profile', async (t) => {
+  const strict = JSON.stringify({
+    compilerOptions: {plugins: [{name: 'ts7-lit-analyzer', strict: true}]},
+  });
+  const {base, open} = await staleConfig(t, strict);
+  const session = await open();
+  assert.equal(session.inputs()?.ruleProfile?.strict, true);
+  await session.dispose();
+  await rm(base);
+  await assert.rejects(open(), ServerSynchronizationError);
+  await mkdir(base);
+  await assert.rejects(open(), ServerSynchronizationError);
+  await rm(base, {recursive: true});
+  await writeFile(base, strict.replace('true', 'false'));
+  const repaired = await open();
+  assert.equal(repaired.inputs()?.ruleProfile?.strict, false);
+});
+
+test('project rule profile can add or remove a local analyzer override over the same inherited entry', async (t) => {
+  const {sources, connection, api} = await fixture(t);
+  const root = {extends: './base.json', files: ['app.ts']};
+  const override = (strict: boolean) => ({
+    compilerOptions: {plugins: [{name: 'ts7-lit-analyzer', strict}]},
+  });
+  const edited = {...root, ...override(false)};
+  sources.set('/app/base.json', JSON.stringify(override(true)));
+  let saved: unknown;
+  const sdk = t.mock.method(api, 'readConfigFile', async () => ({
+    config: saved,
+  }));
+  for (const initial of [root, edited]) {
+    sources.set(appConfig, JSON.stringify(initial));
+    const owner = await connection.defaultProject(app);
+    assert.ok(owner);
+    const session = await connection.openProject(owner, [app]);
+    assert.equal(session.inputs()?.ruleProfile?.strict, initial === root);
+    saved = initial === root ? edited : root;
+    await connection.refreshProject(session, [app], undefined, {
+      expected: new Map([[appConfig, JSON.stringify(saved)]]),
+    });
+    assert.equal(session.inputs()?.ruleProfile?.strict, saved === root);
+    await session.dispose();
+  }
+  assert.equal(sdk.mock.callCount(), 2);
+});
+
+for (const added of [true, false]) {
+  test(
+    'project rule profile refuses to ' +
+      (added ? 'mask' : 'unmask') +
+      ' an unrelated plugin from another base before synchronization',
+    async (t) => {
+      const {sources, connection, api} = await fixture(t);
+      const second = '/app/b.json';
+      const entry = (strict: boolean) => ({name: 'ts7-lit-analyzer', strict});
+      sources.set(
+        appConfig,
+        JSON.stringify({extends: ['./a.json', './b.json'], files: ['app.ts']})
+      );
+      sources.set(
+        '/app/a.json',
+        JSON.stringify({
+          compilerOptions: {plugins: [{name: 'other'}, entry(true)]},
+        })
+      );
+      const local = {compilerOptions: {plugins: [entry(false)]}};
+      sources.set(second, JSON.stringify(added ? {} : local));
+      const owner = await connection.defaultProject(app);
+      assert.ok(owner);
+      const session = await connection.openProject(owner, [app]);
+      const old = session.inputs();
+      assert.equal(old?.ruleProfile?.strict, added);
+      const saved = added ? local : {};
+      const sdk = t.mock.method(api, 'readConfigFile', async () => ({
+        config: saved,
+      }));
+      const expected = new Map([[second, JSON.stringify(saved)]]);
+      await assert.rejects(
+        connection.refreshProject(session, [app], undefined, {expected}),
+        ServerSynchronizationError
+      );
+      assert.equal(sdk.mock.callCount(), 0);
+      assert.equal(session.inputs(), old);
+      sources.set(second, JSON.stringify(saved));
+      await connection.refreshProject(session, [app], undefined, {expected});
+      assert.equal(session.inputs()?.ruleProfile?.strict, !added);
+    }
+  );
+}
+
+for (const [scope, options, restricted] of [
+  ['ordinary local include', {include: ['*.ts', 'src/*.ts']}, true],
+  ['no explicit include', {compilerOptions: {strict: true}}, true],
+  ['no raw selection', {}, false],
+  [
+    'a local override of inherited patterns',
+    {extends: './base.json', include: ['*.ts']},
+    true,
+  ],
+  ['listed roots', {files: ['app.ts']}, true],
+  ['external include', {include: ['*.ts', '../future/*.ts']}, false],
+  [
+    'a custom module path',
+    {
+      files: ['app.ts'],
+      compilerOptions: {paths: {'future/*': ['../future/*']}},
+    },
+    false,
+  ],
+  [
+    'virtual roots',
+    {files: ['app.ts'], compilerOptions: {rootDirs: ['.', '../future']}},
+    false,
+  ],
+  ['unverified parent selection', {extends: './base.json'}, false],
+] as const) {
+  test('additional lookup directory evidence with ' + scope, async (t) => {
+    const {connection, sources} = await fixture(t);
+    sources.set(
+      '/app/base.json',
+      JSON.stringify({include: ['*.ts', '../empty/*.ts']})
+    );
+    sources.set(appConfig, JSON.stringify(options));
+    sources.set(app, "import '../future/absent.js';");
+    const owner = await connection.defaultProject(app);
+    assert.ok(owner);
+    const project = await connection.openProject(owner, [app]);
+    assert.deepEqual(
+      project.inputs()?.lookupDirectories,
+      restricted ? ['/future'] : undefined
+    );
+  });
+}

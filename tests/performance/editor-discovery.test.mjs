@@ -40,14 +40,18 @@ test('discovery counts actual recollection separately from identity and rejected
   class ComponentCollector {
     collectClass() {}
   }
+  class TemplateAnalysisSessionImpl {
+    checkFile() {}
+  }
   class Program {
     getResolvedModule() {}
+    getResolvedModuleFromModuleSpecifier() {}
   }
   class API {
     getCurrentLanguageServerSnapshot() {}
   }
 
-  observeDiscovery({
+  const transfer = observeDiscovery({
     ServerAnalysis,
     SnapshotFactory,
     RegistrationIndex,
@@ -55,6 +59,7 @@ test('discovery counts actual recollection separately from identity and rejected
     Program,
     API,
     TimingCollector,
+    TemplateAnalysisSessionImpl,
   });
   const snapshots = new SnapshotFactory();
   const client = new TimingCollector();
@@ -77,10 +82,31 @@ test('discovery counts actual recollection separately from identity and rejected
   await snapshots.build(edge);
   new RegistrationIndex().refresh({sourceFiles: [{}, {}]});
   collector.collectClass(button);
-  host.publish({}, view(create(3)), true);
+  host.publish({}, view(create(3)), 'accepted');
 
+  new TemplateAnalysisSessionImpl().checkFile({fileName: '/src/a.ts'});
+  transfer('frameworkScans', 2);
+  transfer('frameworkScans', 1);
+  transfer('provenanceScans', 4);
+  new Program().getResolvedModuleFromModuleSpecifier();
+  transfer('/lib.dom.d.ts', 120);
+  transfer('/lib.dom.d.ts', 120);
+  transfer('/lib.es5.d.ts', 50);
+  transfer('/lib.dom.d.ts');
   const first = host.host.connection.discoveryCheckpoint();
+  assert.deepEqual(first.sources.library, {
+    files: 3,
+    bytes: 290,
+    distinct: 2,
+    duplicates: 1,
+    nodes: 1,
+  });
+  assert.deepEqual(first.checkedFiles, ['a.ts']);
   assert.equal(first.indexPasses, 1);
+  assert.equal(first.frameworkScans, 2);
+  assert.equal(first.frameworkFiles, 3);
+  assert.equal(first.provenanceFiles, 4);
+  assert.equal(first.referenceResolutions, 1);
   assert.equal(first.indexFiles, 2);
   assert.equal(first.client.sourceFilesFetched, 2);
   assert.equal(first.reusedRecords, 0);
@@ -89,15 +115,26 @@ test('discovery counts actual recollection separately from identity and rejected
   client.record();
   await snapshots.build({});
   collector.collectClass(button);
-  assert.equal(host.publish({}, view(create(3)), false), false);
+  assert.equal(host.publish({}, view(create(3)), 'partial'), 'partial');
   assert.throws(() => host.host.connection.discoveryCheckpoint(), /Incomplete/);
   await snapshots.build(edge);
   new Program().getResolvedModule();
   collector.collectClass(create(3));
-  host.publish({}, view(create(3)), true);
+  host.publish({}, view(create(3)), 'accepted');
 
+  transfer('/lib.es5.d.ts', 50);
   const next = host.host.connection.discoveryCheckpoint();
+  assert.deepEqual(next.sources.library, {
+    files: 1,
+    bytes: 50,
+    distinct: 1,
+    duplicates: 0,
+    nodes: 0,
+  });
+  assert.deepEqual(next.checkedFiles, []);
   assert.equal(next.indexPasses, 0);
+  assert.equal(next.frameworkFiles, 0);
+  assert.equal(next.referenceResolutions, 0);
   assert.equal(next.client.sourceFilesFetched, 1);
   assert.equal(next.reusedRecords, 2);
   assert.equal(next.records['x-table'].reused, false);

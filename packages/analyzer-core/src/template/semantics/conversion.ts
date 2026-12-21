@@ -1,3 +1,4 @@
+import {readProgramSource} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {
   SymbolFlags,
   TypeFlags,
@@ -37,7 +38,7 @@ export async function conversion(
   )
     return;
   if (config.supplemental) return name;
-  const source = await checks.program.getSourceFile(config.fileName);
+  const source = await readProgramSource(checks.program, config.fileName);
   const node = source && nodeAt(source, option.range);
   if (!node) return;
   const symbol = await checks.checker.getSymbolAtLocation(node);

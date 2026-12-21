@@ -118,7 +118,8 @@ export type {
   MarkupDefinition,
   MarkupDefinitionTarget,
 } from './template/markup-definition.js';
-export type {
-  MarkupCompletion,
-  MarkupHover,
+export {
+  isMarkupCompletionName,
+  type MarkupCompletion,
+  type MarkupHover,
 } from './template/markup-features.js';

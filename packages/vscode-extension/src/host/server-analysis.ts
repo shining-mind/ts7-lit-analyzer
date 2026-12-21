@@ -1,9 +1,11 @@
-import type {ProjectWatches} from './project-watches.js';
+import type {InputSubscription, ProjectWatches} from './project-watches.js';
 import {
   affected,
   diskVersion,
   includesSource,
+  sameInputs,
   sourceName,
+  physicalPath,
 } from './project-inputs.js';
 import {transportFailed} from './transport.js';
 import {readFile} from 'node:fs/promises';
@@ -14,12 +16,16 @@ import type {
 } from '@ts7-lit-analyzer/analyzer-core';
 import {
   ServerSynchronizationError,
+  type PreparedNames,
   type ServerConnection,
   type ServerProject,
   type ServerProjectInputs,
 } from '@ts7-lit-analyzer/analyzer-core/server';
 import {reportCoverage} from './coverage.js';
-import type {TrackedDocument} from './documents.js';
+import type {EditorWork} from './work.js';
+import {observeEdit, publishedEvidence, transition} from './editor-changes.js';
+import {isSupported, type TrackedDocument} from './documents.js';
+import {workspace} from 'vscode';
 import type {CoordinatorLogger} from './logging.js';
 import type {ProjectRuntime} from './project-runtime.js';
 import type {AnalysisRun, RunAcceptance} from './run-acceptance.js';
@@ -37,10 +43,14 @@ export type PublicationResult =
     };
 
 export interface Publication {
+  current?(documents: readonly TrackedDocument[]): boolean;
+  outdated?(documents: readonly TrackedDocument[]): string | undefined;
   clear(uris: Iterable<string>): void;
   publish(
     results: readonly TemplateAnalysisResult[],
-    documents: readonly TrackedDocument[]
+    documents: readonly TrackedDocument[],
+    retained?: readonly TrackedDocument[],
+    restore?: ReadonlyMap<string, TemplateAnalysisResult['diagnostics']>
   ): PublicationResult;
 }
 
@@ -62,6 +72,13 @@ function consumers(run: AnalysisRun): TrackedDocument[] {
   );
 }
 
+function contributors(run: AnalysisRun): TrackedDocument[] {
+  return [...run.versions.values()].filter(
+    (doc) =>
+      run.runtime.openFiles.has(doc.uri) || affected(run.runtime, doc.fileName)
+  );
+}
+
 function matches(view: RegistryView, result: TemplateAnalysisResult) {
   return (
     view.snapshotId === result.snapshotId &&
@@ -74,18 +91,27 @@ function matches(view: RegistryView, result: TemplateAnalysisResult) {
 export async function analyzeScope(
   project: ServerProject,
   files: readonly string[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  pendingNames?: PreparedNames,
+  onEnrichment?: readonly string[]
 ) {
   signal.throwIfAborted();
-  const results = await project.templates.analyzeFiles(files, {signal});
+  const initial = project.current();
+  const results = await project.templates.analyzeFiles(
+    files,
+    {signal},
+    pendingNames,
+    onEnrichment
+  );
   signal.throwIfAborted();
   const view = project.current();
+  const expected = onEnrichment && view !== initial ? onEnrichment : files;
   if (
     !view ||
-    results.length !== files.length ||
+    results.length !== expected.length ||
     results.some(
       (result, index) =>
-        result.fileName !== files[index] || !matches(view, result)
+        result.fileName !== expected[index] || !matches(view, result)
     ) ||
     project.current() !== view
   ) {
@@ -111,7 +137,11 @@ export async function synchronizedProject(
       return await acquire(external && attempt > 0);
     } catch (error) {
       signal.throwIfAborted();
-      if (!(error instanceof ServerSynchronizationError)) throw error;
+      if (
+        !(error instanceof ServerSynchronizationError) ||
+        error.reason === 'association'
+      )
+        throw error;
       // Allow ordinary server notifications to catch up first. Several
       // dependencies may lag on the same refresh. Ask at most once per file.
       const file = error.fileName;
@@ -149,15 +179,18 @@ export class ServerAnalysis {
   private readonly host: ServerHost;
   private readonly acceptance: RunAcceptance;
   private readonly logger: CoordinatorLogger;
+  private readonly work: EditorWork | undefined;
 
   constructor(
     host: ServerHost,
     acceptance: RunAcceptance,
-    logger: CoordinatorLogger
+    logger: CoordinatorLogger,
+    work?: EditorWork
   ) {
     this.host = host;
     this.acceptance = acceptance;
     this.logger = logger;
+    this.work = work;
   }
 
   close(document: TrackedDocument, runtimes: Iterable<ProjectRuntime>): void {
@@ -168,15 +201,57 @@ export class ServerAnalysis {
     this.host.output.clear([document.uri]);
   }
 
-  invalidate(runtime: ProjectRuntime): void {
+  invalidate(
+    runtime: ProjectRuntime,
+    document?: TrackedDocument,
+    debounceMs = 0
+  ): void {
+    runtime.pendingEdit =
+      document && observeEdit(runtime, document, debounceMs);
     runtime.acceptedRun?.controller.abort();
     runtime.acceptedRun = undefined;
     runtime.stale = true;
-    this.host.output.clear(runtime.openFiles);
+    this.host.output.clear(
+      runtime.pendingEdit?.retainSiblings
+        ? [runtime.pendingEdit.before.uri]
+        : runtime.openFiles
+    );
   }
 
   private current(run: AnalysisRun): boolean {
     return this.host.current() && this.acceptance.isCurrent(run);
+  }
+
+  /** A program first reveals its sources, then discovery can reveal more
+   * inputs (for example decorator JavaScript). Apply the same admission
+   * policy every time our knowledge of the contributors expands. */
+  private admitInputs(
+    run: AnalysisRun,
+    inputs: ServerProjectInputs | undefined
+  ) {
+    const {runtime, revision, controller} = run;
+    if (
+      controller.signal.aborted ||
+      runtime.revision !== revision ||
+      !runtime.resident ||
+      !this.host.current()
+    )
+      return false;
+    runtime.candidateInputs = inputs;
+    if (this.current(run)) return true;
+    this.reconsider?.(runtime);
+    return false;
+  }
+
+  /** Apply the same model check to early names, accepted features and
+   * publication. Cross-project contributors can have different owners. */
+  live(run: AnalysisRun, documents = contributors(run)) {
+    if (!this.current(run)) return false;
+    const {output} = this.host;
+    if (!output.current || output.current(documents)) return true;
+    const outdated = output.outdated?.(documents);
+    if (outdated) this.refreshDocument?.(outdated);
+    return false;
   }
 
   private async request<T>(operation: () => Promise<T>): Promise<T> {
@@ -204,10 +279,34 @@ export class ServerAnalysis {
     run: AnalysisRun,
     view: RegistryView,
     results: readonly TemplateAnalysisResult[],
-    documents: readonly TrackedDocument[]
+    documents: readonly TrackedDocument[],
+    retained: readonly TrackedDocument[] = []
   ): PublicationResult['status'] {
     const {runtime} = run;
-    const outcome = this.host.output.publish(results, documents);
+    const inputs = contributors(run);
+    const checked = new Set(documents.map((doc) => doc.uri));
+    // A substitution may have withdrawn all Problems during debounce.
+    // Only the verified, unchanged owners can restore previous display data.
+    const cleared = retained.filter(
+      (doc) =>
+        !runtime.pendingEdit?.retainSiblings ||
+        doc.uri === runtime.pendingEdit.before.uri
+    );
+    const restore = cleared.length
+      ? new Map(
+          cleared.map((doc) => [
+            doc.uri,
+            runtime.published.get(doc.fileName)!.diagnostics,
+          ])
+        )
+      : undefined;
+    const outcome = this.host.output.publish(
+      results,
+      documents,
+      inputs.filter((doc) => !checked.has(doc.uri)),
+      restore
+    );
+    this.work?.publication(runtime, outcome.status, retained.length);
     if (outcome.status === 'rejected') {
       this.logger.debug('analysis.publicationRejected', {
         projectKey: runtime.association.key,
@@ -228,12 +327,21 @@ export class ServerAnalysis {
       return outcome.status;
     }
 
+    const published = retained.length
+      ? new Map(runtime.published)
+      : new Map<string, ReturnType<typeof publishedEvidence>>();
+    for (const [i, result] of results.entries())
+      published.set(
+        result.fileName,
+        publishedEvidence(result, documents[i]!.text.length)
+      );
+    runtime.published = published;
     runtime.coverage = reportCoverage(
       this.logger,
       runtime.association.key,
       runtime.coverage,
       view,
-      results
+      [...published.values()]
     );
     return outcome.status;
   }
@@ -252,53 +360,117 @@ export class ServerAnalysis {
     const files = documents.map((doc) => doc.fileName);
     if (!files.length || !this.current(run)) return;
 
-    const expected = new Map(
+    const metadataOverlays = new Map(
       [...versions.values()].map((doc) => [doc.fileName, doc.text])
     );
+    const expected = new Map(metadataOverlays);
+    const hiddenModels = () =>
+      workspace.textDocuments.filter(
+        (doc) =>
+          doc.isDirty &&
+          isSupported(doc) &&
+          !versions.has(doc.uri.toString(true))
+      );
     const absent = new Set<string>();
     const diskVersions = new Map<string, string>();
+    const disk = new Map<
+      string,
+      {text: string | undefined; version: string | undefined}
+    >();
     for (const file of runtime.restoreFiles) {
-      if (!expected.has(file)) {
-        const version = diskVersion(file);
-        const saved = await diskText(file, signal);
-        if (version && saved !== undefined) {
-          diskVersions.set(file, version);
+      if (expected.has(file)) continue;
+      const version = diskVersion(file);
+      disk.set(file, {version, text: await diskText(file, signal)});
+    }
+
+    // A hidden model may become dirty between starting a lease and learning
+    // its membership. Rebuild the disk expectations for each attempt, then
+    // check the live models at admission before trusting the candidate.
+    const hiddenAt = (file: string, models: ReturnType<typeof hiddenModels>) =>
+      models.some(
+        (doc) =>
+          doc.fileName === file ||
+          physicalPath(doc.fileName) === physicalPath(file)
+      );
+    function setDiskExpectations() {
+      if (!disk.size) return;
+      diskVersions.clear();
+      const models = hiddenModels();
+      for (const [file, {text, version}] of disk) {
+        expected.delete(file);
+        absent.delete(file);
+        if (hiddenAt(file, models)) continue;
+        if (text === undefined) absent.add(file);
+        else {
+          expected.set(file, text);
+          if (version) {
+            diskVersions.set(file, version);
+            // After closing a linked tab a delayed save can still arrive
+            // under the package's physical name.
+            diskVersions.set(physicalPath(file), version);
+          }
         }
-        if (saved !== undefined) expected.set(file, saved);
-        else absent.add(file);
       }
     }
 
     const resident = runtime.serverProject;
+    const edit = runtime.pendingEdit;
+    const priorInputs = edit && resident?.inputs();
+    if (edit) edit.submitted = versions;
     const restored = new Map<string, string | undefined>();
-    let pendingWatches: {dispose(): void} | undefined;
+    let pendingWatches: InputSubscription | undefined;
+    // Install each candidate's path index before any membership query,
+    // including the query that checks concurrent changes in other tabs.
+    const watch = (inputs: ServerProjectInputs) => {
+      if (sameInputs(pendingWatches?.inputs, inputs)) return;
+      const next = this.watches?.retain(
+        inputs,
+        [...runtime.removedSources, ...runtime.externalSources],
+        priorInputs,
+        this.work?.counters(runtime)
+      );
+      pendingWatches?.dispose();
+      pendingWatches = next;
+    };
+    const transfer = () => {
+      const previous = runtime.watches;
+      runtime.watches = pendingWatches;
+      pendingWatches = undefined;
+      previous?.dispose();
+    };
     const options = {
       expected,
+      metadataOverlays,
       absent,
+      ...(edit && {
+        documentEdit: {
+          fileName: edit.before.fileName,
+          previousText: edit.before.text,
+          others: edit.otherSources,
+          observation: signal,
+          baseSnapshotId: edit.baseSnapshotId,
+          beforeSyntaxRecovery: () => edit.beforeSyntaxRecovery(signal),
+        },
+      }),
+      ...(runtime.resolutionChanges.size && {
+        resolutionChanges: runtime.resolutionChanges,
+      }),
       ...(runtime.structuralChange && {verifyRoots: runtime.restoreFiles}),
       ensureProgram: false,
       inspectInputs: async (inputs: ServerProjectInputs) => {
         signal.throwIfAborted();
+        if (inputs.sources !== priorInputs?.sources) watch(inputs);
         for (const file of runtime.removedSources) {
           if (expected.has(file) && !includesSource(inputs, file))
             throw new ServerSynchronizationError();
         }
 
-        runtime.candidateInputs = inputs;
-        if (!this.current(run)) {
-          if (runtime.revision === run.revision && runtime.resident)
-            this.reconsider?.(runtime);
+        if (!this.admitInputs(run, inputs)) {
           throw new DOMException(
             'Contributors changed during admission',
             'AbortError'
           );
         }
-        const watches = this.watches?.retain(inputs, [
-          ...runtime.removedSources,
-          ...runtime.externalSources,
-        ]);
-        pendingWatches?.dispose();
-        pendingWatches = watches;
         const extra = new Map<string, string | undefined>();
         for (const [file, text] of expected) {
           const canonical = sourceName(inputs, file);
@@ -311,6 +483,29 @@ export class ServerAnalysis {
           if (canonical) {
             extra.set(canonical, undefined);
           }
+        }
+        // A dirty model without a tab may have reached the server already.
+        // Its text only vetoes a stale canonical acquisition. Never add it
+        // to the overlay list, scope, tracked documents or publication.
+        const hidden =
+          edit && inputs.sources === priorInputs?.sources ? [] : hiddenModels();
+        for (const file of disk.keys()) {
+          const included = expected.has(file) || absent.has(file);
+          if (included === hiddenAt(file, hidden)) {
+            throw new ServerSynchronizationError(file);
+          }
+        }
+        for (const document of hidden) {
+          const source = sourceName(inputs, document.fileName);
+          if (!source) continue;
+          const text = document.getText();
+          if (
+            absent.has(source) ||
+            (expected.has(source) && expected.get(source) !== text) ||
+            (extra.has(source) && extra.get(source) !== text)
+          )
+            throw new ServerSynchronizationError(source);
+          extra.set(source, text);
         }
         if (!runtime.reactivating) {
           return extra;
@@ -344,6 +539,7 @@ export class ServerAnalysis {
     try {
       const project = await synchronizedProject(
         async (ensureProgram) => {
+          setDiskExpectations();
           options.ensureProgram = ensureProgram;
           if (resident) {
             await this.host.connection.refreshProject(
@@ -362,7 +558,9 @@ export class ServerAnalysis {
           );
         },
         signal,
-        runtime.restoreFiles.size > 0 || runtime.reactivating,
+        runtime.restoreFiles.size > 0 ||
+          runtime.resolutionChanges.size > 0 ||
+          runtime.reactivating,
         async (file) => {
           if (
             !this.current(run) ||
@@ -376,28 +574,70 @@ export class ServerAnalysis {
         }
       );
       try {
-        if (!this.current(run)) {
-          return;
-        }
+        if (signal.aborted) return;
         const committed = project.inputs();
-        if (committed?.metadataFiles?.length) {
-          const watches = this.watches?.retain(committed, [
-            ...runtime.removedSources,
-            ...runtime.externalSources,
-            ...committed.metadataFiles,
-          ]);
-          pendingWatches?.dispose();
-          pendingWatches = watches;
-          runtime.candidateInputs = committed;
+        const change = edit && transition(committed, edit);
+        const stable =
+          change?.stableInputs &&
+          sameInputs(committed, priorInputs) &&
+          // A committed lease can outlive a rejected or partial publication.
+          // Only a fully published profile can justify keeping a sibling.
+          committed?.ruleProfile?.key === runtime.acceptedProfileKey;
+        if (committed && !stable) watch(committed);
+        if (!this.admitInputs(run, committed)) return;
+        // A resident's program has already changed. Own its observation
+        // now, even when a new keystroke later cancels this rule pass.
+        if (resident && !stable) transfer();
+        const local = stable && change.impact !== 'shared';
+        if (edit && !local) {
+          this.host.output.clear(runtime.openFiles);
         }
-        const {view, results} = await analyzeScope(project, files, signal);
+        const initial = project.current();
+        const required = edit?.prior.required;
+        const changed =
+          local && edit?.canReuseSiblings && required && required !== 'all'
+            ? new Set([...required, ...change.files])
+            : undefined;
+        let checked = changed
+          ? documents.filter((doc) => changed.has(doc.fileName))
+          : documents;
+        let pendingNames: PreparedNames | undefined;
+        // The core matches each request against this exact prepared set.
+        // The last document edited need not be the one asking for names.
+        if (stable && initial && edit && checked.length) {
+          const live = contributors(run);
+          pendingNames = edit.names(
+            () =>
+              !runtime.deferred &&
+              this.current(run) &&
+              (runtime.pendingEdit === edit || runtime.acceptedRun === run) &&
+              project.current() === initial &&
+              !!this.host.output.current &&
+              this.live(run, live)
+          );
+        }
+        const {view, results} =
+          initial && checked.length === 0
+            ? {view: initial, results: []}
+            : await analyzeScope(
+                project,
+                checked.map((doc) => doc.fileName),
+                signal,
+                pendingNames,
+                checked === documents ? undefined : files
+              );
+        if (view !== initial) checked = documents;
         if (
           !this.current(run) ||
           !this.acceptance.canAccept(run, view) ||
           project.current() !== view
         )
           return;
-        const status = this.publish(run, view, results, documents);
+        const retained =
+          checked === documents
+            ? []
+            : documents.filter((doc) => !checked.includes(doc));
+        const status = this.publish(run, view, results, checked, retained);
         if (status === 'rejected') return;
 
         // A partial display still needs the current input watches so any
@@ -408,17 +648,27 @@ export class ServerAnalysis {
         }
         runtime.diskVersions = diskVersions;
         runtime.externalSources.clear();
-        runtime.watches?.dispose();
-        runtime.watches = pendingWatches;
-        pendingWatches = undefined;
+        if (!resident) transfer();
+        runtime.pendingEdit = undefined;
         runtime.reactivating = false;
         runtime.restoreFiles.clear();
         runtime.structuralChange = false;
+        runtime.hiddenChange = false;
+        runtime.resolutionChanges.clear();
         runtime.serverProject = project;
         if (status === 'partial') return;
         runtime.view = view;
         runtime.acceptedRun = run;
         runtime.acceptedRevision = run.revision;
+        const profile = committed?.ruleProfile;
+        runtime.acceptedProfileKey = profile?.key;
+        if (profile?.warning && runtime.profileWarning !== profile.warning)
+          this.logger.normal('configuration.invalid', {
+            projectKey: runtime.association.key,
+            reason: profile.warning,
+            fallback: 'default',
+          });
+        runtime.profileWarning = profile?.warning;
         runtime.error = undefined;
         runtime.stale = false;
         if (run.startedAt !== undefined) {
@@ -432,6 +682,8 @@ export class ServerAnalysis {
             projectKey: runtime.association.key,
             revision: run.revision,
             durationMs: performance.now() - run.startedAt,
+            strict: profile?.strict ?? false,
+            ruleOverrides: profile ? Object.keys(profile.rules).length : 0,
             generation: view.generation,
             moduleResolutionFallbackCount: view.moduleResolutionFallbackCount,
             components: view.components().length,
@@ -441,8 +693,20 @@ export class ServerAnalysis {
         if (!resident && runtime.serverProject !== project)
           await project.dispose();
       }
+    } catch (error) {
+      if (
+        edit &&
+        error instanceof ServerSynchronizationError &&
+        error.reason === 'association' &&
+        this.current(run) &&
+        !signal.aborted
+      ) {
+        this.reconsider?.(runtime);
+      }
+      throw error;
     } finally {
       pendingWatches?.dispose();
+      if (runtime.revision === run.revision) runtime.pendingEdit = undefined;
     }
   }
 
@@ -467,12 +731,12 @@ export class ServerAnalysis {
       !run ||
       runtime.stale ||
       signal.aborted ||
-      !this.current(run)
+      !this.live(run)
     )
       return;
     const combined = AbortSignal.any([signal, run.controller.signal]);
     const result = await operation(project, combined);
-    if (combined.aborted || !this.current(run) || runtime.acceptedRun !== run)
+    if (combined.aborted || !this.live(run) || runtime.acceptedRun !== run)
       return;
     const updated = project.current();
     if (

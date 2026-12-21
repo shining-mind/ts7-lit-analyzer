@@ -2,6 +2,7 @@
   "name": "ts7-lit-extension",
   "displayName": "TypeScript 7 Lit Extension",
   "description": "Type-aware Lit tooling for TypeScript 7 projects",
+  "icon": "icon.png",
   "publisher": "ts7-lit-analyzer",
   "repository": {
     "type": "git",
@@ -19,6 +20,10 @@
     "TypeScriptTeam.native-preview"
   ],
   "activationEvents": [
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
     "onStartupFinished"
   ],
   "contributes": {

@@ -1,3 +1,4 @@
+import {readProgramSource} from '../work.js';
 import type {Checker, Program, Symbol, Type} from 'typescript/async';
 import {
   isClassDeclaration,
@@ -55,11 +56,7 @@ export class ClassTargets {
     return this.fromSymbol(symbol, symbol);
   }
 
-  async fromSymbol(
-    exportSymbol: Symbol,
-    classSymbol: Symbol,
-    candidates?: ReadonlySet<string>
-  ): Promise<ClassTarget | undefined> {
+  async exportEvidence(exportSymbol: Symbol, classSymbol: Symbol) {
     const classDeclaration = await selectDeclaration(classSymbol);
     if (!classDeclaration) {
       return undefined;
@@ -74,6 +71,17 @@ export class ClassTargets {
       className,
       exportSymbol.name
     );
+    return {className, declarationEvidence};
+  }
+
+  async fromSymbol(
+    exportSymbol: Symbol,
+    classSymbol: Symbol,
+    candidates?: ReadonlySet<string>
+  ): Promise<ClassTarget | undefined> {
+    const exported = await this.exportEvidence(exportSymbol, classSymbol);
+    if (!exported) return;
+    const {className, declarationEvidence} = exported;
     if (candidates && !candidates.has(declarationEvidence.id)) {
       return undefined;
     }
@@ -97,7 +105,7 @@ async function findClassNode(
   }
   // Evidence ranges shift after overlays; fall back to the class name so
   // successor queries keep resolving from the current snapshot.
-  const sourceFile = await program.getSourceFile(evidence.fileName);
+  const sourceFile = await readProgramSource(program, evidence.fileName);
   if (!sourceFile) {
     return undefined;
   }

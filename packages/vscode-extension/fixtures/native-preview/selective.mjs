@@ -1,5 +1,7 @@
+import {verifyIndependentRequests} from './isolation.mjs';
 import assert from 'node:assert/strict';
-import {readFile, writeFile, unlink, rename} from 'node:fs/promises';
+import {readFile, realpath, writeFile, unlink, rename} from 'node:fs/promises';
+import {basename, dirname, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import * as vscode from 'vscode';
 import {open, change, findings, until} from './providers.mjs';
@@ -95,6 +97,17 @@ export async function run() {
     owner.runtimes.get(owner.associations.get(d.uri.toString(true)))
   );
   assert.notEqual(residents[0], residents[1]);
+  if (!baseline || process.env.LIT_ISOLATION === '1') {
+    await verifyIndependentRequests(
+      host,
+      app,
+      independent,
+      residents,
+      baseline
+    );
+    if (process.env.LIT_ISOLATION === '1') return;
+    await ready();
+  }
   const work = residents.map(() => ({
     starts: 0,
     checks: 0,
@@ -138,8 +151,8 @@ export async function run() {
       });
   });
   const publish = output.publish.bind(output);
-  output.publish = (results, versions) => {
-    const outcome = publish(results, versions);
+  output.publish = (results, versions, ...other) => {
+    const outcome = publish(results, versions, ...other);
     const accepted = outcome === true || outcome.status === 'accepted';
     if (accepted)
       [app, independent].forEach((d, i) => {
@@ -293,6 +306,7 @@ export async function run() {
     output.publish = publish;
     for (const undo of restore.reverse()) undo();
   }
+  if (!baseline) await verifyRedirect(host);
 }
 
 async function verifyNonImports(host, runtime) {
@@ -397,16 +411,21 @@ async function createSharedRegistration(host, consumer, file, text) {
   // Hold real notifications until a second project has committed the new file.
   const owner = host.testing.coordinator();
   const external = owner.external;
+  // The workspace and the directory watcher may use different spellings
+  // of the same path (for example /var and /private/var on macOS).
+  const physical = join(await realpath(dirname(file)), basename(file));
   const notifications = [];
   owner.external = (path, structural) => {
-    if (path === file) notifications.push(structural);
+    if (path === file || path === physical)
+      notifications.push({path, structural});
     else external.call(owner, path, structural);
   };
 
   try {
+    await host.orchestration.idle();
     await writeFile(file, text);
     await until('registration creation event', () =>
-      notifications.includes(true)
+      notifications.some((event) => event.structural)
     );
     const observer = await open('observer/index.ts', vscode.ViewColumn.Three);
     const other = await until('observer project', () => {
@@ -423,6 +442,69 @@ async function createSharedRegistration(host, consumer, file, text) {
     owner.external = external;
   }
 
-  for (const structural of notifications) owner.external(file, structural);
+  for (const {path, structural} of notifications)
+    owner.external(path, structural);
   assert.ok(consumer.stale);
+}
+
+async function verifyRedirect(host) {
+  const doc = await open('redirect/app.ts');
+  const owner = host.testing.coordinator();
+  const runtime = await until('redirect project', () => {
+    const active = owner.runtimes.get(
+      owner.associations.get(doc.uri.toString(true))
+    );
+    return active?.acceptedRun && active;
+  });
+  const manifest = vscode.Uri.joinPath(
+    doc.uri,
+    '../node_modules/@test/router/package.json'
+  ).fsPath;
+  const inputs = runtime.serverProject.inputs();
+  assert.ok(
+    inputs.resolutionFiles.includes(manifest),
+    JSON.stringify(inputs.resolutionFiles)
+  );
+  const membership = [...inputs.sources].sort();
+  for (const name of ['left', 'right'])
+    assert.ok(
+      membership.some((path) => path.endsWith('/dist/' + name + '.d.ts'))
+    );
+  async function check(expected) {
+    const list = await execute(
+      'vscode.executeCompletionItemProvider',
+      doc.uri,
+      doc.positionAt(doc.getText().indexOf('.>') + 1)
+    );
+    assert.deepEqual(
+      list.items
+        .filter((item) => ['left', 'right'].includes(item.label))
+        .map((item) => item.label),
+      [expected]
+    );
+  }
+  await check('left');
+  const initial = await readFile(manifest, 'utf8');
+  for (const side of ['right', 'left']) {
+    const revision = runtime.acceptedRevision;
+    await writeFile(manifest, initial.replace('left.js', side + '.js'));
+    await until('package export to ' + side, async () => {
+      await host.orchestration.idle();
+      return runtime.acceptedRevision > revision;
+    }).catch((error) => {
+      console.log(
+        'Redirect',
+        runtime.revision,
+        runtime.acceptedRevision,
+        runtime.error,
+        [...runtime.resolutionChanges]
+      );
+      throw error;
+    });
+    assert.deepEqual(
+      [...runtime.serverProject.inputs().sources].sort(),
+      membership
+    );
+    await check(side);
+  }
 }

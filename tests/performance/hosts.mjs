@@ -14,6 +14,7 @@ import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {summarize} from './statistics.mjs';
+import {checkTyping} from './editor-typing.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const preload = new URL('./resources.mjs', import.meta.url);
@@ -317,6 +318,9 @@ export function compareCli(runs) {
           typescript: requireLegacy('typescript').version,
         },
         helperCount: helpers.length,
+        oneImportMemory: cliTrial('configured', 'memory', {
+          cwd: projects.OneImport,
+        }),
         ts7: Object.fromEntries(
           Object.entries(projects).map(([name, cwd]) => [
             name,
@@ -361,7 +365,10 @@ export function editorBenchmark(runs, repeats, fixture = 'counter') {
     vscode,
     nativePreview,
     sdk,
-    summary: summarize(samples),
+    summary:
+      fixture === 'typing'
+        ? checkTyping(samples, work, repeats)
+        : summarize(samples),
     samples,
     observations: {
       client,

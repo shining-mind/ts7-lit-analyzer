@@ -84,6 +84,23 @@ export async function run() {
     );
 
     await measure('openB', b, 'two', () => open(b));
+    const siblingDiagnostics = () =>
+      vscode.languages
+        .getDiagnostics(b)
+        .filter((d) => d.source === 'ts7-lit-analyzer')
+        .map(({message, range, code, severity}) => ({
+          message,
+          range,
+          code,
+          severity,
+        }));
+    const original = siblingDiagnostics();
+    assert.equal(original.length, 1);
+    assert.ok(original[0].range.isEqual(new vscode.Range(1, 15, 1, 20)));
+    assert.equal(
+      original[0].message,
+      `Type '"two"' is not assignable to 'number'.`
+    );
     const offset = first.getText().indexOf("'bad'");
     assert.ok(offset >= 0);
     const change = new vscode.WorkspaceEdit();
@@ -95,6 +112,26 @@ export async function run() {
     await measure('editA', a, 'new', async () => {
       assert.ok(await vscode.workspace.applyEdit(change));
     });
+    assert.deepEqual(siblingDiagnostics(), original);
+    if (process.env.TS_API_TIMING_DIR) {
+      const current = work.editA;
+      assert.deepEqual(current.checkedFiles, ['a.ts']);
+      assert.equal(current.localUpdates, 1);
+      assert.equal(current.metadataChecks, 2);
+      for (const key of [
+        'resolutionChecks',
+        'indexPasses',
+        'frameworkScans',
+        'provenanceScans',
+        'classCollections',
+        'retainedQueries',
+      ]) {
+        assert.equal(current[key], 0, key);
+      }
+      assert.equal(current.reusedRecords, 3);
+      assert.ok(current.projectEdges > 0);
+      assert.equal(current.reusedProjectEdges, current.projectEdges);
+    }
     assert.ok(first.isDirty);
     assert.equal(events.at(-1), sdk);
     assert.ok(sdk.isCurrent());

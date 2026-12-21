@@ -1,7 +1,10 @@
+import {isDeepStrictEqual} from 'node:util';
+import {readProgramSource, countWork} from '../work.js';
 import {mapInBatches} from '../batches.js';
 import type {
   AnalysisIssue,
   ConsumerProvenance,
+  DeclarationEvidence,
   DiscoveryResult,
   PackageIdentity,
   WebComponentRecord,
@@ -53,6 +56,7 @@ export async function createDiscoveryResult(
     result: DiscoveryResult;
     affectedFiles: ReadonlySet<string>;
     moduleFiles: ReadonlySet<string>;
+    refreshExports?: boolean;
   },
   options?: DiscoveryResultOptions
 ): Promise<DiscoveryResult> {
@@ -72,7 +76,7 @@ export async function createDiscoveryResult(
     graph.modules.map((module) => [module.fileName, module])
   );
   const files = await mapInBatches(graph.modules, 64, (module) =>
-    program.getSourceFile(module.fileName)
+    readProgramSource(program, module.fileName)
   );
   const sourceFiles = files.filter((file) => file !== undefined);
 
@@ -105,6 +109,7 @@ export async function createDiscoveryResult(
 
   const inputs = graph.modules.filter(
     (module) =>
+      previous?.refreshExports ||
       !previous?.moduleFiles.has(module.fileName) ||
       filesToCollect.has(module.fileName)
   );
@@ -116,7 +121,10 @@ export async function createDiscoveryResult(
   const unique = targets.filter(({declarationEvidence: {id}}) => {
     if (seen.has(id)) return false;
     seen.add(id);
-    return true;
+    const retained = previous?.refreshExports && reusableComponents.get(id);
+    return (
+      !retained || filesToCollect.has(retained.declarationEvidence.fileName)
+    );
   });
   const eligible = candidates
     ? await mapInBatches(unique, 32, ({declarationEvidence}) =>
@@ -144,8 +152,27 @@ export async function createDiscoveryResult(
     if (identity) component.declarationEvidence.package = identity;
   }
 
+  const exported = new Map<string, WebComponentRecord>();
   for (const {fileName, declarationEvidence} of targets) {
-    const component = collectedById.get(declarationEvidence.id);
+    const id = declarationEvidence.id;
+    let component = collectedById.get(id);
+    if (!component && previous?.refreshExports) {
+      const prior = reusableComponents.get(id);
+      if (!prior) continue;
+      component = exported.get(id);
+      if (!component) {
+        component = {
+          ...prior,
+          declarationEvidence: {
+            ...prior.declarationEvidence,
+            exportName:
+              declarationEvidence.exportName ?? prior.declaration.name,
+          },
+        };
+        delete component.consumerProvenance;
+        exported.set(id, component);
+      }
+    }
     if (!component) continue;
     addConsumerProvenance(
       component,
@@ -162,7 +189,7 @@ export async function createDiscoveryResult(
     fragments
   );
   for (const component of components) {
-    applySuperclassProvenance(component, graph.modules);
+    applySuperclassProvenance(component, modulesByFile);
   }
   const mergedIds = new Set(
     components.map((component) => component.declarationEvidence.id)
@@ -173,8 +200,20 @@ export async function createDiscoveryResult(
       !mergedIds.has(id) &&
       moduleFiles.has(component.declarationEvidence.fileName)
     ) {
-      registerRecordSuccessors(component, collector, semantics.handles);
-      components.push(component);
+      const copy = exported.get(id);
+      if (previous?.refreshExports && !copy) continue;
+      const updated =
+        copy &&
+        (!isDeepStrictEqual(
+          copy.consumerProvenance,
+          component.consumerProvenance
+        ) ||
+          copy.declarationEvidence.exportName !==
+            component.declarationEvidence.exportName)
+          ? copy
+          : component;
+      registerRecordSuccessors(updated, collector, semantics.handles);
+      components.push(updated);
     }
   }
   recovery?.validate();
@@ -195,24 +234,32 @@ export async function createDiscoveryResult(
   };
 }
 
+function* semanticSources(record: WebComponentRecord) {
+  yield record.declarationEvidence.fileName;
+  for (const member of record.members) yield member.declaration.fileName;
+  for (const entry of record.memberConfigurations ?? []) yield entry.fileName;
+  for (const entry of record.eventDispatches ?? []) yield entry.fileName;
+  for (const entry of record.documentationEvidence ?? []) yield entry.fileName;
+}
+
+/** All sources required by a published record. Consumer aliases can
+ * change independently of the semantic origin that owns the record. */
+export function* contributors(record: WebComponentRecord) {
+  yield* semanticSources(record);
+  for (const entry of record.registrations) yield entry.fileName;
+  for (const entry of record.consumerProvenance ?? []) yield entry.module;
+}
+
 export function isUnaffected(
   component: WebComponentRecord,
   affectedFiles: ReadonlySet<string>,
   registrationChanges: ReadonlySet<string> = affectedFiles
 ): boolean {
   return (
-    !affectedFiles.has(component.declarationEvidence.fileName) &&
-    !component.documentationEvidence?.some((entry) =>
-      affectedFiles.has(entry.fileName)
-    ) &&
-    !component.eventDispatches?.some((entry) =>
-      affectedFiles.has(entry.fileName)
-    ) &&
-    !component.memberConfigurations?.some((entry) =>
-      affectedFiles.has(entry.fileName)
-    ) &&
-    component.members.every(
-      (member) => !affectedFiles.has(member.declaration.fileName)
+    !semanticSources(component).some((file) => affectedFiles.has(file)) &&
+    !component.analysis.issues.some(
+      (issue) =>
+        issue.fileName !== undefined && affectedFiles.has(issue.fileName)
     ) &&
     component.registrations.every(
       (registration) => !registrationChanges.has(registration.fileName)
@@ -246,13 +293,11 @@ export function getPackageIdentity(
  */
 export function applySuperclassProvenance(
   component: WebComponentRecord,
-  modules: readonly ModuleRecord[]
+  modules: ReadonlyMap<string, ModuleRecord>
 ): void {
   const superclass = component.declaration.superclass;
   if (!superclass?.module) return;
-  const module = modules.find(
-    (candidate) => candidate.fileName === superclass.module
-  );
+  const module = modules.get(superclass.module);
   const identity = module ? getPackageIdentity(module) : undefined;
   const packageName =
     identity?.name ?? packageNameFromFileName(superclass.module);
@@ -307,6 +352,82 @@ export function addConsumerProvenance(
   }
 }
 
+/** Reverse lookup makes removing the last re-export independent of project size. */
+export class ConsumerExports {
+  private readonly names: Map<string, readonly ConsumerProvenance[]>;
+  private readonly modules: Map<string, Set<string>>;
+
+  constructor(
+    aliases: ReadonlyMap<string, readonly ConsumerProvenance[]>,
+    previous?: ConsumerExports
+  ) {
+    this.names = new Map(previous?.names ?? aliases);
+    this.modules = new Map(previous?.modules);
+    for (const [id, entries] of aliases) {
+      for (const {module} of entries) {
+        const ids = this.modules.get(module) ?? new Set<string>();
+        ids.add(id);
+        this.modules.set(module, ids);
+      }
+    }
+  }
+
+  get(id: string) {
+    return this.names.get(id);
+  }
+
+  replace(
+    files: ReadonlySet<string>,
+    patch: ConsumerExports,
+    order: ReadonlyMap<string, number>,
+    reorder = false
+  ) {
+    const changed = new Set(patch.names.keys());
+    for (const file of files) {
+      for (const id of this.modules.get(file) ?? []) changed.add(id);
+    }
+    // A shorter path to an existing module can reorder the graph without
+    // changing a single export. Reorder only multi-origin aliases.
+    if (reorder)
+      for (const [id, names] of this.names) {
+        if (
+          names.some(
+            (entry, i) =>
+              i > 0 &&
+              order.get(names[i - 1].module)! > order.get(entry.module)!
+          )
+        )
+          changed.add(id);
+      }
+    if (!changed.size) return {changed, aliases: this};
+    const aliases = new ConsumerExports(new Map(), this);
+    for (const file of files) aliases.modules.delete(file);
+    for (const [file, ids] of patch.modules) aliases.modules.set(file, ids);
+    for (const id of changed) {
+      const kept = (this.names.get(id) ?? []).filter(
+        (entry) => !files.has(entry.module)
+      );
+      const names = [...kept, ...(patch.names.get(id) ?? [])].sort(
+        (a, b) => order.get(a.module)! - order.get(b.module)!
+      );
+      if (names.length) aliases.names.set(id, names);
+      else aliases.names.delete(id);
+    }
+    return {changed, aliases};
+  }
+}
+
+export function applyConsumerExports(
+  components: readonly WebComponentRecord[],
+  aliases: ConsumerExports
+) {
+  for (const component of components) {
+    for (const entry of aliases.get(component.declarationEvidence.id) ?? []) {
+      addConsumerProvenance(component, entry);
+    }
+  }
+}
+
 /**
  * Resolve all requested aliases in one scan. Member semantics were already
  * collected for each declaration and are independent of its export names.
@@ -314,26 +435,48 @@ export function addConsumerProvenance(
 export async function collectConsumerProvenance(
   components: readonly WebComponentRecord[],
   modules: readonly ModuleRecord[],
-  collector: ComponentCollector
-): Promise<void> {
-  if (!components.length) return;
-  const byId = new Map(
-    components.map((record) => [record.declarationEvidence.id, record])
-  );
+  collector: ComponentCollector,
+  declaration?: (id: string) => DeclarationEvidence | undefined
+): Promise<ConsumerExports | undefined> {
+  if (!components.length && !declaration) return;
   const byFile = new Map(modules.map((module) => [module.fileName, module]));
-  const targets = await collector.exportedClasses(
-    [...byFile.keys()],
-    new Set(byId.keys())
-  );
+  const files = [...byFile.keys()];
+  countWork('exports', files.length);
+  if (!declaration) {
+    const byId = new Map(
+      components.map((record) => [record.declarationEvidence.id, record])
+    );
+    const targets = await collector.exportedClasses(
+      files,
+      new Set(byId.keys())
+    );
+    for (const {fileName, declarationEvidence} of targets) {
+      const component = byId.get(declarationEvidence.id)!;
+      addConsumerProvenance(
+        component,
+        consumerProvenanceEntry(
+          byFile.get(fileName)!,
+          declarationEvidence.exportName ?? component.declaration.name
+        )
+      );
+    }
+    return;
+  }
 
+  const targets = await collector.exportedDeclarations(files, declaration);
+  const aliases = new Map<string, ConsumerProvenance[]>();
   for (const {fileName, declarationEvidence} of targets) {
-    const component = byId.get(declarationEvidence.id)!;
-    addConsumerProvenance(
-      component,
+    const {id, exportName} = declarationEvidence;
+    const entries = aliases.get(id) ?? [];
+    entries.push(
       consumerProvenanceEntry(
         byFile.get(fileName)!,
-        declarationEvidence.exportName ?? component.declaration.name
+        exportName ?? id.split('#').at(-1)!
       )
     );
+    aliases.set(id, entries);
   }
+  const result = new ConsumerExports(aliases);
+  applyConsumerExports(components, result);
+  return result;
 }

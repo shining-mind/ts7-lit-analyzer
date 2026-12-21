@@ -860,18 +860,15 @@ async function verifyScheduling(document) {
       try {
         await replace('held');
         await until('earlier analysis in flight', () => held);
-        const running = scheduler.mutationQueue;
+        assert.ok(!runtime.pending?.due);
         const start = performance.now();
         await replace('first');
         await delay(Math.max(0, start + 190 - performance.now()));
         await replace('second');
         await delay(Math.max(0, start + 380 - performance.now()));
         await replace('third');
-        assert.equal(scheduler.mutationQueue, running);
-        await until(
-          'timer queues successor',
-          () => scheduler.mutationQueue !== running
-        );
+        assert.ok(!runtime.pending?.due);
+        await until('timer queues successor', () => runtime.pending?.due);
 
         events.push('due');
 
@@ -905,8 +902,25 @@ async function verifyScheduling(document) {
           );
         });
 
+        const revision = runtime.revision;
+        if (late && process.env.LIT_PARITY_ROOT) {
+          // The parent is observed for package lookups. A new source beside
+          // this project's local include patterns cannot change its program.
+          const parent = vscode.Uri.file(process.env.LIT_PARITY_ROOT);
+          assert.equal(
+            vscode.Uri.joinPath(parent, 'project').fsPath,
+            root().fsPath
+          );
+          await writeFile(
+            vscode.Uri.joinPath(parent, 'sibling.ts').fsPath,
+            'export const other = 1;',
+            {flag: 'wx'}
+          );
+        }
         await delay(550);
         await scheduler.settled();
+        assert.equal(runtime.revision, revision);
+        assert.equal(runtime.pending, undefined);
         assert.equal(events.at(-1), 'barrier');
       } finally {
         gate.resolve();
@@ -972,6 +986,41 @@ async function verifyProviders(events) {
   }
 
   const native = await open('native.ts');
+  async function checkLibraries() {
+    await host.orchestration.idle();
+    const owner = host.testing.coordinator();
+    const project = owner.runtimes.get(
+      owner.associations.get(native.uri.toString(true))
+    ).serverProject;
+    const [result] = await project.templates.analyzeFiles([native.fileName]);
+    const source = native.getText();
+    const offset = source.indexOf('${values}');
+    assert.ok(offset > 0);
+    assert.deepEqual(
+      result.issues.filter(
+        ({range}) => !range || (range.start < offset + 9 && range.end > offset)
+      ),
+      []
+    );
+    const [error] = findings(native).filter(
+      (d) => native.getText(d.range) === 'textContent'
+    );
+    assert.equal(
+      native.offsetAt(error.range.start),
+      source.lastIndexOf('textContent')
+    );
+    assert.equal(error.code, 'no-incompatible-type-binding');
+    await until('textContent read type', async () => {
+      const hovers = await execute(
+        'vscode.executeHoverProvider',
+        native.uri,
+        native.positionAt(source.indexOf('.textContent') + 2)
+      );
+      return hovers.some((h) =>
+        h.contents.some((c) => /textContent: string(?:\r?\n|`|$)/.test(c.value))
+      );
+    });
+  }
   const nativeNames = () =>
     findings(native)
       .map((item) => native.getText(item.range))
@@ -979,13 +1028,27 @@ async function verifyProviders(events) {
       .join();
   await until(
     'native writes in the server project',
-    () => nativeNames() === 'extra,popover,variant'
+    () => nativeNames() === 'extra,popover,textContent,value,variant'
   );
+  await checkLibraries();
   await change(native, 'extra:number', 'extra:string');
   await until(
     'unsaved native augmentation',
-    () => nativeNames() === 'popover,variant'
+    () => nativeNames() === 'popover,textContent,value,variant'
   );
+  await checkLibraries();
+  const beforeLibraryRestart = events.length;
+  const priorConnection = host.testing.connection();
+  await execute('typescript.native-preview.restart');
+  await until(
+    'library inputs on replacement server',
+    () =>
+      host.testing.connection() &&
+      host.testing.connection() !== priorConnection &&
+      nativeNames() === 'popover,textContent,value,variant'
+  );
+  await verifySdk(events, beforeLibraryRestart);
+  await checkLibraries();
   await execute('workbench.action.revertAndCloseActiveEditor');
   const levels = await open('levels.ts');
   await until(
@@ -1246,4 +1309,8 @@ async function verifyProviders(events) {
     [app, legacy, mixed].every((doc) => !findings(doc).length)
   );
   console.log('Providers passed across edits, restart and close');
+}
+
+export function completionLabel(item) {
+  return typeof item.label === 'string' ? item.label : item.label.label;
 }

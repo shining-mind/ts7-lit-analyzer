@@ -24,6 +24,7 @@ export interface MarkupToken {
   name: string;
   modifier: string;
   quote?: string;
+  missingClosingQuote?: true;
   assigned: readonly string[];
 }
 
@@ -98,7 +99,11 @@ export class HtmlScanner {
   }
 
   /** Scan to the cursor with full lookahead so a partial delimiter stays in context. */
-  tokenAt(text: string, position: number): MarkupToken | undefined {
+  tokenAt(
+    text: string,
+    position: number,
+    recoverValue = false
+  ): MarkupToken | undefined {
     for (let index = 0; index < position; index++) {
       this.writeCharacter(text[index]!, text.slice(index + 1));
     }
@@ -106,6 +111,7 @@ export class HtmlScanner {
     const suffix = text.slice(position);
     if (
       this.state === 'tag-name' ||
+      (this.state === 'ambiguous-tag' && position === this.startTagStart + 1) ||
       (this.state === 'text' &&
         text[position - 1] === '<' &&
         !/^[!?/]/.test(suffix)) ||
@@ -136,13 +142,33 @@ export class HtmlScanner {
       if (/^[.?@]/.test(value.name)) {
         return;
       }
-      const stop = value.quote
-        ? suffix.indexOf(value.quote)
-        : suffix.search(/[\s>]|\/(?=>)/);
+      // In an incomplete start tag, the next quote can belong to a
+      // different attribute. At a line boundary only the prefix is a
+      // candidate. The edit projection must prove the neighboring token.
+      const missingClosingQuote =
+        recoverValue &&
+        !!value.quote &&
+        /^[\t\f ]*[\r\n]/.test(suffix) &&
+        /^[\p{L}\d_:$.-]*$/u.test(text.slice(value.valueStart, position));
+      const stop = missingClosingQuote
+        ? 0
+        : value.quote
+          ? suffix.indexOf(value.quote)
+          : suffix.search(/[\s>]|\/(?=>)/);
+      if (stop < 0) return;
+      const content = text.slice(value.valueStart, position + stop);
       if (
-        stop < 0 ||
+        // A missing closing quote can borrow the opening quote of the
+        // next attribute or tag. Never replace across such a boundary.
+        (value.quote &&
+          !missingClosingQuote &&
+          (/[<>]|\s[^\s=]+\s*=/.test(content) ||
+            !/^(?:$|\s|\/?>)/.test(suffix.slice(stop + 1)))) ||
+        // In unquoted HTML '/>' retains the slash in the value and
+        // non-ASCII whitespace is part of the token. Do not truncate it.
         (!value.quote &&
-          /["'<=`]/.test(text.slice(value.valueStart, position + stop)))
+          (/["'<=`]/.test(content) ||
+            !/^[\t\n\f\r >]/.test(suffix.slice(stop))))
       ) {
         return;
       }
@@ -156,6 +182,7 @@ export class HtmlScanner {
         end: position + stop,
         assigned: [],
         ...(value.quote ? {quote: value.quote} : {}),
+        ...(missingClosingQuote && {missingClosingQuote: true}),
       };
     }
 

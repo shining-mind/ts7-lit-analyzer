@@ -1,3 +1,4 @@
+import {readProgramSource} from '../work.js';
 import {
   SymbolFlags,
   type Checker,
@@ -44,7 +45,7 @@ type TemplatePart =
 export async function extractTaggedTemplates(
   options: TaggedTemplateExtractionOptions
 ): Promise<TaggedTemplateRecord[]> {
-  const sourceFile = await options.program.getSourceFile(options.fileName);
+  const sourceFile = await readProgramSource(options.program, options.fileName);
   if (!sourceFile) return [];
 
   const checker = options.program.getProject().checker;

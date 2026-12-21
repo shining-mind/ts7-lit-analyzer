@@ -18,6 +18,7 @@ export interface AnalysisRun {
 export interface RunAcceptanceOptions {
   tracker: Pick<DocumentTracker, 'documents'>;
   isDisposed(): boolean;
+  isDeferred?(uri: string): boolean;
   owns(runtime: ProjectRuntime): boolean;
   logger: CoordinatorLogger;
 }
@@ -25,6 +26,7 @@ export interface RunAcceptanceOptions {
 /** Decides whether an analysis run and its candidate view remain current. */
 export class RunAcceptance {
   private readonly tracker: Pick<DocumentTracker, 'documents'>;
+  private readonly isDeferred: RunAcceptanceOptions['isDeferred'];
   private readonly owns: RunAcceptanceOptions['owns'];
   private readonly isDisposed: () => boolean;
   private readonly logger: CoordinatorLogger;
@@ -33,6 +35,7 @@ export class RunAcceptance {
     this.tracker = options.tracker;
     this.isDisposed = options.isDisposed;
     this.owns = options.owns;
+    this.isDeferred = options.isDeferred;
     this.logger = options.logger;
   }
 
@@ -106,6 +109,9 @@ export class RunAcceptance {
       runtime.openFiles.has(doc.uri) || affected(runtime, doc.fileName);
     for (const doc of current) {
       seen.add(doc.uri);
+      // A new import can first reveal this contributor at admission,
+      // after its deferred version was captured as an unrelated tab.
+      if (this.isDeferred?.(doc.uri) && relevant(doc)) return false;
       const old = versions.get(doc.uri);
       if (
         old &&

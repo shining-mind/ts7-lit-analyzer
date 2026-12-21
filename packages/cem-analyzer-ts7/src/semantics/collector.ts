@@ -13,6 +13,7 @@ import {
 } from 'typescript/async';
 import type {PathKey} from 'typescript/ast';
 
+import {readProgramSource, countWork} from '../work.js';
 import {mapInBatches} from '../batches.js';
 import {AnalysisCapability} from '../contracts.js';
 import type {
@@ -80,8 +81,50 @@ export class ComponentCollector {
     fileNames: readonly string[],
     candidates?: ReadonlySet<string>
   ) {
+    return this.mapExports(fileNames, async (fileName, symbol, classSymbol) => {
+      const target = await this.targets.fromSymbol(
+        symbol,
+        classSymbol,
+        candidates
+      );
+      return target ? {...target, fileName} : undefined;
+    });
+  }
+
+  /** Keep names only. A matching exported symbol still needs verified
+   * class semantics before its evidence can be attached to a record. */
+  async exportedDeclarations(
+    fileNames: readonly string[],
+    declaration: (id: string) => DeclarationEvidence | undefined
+  ) {
+    return this.mapExports(fileNames, async (fileName, symbol, classSymbol) => {
+      const exported = await this.targets.exportEvidence(symbol, classSymbol);
+      if (!exported) return;
+      const {declarationEvidence: evidence} = exported;
+      const owner = declaration(evidence.id);
+      if (!owner) return;
+      // Preserve the full constructor check for merged declarations or
+      // name collisions when the export points at another declaration.
+      if (
+        (owner.range.start !== evidence.range.start ||
+          owner.range.end !== evidence.range.end) &&
+        !(await this.targets.fromSymbol(symbol, classSymbol))
+      )
+        return;
+      return {fileName, declarationEvidence: evidence};
+    });
+  }
+
+  private async mapExports<T extends object>(
+    fileNames: readonly string[],
+    collect: (
+      file: string,
+      symbol: Symbol,
+      target: Symbol
+    ) => Promise<T | undefined>
+  ) {
     const files = await mapInBatches(fileNames, 64, (file) =>
-      this.program.getSourceFile(file)
+      readProgramSource(this.program, file)
     );
     const present = fileNames.filter((_, i) => files[i]);
     const symbols: (Symbol | undefined)[] = [];
@@ -104,16 +147,20 @@ export class ComponentCollector {
           symbol.flags & SymbolFlags.Alias
             ? await this.checker.getAliasedSymbol(symbol)
             : symbol;
-        const target = await this.targets.fromSymbol(
-          symbol,
-          classSymbol,
-          candidates
-        );
-        return target ? {...target, fileName} : undefined;
+        return collect(fileName, symbol, classSymbol);
       }
     );
 
     return targets.filter((target) => target !== undefined);
+  }
+
+  async memberOrder(evidence: DeclarationEvidence) {
+    countWork('memberOrderChecks');
+    const target = await this.targets.fromEvidence(evidence);
+    return (
+      target &&
+      (await target.instanceType.getProperties()).map((symbol) => symbol.name)
+    );
   }
 
   async collectClassSemantics(
@@ -128,6 +175,7 @@ export class ComponentCollector {
     {classSymbol, className, instanceType, declarationEvidence}: ClassTarget,
     materializeTypes: boolean
   ): Promise<WebComponentRecord> {
+    countWork('classCollections');
     const declaration: CustomElementDeclaration = {
       kind: 'class',
       name: className,
@@ -216,6 +264,7 @@ export class ComponentCollector {
     const cached = this.defaultLibraries.get(path);
     if (cached) return cached;
 
+    countWork('metadataByPath');
     const pending = this.program
       .getSourceFileMetadataByPath(path)
       .then((metadata) => metadata?.isDefaultLibrary === true);
@@ -266,7 +315,7 @@ export class ComponentCollector {
       return undefined;
     }
 
-    const inheritedFrom = getInheritedFrom(declaration, className);
+    const inheritedFrom = getInheritedFrom(declaration, ownerId);
     const memberEvidence = createDeclarationEvidence(
       declaration,
       `${inheritedFrom?.name ?? className}.${memberSymbol.name}`

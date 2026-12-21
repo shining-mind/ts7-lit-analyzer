@@ -1,4 +1,11 @@
 import {createHash} from 'node:crypto';
+import {
+  installedClassName,
+  identityMember,
+  literalKey,
+  staticMember,
+} from '../recovery/bundled-class.js';
+import {deferredFunction, staticUse} from '../recovery/static-setup.js';
 import type {Checker} from 'typescript/async';
 import {
   isIdentifier,
@@ -7,17 +14,26 @@ import {
   isNamedImports,
   isStringLiteralLikeNode,
   isClassStaticBlockDeclaration,
+  isPropertyDeclaration,
+  isMethodDeclaration,
+  isGetAccessorDeclaration,
+  isSetAccessorDeclaration,
+  isArrayLiteralExpression,
   isExpressionStatement,
   isPropertyAccessExpression,
+  isElementAccessExpression,
   isBinaryExpression,
   SyntaxKind,
   type SourceFile,
   type Node,
   type CallExpression,
+  type Expression,
 } from 'typescript/ast';
 import {
-  resolveClassExpression,
+  perChecker,
+  isStatic,
   type ClassLikeDeclaration,
+  type FrameworkStrategyContext,
   type MutableFragment,
 } from './abstract.js';
 
@@ -30,8 +46,53 @@ function isLegacyHelper(node: Node, file: SourceFile) {
   return createHash('sha256').update(normalized).digest('hex') === helperDigest;
 }
 
-export async function verifiedHelpers(checker: Checker, file: SourceFile) {
+// The OXC ESM helper has the standard decorator body and a single default
+// export. Preserve token boundaries and newlines when ignoring bundle banners.
+function isBundledHelper(body: string) {
+  const normalized = body
+    .split(/\r\n?|\n|\u2028|\u2029/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^\/\/#(?:end)?region(?: |$)/.test(line))
+    .join('\n');
+  return (
+    createHash('sha256').update(normalized).digest('hex') ===
+    'efafcc47fec0721a2067650e0bae07793b267e5ad0aa44af8565a27b39098ad7'
+  );
+}
+
+function helperReceiver(call: CallExpression) {
+  const [list, receiver] = call.arguments;
+  if (!list || !isArrayLiteralExpression(list) || !receiver) {
+    return false;
+  }
+  if (isIdentifier(receiver)) {
+    return call.arguments.length === 2;
+  }
+  return (
+    isPropertyAccessExpression(receiver) &&
+    receiver.name.text === 'prototype' &&
+    isIdentifier(receiver.expression)
+  );
+}
+
+export async function verifiedHelpers(
+  checker: Checker,
+  file: SourceFile,
+  calls: readonly CallExpression[],
+  read?: FrameworkStrategyContext['readSupplement']
+) {
+  // Bundlers choose chunk names. Only inspect imports used as possible
+  // decorator helpers, then verify the module body and the actual symbol.
+  const candidates = new Set<string>();
+  for (const call of calls) {
+    if (isIdentifier(call.expression) && helperReceiver(call)) {
+      candidates.add(call.expression.text);
+    }
+  }
   const ids = new Set<number>();
+  if (!candidates.size) {
+    return ids;
+  }
   for (const statement of file.statements) {
     if (isVariableStatement(statement)) {
       for (const variable of statement.declarationList.declarations) {
@@ -47,10 +108,21 @@ export async function verifiedHelpers(checker: Checker, file: SourceFile) {
       }
     }
     if (
-      isImportDeclaration(statement) &&
-      isStringLiteralLikeNode(statement.moduleSpecifier) &&
-      statement.moduleSpecifier.text === 'tslib'
-    ) {
+      !isImportDeclaration(statement) ||
+      !isStringLiteralLikeNode(statement.moduleSpecifier)
+    )
+      continue;
+    const specifier = statement.moduleSpecifier.text;
+    const binding = statement.importClause?.name;
+    if (binding && read && candidates.has(binding.text)) {
+      const body = read(file.fileName, specifier);
+      if (body && isBundledHelper(body)) {
+        const symbol = await checker.getSymbolAtLocation(binding);
+        if (symbol?.declarations.length === 1) ids.add(symbol.id);
+      }
+    }
+
+    if (specifier === 'tslib') {
       const names = statement.importClause?.namedBindings;
       if (names && isNamedImports(names))
         for (const item of names.elements) {
@@ -63,44 +135,39 @@ export async function verifiedHelpers(checker: Checker, file: SourceFile) {
   return ids;
 }
 
+// Identity validation and collection inspect the same local decorator.
+// Keep the original symbol, including aliases, within its checker.
+export const localDecoratorSymbol = perChecker((checker, node: Expression) =>
+  checker.getSymbolAtLocation(node)
+);
+
 export async function verifiedCall(
   checker: Checker,
   call: CallExpression,
   ids: Set<number>
 ) {
-  if (!isIdentifier(call.expression) || !ids.size) return false;
+  if (!ids.size || !isIdentifier(call.expression) || !helperReceiver(call)) {
+    return false;
+  }
   const symbol = await checker.getSymbolAtLocation(call.expression);
-  const receiver = call.arguments[1];
-  if (!symbol || !ids.has(symbol.id) || !receiver) return false;
-  if (isIdentifier(receiver)) return call.arguments.length === 2;
-  return (
-    isPropertyAccessExpression(receiver) &&
-    receiver.name.text === 'prototype' &&
-    isIdentifier(receiver.expression)
-  );
+  return !!symbol && ids.has(symbol.id);
 }
 
-export async function importedBase(
-  checker: Checker,
-  node: ClassLikeDeclaration,
-  ids: Set<number>
-) {
-  const seen = new Set<number>();
-  let current: ClassLikeDeclaration | undefined = node;
-  while (current) {
-    const clause = current.heritageClauses?.find(
-      (c) => c.token === SyntaxKind.ExtendsKeyword
-    )?.types[0];
-    const base =
-      clause && 'expression' in clause ? clause.expression : undefined;
-    if (!base || !isIdentifier(base)) return false;
-    const symbol = await checker.getSymbolAtLocation(base);
-    if (!symbol || seen.has(symbol.id)) return false;
-    if (ids.has(symbol.id)) return true;
-    seen.add(symbol.id);
-    current = await resolveClassExpression(checker, base);
+export function litStaticConfiguration(name: string) {
+  if (name === 'properties') {
+    return 'direct' as const;
   }
-  return false;
+  // The legacy decorator calls createProperty on the receiver's
+  // constructor. Finalization builds the attribute map from these entries.
+  if (
+    name === 'createProperty' ||
+    name === 'elementProperties' ||
+    name === 'finalize' ||
+    name === 'finalized'
+  ) {
+    return 'unsupported' as const;
+  }
+  return undefined;
 }
 
 export function assignedMaps(
@@ -108,27 +175,87 @@ export function assignedMaps(
   fragment: MutableFragment,
   collect: (fragment: MutableFragment, node: Node, options: Node) => void
 ) {
+  const name = installedClassName(node)?.text;
+  // Inspect use sites of the map and its fields. Static blocks and field
+  // initializers can both hide writes. A read alone does not configure Lit.
+  function unverifiedWrite(current: Node): boolean {
+    if (
+      isPropertyAccessExpression(current) ||
+      isElementAccessExpression(current)
+    ) {
+      const receiver = current.expression;
+      if (
+        receiver.kind === SyntaxKind.ThisKeyword ||
+        (isIdentifier(receiver) && receiver.text === name)
+      ) {
+        const key = staticMember(current)?.key;
+        if (
+          (key === undefined ||
+            identityMember(key) ||
+            litStaticConfiguration(key)) &&
+          staticUse(current) !== 'read'
+        ) {
+          return true;
+        }
+      }
+    }
+    return !!current.forEachChild(unverifiedWrite);
+  }
+
   function read(statement: Node, local: boolean) {
     if (!isExpressionStatement(statement)) return;
     const expr = statement.expression;
     if (
       !isBinaryExpression(expr) ||
-      expr.operatorToken.kind !== SyntaxKind.EqualsToken ||
-      !isPropertyAccessExpression(expr.left) ||
-      expr.left.name.text !== 'properties'
-    )
+      expr.operatorToken.kind !== SyntaxKind.EqualsToken
+    ) {
       return;
-    const receiver = expr.left.expression;
+    }
+    const member = staticMember(expr.left);
+    if (member?.key !== 'properties') {
+      return;
+    }
+    const {receiver} = member;
     if (
       local
         ? receiver.kind === SyntaxKind.ThisKeyword
-        : isIdentifier(receiver) && receiver.text === node.name?.text
-    )
+        : isIdentifier(receiver) && receiver.text === name
+    ) {
       collect(fragment, expr, expr.right);
+      return expr.right;
+    }
+    return;
   }
-  for (const member of node.members)
-    if (isClassStaticBlockDeclaration(member))
-      for (const stmt of member.body.statements) read(stmt, true);
+  for (const member of node.members) {
+    if (isClassStaticBlockDeclaration(member)) {
+      for (const stmt of member.body.statements) {
+        if (unverifiedWrite(read(stmt, true) ?? stmt)) {
+          return false;
+        }
+      }
+    } else if (
+      (isPropertyDeclaration(member) ||
+        isGetAccessorDeclaration(member) ||
+        isSetAccessorDeclaration(member) ||
+        isMethodDeclaration(member)) &&
+      isStatic(member)
+    ) {
+      const key = literalKey(member.name);
+      if (key !== undefined && litStaticConfiguration(key) === 'unsupported') {
+        return false;
+      }
+      if (
+        isPropertyDeclaration(member) &&
+        member.initializer &&
+        !deferredFunction(member.initializer) &&
+        unverifiedWrite(member.initializer)
+      ) {
+        return false;
+      }
+    }
+  }
+
   for (const stmt of node.getSourceFile().statements)
     if (stmt.end > node.end) read(stmt, false);
+  return true;
 }

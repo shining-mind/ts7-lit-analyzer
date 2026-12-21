@@ -1,10 +1,18 @@
 import {
   assignedMaps,
-  importedBase,
+  litStaticConfiguration,
+  localDecoratorSymbol,
   verifiedCall,
   verifiedHelpers,
 } from './lit-supplement.js';
 import type {Checker} from 'typescript/async';
+import {
+  classReplacements,
+  installedClassName,
+  literalKey,
+  staticMember,
+} from '../recovery/bundled-class.js';
+import {installedHeritage} from '../recovery/heritage.js';
 import {
   isArrayLiteralExpression,
   isCallExpression,
@@ -36,6 +44,7 @@ import {
   createFragment,
   addUnique,
   strategyNodes,
+  frameworkNodes,
   mergeFragment,
   declarationEvidence,
   frameworkInstanceType,
@@ -51,13 +60,10 @@ import {
   type FrameworkStrategyContext,
   type MutableFragment,
 } from './abstract.js';
-import {
-  addReactiveProperty,
-  literalKey,
-  type OptionReference,
-} from './lit-options.js';
+import {addReactiveProperty, type OptionReference} from './lit-options.js';
 
 interface DecoratorIdentity {
+  bindings?: FrameworkStrategyContext['bindings'];
   customElement: Set<number>;
   property: Set<number>;
   state: Set<number>;
@@ -66,6 +72,41 @@ interface DecoratorIdentity {
 
 export class LitFrameworkStrategy implements FrameworkStrategy {
   readonly name = 'lit';
+
+  isCandidateCall(call: CallExpression) {
+    return (
+      isIdentifier(call.expression) && call.expression.text === '__decorate'
+    );
+  }
+
+  readonly staticConfiguration = litStaticConfiguration;
+
+  mayConfigureMembers(source: SourceFile) {
+    // An unregistered base in this file can configure a registered child.
+    // Decorator identities and compiler targets still require the checker.
+    const {classes, calls} = frameworkNodes(source);
+    return (
+      classes.some((owner) =>
+        owner.members.some(
+          (member) =>
+            staticProperties(member) ||
+            (isPropertyDeclaration(member) &&
+              getDecorators(member).some(decoratorCall))
+        )
+      ) ||
+      calls.some((call) => {
+        if (!this.isCandidateCall(call)) return false;
+        const [list] = call.arguments;
+        return (
+          !!list &&
+          isArrayLiteralExpression(list) &&
+          list.elements.some(isCallExpression) &&
+          !!compiledMember(call)
+        );
+      })
+    );
+  }
+
   isFrameworkModule(specifier: string) {
     return ['lit', 'lit-element', '@lit/reactive-element'].includes(specifier);
   }
@@ -90,12 +131,14 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
     const litClasses = await collectLitClassIdentities(
       checker,
       sourceFiles,
-      supplementary
+      supplementary,
+      context.bindings
     );
     const decorators = await collectDecoratorIdentities(
       checker,
       sourceFiles,
-      supplementary
+      supplementary,
+      context.bindings
     );
     const fragments = new Map<string, MutableFragment>();
 
@@ -104,15 +147,24 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
       : undefined;
     const nodes = strategyNodes(context);
     const classes = nodes.flatMap((node) => node.classes);
+    const ancestors = supplementary
+      ? (context.installedHeritage ?? (await installedHeritage(context)))
+      : undefined;
     const groups = await mapInBatches(classes, 128, async (declaration) => {
       const instanceType = supplementary
         ? undefined
         : await frameworkInstanceType(checker, declaration);
-      const isLit = supplementary
-        ? await importedBase(checker, declaration, litClasses)
+      const isLit = ancestors
+        ? ancestors
+            .chain(declarationEvidence(declaration, true).id)
+            .some(({symbol}) => litClasses.has(symbol))
         : instanceType !== undefined &&
-          (await inheritsFrom(checker, instanceType, (symbol) =>
-            litClasses.has(symbol.id)
+          (await inheritsFrom(
+            checker,
+            instanceType,
+            (symbol) =>
+              litClasses.has(symbol.id) ||
+              context.bindings?.matches('LitElement', symbol) === true
           ));
       if (
         !isLit &&
@@ -120,7 +172,9 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
       ) {
         return undefined;
       }
-      const fragment = createFragment(declarationEvidence(declaration));
+      const fragment = createFragment(
+        declarationEvidence(declaration, supplementary)
+      );
       if (isLit) {
         addFramework(fragment, 'lit', declaration);
       }
@@ -151,15 +205,9 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
               references
             );
           }
-          if (!supplementary || isLit) {
-            collectStaticProperties(fragment, member, references);
+          if (!supplementary) {
+            collectStaticProperties(fragment, member);
           }
-        }
-
-        if (supplementary && isLit) {
-          assignedMaps(declaration, fragment, (target, member, options) =>
-            collectPropertyMap(target, member, options, references)
-          );
         }
       }
       return fragment;
@@ -172,16 +220,103 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
     const compiled = supplementary
       ? (
           await mapInBatches(nodes, 64, async (node, index) => {
-            if (!node.calls.length) return [];
-            const helpers = await verifiedHelpers(checker, sourceFiles[index]);
+            if (!node.calls.length && !node.classes.length) return [];
+            const helpers = await verifiedHelpers(
+              checker,
+              sourceFiles[index],
+              node.calls,
+              context.readSupplement
+            );
             const calls: CallExpression[] = [];
+            const unknownReceivers = new Set<string>();
             for (const call of node.calls) {
-              if (await verifiedCall(checker, call, helpers)) calls.push(call);
+              if (await verifiedCall(checker, call, helpers)) {
+                calls.push(call);
+                continue;
+              }
+              const receiver = call.arguments[1];
+              const list = call.arguments[0];
+              if (
+                !receiver ||
+                !isPropertyAccessExpression(receiver) ||
+                receiver.name.text !== 'prototype' ||
+                !isIdentifier(receiver.expression) ||
+                !list ||
+                !isArrayLiteralExpression(list)
+              )
+                continue;
+              const id =
+                sourceFiles[index].fileName + '#' + receiver.expression.text;
+              if (!list.elements.length || !call.arguments[2])
+                context.rejectSupplement?.(id, 'identity');
+              else unknownReceivers.add(receiver.expression.text);
+              for (const entry of list.elements) {
+                if (!isCallExpression(entry)) continue;
+                const kind = await decoratorKind(checker, entry, decorators);
+                if (kind === 'property' || kind === 'state') {
+                  context.rejectSupplement?.(
+                    sourceFiles[index].fileName +
+                      '#' +
+                      receiver.expression.text,
+                    'incomplete'
+                  );
+                  break;
+                }
+              }
+            }
+            // An unrecognized helper can replace the prototype's constructor
+            // before a known decorator runs. Do not mix their evidence.
+            for (const call of calls) {
+              const receiver = call.arguments[1];
+              if (
+                receiver &&
+                isPropertyAccessExpression(receiver) &&
+                isIdentifier(receiver.expression) &&
+                unknownReceivers.has(receiver.expression.text)
+              ) {
+                context.rejectSupplement?.(
+                  sourceFiles[index].fileName + '#' + receiver.expression.text,
+                  'identity'
+                );
+              }
+            }
+            const replacements = classReplacements(sourceFiles[index]);
+            for (const cls of node.classes) {
+              const binding = installedClassName(cls);
+              if (!binding) continue;
+              const replacement = replacements.get(binding.text);
+              if (replacement === undefined) continue;
+              if (replacement === null || replacement.pos < cls.end) {
+                context.rejectSupplement?.(
+                  declarationEvidence(cls, true).id,
+                  'identity'
+                );
+                continue;
+              }
+              const list = replacement.arguments[0];
+              const decorator =
+                list &&
+                isArrayLiteralExpression(list) &&
+                list.elements.length === 1
+                  ? list.elements[0]
+                  : undefined;
+              if (
+                !calls.includes(replacement) ||
+                !decorator ||
+                !isCallExpression(decorator) ||
+                (await decoratorKind(checker, decorator, decorators)) !==
+                  'customElement'
+              ) {
+                context.rejectSupplement?.(
+                  declarationEvidence(cls, true).id,
+                  'identity'
+                );
+              }
             }
             return calls;
           })
         ).flat()
-      : nodes.flatMap((node) => node.calls.filter(isCompiledDecorateCall));
+      : nodes.flatMap((node) => node.calls.filter(this.isCandidateCall));
     const compiledGroups = await mapInBatches(compiled, 64, async (node) => {
       const local = new Map<string, MutableFragment>();
       await collectCompiledDecorator(
@@ -190,13 +325,50 @@ export class LitFrameworkStrategy implements FrameworkStrategy {
         node,
         decorators,
         depth,
+        supplementary,
         references
       );
+      if (context.registrationTarget) {
+        for (const fragment of local.values()) {
+          context.registrationTarget(
+            fragment.declaration.fileName,
+            node.getSourceFile().fileName
+          );
+        }
+      }
       return local;
     });
 
     for (const group of compiledGroups) {
       for (const fragment of group.values()) append(fragment);
+    }
+
+    if (ancestors && depth === 'full') {
+      // Only a verified property decorator or a known reactive base can
+      // establish a Lit map. A customElement registration alone cannot.
+      const reactive = new Set<string>();
+      for (const {id, owner: declaration, parent} of ancestors.baseFirst) {
+        const decorated = fragments
+          .get(id)
+          ?.configurationWrites?.some((write) => write.kind === 'member');
+        const inherited =
+          parent &&
+          (litClasses.has(parent.symbol) ||
+            (parent.target !== undefined && reactive.has(parent.target)));
+        if (!decorated && !inherited) continue;
+        const fragment = getOrCreateFragment(fragments, declaration, true);
+        for (const member of declaration.members) {
+          collectStaticProperties(fragment, member, references);
+        }
+        const verified = assignedMaps(
+          declaration,
+          fragment,
+          (target, member, options) =>
+            collectPropertyMap(target, member, options, references)
+        );
+        if (!verified) context.rejectSupplement?.(id, 'identity');
+        else if (context.canInheritSupplement?.(id) !== false) reactive.add(id);
+      }
     }
 
     function append(fragment: MutableFragment): void {
@@ -225,7 +397,8 @@ export const litFrameworkStrategy: FrameworkStrategy =
 async function collectLitClassIdentities(
   checker: Checker,
   sourceFiles: readonly SourceFile[],
-  local: boolean
+  local: boolean,
+  witnesses?: FrameworkStrategyContext['bindings']
 ): Promise<Set<number>> {
   const identities = new Set<number>();
   await mapInBatches(sourceFiles, 128, async (sourceFile) => {
@@ -242,7 +415,8 @@ async function collectLitClassIdentities(
         statement,
         'LitElement',
         identities,
-        local
+        local,
+        witnesses
       );
     }
   });
@@ -253,13 +427,15 @@ async function collectLitClassIdentities(
 async function collectDecoratorIdentities(
   checker: Checker,
   sourceFiles: readonly SourceFile[],
-  local: boolean
+  local: boolean,
+  witnesses?: FrameworkStrategyContext['bindings']
 ): Promise<DecoratorIdentity> {
   const identity: DecoratorIdentity = {
     customElement: new Set<number>(),
     property: new Set<number>(),
     state: new Set<number>(),
     local,
+    bindings: witnesses,
   };
   const supportedModules = decoratorModules;
 
@@ -278,7 +454,8 @@ async function collectDecoratorIdentities(
           statement,
           name,
           identity[name],
-          local
+          local,
+          witnesses
         );
       }
     }
@@ -292,7 +469,8 @@ async function addImportedIdentity(
   declaration: ImportDeclaration,
   importedName: string,
   target: Set<number>,
-  local: boolean
+  local: boolean,
+  witnesses?: FrameworkStrategyContext['bindings']
 ): Promise<void> {
   const bindings = declaration.importClause?.namedBindings;
   if (!bindings || !isNamedImports(bindings)) {
@@ -308,7 +486,22 @@ async function addImportedIdentity(
       : await referencedSymbol(checker, element.name);
     if (!aliased || (local && aliased.declarations.length !== 1)) continue;
     target.add(aliased.id);
+    witnesses?.provide(
+      declaration.getSourceFile().fileName,
+      importedName,
+      aliased
+    );
   }
+}
+
+function staticProperties(member: Node) {
+  if (
+    (isPropertyDeclaration(member) || isGetAccessorDeclaration(member)) &&
+    isStatic(member) &&
+    literalKey(member.name) === 'properties'
+  )
+    return member;
+  return undefined;
 }
 
 async function hasReactiveConfiguration(
@@ -318,10 +511,7 @@ async function hasReactiveConfiguration(
 ): Promise<boolean> {
   for (const member of declaration.members) {
     if (
-      (isPropertyDeclaration(member) || isGetAccessorDeclaration(member)) &&
-      isStatic(member) &&
-      isIdentifier(member.name) &&
-      member.name.text === 'properties' &&
+      staticProperties(member) &&
       (declaration.heritageClauses?.length ?? 0) > 0
     ) {
       return true;
@@ -377,20 +567,13 @@ export function collectStaticProperties(
   member: Node,
   references?: OptionReference[]
 ): void {
-  if (
-    (!isPropertyDeclaration(member) && !isGetAccessorDeclaration(member)) ||
-    !isStatic(member) ||
-    !isIdentifier(member.name) ||
-    member.name.text !== 'properties'
-  ) {
-    return;
-  }
-  if (member.getSourceFile().isDeclarationFile) return;
+  const declaration = staticProperties(member);
+  if (!declaration || declaration.getSourceFile().isDeclarationFile) return;
 
   collectPropertyMap(
     fragment,
-    member,
-    getStaticPropertiesConfiguration(member),
+    declaration,
+    getStaticPropertiesConfiguration(declaration),
     references
   );
 }
@@ -414,11 +597,12 @@ export function collectPropertyMap(
   }
 
   for (const property of configuration.properties) {
+    const spread = isSpreadAssignment(property)
+      ? staticMember(property.expression)
+      : undefined;
     if (
-      isSpreadAssignment(property) &&
-      isPropertyAccessExpression(property.expression) &&
-      property.expression.expression.kind === SyntaxKind.SuperKeyword &&
-      property.expression.name.text === 'properties'
+      spread?.receiver.kind === SyntaxKind.SuperKeyword &&
+      spread.key === 'properties'
     ) {
       writes.push({kind: 'inherit'});
     } else {
@@ -463,12 +647,25 @@ function getStaticPropertiesConfiguration(
     : undefined;
 }
 
+function compiledMember(call: CallExpression) {
+  const [, target, name] = call.arguments;
+  if (
+    target &&
+    isPropertyAccessExpression(target) &&
+    name &&
+    isStringLiteralLikeNode(name)
+  )
+    return {owner: target.expression, name: name.text};
+  return undefined;
+}
+
 async function collectCompiledDecorator(
   checker: Checker,
   fragments: Map<string, MutableFragment>,
   call: CallExpression,
   decorators: DecoratorIdentity,
   depth: 'index' | 'full',
+  supplementary: boolean,
   references?: OptionReference[]
 ): Promise<void> {
   const decoratorList = call.arguments[0];
@@ -476,18 +673,28 @@ async function collectCompiledDecorator(
   if (!decoratorList || !isArrayLiteralExpression(decoratorList) || !target) {
     return;
   }
-  for (const entry of decoratorList.elements) {
+  // The legacy decorator helper invokes the last decorator first.
+  for (let i = decoratorList.elements.length - 1; i >= 0; i--) {
+    const entry = decoratorList.elements[i];
     if (!isCallExpression(entry)) {
       continue;
     }
     const kind = await decoratorKind(checker, entry, decorators);
     if (kind === 'customElement') {
       const tagName = entry.arguments[0];
-      const declaration = await resolveClassExpression(checker, target);
+      const declaration = await resolveClassExpression(
+        checker,
+        target,
+        supplementary
+      );
       if (!tagName || !isStringLiteralLikeNode(tagName) || !declaration) {
         continue;
       }
-      const fragment = getOrCreateFragment(fragments, declaration);
+      const fragment = getOrCreateFragment(
+        fragments,
+        declaration,
+        supplementary
+      );
       addLitRegistration(fragment, declaration, tagName.text, entry);
       addUnique(fragment.evidence, {
         kind: 'compiled-decorator',
@@ -496,23 +703,24 @@ async function collectCompiledDecorator(
         range: sourceRange(call),
       });
     } else if (depth === 'full' && (kind === 'property' || kind === 'state')) {
-      const memberName = call.arguments[2];
-      if (!memberName || !isStringLiteralLikeNode(memberName)) {
-        continue;
-      }
-      const classExpression = isPropertyAccessExpression(target)
-        ? target.expression
-        : undefined;
-      const declaration = classExpression
-        ? await resolveClassExpression(checker, classExpression)
-        : undefined;
+      const member = compiledMember(call);
+      if (!member) continue;
+      const declaration = await resolveClassExpression(
+        checker,
+        member.owner,
+        supplementary
+      );
       if (!declaration) {
         continue;
       }
-      const fragment = getOrCreateFragment(fragments, declaration);
+      const fragment = getOrCreateFragment(
+        fragments,
+        declaration,
+        supplementary
+      );
       addReactiveProperty(
         fragment,
-        memberName.text,
+        member.name,
         entry.arguments[0],
         entry,
         'compiled-decorator',
@@ -558,11 +766,14 @@ async function decoratorKind(
     return undefined;
   }
   const aliased = decorators.local
-    ? await checker.getSymbolAtLocation(call.expression)
+    ? await localDecoratorSymbol(checker, call.expression)
     : await referencedSymbol(checker, call.expression);
   if (!aliased) return undefined;
   for (const kind of ['customElement', 'property', 'state'] as const) {
-    if (decorators[kind].has(aliased.id)) {
+    if (
+      decorators[kind].has(aliased.id) ||
+      decorators.bindings?.matches(kind, aliased)
+    ) {
       return kind;
     }
   }
@@ -584,14 +795,6 @@ function getDecorators(node: Node): readonly Decorator[] {
     return [];
   }
   return modifiers.filter(isDecorator);
-}
-
-function isCompiledDecorateCall(node: Node): node is CallExpression {
-  return (
-    isCallExpression(node) &&
-    isIdentifier(node.expression) &&
-    node.expression.text === '__decorate'
-  );
 }
 
 export const decoratorModules = new Set([

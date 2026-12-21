@@ -15,6 +15,9 @@ import type {
   SourceRange,
 } from '../contracts.js';
 import type {SnapshotSemantics} from '../semantics/snapshot-semantics.js';
+import {readProgramSource, readProgramMetadata, countWork} from '../work.js';
+import {mapInBatches} from '../batches.js';
+import {assertNotCancelled} from './operations.js';
 import {OperationQueue} from './operation-queue.js';
 import {SnapshotRetention} from './snapshot-retention.js';
 
@@ -30,13 +33,68 @@ export async function suppliedSourceNames(
     return cached;
   }
 
+  countWork('membershipLists');
   const names = Object.freeze([...(await program.getSourceFileNames())]);
+  countWork('members', names.length);
   membership.set(program, names);
   return names;
 }
 
+// This is a scheduling hint only. A successor must still verify both inputs.
+const prepared = new WeakSet<Program>();
+
+export function inputsRead(program: Program): void {
+  prepared.add(program);
+}
+
+// The client can carry over already loaded inputs when acquiring a successor.
+// Request the previous half of the library comparison while its lease is
+// current. Never use a path or default-library flag as proof of equality.
+async function prepareLibraries(
+  program: Program,
+  options?: DiscoveryOperationOptions
+) {
+  if (prepared.has(program)) return;
+  const names = await suppliedSourceNames(program);
+  const candidates = names.filter((name) =>
+    /(?:^|[/\\])lib(?:\.[^/\\]+)?\.d\.ts$/i.test(name)
+  );
+  await mapInBatches(candidates, 64, async (name) => {
+    assertNotCancelled(options);
+    if ((await readProgramMetadata(program, name))?.isDefaultLibrary) {
+      assertNotCancelled(options);
+      await readProgramSource(program, name);
+    }
+  });
+  assertNotCancelled(options);
+  inputsRead(program);
+}
+
+export interface ObservedSource {
+  readonly fileName: string;
+  readonly previousText: string;
+  readonly text: string;
+}
+
+export interface ObservedTransition {
+  readonly baseSnapshotId: string;
+  readonly files: readonly string[];
+  readonly generation: number;
+  readonly impact: 'unchanged' | 'local' | 'shared';
+  readonly stableInputs: boolean;
+}
+
 /** The owner acquires and validates a canonical program on the mutation queue. */
 export interface SuppliedProgram extends ProjectSnapshot {
+  /** Observed changes that may redirect imports without changing membership. */
+  readonly resolutionChanges?: ReadonlySet<string>;
+  /** Continuous observation since baseSnapshotId, revoked by assertCurrent. */
+  readonly documentEdit?: ObservedSource & {
+    readonly others?: readonly ObservedSource[];
+    /** Aborts on the next change of any watched input. */
+    observation?: AbortSignal;
+    baseSnapshotId: string;
+  };
   metadataOverlays?: ReadonlyMap<string, string>;
   metadataChanged?(): never;
   scope: readonly string[];
@@ -86,6 +144,13 @@ export class ProjectContext {
   }
 
   private published: DiscoveryResult | undefined;
+
+  private transition: ObservedTransition | undefined;
+
+  get observedTransition() {
+    return this.transition;
+  }
+
   // The graph builder and a cold program lease can both unwind the same failed build.
   private readonly retired = new WeakMap<Snapshot, Promise<void>>();
   private active: PublishedSnapshot | undefined;
@@ -134,13 +199,19 @@ export class ProjectContext {
   /** Only the supplying owner can replace the fixed scope and its lease. */
   refresh(
     acquire: (base: Snapshot) => Promise<SuppliedProgram>,
-    options?: DiscoveryOperationOptions
+    options?: DiscoveryOperationOptions & {observedEdit?: boolean}
   ): Promise<void> {
     return this.mutations.run(async () => {
       const previous = this.lease;
       if (!previous || !this.active || !this.replace || this.closing) {
         throw new Error('Expected an active supplied program.');
       }
+      if (!options?.observedEdit) {
+        await prepareLibraries(previous.project.program, options);
+      }
+      assertNotCancelled(options);
+      if (this.closing)
+        throw new Error('Project context is disposed or inactive.');
       const candidate = await acquire(previous.snapshot);
       if (candidate.snapshot === previous.snapshot) {
         throw new Error('A replacement requires an independent lease.');
@@ -187,11 +258,14 @@ export class ProjectContext {
   commit(
     state: PublishedSnapshot | undefined,
     result?: DiscoveryResult,
-    supplied?: SuppliedProgram
+    supplied?: SuppliedProgram,
+    transition?: Omit<ObservedTransition, 'generation'>
   ): void {
     if (supplied) {
       const {snapshot, project, scope} = supplied;
       this.lease = {snapshot, project, scope};
+      this.transition = transition &&
+        result && {...transition, generation: result.generation};
     }
     if (state?.semantics !== this.active?.semantics) {
       this.active = state && {

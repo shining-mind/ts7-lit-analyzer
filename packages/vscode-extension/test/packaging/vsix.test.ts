@@ -102,8 +102,15 @@ async function verifyRuntime(root: string) {
   }
 
   assert.equal(pkg.main, './dist/index.js');
+  assert.equal(pkg.icon, 'icon.png');
+  assert.deepEqual(
+    await readFile(join(root, pkg.icon)),
+    await readFile(join(extensionRoot, pkg.icon)),
+    'Packaged icon differs from the extension icon'
+  );
   assert.deepEqual((await readdir(root)).map((s) => s.toLowerCase()).sort(), [
     'dist',
+    'icon.png',
     'license.txt',
     'package.json',
     'readme.md',
