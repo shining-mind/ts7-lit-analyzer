@@ -1,4 +1,5 @@
-import {dirname, resolve} from 'node:path';
+import {readProgramSource, countWork} from '../work.js';
+import {dirname, isAbsolute, resolve} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 
 import {
@@ -14,6 +15,8 @@ import {
   isSourceFile,
   isStringLiteral,
   isStringLiteralLikeNode,
+  isExpressionStatement,
+  isVoidExpression,
   SyntaxKind,
   type ModuleDeclaration,
   type Node,
@@ -22,11 +25,13 @@ import {
 } from 'typescript/ast';
 import {
   ModuleKind,
+  ModuleResolutionKind,
   type API,
   type ModuleResolver,
   type Project,
   type RawCompilerOptions,
   type ResolutionMode,
+  type ResolvedModule,
   type Snapshot,
 } from 'typescript/async';
 
@@ -43,8 +48,12 @@ export interface ModuleDependency {
   resolutionMode: ResolutionMode | undefined;
   resolvedFileName?: string;
   ambient?: true;
+  /** A bare import contributes reachability, without a local symbol binding. */
+  sideEffectOnly?: true;
   implementationFileName?: string;
   consumerFileName?: string;
+  /** A package link can resolve to a workspace path outside node_modules. */
+  externalLibrary?: true;
   packageName?: string;
   packageVersion?: string;
   resolutionInputs?: readonly string[];
@@ -57,7 +66,22 @@ export interface ModuleRecord {
   packageName?: string;
   packageVersion?: string;
   provenance: ModuleProvenance[];
+  /** A path directive does not create an import or a component edge. */
+  referencePaths?: readonly string[];
   dependencies: readonly ModuleDependency[];
+}
+
+/** Keep path and relative type directives separate from import coverage. */
+export function referencePaths(file: SourceFile) {
+  const paths = file.referencedFiles.map((ref) => ref.fileName);
+  for (const {fileName} of file.typeReferenceDirectives) {
+    if (relativeOrAbsolute(fileName)) paths.push(fileName);
+  }
+  return paths.length ? {referencePaths: paths} : {};
+}
+
+export function relativeOrAbsolute(name: string) {
+  return /^\.{1,2}(?:[\\/]|$)/.test(name) || isAbsolute(name);
 }
 
 export interface UnresolvedModule {
@@ -85,6 +109,11 @@ interface PreviousModuleGraph {
 }
 
 interface ModuleGraphOptions {
+  /** The owner observed every change to source and resolution inputs. */
+  observedImporters?: {
+    modules: ReadonlyMap<string, ModuleRecord>;
+    usage: ReadonlyMap<string, readonly string[]>;
+  };
   api: API<boolean>;
   /** A supplied program may only traverse sources already in its graph. */
   includeImplementation?: (path: string) => boolean;
@@ -109,8 +138,114 @@ interface ModuleGraphOptions {
 
 interface ModuleSpecifier {
   text: string;
-  resolutionMode: ResolutionMode | undefined;
+  sideEffectOnly?: boolean | undefined;
+  readonly resolutionMode: ResolutionMode | undefined;
   node: StringLiteralLikeNode;
+}
+
+// Resolution depends on the use site as well as the spelling. Keep this
+// fingerprint syntactic. The checker may give two occurrences in one file
+// different effective modes, especially for NodeNext and import types.
+export function usageKey({
+  text,
+  node,
+  resolutionMode,
+  sideEffectOnly,
+}: ModuleSpecifier) {
+  const parent = node.parent;
+  const usage = parent && isLiteralTypeNode(parent) ? parent.parent : parent;
+  const attributes =
+    usage &&
+    (isImportDeclaration(usage) ||
+      isExportDeclaration(usage) ||
+      isImportTypeNode(usage))
+      ? usage.attributes
+      : undefined;
+  const phase =
+    usage && isImportDeclaration(usage)
+      ? usage.importClause?.phaseModifier
+      : undefined;
+  return JSON.stringify([
+    text,
+    resolutionMode,
+    usage?.kind,
+    phase,
+    sideEffectOnly,
+    attributes &&
+      node.getSourceFile().text.slice(attributes.pos, attributes.end),
+  ]);
+}
+
+function nodeResolution({module, moduleResolution}: RawCompilerOptions) {
+  if (moduleResolution !== undefined)
+    return (
+      moduleResolution === ModuleResolutionKind.Node16 ||
+      moduleResolution === ModuleResolutionKind.NodeNext
+    );
+  return (
+    module === undefined ||
+    (module >= ModuleKind.Node16 && module <= ModuleKind.NodeNext)
+  );
+}
+
+/** Resolve use sites that can select a different Node condition. Unattributed
+ * static imports share the file's format. An import expression in a CommonJS
+ * file or a type with a resolution-mode attribute can use a different mode. */
+function usageMode(
+  specifier: ModuleSpecifier,
+  file: SourceFile,
+  project: Project,
+  staticModes: Map<string, Promise<ModuleKind>> | undefined
+) {
+  if (specifier.resolutionMode !== ModuleKind.ESNext) return;
+  const relative = relativeOrAbsolute(specifier.text);
+  if (!staticModes && relative) return;
+  const usage = specifier.node.parent;
+  if (staticModes && usage && isCallExpression(usage)) return;
+  if (
+    !staticModes &&
+    file.isDeclarationFile &&
+    !(
+      usage &&
+      isImportDeclaration(usage) &&
+      usage.importClause &&
+      usage.importClause.phaseModifier !== SyntaxKind.TypeKeyword
+    )
+  )
+    return;
+  const plain =
+    usage &&
+    (isImportDeclaration(usage) || isExportDeclaration(usage)) &&
+    !usage.attributes;
+  const cache = plain ? staticModes : undefined;
+  const known = cache?.get(file.fileName);
+  if (known) return known;
+  countWork('modeChecks');
+  const mode = project.program.getModeForUsageLocation(
+    file.fileName,
+    specifier.node
+  );
+  cache?.set(file.fileName, mode);
+  return mode;
+}
+
+function previousEdges(
+  previous: ModuleRecord | undefined,
+  usage: readonly string[] | undefined
+) {
+  if (!previous || !usage || usage.length !== previous.dependencies.length)
+    return;
+  const byUse = new Map<string, ModuleDependency>();
+  const byMode = new Map<string, ModuleDependency>();
+  for (const [i, edge] of previous.dependencies.entries()) {
+    byUse.set(usage[i], edge);
+    byMode.set(resolutionKey(edge.moduleSpecifier, edge.resolutionMode), edge);
+  }
+  return {byUse, byMode};
+}
+
+function resolutionKey(text: string, mode: ResolutionMode | undefined) {
+  return JSON.stringify([text, mode]);
 }
 
 interface PackageHint {
@@ -143,6 +278,8 @@ export async function buildModuleGraph(
       : await options.api.createModuleResolver(options.compilerOptions);
   const retire = options.retire ?? ((snapshot: Snapshot) => snapshot.dispose());
   let current = options.initial;
+  const nativeNodeModes =
+    options.programFiles && nodeResolution(options.compilerOptions);
   try {
     const rootFiles = normalizeFiles(options.rootFiles);
     const includedRoots = new Set(
@@ -151,12 +288,14 @@ export async function buildModuleGraph(
     const changedFiles = new Set(
       (options.previous?.changedFiles ?? []).map(normalizeFileName)
     );
-    const previousModules = new Map(
-      (options.previous?.graph.modules ?? []).map((module) => [
-        module.fileName,
-        module,
-      ])
-    );
+    const previousModules =
+      options.observedImporters?.modules ??
+      new Map(
+        (options.previous?.graph.modules ?? []).map((module) => [
+          module.fileName,
+          module,
+        ])
+      );
     const modules = new Map<string, ModuleRecord>();
     const packageHints = new Map<string, PackageHint>();
     let programRootCount = includedRoots.size;
@@ -172,7 +311,9 @@ export async function buildModuleGraph(
         return (
           !previous ||
           (options.verifyResolutions && previous.dependencies.length > 0) ||
-          !canReuseModuleResolutions(previous, changedFiles)
+          (options.observedImporters
+            ? changedFiles.has(fileName)
+            : !canReuseModuleResolutions(previous, changedFiles))
         );
       });
 
@@ -200,6 +341,7 @@ export async function buildModuleGraph(
         }
       }
 
+      countWork('graphModules', pending.length);
       const sources = await mapInBatches(fresh, 64, async (fileName) => {
         if (current.leaves?.has(fileName)) {
           return {
@@ -208,8 +350,10 @@ export async function buildModuleGraph(
             dependencies: [] as ModuleDependency[],
           };
         }
-        const sourceFile =
-          await current.project.program.getSourceFile(fileName);
+        const sourceFile = await readProgramSource(
+          current.project.program,
+          fileName
+        );
         if (!sourceFile)
           throw new Error(`Semantic root was not included: ${fileName}`);
         return {
@@ -226,11 +370,17 @@ export async function buildModuleGraph(
           options.verifyResolutions && !changedFiles.has(fileName)
             ? previousModules.get(fileName)
             : undefined;
-        const specifiers = previous
-          ? verifiedSpecifiers(source.sourceFile, previous)
-          : getModuleSpecifiers(source.sourceFile);
+        // A manifest edit can change the Node mode without changing the use.
+        const specifiers =
+          previous && !nativeNodeModes
+            ? verifiedSpecifiers(source.sourceFile, previous)
+            : getModuleSpecifiers(source.sourceFile);
 
-        const input = {sourceFile, dependencies};
+        const observed = previousEdges(
+          previousModules.get(fileName),
+          options.observedImporters?.usage.get(fileName)
+        );
+        const input = {sourceFile, dependencies, observed};
         return specifiers.map((specifier) => ({source: input, specifier}));
       });
 
@@ -240,27 +390,37 @@ export async function buildModuleGraph(
         string,
         ReturnType<ModuleResolver['resolveModuleName']>
       >();
+      const staticModes = nativeNodeModes
+        ? new Map<string, Promise<ModuleKind>>()
+        : undefined;
       const dependencies = await mapInBatches(
         lookups,
         128,
         async ({source, specifier}) => {
-          // NodeNext can resolve a static import in a CommonJS consumer through require.
-          if (
-            !specifier.text.startsWith('.') &&
-            !specifier.text.startsWith('/') &&
-            specifier.resolutionMode === ModuleKind.ESNext &&
-            (!source.sourceFile.isDeclarationFile ||
-              (specifier.node.parent &&
-                isImportDeclaration(specifier.node.parent) &&
-                specifier.node.parent.importClause &&
-                specifier.node.parent.importClause.phaseModifier !==
-                  SyntaxKind.TypeKeyword))
-          ) {
-            const mode = await current.project.program.getModeForUsageLocation(
-              source.sourceFile.fileName,
-              specifier.node
+          const cached = source.observed?.byUse.get(usageKey(specifier));
+          if (cached) return cached;
+          const mode = usageMode(
+            specifier,
+            source.sourceFile,
+            current.project,
+            staticModes
+          );
+          const resolutionMode =
+            mode && (await mode) === ModuleKind.CommonJS
+              ? ModuleKind.CommonJS
+              : specifier.resolutionMode;
+          const sideEffectOnly = specifier.sideEffectOnly;
+          if (source.observed) {
+            const edge = source.observed.byMode.get(
+              resolutionKey(specifier.text, resolutionMode)
             );
-            if (mode === ModuleKind.CommonJS) specifier.resolutionMode = mode;
+            if (edge) {
+              if (!!edge.sideEffectOnly === !!sideEffectOnly) return edge;
+              const copy = {...edge};
+              if (sideEffectOnly) copy.sideEffectOnly = true;
+              else delete copy.sideEffectOnly;
+              return copy;
+            }
           }
           let directoryResult;
           if (resolver) {
@@ -268,45 +428,39 @@ export async function buildModuleGraph(
             const key = JSON.stringify([
               directory,
               specifier.text,
-              specifier.resolutionMode,
+              resolutionMode,
             ]);
             let resolution = resolutions.get(key);
             if (!resolution) {
               resolution = resolver.resolveModuleName(
                 specifier.text,
                 directory,
-                specifier.resolutionMode,
+                resolutionMode,
                 {snapshot: current.snapshot}
               );
               resolutions.set(key, resolution);
             }
             directoryResult = await resolution;
           }
+          if (!directoryResult?.resolvedModule) countWork('resolutionChecks');
           const resolved =
             directoryResult?.resolvedModule ??
             (await current.project.program.getResolvedModule(
               source.sourceFile.fileName,
               specifier.text,
-              specifier.resolutionMode ?? ModuleKind.None
+              resolutionMode ?? ModuleKind.None
             ));
-          const dependency: ModuleDependency = {
-            moduleSpecifier: specifier.text,
-            resolutionMode: specifier.resolutionMode,
-          };
-          if (
-            specifier.resolutionMode === ModuleKind.CommonJS &&
-            /^\.{1,2}(?:[/\\]|$)/.test(specifier.text)
-          ) {
-            dependency.directoryManifest = resolve(
-              dirname(source.sourceFile.fileName),
-              specifier.text,
-              'package.json'
-            );
-          }
+          const dependency = resolutionInput(
+            source.sourceFile.fileName,
+            specifier.text,
+            resolutionMode,
+            sideEffectOnly
+          );
           let resolvedFileName = resolved
             ? normalizeFileName(resolved.resolvedFileName)
             : undefined;
           if (!resolvedFileName || !inProgram(resolvedFileName)) {
+            countWork('resolutionFallbacks');
             if (options.collectModuleResolutionFallbackCount)
               moduleResolutionFallbackCount++;
             const declaration = await resolveModuleDeclaration(
@@ -326,27 +480,7 @@ export async function buildModuleGraph(
             resolvedFileName = declaration.fileName;
           }
 
-          dependency.resolvedFileName = resolvedFileName;
-          dependency.consumerFileName =
-            resolved?.originalPath ?? resolvedFileName;
-          if (resolved?.packageId) {
-            dependency.packageName = resolved.packageId.name;
-            dependency.packageVersion = resolved.packageId.version;
-          }
-
-          if (
-            resolved?.packageId ||
-            resolved?.isExternalLibraryImport ||
-            (!specifier.text.startsWith('.') &&
-              resolvedFileName.includes('/node_modules/'))
-          ) {
-            const inputs = findPackageManifests(
-              [resolvedFileName, dependency.consumerFileName],
-              fileExists
-            );
-            if (inputs.length) dependency.resolutionInputs = inputs;
-          }
-
+          recordResolution(dependency, resolvedFileName, resolved, fileExists);
           const implementation = getImplementationFileName(resolvedFileName);
           if (
             implementation &&
@@ -367,7 +501,11 @@ export async function buildModuleGraph(
       for (const fileName of pending) {
         const previous = previousModules.get(fileName);
         if (fresh[cursor] === fileName) {
-          const {fileName: canonical, dependencies} = sources[cursor++];
+          const {
+            fileName: canonical,
+            dependencies,
+            sourceFile,
+          } = sources[cursor++];
           const hint =
             packageHints.get(fileName) ??
             (options.programFiles ? undefined : previous);
@@ -376,6 +514,9 @@ export async function buildModuleGraph(
           const prior = previous?.dependencies;
           modules.set(fileName, {
             fileName: canonical,
+            ...(options.programFiles &&
+              sourceFile &&
+              referencePaths(sourceFile)),
             ...(hint?.packageName ? {packageName: hint.packageName} : {}),
             ...(hint?.packageVersion
               ? {packageVersion: hint.packageVersion}
@@ -383,7 +524,7 @@ export async function buildModuleGraph(
             provenance: [],
             dependencies:
               prior &&
-              options.verifyResolutions &&
+              (options.verifyResolutions || options.observedImporters) &&
               isDeepStrictEqual(prior, dependencies)
                 ? prior
                 : dependencies,
@@ -396,12 +537,16 @@ export async function buildModuleGraph(
                   fileName,
                   ...packageHints.get(fileName),
                   dependencies: previous!.dependencies,
+                  ...(previous!.referencePaths && {
+                    referencePaths: previous!.referencePaths,
+                  }),
                   provenance: [],
                 }
               : {...previous!, provenance: []}
           );
         }
 
+        countWork('graphEdges', modules.get(fileName)!.dependencies.length);
         for (const dependency of modules.get(fileName)!.dependencies) {
           for (const dependencyFile of dependencyFiles(dependency))
             queueModule(dependencyFile, dependency);
@@ -414,6 +559,9 @@ export async function buildModuleGraph(
         fileName: string,
         dependency: ModuleDependency
       ): void {
+        // A watched update only needs to resolve the changed importers
+        // and any newly reached files. Known targets are already indexed.
+        if (options.observedImporters?.modules.has(fileName)) return;
         const canonicalFileName = normalizeFileName(fileName);
         if (!packageHints.has(canonicalFileName)) {
           packageHints.set(canonicalFileName, {
@@ -586,6 +734,63 @@ function canReuseModuleResolutions(
   );
 }
 
+export function resolutionInput(
+  importer: string,
+  moduleSpecifier: string,
+  resolutionMode: ResolutionMode | undefined,
+  sideEffectOnly = false
+) {
+  const dependency: ModuleDependency = {
+    moduleSpecifier,
+    resolutionMode,
+    ...(sideEffectOnly && {sideEffectOnly: true}),
+  };
+  if (
+    resolutionMode === ModuleKind.CommonJS &&
+    /^\.{1,2}(?:[/\\]|$)/.test(moduleSpecifier)
+  ) {
+    dependency.directoryManifest = resolve(
+      dirname(importer),
+      moduleSpecifier,
+      'package.json'
+    );
+  }
+  return dependency;
+}
+
+/** Record neutral lookup evidence for both graph and reference-only uses. */
+export function recordResolution(
+  dependency: ModuleDependency,
+  resolvedFileName: string,
+  resolved: ResolvedModule | undefined,
+  fileExists: (path: string) => boolean
+) {
+  dependency.resolvedFileName = resolvedFileName;
+  if (
+    resolved?.isExternalLibraryImport &&
+    !resolvedFileName.replaceAll('\\', '/').includes('/node_modules/')
+  )
+    dependency.externalLibrary = true;
+  dependency.consumerFileName = resolved?.originalPath ?? resolvedFileName;
+  if (resolved?.packageId) {
+    dependency.packageName = resolved.packageId.name;
+    dependency.packageVersion = resolved.packageId.version;
+  }
+
+  if (
+    resolved?.packageId ||
+    resolved?.isExternalLibraryImport ||
+    (!dependency.moduleSpecifier.startsWith('.') &&
+      resolvedFileName.includes('/node_modules/'))
+  ) {
+    const inputs = findPackageManifests(
+      [resolvedFileName, dependency.consumerFileName],
+      fileExists
+    );
+    if (inputs.length) dependency.resolutionInputs = inputs;
+  }
+}
+
 function findPackageManifests(
   fileNames: readonly string[],
   fileExists: (fileName: string) => boolean
@@ -609,48 +814,14 @@ function findPackageManifests(
   return [...manifests];
 }
 
-function dependencyFiles(dependency: ModuleDependency): string[] {
+export function dependencyFiles(dependency: ModuleDependency): string[] {
   return [
     dependency.resolvedFileName,
     dependency.implementationFileName,
   ].filter((fileName): fileName is string => fileName !== undefined);
 }
 
-/**
- * A failed resolution can erase a target and its entire dependency chain.
- * Recover only paths behind imports that are still present but unresolved.
- * Removed and redirected imports no longer require their previous targets.
- */
-export function requiredModuleFiles(
-  graph: ModuleGraph,
-  previous?: ModuleGraph
-): ReadonlySet<string> {
-  const required = new Set(graph.modules.map((module) => module.fileName));
-  if (!previous || !graph.unresolvedModules.length) return required;
-
-  const old = new Map(
-    previous.modules.map((module) => [module.fileName, module])
-  );
-  const pending = new Set<string>();
-  for (const {fileName, moduleSpecifier} of graph.unresolvedModules) {
-    for (const edge of old.get(fileName)?.dependencies ?? []) {
-      if (edge.moduleSpecifier === moduleSpecifier) {
-        for (const target of dependencyFiles(edge)) pending.add(target);
-      }
-    }
-  }
-
-  for (const file of pending) {
-    if (required.has(file)) continue;
-    required.add(file);
-    for (const edge of old.get(file)?.dependencies ?? []) {
-      for (const target of dependencyFiles(edge)) pending.add(target);
-    }
-  }
-  return required;
-}
-
-function addProvenance(
+export function addProvenance(
   rootFiles: readonly string[],
   modules: Map<string, ModuleRecord>
 ): void {
@@ -680,20 +851,23 @@ function addProvenance(
   }
 }
 
-function addUniqueProvenance(
+export function addUniqueProvenance(
   module: ModuleRecord,
   provenance: ModuleProvenance
 ): void {
-  if (
-    !module.provenance.some(
-      (item) =>
-        item.consumerFileName === provenance.consumerFileName &&
-        item.moduleSpecifier === provenance.moduleSpecifier &&
-        item.importerFileName === provenance.importerFileName
+  // Each importer contributes a contiguous group. Compare only that
+  // group, even when thousands of consumers use the same package.
+  const entries = module.provenance;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const item = entries[i];
+    if (item.importerFileName !== provenance.importerFileName) break;
+    if (
+      item.consumerFileName === provenance.consumerFileName &&
+      item.moduleSpecifier === provenance.moduleSpecifier
     )
-  ) {
-    module.provenance.push(provenance);
+      return;
   }
+  entries.push(provenance);
 }
 
 export function getImplementationFileName(
@@ -743,6 +917,7 @@ function verifiedSpecifiers(
   let nodes: ModuleSpecifier[] | undefined;
   return previous.dependencies.map((edge, index) => ({
     text: edge.moduleSpecifier,
+    sideEffectOnly: edge.sideEffectOnly,
     resolutionMode: edge.resolutionMode,
     get node() {
       nodes ??= getModuleSpecifiers(file);
@@ -751,14 +926,26 @@ function verifiedSpecifiers(
   }));
 }
 
+const syntax = new WeakMap<SourceFile, ModuleSpecifier[]>();
+
 export function getModuleSpecifiers(sourceFile: SourceFile): ModuleSpecifier[] {
+  const known = syntax.get(sourceFile);
+  if (known) return known;
   const specifiers: ModuleSpecifier[] = [];
   const addStringSpecifier = (
     node: Node | undefined,
     resolutionMode: ResolutionMode
   ): void => {
     if (node !== undefined && isStringLiteralLikeNode(node)) {
-      specifiers.push({text: node.text, resolutionMode, node});
+      const usage = node.parent;
+      const sideEffectOnly =
+        !!usage &&
+        ((isImportDeclaration(usage) && !usage.importClause) ||
+          (isCallExpression(usage) &&
+            usage.expression.kind === SyntaxKind.ImportKeyword &&
+            (isExpressionStatement(usage.parent) ||
+              isVoidExpression(usage.parent))));
+      specifiers.push({text: node.text, resolutionMode, node, sideEffectOnly});
     }
   };
 
@@ -792,5 +979,6 @@ export function getModuleSpecifiers(sourceFile: SourceFile): ModuleSpecifier[] {
   };
 
   visit(sourceFile);
+  syntax.set(sourceFile, specifiers);
   return specifiers;
 }

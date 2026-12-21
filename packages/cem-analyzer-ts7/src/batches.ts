@@ -19,13 +19,16 @@ export async function mapInBatches<Input, Output>(
     );
 
     for (const result of settled) {
-      if (result.status === 'rejected') {
-        throw result.reason;
-      }
-
-      results.push(result.value);
+      results.push(settledValue(result));
     }
   }
 
   return results;
+}
+
+/** A failed request must not let the caller retire a shared native resource
+ * before the other requests in the same group have drained. */
+export function settledValue<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === 'rejected') throw result.reason;
+  return result.value;
 }
