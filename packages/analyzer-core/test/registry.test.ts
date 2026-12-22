@@ -3,8 +3,9 @@ import {test} from 'node:test';
 import {
   withAnalyzerWork,
   type AnalyzerWork,
+  type ManifestClassDocumentation,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
-import {successorView} from '../dist/registry.js';
+import {componentEntry, successorView} from '../dist/registry.js';
 import {declarationsIn, evidence} from '../dist/template/semantics/evidence.js';
 
 import {
@@ -141,6 +142,185 @@ test('resolves components by registered tag and declaration identity with explic
   assert.equal(view.byDeclarationId(record.declarationEvidence.id), record);
   assert.equal(view.byTagName('x-missing'), undefined);
   assert.equal(view.byDeclarationId('missing#Id'), undefined);
+});
+
+test('a scoped implementation decision displaces only the matching manifest attribute', () => {
+  const module = '/virtual/library/card.js';
+  const fileName = '/virtual/library/card.d.ts';
+  const manifest: ManifestClassDocumentation = {
+    className: 'Card',
+    module,
+    declarationFile: fileName,
+    packageRoot: '/virtual/library',
+    tags: ['x-card'],
+    properties: [{name: 'variant'}, {name: 'pending'}, {name: 'tone'}],
+    attributes: [
+      {name: 'appearance', field: 'variant'},
+      {name: 'pending', field: 'pending'},
+      {name: 'tone-name', field: 'tone'},
+    ],
+    events: [{name: 'updated', declaredBy: {module, className: 'Card'}}],
+    slots: [{name: 'headline'}],
+    cssParts: [{name: 'content'}],
+    cssProperties: [{name: '--card-color'}],
+    cssStates: [],
+  };
+  const documentation = [manifest];
+  const provisional = componentEntry(undefined, documentation, 'x-card');
+  assert.equal(provisional?.source, 'manifest');
+  const other = {...manifest, declarationFile: '/virtual/copy/card.d.ts'};
+  assert.equal(
+    componentEntry(undefined, [manifest, other], 'x-card'),
+    undefined
+  );
+
+  const indexed = makeRecord({
+    name: 'Card',
+    tagName: 'x-card',
+    fileName,
+    analysis: {complete: AnalysisCapability.registration},
+  });
+  const partial = componentEntry(
+    createRegistryView(makeResult([indexed])),
+    documentation,
+    'x-card'
+  );
+  assert.equal(partial?.source, 'mixed');
+  assert.deepEqual(partial.documentation, manifest);
+
+  const owner = indexed.declarationEvidence.id;
+  const confirmed: WebComponentRecord = {
+    ...indexed,
+    bindingEvidence: [
+      {
+        source: 'implementation',
+        owner,
+        fileName: module,
+        memberName: 'variant',
+        name: 'variant-name',
+        status: 'confirmed',
+      },
+      {
+        source: 'implementation',
+        owner,
+        fileName: module,
+        memberName: 'pending',
+        status: 'disabled',
+      },
+      {
+        source: 'implementation',
+        owner,
+        fileName: module,
+        memberName: 'tone',
+        status: 'unverified',
+      },
+    ],
+  };
+  const verified = createRegistryView(makeResult([confirmed], {generation: 2}));
+  const merged = componentEntry(verified, [other, manifest], 'x-card');
+  assert.equal(merged?.source, 'mixed');
+  assert.equal(merged.component, confirmed);
+  assert.equal(verified.byTagName('x-card'), confirmed);
+  assert.deepEqual(merged.documentation, {
+    ...manifest,
+    attributes: [{name: 'tone-name', field: 'tone'}],
+  });
+  const exhaustive = createRegistryView(
+    makeResult([{...confirmed, publicFields: ['variant']}], {generation: 3})
+  );
+  const pruned = componentEntry(exhaustive, documentation, 'x-card');
+  assert.equal(pruned?.source, 'mixed');
+  assert.deepEqual(pruned.documentation.properties, [{name: 'variant'}]);
+  assert.deepEqual(pruned.documentation.attributes, []);
+  assert.deepEqual(pruned.documentation.events, manifest.events);
+  assert.deepEqual(partial.documentation, manifest);
+  assert.equal(
+    componentEntry(verified, [other], 'x-card')?.source,
+    'discovery'
+  );
+  assert.equal(
+    componentEntry(createRegistryView(makeResult([])), documentation, 'x-card'),
+    undefined
+  );
+});
+
+test('a renamed barrel route and a verified superclass retain their own documentation', () => {
+  const packageRoot = '/virtual/library';
+  const module = packageRoot + '/dist/card.js';
+  const fileName = packageRoot + '/dist/card.d.ts';
+  const barrel = packageRoot + '/dist/index.d.ts';
+  const baseModule = packageRoot + '/dist/base.js';
+  const event = {
+    name: 'opened',
+    declaredBy: {module: baseModule, className: 'Base'},
+  };
+  const manifest: ManifestClassDocumentation = {
+    className: 'Card',
+    packageRoot,
+    module,
+    reexports: [{module: barrel, name: 'PublicCard'}],
+    tags: ['x-card'],
+    description: 'Documented card.',
+    properties: [],
+    attributes: [],
+    events: [event],
+    slots: [],
+    cssParts: [],
+    cssProperties: [],
+    cssStates: [],
+  };
+  const canonical = makeRecord({name: 'Card', tagName: 'x-card', fileName});
+  const base = {
+    declarationId: packageRoot + '/dist/base.d.ts#Base',
+    declarationFile: packageRoot + '/dist/base.d.ts',
+    module: baseModule,
+    className: 'Base',
+    packageRoot,
+  };
+  const record: WebComponentRecord = {
+    ...canonical,
+    consumerProvenance: [{module: barrel, exportName: 'PublicCard'}],
+    manifestClassEvidence: [
+      {
+        declarationId: canonical.declarationEvidence.id,
+        declarationFile: fileName,
+        module,
+        className: 'Card',
+        packageRoot,
+      },
+      base,
+    ],
+  };
+  const entry = (component: WebComponentRecord) =>
+    componentEntry(
+      createRegistryView(makeResult([component])),
+      [manifest],
+      'x-card'
+    );
+  const accepted = entry(record);
+  assert.equal(accepted?.source, 'mixed');
+  assert.equal(accepted.documentation.description, manifest.description);
+  assert.deepEqual(accepted.documentation.events, [event]);
+  assert.equal(
+    entry({
+      ...record,
+      consumerProvenance: [{module: barrel, exportName: 'OtherCard'}],
+    })?.source,
+    'discovery'
+  );
+
+  const otherBase = {
+    ...base,
+    module: packageRoot + '/dist/other/base.js',
+    declarationFile: packageRoot + '/dist/other/base.d.ts',
+    declarationId: packageRoot + '/dist/other/base.d.ts#Base',
+  };
+  const unrelated = entry({
+    ...record,
+    manifestClassEvidence: [record.manifestClassEvidence![0], otherBase],
+  });
+  assert.equal(unrelated?.source, 'mixed');
+  assert.deepEqual(unrelated.documentation.events, []);
 });
 
 test('registration positions follow moved declarations without retaining old records', () => {

@@ -157,8 +157,9 @@ export class DocumentEdit {
           offset,
           signal,
           fileName,
-          deliver: (items) => {
-            if (!signal.aborted && valid()) resolve({items, valid});
+          deliver: (items, documentationCurrent) => {
+            const current = () => valid() && (documentationCurrent?.() ?? true);
+            if (!signal.aborted && current()) resolve({items, valid: current});
           },
         });
       for (const request of this.waiting) this.offer(request);

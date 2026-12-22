@@ -33,6 +33,7 @@ export function candidate(
       this.disposed++;
     },
     templates: {
+      isMarkupDocumentationCurrent: () => true,
       async projectEdits() {
         throw new Error('Unexpected edit projection');
       },

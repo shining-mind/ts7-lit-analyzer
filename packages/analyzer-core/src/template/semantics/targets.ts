@@ -9,11 +9,14 @@ import {
 import type {MemberConfiguration} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import {
+  findEvent,
   findProperty,
+  optionalMetadataCoverage,
   resolveAttribute,
   capabilityStatus,
 } from '../../registry.js';
 import type {SemanticInput} from './context.js';
+import type {HtmlVocabulary} from './html-data.js';
 import {conversion, type Conversion} from './conversion.js';
 import {evidence} from './evidence.js';
 import {nodeAt} from './nodes.js';
@@ -136,6 +139,28 @@ export class Targets {
 
   component(tag: string) {
     return this.conflict(tag) ? undefined : this.context.view.byTagName(tag);
+  }
+
+  async isUnknownEvent(
+    tag: string,
+    name: string,
+    vocabulary: HtmlVocabulary | undefined = this.context.htmlData
+  ) {
+    if (vocabulary?.hasEvent(tag, name)) return false;
+    const component = this.component(tag);
+    if (component) {
+      if (
+        optionalMetadataCoverage(component, AnalysisCapability.events) !==
+          'documented' ||
+        findEvent(component, name)
+      )
+        return false;
+    } else if (!(await this.instance(tag))) {
+      return false;
+    }
+
+    const events = await this.global('HTMLElementEventMap');
+    return !!events && !(await events.getProperty(name));
   }
 
   global(name: string) {

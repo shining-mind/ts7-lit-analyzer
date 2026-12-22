@@ -13,6 +13,7 @@ import {
   installInheritedStatics,
 } from './fixtures/inherited-statics.mjs';
 import {test} from 'node:test';
+import {API} from 'typescript/async';
 import {SourceMap} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {
@@ -21,6 +22,7 @@ import {
   readFile,
   realpath,
   rm,
+  truncate,
   writeFile,
   symlink,
   rename,
@@ -42,9 +44,348 @@ import {
   createTemplateAnalysisSession,
   resolveAttribute,
 } from '../packages/analyzer-core/dist/index.js';
+import {collectManifestDocumentation} from '../packages/cem-analyzer-ts7/dist/embedded.js';
+import {StartupDocumentation} from '../packages/analyzer-core/dist/server/startup-documentation.js';
+import {TemplateAnalysisSessionImpl} from '../packages/analyzer-core/dist/template/analysis.js';
 
 const tags = ['x-direct', 'x-mixed', 'x-reexport'];
 const modes = ['lazy', 'eager'];
+
+test('startup manifests follow the selected consumer routes and reject obsolete bytes', async (t) => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'lit-startup-routes-'))
+  );
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const manifest = sampleManifest();
+  manifest.modules.push(
+    {
+      kind: 'javascript-module',
+      path: 'dist/cards.js',
+      declarations: [
+        {
+          kind: 'class',
+          name: 'Direct',
+          tagName: 'x-direct',
+          superclass: {module: 'dist/base.js', name: 'Base'},
+        },
+      ],
+    },
+    {
+      kind: 'javascript-module',
+      path: 'dist/index.js',
+      exports: [
+        {
+          kind: 'js',
+          name: 'Direct',
+          declaration: {module: 'dist/cards.js', name: 'Direct'},
+        },
+      ],
+    },
+    {
+      kind: 'javascript-module',
+      path: 'dist/unused.js',
+      declarations: [{kind: 'class', name: 'Unused', tagName: 'x-unused'}],
+    }
+  );
+  const app = await fixture(root, {installed: true, manifest, peer: true});
+  const config = join(app, 'tsconfig.json');
+  const file = join(app, 'view.ts');
+  const input = join(root, 'node_modules/metadata-kit/custom-elements.json');
+  const packageFile = join(root, 'node_modules/metadata-kit/package.json');
+  // Both runtime imports reach the same class. The type-only package and
+  // sibling module cannot contribute a tag.
+  const source =
+    "import {html} from 'lit'; import 'metadata-kit'; import 'metadata-kit/cards'; import type {Peer} from 'metadata-peer'; html`<x-direct app></x-direct>`;";
+  await writeFile(file, source);
+  const api = new API({cwd: app, runExternalCode: false});
+  try {
+    const snapshot = await api.createSnapshot({
+      openProjects: [config],
+      openFiles: [file],
+      ensurePrograms: true,
+    });
+    try {
+      const project = snapshot.getConfiguredProject(config);
+      assert.ok(project);
+      const data = await collectManifestDocumentation(project, file, new Map());
+      assert.ok(data?.current());
+      assert.deepEqual(
+        data.documentation.map(({tags}) => tags),
+        [['x-direct']]
+      );
+      assert.equal(data.documentation[0].attributes[0].name, 'appearance');
+      assert.ok(data.metadataFiles.includes(input));
+      assert.ok(data.resolutionFiles.includes(packageFile));
+      assert.ok(
+        data.metadataFiles.every((name) => !name.includes('metadata-peer'))
+      );
+      assert.equal(
+        await collectManifestDocumentation(project, file, new Map(), {}, data),
+        data
+      );
+      const revokedAccess = await collectManifestDocumentation(
+        project,
+        file,
+        new Map(),
+        {allowRead: () => false},
+        data
+      );
+      assert.equal(revokedAccess, undefined);
+
+      const replacement = JSON.stringify(manifest).replace(
+        'appearance',
+        'new-appear'
+      );
+      const savedOverlay = new Map([[input, JSON.stringify(manifest)]]);
+      const matched = await collectManifestDocumentation(
+        project,
+        file,
+        savedOverlay
+      );
+      assert.equal(matched.current(savedOverlay), true);
+      const startup = new StartupDocumentation({
+        acquired: {
+          project,
+          snapshot,
+          scope: [file],
+          metadataOverlays: savedOverlay,
+        },
+        files: new Map([[file, root]]),
+        active: () => true,
+        beforeDiscovery: () => true,
+        announce: () => true,
+      });
+      try {
+        const early = await startup.query(
+          file,
+          source.indexOf('app>') + 'app'.length,
+          'completion',
+          new AbortController().signal
+        );
+        assert.ok(early?.items.some(({label}) => label === 'appearance'));
+        assert.equal(startup.forFile(project, file)?.records.length, 1);
+        const next = join(root, 'replacement.json');
+        await writeFile(next, replacement);
+        await rename(next, input);
+        assert.equal(early.current(), false);
+        assert.equal(startup.forFile(project, file), undefined);
+      } finally {
+        await startup.dispose();
+      }
+      assert.equal(data.current(), false);
+      assert.equal(matched.current(savedOverlay), false);
+      const revoked = await collectManifestDocumentation(
+        project,
+        file,
+        savedOverlay,
+        {},
+        matched
+      );
+      assert.deepEqual(revoked.documentation, []);
+      const refreshed = await collectManifestDocumentation(
+        project,
+        file,
+        new Map(),
+        {},
+        data
+      );
+      assert.equal(refreshed.documentation[0].attributes[0].name, 'new-appear');
+
+      const dirty = await collectManifestDocumentation(
+        project,
+        file,
+        new Map([[input, JSON.stringify(manifest)]])
+      );
+      assert.deepEqual(dirty.documentation, []);
+      const denied = await collectManifestDocumentation(
+        project,
+        file,
+        new Map(),
+        {allowRead: (path) => path !== input}
+      );
+      assert.deepEqual(denied.documentation, []);
+    } finally {
+      await snapshot.dispose();
+    }
+  } finally {
+    await api.close();
+  }
+});
+
+for (const documented of [false, true]) {
+  test(`retains CEM event prose under the unknown-event rule only when the event is eligible (${documented ? 'documented' : 'open'} coverage)`, async (t) => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'lit-cem-event-'))
+    );
+    t.after(() => rm(root, {recursive: true, force: true}));
+    const manifest = sampleManifest();
+    manifest.modules[0].declarations[0].events = [
+      {name: 'opened', description: 'Inherited opening event.'},
+    ];
+    const ancestor = {module: 'dist/base.js', name: 'Base'};
+    manifest.modules.push(
+      {
+        kind: 'javascript-module',
+        path: 'dist/cards.js',
+        declarations: [
+          {
+            kind: 'class',
+            name: 'Direct',
+            tagName: 'x-direct',
+            superclass: ancestor,
+            events: [
+              {
+                name: 'opened',
+                description: 'Copied opening event.',
+                inheritedFrom: ancestor,
+              },
+              {
+                name: 'unrelatedEvent',
+                inheritedFrom: {module: 'dist/other.js', name: 'Base'},
+              },
+              {
+                name: 'missingEvent',
+                inheritedFrom: {module: 'dist/missing.js', name: 'Base'},
+              },
+              {
+                name: 'externalEvent',
+                inheritedFrom: {...ancestor, package: 'another-kit'},
+              },
+            ],
+          },
+        ],
+      },
+      {
+        kind: 'javascript-module',
+        path: 'dist/other.js',
+        declarations: [{kind: 'class', name: 'Base'}],
+      }
+    );
+    const app = await fixture(root, {
+      installed: true,
+      manifest,
+      baseSource: documented
+        ? base.replace(
+            'export class Base',
+            '/** @fires verified - Known event. */\nexport class Base'
+          )
+        : base,
+    });
+    const file = join(app, 'view.ts');
+    const configFileName = join(app, 'tsconfig.json');
+    const source =
+      "import {html} from 'lit'; import 'metadata-kit/cards'; html`<x-direct @opened=${() => {}}></x-direct>`;";
+    await writeFile(file, source);
+    const api = new API({cwd: app, runExternalCode: false});
+    const snapshot = await api.createSnapshot({
+      openProjects: [configFileName],
+      openFiles: [file],
+      ensurePrograms: true,
+    });
+    t.after(async () => {
+      await snapshot.dispose();
+      await api.close();
+    });
+    const data = await collectManifestDocumentation(
+      snapshot.getConfiguredProject(configFileName),
+      file,
+      new Map()
+    );
+    assert.deepEqual(
+      data.documentation[0].events.map(({name, declaredBy}) => [
+        name,
+        declaredBy.className,
+        declaredBy.module,
+      ]),
+      [['opened', 'Base', join(root, 'node_modules/metadata-kit/dist/base.js')]]
+    );
+
+    const registry = await createRegistrySession({
+      mode: 'consumer',
+      configFileName,
+      currentDirectory: app,
+      eagerness: 'lazy',
+    });
+    t.after(() => registry.dispose());
+    let remainingChecks = Infinity;
+    const session = new TemplateAnalysisSessionImpl(
+      registry,
+      {rules: {'no-unknown-event': 'error'}},
+      undefined,
+      undefined,
+      () => ({
+        records: data.documentation,
+        current: () => remainingChecks-- > 0,
+      })
+    );
+    const {diagnostics} = await session.analyzeFile(file);
+    assert.equal(
+      diagnostics.some(({source}) => source === 'no-unknown-event'),
+      documented
+    );
+    const start = source.indexOf('@opened') + 1;
+    const names = () => session.complete(file, start + 'opened'.length);
+    const hover = () => session.hover(file, start + 1);
+    assert.equal(
+      (await names()).some(({label}) => label === 'opened'),
+      !documented
+    );
+    const accepted = await hover();
+    assert.equal(
+      accepted?.documentation,
+      documented ? undefined : 'Copied opening event.'
+    );
+    if (!documented) {
+      assert.equal(session.isMarkupDocumentationCurrent(accepted), true);
+      remainingChecks = 0;
+      assert.equal(session.isMarkupDocumentationCurrent(accepted), false);
+      remainingChecks = 1;
+      assert.equal((await hover())?.documentation, undefined);
+      remainingChecks = 1;
+      assert.equal(
+        (await names()).some(({label}) => label === 'opened'),
+        false
+      );
+
+      manifest.modules[0].declarations.push({kind: 'class', name: 'Base'});
+      await writeFile(
+        join(root, 'node_modules/metadata-kit/custom-elements.json'),
+        JSON.stringify(manifest)
+      );
+      const ambiguous = await collectManifestDocumentation(
+        snapshot.getConfiguredProject(configFileName),
+        file,
+        new Map()
+      );
+      assert.deepEqual(ambiguous.documentation[0].events, []);
+    }
+  });
+}
+
+test('an oversized CEM leaves independently verified bindings available', async (t) => {
+  const {manifest, check} = await setup(t, {
+    manifest: sampleManifest('stale-alias'),
+    installed: true,
+  });
+  await truncate(manifest, 32 * 1024 * 1024 + 1);
+  for (const mode of modes) {
+    await check(mode, ({record}) => {
+      assert.equal(
+        resolveAttribute(record, 'appearance')?.property?.name,
+        'variant'
+      );
+      assert.equal(resolveAttribute(record, 'stale-alias'), undefined);
+      assert.ok(
+        record.bindingEvidence?.some(
+          ({source, status, name}) =>
+            source === 'implementation' &&
+            status === 'confirmed' &&
+            name === 'appearance'
+        )
+      );
+    });
+  }
+});
 
 async function setup(t, options = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'lit-built-')));
@@ -768,6 +1109,36 @@ for (const [option, alias] of [
   });
 }
 
+test('a large CEM supplies an alias and a replacement invalidates it', async (t) => {
+  const {check, manifest, file, input} = await setup(t, {
+    installed: true,
+    runtime: false,
+    manifest: true,
+  });
+  const padding = ' '.repeat(8 * 1024 * 1024);
+  function contents(name, extra = '') {
+    return JSON.stringify(sampleManifest(name)) + padding + extra;
+  }
+
+  await writeFile(manifest, contents('appearance'));
+  const text = await input('<x-direct app></x-direct>');
+  for (const mode of modes) {
+    await writeFile(manifest, contents('appearance'));
+    await check(mode, async ({record, registry, session, analyze}) => {
+      assert.deepEqual(names(record), ['appearance']);
+      assert.equal(record.bindingEvidence[0].source, 'manifest');
+      assert.ok(
+        (await session.complete(file, text.indexOf('app>') + 3)).some(
+          ({label}) => label === 'appearance'
+        )
+      );
+      await writeFile(manifest, contents('replacement', ' '));
+      await registry.update([]);
+      assert.deepEqual(names((await analyze()).record), ['replacement']);
+    });
+  }
+});
+
 test('local CEM validation cannot add fields, execute code or follow escaping paths', async (t) => {
   const {check, manifest, pkg, dist, js} = await setup(t, {
     runtime: false,
@@ -789,7 +1160,7 @@ test('local CEM validation cannot add fields, execute code or follow escaping pa
     '{',
     'null',
     JSON.stringify({...sample, schemaVersion: '9'}),
-    safe + ' '.repeat(1048576),
+    safe + ' '.repeat(1048576) + '{',
   ]) {
     await writeFile(manifest, body);
     await check('lazy', clean);

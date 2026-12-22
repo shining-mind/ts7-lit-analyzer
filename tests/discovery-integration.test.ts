@@ -124,12 +124,14 @@ test('Material Web text field inherits lowercase default names from its compiled
     declaration?.fileName ?? '',
     /textfield\/internal\/text-field\.d\.ts$/
   );
+  const readonly = field.declaration.attributes?.filter(
+    (attribute) => attribute.fieldName === 'readOnly'
+  );
   assert.deepEqual(
-    field.declaration.attributes?.filter(
-      (attribute) => attribute.fieldName === 'readOnly'
-    ),
+    readonly?.map(({name, fieldName}) => ({name, fieldName})),
     [{name: 'readonly', fieldName: 'readOnly'}]
   );
+  assert.match(readonly?.[0]?.description ?? '', /edit the text field/);
   assert.ok(
     field.declaration.attributes?.some(
       (attribute) =>

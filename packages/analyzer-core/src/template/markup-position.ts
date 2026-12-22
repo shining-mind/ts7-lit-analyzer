@@ -10,6 +10,10 @@ export interface MarkupPosition extends MarkupToken {
   parent?: string;
 }
 
+export interface MarkupLocation extends MarkupToken {
+  range: SourceRange;
+}
+
 export function markupPosition(
   result: Pick<TemplateAnalysisResult, 'documents'>,
   offset: number,
@@ -21,13 +25,25 @@ export function markupPosition(
   const document = documents.sort(
     (a, b) => b.templateRange.start - a.templateRange.start
   )[0];
-  if (
-    !document ||
-    document.hasStaticValueUncertainty ||
-    document.issues.some((issue) => issue.code === 'cooked-text-unavailable')
-  ) {
+  if (!document || document.hasStaticValueUncertainty) return;
+  const token = markupLocation(document, offset, mode);
+  if (!token) return;
+  const element = document.elements.find(
+    (item) => item.startTagRange.start === token.startTagStart
+  );
+  const parent = element?.parentId
+    ? document.elements.find((item) => item.elementId === element.parentId)
+    : undefined;
+  return {...token, document, ...(parent ? {parent: parent.tagName} : {})};
+}
+
+export function markupLocation(
+  document: Pick<LitTemplateDocument, 'mappings' | 'virtualText' | 'issues'>,
+  offset: number,
+  mode: 'completion' | 'hover' | 'definition'
+): MarkupLocation | undefined {
+  if (document.issues.some((issue) => issue.code === 'cooked-text-unavailable'))
     return;
-  }
   const {mappings, virtualText} = document;
   const at = mapSourcePosition(mappings, offset);
   // A raw CR or CRLF maps to an enclosing LF. The left edge immediately
@@ -95,18 +111,7 @@ export function markupPosition(
   if (/[\r\n]/.test(virtualText.slice(start, end))) {
     return;
   }
-  const element = document.elements.find(
-    (item) => item.startTagRange.start === token.startTagStart
-  );
-  const parent = element?.parentId
-    ? document.elements.find((item) => item.elementId === element.parentId)
-    : undefined;
-  return {
-    ...token,
-    document,
-    range,
-    ...(parent ? {parent: parent.tagName} : {}),
-  };
+  return {...token, range};
 }
 
 export function encodeValue(value: string, quoted: boolean) {

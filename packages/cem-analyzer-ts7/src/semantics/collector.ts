@@ -11,7 +11,12 @@ import {
   type Program,
   type Symbol,
 } from 'typescript/async';
-import type {PathKey} from 'typescript/ast';
+import {
+  isClassDeclaration,
+  isClassExpression,
+  SyntaxKind,
+  type PathKey,
+} from 'typescript/ast';
 
 import {readProgramSource, countWork} from '../work.js';
 import {mapInBatches} from '../batches.js';
@@ -172,7 +177,13 @@ export class ComponentCollector {
   }
 
   async collectClass(
-    {classSymbol, className, instanceType, declarationEvidence}: ClassTarget,
+    {
+      classSymbol,
+      className,
+      classDeclaration,
+      instanceType,
+      declarationEvidence,
+    }: ClassTarget,
     materializeTypes: boolean
   ): Promise<WebComponentRecord> {
     countWork('classCollections');
@@ -203,16 +214,14 @@ export class ComponentCollector {
     const members: MemberSemantics[] = [];
     const issues: AnalysisIssue[] = [];
 
-    const collectedMembers = await mapInBatches(
-      await instanceType.getProperties(),
-      64,
-      (symbol) =>
-        this.collectMember(
-          symbol,
-          declarationEvidence.id,
-          className,
-          materializeTypes
-        )
+    const symbols = await instanceType.getProperties();
+    const collectedMembers = await mapInBatches(symbols, 64, (symbol) =>
+      this.collectMember(
+        symbol,
+        declarationEvidence.id,
+        className,
+        materializeTypes
+      )
     );
 
     for (const collected of collectedMembers) {
@@ -223,12 +232,40 @@ export class ComponentCollector {
       }
     }
 
+    // A standalone TS class can close its field inventory. Merges,
+    // inheritance and computed declarations need additional dependency proof.
+    const source = classDeclaration.getSourceFile();
+    const exhaustive =
+      (isClassDeclaration(classDeclaration) ||
+        isClassExpression(classDeclaration)) &&
+      /\.[cm]?tsx?$/.test(source.fileName) &&
+      !source.isDeclarationFile &&
+      classSymbol.declarations.length === 1 &&
+      !classDeclaration.heritageClauses?.length &&
+      !classDeclaration.modifiers?.some(
+        ({kind}) => kind === SyntaxKind.Decorator
+      ) &&
+      !classDeclaration.members.some((member) =>
+        member.forEachChild((node) =>
+          node.kind === SyntaxKind.ComputedPropertyName ? true : undefined
+        )
+      ) &&
+      symbols.every(({declarations}) => declarations.length > 0) &&
+      !instanceType.isErrorType() &&
+      !issues.length;
+
     return {
       declaration,
       declarationEvidence: {...declarationEvidence},
       project: this.project,
       registrations: [],
       members,
+      ...(exhaustive && {
+        publicFields:
+          declaration.members
+            ?.filter(({kind}) => kind === 'field')
+            .map(({name}) => name) ?? [],
+      }),
       analysis: {
         complete: issues.length === 0 ? AnalysisCapability.semantics : 0,
         incomplete: issues.length === 0 ? 0 : AnalysisCapability.semantics,

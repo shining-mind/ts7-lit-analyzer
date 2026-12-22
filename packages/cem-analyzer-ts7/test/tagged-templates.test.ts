@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import type {TaggedTemplateRecord} from '../src/contracts.js';
 import {extractTaggedTemplates} from '../dist/templates/index.js';
+import {forgetTaggedTemplateExtraction} from '../dist/embedded.js';
 import {withSemanticTestProgram} from './semantic-test-program.js';
 
 const project = {id: 'template-test', currentDirectory: '/virtual'};
@@ -122,4 +123,29 @@ test('extracts nested templates independently and never executes expressions', a
     ),
     'fail()'
   );
+});
+
+test('ordinary preparation adopts the first extraction for the same program and source', async (t) => {
+  const source =
+    'declare const html: any; html`<p>${html`<span>${1}</span>`}</p>`;';
+  await withSemanticTestProgram({[fileName]: source}, async ({program}) => {
+    const reads = t.mock.method(program, 'getSourceFile');
+    const options = {program, project, snapshotId: 'snapshot-test', fileName};
+    const registered: string[] = [];
+    const [early, verified] = await Promise.all([
+      extractTaggedTemplates({...options, retainForDiscovery: true}),
+      extractTaggedTemplates({
+        ...options,
+        registerExpressionNode: ({start, end}) =>
+          registered.push(source.slice(start, end)),
+      }),
+    ]);
+    assert.deepEqual(early, verified);
+    assert.deepEqual(registered, ['html`<span>${1}</span>`', '1']);
+    assert.equal(reads.mock.callCount(), 1);
+    await extractTaggedTemplates({...options, retainForDiscovery: true});
+    forgetTaggedTemplateExtraction(program, fileName);
+    await extractTaggedTemplates(options);
+    assert.equal(reads.mock.callCount(), 3);
+  });
 });

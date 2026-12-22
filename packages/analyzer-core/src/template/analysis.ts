@@ -4,6 +4,7 @@ import {
   countWork,
   checkConsumer,
   bindAnalyzerWork,
+  type ManifestClassDocumentation,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {bindingOrder} from './binding-order.js';
 import {markupDefinition, type MarkupDefinition} from './markup-definition.js';
@@ -25,7 +26,7 @@ import {
 } from './binding-context.js';
 import {RulePolicy} from './rule-engine/policy.js';
 import type {RuleDefinition} from './rule-engine/context.js';
-import {declarationsIn} from './semantics/evidence.js';
+import {declarationsIn, evidence} from './semantics/evidence.js';
 import {builtins} from './rules/builtins.js';
 import {runRules} from './rule-engine/runner.js';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
@@ -43,6 +44,7 @@ import type {AnalyzerDiagnostic, SourceRange} from '../contracts.js';
 import type {LazyRegistrySession, RegistrySession} from '../session.js';
 import {
   capabilityStatus,
+  componentEntry,
   findProperty,
   memberDeclaration,
   type RegistryView,
@@ -149,7 +151,10 @@ interface PreparedNameRequest {
   readonly fileName: string;
   readonly offset: number;
   readonly signal: AbortSignal;
-  deliver(items: readonly MarkupCompletion[]): void;
+  deliver(
+    items: readonly MarkupCompletion[],
+    documentationCurrent?: () => boolean
+  ): void;
 }
 
 /** Attach requests to the lifetime of a single prepared batch. */
@@ -158,6 +163,8 @@ export type PreparedNames = (
 ) => () => void;
 
 export interface ServerTemplateSession extends TemplateAnalysisSession {
+  /** Recheck documentation after the host's asynchronous delivery steps. */
+  isMarkupDocumentationCurrent(result: object): boolean;
   analyzeFiles(
     fileNames: readonly string[],
     options?: DiscoveryOperationOptions,
@@ -165,6 +172,11 @@ export interface ServerTemplateSession extends TemplateAnalysisSession {
     /** Recheck this entire ordered resident if preparation requires enrichment. */
     onEnrichment?: readonly string[]
   ): Promise<readonly TemplateAnalysisResult[]>;
+}
+
+interface MarkupDocumentation {
+  records: readonly ManifestClassDocumentation[];
+  current(): boolean;
 }
 
 export function createTemplateAnalysisSession(
@@ -202,15 +214,22 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
   private readonly selectPolicy: () => RulePolicy;
   private readonly published = new WeakSet<TemplateAnalysisResult>();
   private readonly registry: RegistrySession;
+  private readonly documentationGuards = new WeakMap<object, () => boolean>();
   private readonly cache: TemplateDocumentsCache;
   private readonly results: CurrentResults;
+  private readonly manifestDocumentation:
+    ((fileName: string) => MarkupDocumentation | undefined) | undefined;
 
   constructor(
     registry: RegistrySession,
     options: TemplateAnalysisOptions,
     definitions: readonly RuleDefinition[] = builtins,
-    selectPolicy?: () => RulePolicy
+    selectPolicy?: () => RulePolicy,
+    manifestDocumentation?: (
+      fileName: string
+    ) => MarkupDocumentation | undefined
   ) {
+    this.manifestDocumentation = manifestDocumentation;
     if (options.htmlData?.length)
       this.htmlData = new HtmlVocabulary(options.htmlData);
     if (selectPolicy) this.selectPolicy = selectPolicy;
@@ -225,6 +244,10 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
 
   current(): TemplateAnalysisResult | undefined {
     return this.results.last();
+  }
+
+  isMarkupDocumentationCurrent(result: object): boolean {
+    return this.documentationGuards.get(result)?.() ?? true;
   }
 
   async projectEdits(
@@ -487,16 +510,21 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
       )
         return;
 
-      const items = await completeMarkup(position, {
-        checks: checksFor(request.fileName),
-        view,
-        registry: this.registry,
-        options: currentSnapshotOnly(options),
-      });
+      const items = await this.withDocumentation(
+        position,
+        {
+          checks: checksFor(request.fileName),
+          view,
+          registry: this.registry,
+          options: currentSnapshotOnly(options),
+        },
+        completeMarkup,
+        this.manifestDocumentation?.(request.fileName)
+      );
       ensureCurrent(view);
       if (active && !request.signal.aborted) {
         countWork('preparedNames');
-        request.deliver(deepFreeze(items));
+        request.deliver(deepFreeze(items), this.documentationGuards.get(items));
       }
     };
     let stop: (() => void) | undefined;
@@ -695,25 +723,41 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
   private missingReceiver(
     view: RegistryView,
     position: MarkupPosition,
-    mode: 'completion' | 'hover' | 'definition'
+    mode: 'completion' | 'hover' | 'definition',
+    documentation?: MarkupDocumentation
   ) {
     const tag =
       position.kind === 'value' && position.name === 'slot'
         ? position.parent
         : position.tagName;
     const receiver = tag ? view.byTagName(tag) : undefined;
-    return receiver &&
-      (position.kind !== 'tag' ||
-        (mode === 'definition' &&
-          !receiver.declarationEvidence.identifierRange)) &&
-      this.registry.eagerness === 'lazy' &&
-      capabilityStatus(receiver, AnalysisCapability.semantics) ===
+    if (
+      !receiver ||
+      this.registry.eagerness !== 'lazy' ||
+      capabilityStatus(receiver, AnalysisCapability.semantics) !==
         'not-collected'
-      ? receiver.declarationEvidence.id
-      : undefined;
+    )
+      return;
+    if (
+      position.kind !== 'tag' ||
+      (mode === 'definition' && !receiver.declarationEvidence.identifierRange)
+    )
+      return receiver.declarationEvidence.id;
+    if (
+      mode === 'hover' &&
+      tag &&
+      documentation &&
+      documentation.records.some(
+        (entry) => entry.reexports?.length && entry.tags.includes(tag)
+      ) &&
+      !evidence(view).conflicts.has(tag) &&
+      componentEntry(view, documentation.records, tag)?.source !== 'mixed'
+    )
+      return receiver.declarationEvidence.id;
+    return undefined;
   }
 
-  private async query<T>(
+  private async query<T extends object | undefined>(
     fileName: string,
     offset: number,
     options: DiscoveryOperationOptions | undefined,
@@ -731,7 +775,11 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
     if (!position) {
       return;
     }
-    const missing = this.missingReceiver(view, position, mode);
+    const documentation =
+      mode === 'definition'
+        ? undefined
+        : this.manifestDocumentation?.(fileName);
+    const missing = this.missingReceiver(view, position, mode, documentation);
     if (missing) {
       const enriched = await (this.registry as LazyRegistrySession).enrich(
         [missing],
@@ -755,12 +803,17 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
         fileName,
         options
       );
-      const answer = await operation(position, {
-        checks,
-        view,
-        registry: this.registry,
-        options: currentSnapshotOnly(options),
-      });
+      const answer = await this.withDocumentation(
+        position,
+        {
+          checks,
+          view,
+          registry: this.registry,
+          options: currentSnapshotOnly(options),
+        },
+        operation,
+        documentation
+      );
       checks.assertCurrent();
       return answer;
     });
@@ -769,6 +822,33 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
       throw new Error('Template feature was superseded.');
     }
     return deepFreeze(value);
+  }
+
+  private async withDocumentation<T extends object | undefined>(
+    position: MarkupPosition,
+    input: SemanticInput,
+    operation: (
+      position: MarkupPosition,
+      input: SemanticInput
+    ) => T | Promise<T>,
+    documentation: MarkupDocumentation | undefined
+  ): Promise<T> {
+    if (!documentation?.current()) return operation(position, input);
+    const checksEvents = this.selectPolicy().active.some(
+      ({id}) => id === 'no-unknown-event'
+    );
+    const result = await operation(position, {
+      ...input,
+      manifestDocumentation: documentation.records,
+      ...(checksEvents && {
+        rejectsDocumentedEvent: (targets, tag, name) =>
+          targets.isUnknownEvent(tag, name, this.htmlData),
+      }),
+    });
+    if (!documentation.current()) return operation(position, input);
+    if (result)
+      this.documentationGuards.set(result, () => documentation.current());
+    return result;
   }
 
   async completeProperties(

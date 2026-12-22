@@ -715,27 +715,33 @@
         "attributes": [
           {
             "name": "soft-disabled",
-            "fieldName": "softDisabled"
+            "fieldName": "softDisabled",
+            "description": "Whether or not the button is \"soft-disabled\" (disabled but still\nfocusable).\n\nUse this when a button needs increased visibility when disabled. See\nhttps://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/#kbd_disabled_controls\nfor more guidance on when this is needed."
           },
           {
             "name": "href",
-            "fieldName": "href"
+            "fieldName": "href",
+            "description": "The URL that the link button points to."
           },
           {
             "name": "download",
-            "fieldName": "download"
+            "fieldName": "download",
+            "description": "The filename to use when downloading the linked resource.\nIf not specified, the browser will determine a filename.\nThis is only applicable when the button is used as a link (`href` is set)."
           },
           {
             "name": "target",
-            "fieldName": "target"
+            "fieldName": "target",
+            "description": "Where to display the linked `href` URL for a link button. Common options\ninclude `_blank` to open in a new tab."
           },
           {
             "name": "trailing-icon",
-            "fieldName": "trailingIcon"
+            "fieldName": "trailingIcon",
+            "description": "Whether to render the icon at the inline end of the label rather than the\ninline start.\n\n_Note:_ Link buttons cannot have trailing icons."
           },
           {
             "name": "has-icon",
-            "fieldName": "hasIcon"
+            "fieldName": "hasIcon",
+            "description": "Whether to display the icon or not."
           }
         ],
         "events": [],
@@ -1624,15 +1630,18 @@
           },
           {
             "name": "quick",
-            "fieldName": "quick"
+            "fieldName": "quick",
+            "description": "Skips the opening and closing animations."
           },
           {
             "name": "type",
-            "fieldName": "type"
+            "fieldName": "type",
+            "description": "The type of dialog for accessibility. Set this to `alert` to announce a\ndialog as an alert dialog."
           },
           {
             "name": "no-focus-trap",
-            "fieldName": "noFocusTrap"
+            "fieldName": "noFocusTrap",
+            "description": "Disables focus trapping, which by default keeps keyboard Tab navigation\nwithin the dialog.\n\nWhen disabled, after focusing the last element of a dialog, pressing Tab\nagain will release focus from the window back to the browser (such as the\nURL bar).\n\nFocus trapping is recommended for accessibility, and should not typically\nbe disabled. Only turn this off if the use case of a dialog is more\naccessible without focus trapping."
           }
         ],
         "events": [
@@ -2301,15 +2310,18 @@
         "attributes": [
           {
             "name": "inset-start",
-            "fieldName": "insetStart"
+            "fieldName": "insetStart",
+            "description": "Indents the divider with padding on the leading side."
           },
           {
             "name": "inset-end",
-            "fieldName": "insetEnd"
+            "fieldName": "insetEnd",
+            "description": "Indents the divider with padding on the trailing side."
           },
           {
             "name": "inset",
-            "fieldName": "inset"
+            "fieldName": "inset",
+            "description": "Indents the divider with equal padding on both sides."
           }
         ],
         "events": [],
@@ -3403,11 +3415,13 @@
         "attributes": [
           {
             "name": "visible",
-            "fieldName": "visible"
+            "fieldName": "visible",
+            "description": "Makes the focus ring visible."
           },
           {
             "name": "inward",
-            "fieldName": "inward"
+            "fieldName": "inward",
+            "description": "Makes the focus ring animate inwards instead of outwards."
           }
         ],
         "events": [
@@ -4134,7 +4148,8 @@
         "attributes": [
           {
             "name": "disabled",
-            "fieldName": "disabled"
+            "fieldName": "disabled",
+            "description": "Disables the ripple."
           }
         ],
         "events": [],

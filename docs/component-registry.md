@@ -4,6 +4,24 @@ This guide explains the registry's design: its role, the entities it deals in, t
 
 The registry provides component evidence for template analysis and other consumers. The same records serve both the CLI and the editor.
 
+## Early editor documentation
+
+The editor can attach Custom Elements Manifest (CEM) evidence to a validated
+project lease. The registry resolves a name to a manifest entry, a discovery
+record, or a component with evidence from both. The semantic view still exposes
+the exact engine records. A manifest entry supplies names and prose before the
+first discovery commit. It carries no checker references or navigation targets.
+
+Once discovery commits, shared entries require a matching package instance,
+module and class. For barrel imports, the current export and the verified
+implementation class establish the link. An inherited event can retain its
+description when the manifest class matches a verified superclass.
+A final mapping or disablement displaces the matching manifest
+alias. A proven public-field inventory also displaces removed fields and their
+dependent mappings. An indexed registration or an uncertain mapping leaves
+independent documentation intact. Events, slots and CSS metadata have open
+inventories. Retained documentation grants no binding or rule authority.
+
 ## Declaration-backed dependencies
 
 The consumer program owns every member, checker reference and navigation range.
@@ -35,6 +53,10 @@ override still blocks the inherited mapping. For an imported base, the
 declaring module's TS7 resolution selects the package instance, its public
 export and its own manifest. Manifest superclass references cannot redirect
 that lookup.
+
+Manifest reads have a 32 MiB per-file limit and a 128 MiB total per recovery
+context or editor preload lease. Rejected manifests leave independently verified
+implementation evidence available.
 
 The existing TS7 client creates a temporary JS Program in a separate snapshot.
 Its closed filesystem contains only the selected installed JavaScript. The consumer retains its own compiler libraries.

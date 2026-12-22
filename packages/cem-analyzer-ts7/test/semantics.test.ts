@@ -10,6 +10,44 @@ import {withSemanticTestProgram} from './semantic-test-program.js';
 
 const project = {id: 'semantic-test', currentDirectory: '/virtual'};
 
+test('only an independently verified public field inventory can prove an omission', async () => {
+  const fileName = '/virtual/inventory.ts';
+  await withSemanticTestProgram(
+    {
+      [fileName]: `
+      export class Standalone {
+        known = '';
+        private hidden = '';
+        static shared = '';
+        method() {}
+      }
+      export class Derived extends Standalone {
+        extra = 1;
+      }
+      export interface Merged { amended: boolean; }
+      export class Merged { known = ''; }
+    `,
+    },
+    async ({program, snapshotId}) => {
+      const {collector} = createSnapshotServices({
+        program,
+        project,
+        snapshotId,
+      });
+      const result = await collector.collectSourceFile(fileName);
+      const shape = new Map(
+        result.map(({declaration, publicFields}) => [
+          declaration.name,
+          publicFields,
+        ])
+      );
+      assert.deepEqual(shape.get('Standalone'), ['known']);
+      assert.equal(shape.get('Derived'), undefined);
+      assert.equal(shape.get('Merged'), undefined);
+    }
+  );
+});
+
 test('collects aliased TypeScript class semantics and inherited origins', async () => {
   const fileName = '/virtual/index.ts';
   const source = dedent`

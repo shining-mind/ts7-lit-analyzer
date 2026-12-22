@@ -1,4 +1,12 @@
 export {currentSnapshotOnly, forEnrichment} from './session/operations.js';
+export {ManifestReadBudget} from './recovery/artifacts.js';
+export {
+  collectManifestDocumentation,
+  type ManifestClassDocumentation,
+  type DocumentedName,
+} from './recovery/manifest-documentation.js';
+export {extractTaggedTemplates} from './templates/index.js';
+export {forgetTaggedTemplateExtraction} from './templates/tagged-templates.js';
 export {createEmbeddedDiscovery} from './session/session.js';
 export {
   ProjectContext,

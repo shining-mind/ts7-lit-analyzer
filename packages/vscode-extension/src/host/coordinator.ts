@@ -178,6 +178,8 @@ export class EditorAnalysisCoordinator implements Disposable {
       options.server &&
       new ServerAnalysis(options.server, acceptance, this.logger, this.work);
     if (this.server) {
+      this.server.startupReady = (runtime) =>
+        this.firstPublication.scheduled(runtime);
       this.server.refreshDocument = (uri) => this.tracker.refresh(uri);
       this.server.reconsider = (runtime) => {
         this.invalidate(runtime, true);
@@ -834,7 +836,13 @@ export class EditorAnalysisCoordinator implements Disposable {
           const items = await project.templates.complete(doc.fileName, offset, {
             signal: combined,
           });
-          return {items, valid: this.featureGuard(uri)};
+          const current = this.featureGuard(uri);
+          return {
+            items,
+            valid: () =>
+              current() &&
+              project.templates.isMarkupDocumentationCurrent(items),
+          };
         },
         trace
       );
