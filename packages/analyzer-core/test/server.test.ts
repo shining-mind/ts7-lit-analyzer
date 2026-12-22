@@ -1479,6 +1479,36 @@ test('project rule profile follows the owning lease across JSONC, multiple bases
   assert.deepEqual(await findings(), configured);
 });
 
+test('a configuration-only refresh switches the stylesheet parser and rule profile', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const config = (settings: object) =>
+    JSON.stringify({
+      compilerOptions: {plugins: [{name: 'ts7-lit-analyzer', ...settings}]},
+      files: ['app.ts'],
+    });
+  sources.set(app, 'theme.sheet`$ink: red; a {color: $ink}`;');
+  sources.set(appConfig, config({cssTemplateTags: ['theme.sheet']}));
+  const association = await connection.defaultProject(app);
+  assert.ok(association);
+  const session = await connection.openProject(association, [app]);
+  const before = await session.templates.analyzeFile(app);
+  assert.equal(before.cssDocuments[0]?.language, 'css');
+  assert.ok(before.diagnostics.length);
+  const text = config({
+    scssTemplateTags: ['theme.sheet'],
+    skipCssChecks: true,
+    rules: {'no-invalid-css': [2]},
+  });
+  sources.set(appConfig, text);
+  await connection.refreshProject(session, [app], undefined, {
+    expected: new Map([[appConfig, text]]),
+  });
+  const after = await session.templates.analyzeFile(app);
+  assert.equal(after.cssDocuments[0]?.language, 'scss');
+  assert.deepEqual(after.diagnostics, []);
+  assert.equal(session.inputs()?.ruleProfile?.rules['no-invalid-css'], 'error');
+});
+
 test('project rule profile rejects invalid overrides as a whole and uses CLI aliases without leaking settings', async (t) => {
   const {connection, sources} = await fixture(t);
   const analyzer = {name: 'ts7-lit-analyzer', strict: true};
@@ -1513,7 +1543,15 @@ test('project rule profile rejects invalid overrides as a whole and uses CLI ali
       },
     ],
     [{...analyzer, rules: {'no-unknown-event': [0, 2]}}],
-    [{...analyzer, rules: {'no-invalid-css': 2}}],
+    [{...analyzer, rules: {'no-invalid-css': 'invalid'}}],
+    [
+      {
+        ...analyzer,
+        scssTemplateTags: ['private'],
+        cssTemplateTags: ['private'],
+      },
+    ],
+    [{...analyzer, scssTemplateTags: ['private!!']}],
     [{...analyzer, rules: {'no-private-rule': true}}],
   ]) {
     const bad = await configure(...plugins);
@@ -1899,3 +1937,41 @@ for (const [scope, options, restricted] of [
     );
   });
 }
+
+test('releasing an old stylesheet project cannot close a newer claim', async (t) => {
+  const {connection, reads} = await fixture(t);
+  const first = await connection.openStylesheetProject(appConfig);
+  await Promise.all([first.dispose(), first.dispose()]);
+  assert.equal(reads.mock.callCount(), 2);
+  const next = await connection.openStylesheetProject(appConfig);
+  await first.dispose();
+  assert.equal(reads.mock.callCount(), 3);
+  await assert.rejects(
+    connection.openStylesheetProject(appConfig),
+    /already open/
+  );
+  await next.dispose();
+  assert.equal(reads.mock.callCount(), 4);
+});
+
+test('stylesheet refresh rejects lagging edits and removals from disk', async (t) => {
+  const {connection, sources} = await fixture(t);
+  const project = await connection.openStylesheetProject(appConfig);
+  const before = project.current();
+  const text = sources.get(app)! + '\nexport const version = 2;';
+  const expected = new Map([[app, text]]);
+  await assert.rejects(
+    connection.refreshStylesheetProject(project, undefined, {expected}),
+    ServerSynchronizationError
+  );
+  await assert.rejects(
+    connection.refreshStylesheetProject(project, undefined, {
+      absent: new Set([app]),
+    }),
+    ServerSynchronizationError
+  );
+  assert.equal(project.current(), before);
+  sources.set(app, text);
+  await connection.refreshStylesheetProject(project, undefined, {expected});
+  assert.equal(await project.sourceText(app), text);
+});

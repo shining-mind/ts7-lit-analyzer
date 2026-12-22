@@ -19,7 +19,7 @@ The core SHALL preserve the legacy default and strict profiles for the built-in 
 
 - **WHEN** defaults change to strict
 - **THEN** `no-incompatible-property-type` and `no-unclosed-tag` change from warning to error and `no-unintended-mixed-binding` stays a warning
-- **AND** `no-invalid-css` reserves warning and error respectively for the CSS service, with no CSS verdict or claim of checked CSS from these rules
+- **AND** `no-invalid-css` reports stylesheet service findings as warnings and errors respectively
 
 #### Scenario: Opt-in checks
 

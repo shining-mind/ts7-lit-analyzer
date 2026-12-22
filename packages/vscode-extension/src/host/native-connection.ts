@@ -26,6 +26,7 @@ export function checkSDK(version: unknown): void {
 
 export type ConnectionState =
   | {status: 'connecting'}
+  | {status: 'stylesheet'; connection: ServerConnection}
   | {status: 'ready'; connection: ServerConnection}
   | {status: 'unavailable'; message: string};
 
@@ -34,6 +35,7 @@ type Server = Pick<ExtensionAPI, 'onLanguageServerInitialized'>;
 /** Isolates server epochs even when a restart selects the very same SDK. */
 export class NativeConnection {
   private readonly editorFile: () => string;
+  private readonly stylesheetDemand: () => boolean;
   private readonly report: (state: ConnectionState) => void;
   private readonly connect: typeof connectToServer;
   private readonly subscription: Disposable;
@@ -42,16 +44,23 @@ export class NativeConnection {
   private waiting: TypeScriptSDK | undefined;
   private attempt: AbortController | undefined;
   private active:
-    {sdk: TypeScriptSDK; connection: ServerConnection} | undefined;
+    | {
+        sdk: TypeScriptSDK;
+        connection: ServerConnection;
+        mode: 'stylesheet' | 'checking' | 'ready';
+      }
+    | undefined;
   private closing: Promise<void> | undefined;
 
   constructor(
     server: Server,
     editorFile: () => string,
     report: (state: ConnectionState) => void,
-    connect = connectToServer
+    connect = connectToServer,
+    stylesheetDemand = () => false
   ) {
     this.editorFile = editorFile;
+    this.stylesheetDemand = stylesheetDemand;
     this.report = report;
     this.connect = connect;
     this.subscription = server.onLanguageServerInitialized((sdk) => {
@@ -77,7 +86,29 @@ export class NativeConnection {
   }
 
   resume(): void {
-    if (this.waiting && this.editorFile()) this.start(this.waiting, true);
+    const file = this.editorFile();
+    if (this.waiting && (file || this.stylesheetDemand())) {
+      this.start(this.waiting, true);
+      return;
+    }
+    const active = this.active;
+    if (!file || active?.mode !== 'stylesheet') return;
+    active.mode = 'checking';
+    const {connection, sdk} = active;
+    const pending = connection
+      .defaultProject(file, this.attempt?.signal)
+      .catch(() => undefined)
+      .then((project) => {
+        if (active !== this.active || !sdk.isCurrent()) return;
+        if (!project) {
+          this.start(sdk);
+          return;
+        }
+        active.mode = 'ready';
+        this.report({status: 'ready', connection});
+      });
+    this.pending.add(pending);
+    void pending.finally(() => this.pending.delete(pending));
   }
 
   private start(sdk: TypeScriptSDK, resuming = false): void {
@@ -141,13 +172,14 @@ export class NativeConnection {
         throw new Error(
           'The TypeScript SDK is no longer active. Restart the TypeScript server.'
         );
-      if (!this.editorFile()) {
+      if (!this.editorFile() && !this.stylesheetDemand()) {
         this.waiting = sdk;
         return;
       }
 
-      const connection = await this.tryConnect(sdk, signal);
-      if (connection) {
+      const candidate = await this.tryConnect(sdk, signal);
+      if (candidate) {
+        const {connection, mode} = candidate;
         if (signal.aborted || !sdk.isCurrent()) {
           await connection.dispose();
           if (signal.aborted) return;
@@ -160,13 +192,14 @@ export class NativeConnection {
           await Promise.allSettled([connection.dispose({disconnected: true})]);
           continue;
         }
-        this.active = {sdk, connection};
+        this.active = {sdk, connection, mode};
         connection.disconnected.addEventListener(
           'abort',
           () => this.disconnected(connection),
           {once: true, signal}
         );
-        this.report({status: 'ready', connection});
+        this.report({status: mode, connection});
+        if (mode === 'stylesheet') this.resume();
         return;
       }
     }
@@ -178,7 +211,9 @@ export class NativeConnection {
   private async tryConnect(
     sdk: TypeScriptSDK,
     signal: AbortSignal
-  ): Promise<ServerConnection | undefined> {
+  ): Promise<
+    {connection: ServerConnection; mode: 'ready' | 'stylesheet'} | undefined
+  > {
     let candidate: ServerConnection | undefined;
     try {
       const pipe = await sdk.initializeAPIConnection();
@@ -187,8 +222,15 @@ export class NativeConnection {
       candidate = await this.connect(pipe);
       if (!signal.aborted && sdk.isCurrent()) {
         const fileName = this.editorFile();
-        if (fileName && (await candidate.defaultProject(fileName, signal))) {
-          return candidate;
+        if (
+          fileName
+            ? await candidate.defaultProject(fileName, signal)
+            : this.stylesheetDemand()
+        ) {
+          return {
+            connection: candidate,
+            mode: fileName ? 'ready' : 'stylesheet',
+          };
         }
       }
     } catch {

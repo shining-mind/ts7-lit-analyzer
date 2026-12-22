@@ -51,7 +51,7 @@ The parity matrix SHALL account for each of the 23 built-in legacy IDs exactly o
 
 - **WHEN** auditing the matrix against the built-in rule definitions
 - **THEN** 22 IDs belong to the core binding, markup, import or declaration checks with positive and negative TS7 fixtures and configuration coverage
-- **AND** `no-invalid-css` belongs to CSS analysis under #9 and remains unverified until separately exercised
+- **AND** `no-invalid-css` records separate TS7 stylesheet fixtures and the absence of an upstream diagnostics fixture
 
 #### Scenario: Corrected legacy behavior
 
@@ -67,7 +67,7 @@ The project SHALL publish a migration guide from the pinned legacy command to th
 
 - **WHEN** a team migrates a legacy `ts-lit-plugin` project using strict mode, rule overrides, HTML data and a CI warning limit
 - **THEN** the guide shows an equivalent `ts7-lit-analyzer` entry in the selected tsconfig, inheritance and override examples, and runnable commands without an installed plugin
-- **AND** it maps legacy flags and aliases, records unsupported editor, import-depth, CSS and Closure settings, and distinguishes HTML data from dependency manifests
+- **AND** it maps legacy flags and aliases, records unsupported editor, import-depth and Closure settings, and distinguishes HTML data from dependency manifests
 - **AND** it explains working-directory selection, glob and project eligibility, template identity, one-based exclusive ranges, all formats, output replacement, logging, disablement, quiet counting, file-boundary stopping and statuses 0, 1 and 2
 
 #### Scenario: Separate observed legacy behavior from TS7 policy

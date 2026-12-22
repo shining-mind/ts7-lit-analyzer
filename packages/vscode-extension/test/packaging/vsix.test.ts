@@ -134,6 +134,9 @@ async function verifyRuntime(root: string) {
     'semver',
     'typescript',
     'vscode-jsonrpc',
+    'vscode-css-languageservice',
+    'vscode-languageserver-textdocument',
+    '@vscode/l10n',
   ]) {
     assert.ok(text.includes(name + '@'), 'Missing license for ' + name);
   }

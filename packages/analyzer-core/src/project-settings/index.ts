@@ -1,3 +1,7 @@
+import {
+  TemplateLanguages,
+  type TemplateTagOptions,
+} from '../template/language.js';
 import type {BuiltinRuleId} from '../template/rules/builtins.js';
 import type {RuleLevel} from '../template/rule-engine/policy.js';
 import {ProfileError, record, type Settings} from './config.js';
@@ -5,9 +9,9 @@ import {ProfileError, record, type Settings} from './config.js';
 export {projectSettings, record, type Settings} from './config.js';
 export type {ProjectFiles} from './base-config.js';
 
-// Keep the shared rule list exhaustive. CSS has no validator yet.
+// Keep the shared rule list exhaustive.
 const aliases = {
-  'no-invalid-css': undefined,
+  'no-invalid-css': 'skipCssChecks',
   'no-unknown-event': 'checkUnknownEvents',
   'no-unknown-tag-name': 'skipUnknownTags',
   'no-unknown-attribute': 'skipUnknownAttributes',
@@ -68,7 +72,7 @@ export function ruleProfile(settings: Settings) {
   }
   if (settings.rules !== undefined) {
     for (const [id, value] of Object.entries(record(settings.rules, 'rules'))) {
-      if (!Object.hasOwn(aliases, id) || id === 'no-invalid-css')
+      if (!Object.hasOwn(aliases, id))
         throw new ProfileError(
           'Unsupported rule in rules',
           'Unsupported rule rules.' + id
@@ -85,4 +89,28 @@ export function booleanOption(settings: Settings, key: string) {
   if (typeof value !== 'boolean')
     throw new ProfileError(key + ' must be boolean');
   return value;
+}
+
+export function templateTagOptions(settings: Settings): TemplateTagOptions {
+  const options: TemplateTagOptions = {};
+  for (const key of [
+    'htmlTemplateTags',
+    'cssTemplateTags',
+    'scssTemplateTags',
+  ] as const) {
+    const tags = settings[key];
+    if (tags === undefined) continue;
+    if (!Array.isArray(tags) || !tags.every((tag) => typeof tag === 'string')) {
+      throw new ProfileError(
+        key + ' must be an array of simple or dotted template names'
+      );
+    }
+    options[key] = Object.freeze([...tags]);
+  }
+  try {
+    new TemplateLanguages(options);
+  } catch (error) {
+    throw new ProfileError('Invalid template tags', String(error));
+  }
+  return Object.freeze(options);
 }

@@ -256,7 +256,7 @@ The CLI SHALL normalize analyzer settings for one core session. The default or s
 #### Scenario: Select template languages
 
 - **WHEN** `htmlTemplateTags` includes `view` and `cssTemplateTags` includes `theme.sheet`
-- **THEN** the respective documents match a directly configured core session, canonical Lit aliases remain recognized and CSS selection does not imply CSS validation
+- **THEN** the respective documents match a directly configured core session, canonical Lit aliases remain recognized and the configured CSS and SCSS documents participate in CSS validation
 - **AND** an invalid tag or overlapping language assignment exits 2
 
 #### Scenario: Explicitly unsupported settings
@@ -265,7 +265,7 @@ The CLI SHALL normalize analyzer settings for one core session. The default or s
 - **THEN** the ordinary TS7 checks apply
 - **WHEN** it is `"ClosureSafeTypes"` or another unsupported value
 - **THEN** the command exits 2 with the option and unsupported value, without running a replacement type policy
-- **AND** requests for `no-invalid-css`, `skipCssChecks`, import-depth limits, editor formatting or suggestion options and unknown options receive actionable errors rather than silent acceptance
+- **AND** requests for import-depth limits, editor formatting or suggestion options and unknown options receive actionable errors rather than silent acceptance
 
 #### Scenario: Analysis disabled
 
@@ -273,6 +273,12 @@ The CLI SHALL normalize analyzer settings for one core session. The default or s
 - **THEN** the CLI explicitly reports disabled analysis on stderr, exits 0 without selection or template checks, and leaves stdout and any report file untouched
 - **AND** `--fail-on-incomplete` makes this a policy failure with status 1 and no clean summary
 - **AND** invalid arguments and invalid analyzer settings still exit 2
+
+#### Scenario: Configure CSS validation
+
+- **WHEN** `skipCssChecks` is true in the selected analyzer settings
+- **THEN** CSS validation is off until overridden by `rules.no-invalid-css` or `--rules.no-invalid-css`
+- **AND** the ordinary warning and error exit policies apply to reported CSS findings
 
 ### Requirement: Global and custom HTML inputs
 

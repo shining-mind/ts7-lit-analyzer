@@ -55,6 +55,20 @@ async function fixture(root: string) {
   for (const name of ['counter-element.ts', 'incompatible-type-binding.ts']) {
     await copyFile(join(legacy, 'src', name), join(workspace, 'src', name));
   }
+  await writeFile(
+    join(workspace, 'src/style-card.ts'),
+    [
+      '/** @csspart heading - Heading text */',
+      'export class StyleCard extends HTMLElement {}',
+      "customElements.define('x-style-card', StyleCard);",
+    ].join('\n')
+  );
+  for (const language of ['css', 'scss']) {
+    await writeFile(
+      join(workspace, 'src/first.' + language),
+      'x-style-card::part(missing) { backg: none }\nx-style-card::part(he'
+    );
+  }
   const copied = new Map<string, string>();
   async function copyDependency(modules: string, name: string) {
     const source = await realpath(join(modules, name));

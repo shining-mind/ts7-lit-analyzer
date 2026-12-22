@@ -56,7 +56,8 @@ export interface StartupWait {
   readonly started: number;
 }
 
-export type FeatureKind = 'completion' | 'definition' | 'hover';
+export type FeatureKind =
+  'completion' | 'definition' | 'hover' | 'colors' | 'colorPresentation';
 type Outcome =
   | 'returned'
   | 'empty'

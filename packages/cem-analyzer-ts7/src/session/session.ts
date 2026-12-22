@@ -305,9 +305,13 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
   ): Promise<void> {
     this.ensureNotDisposed();
     assertNotCancelled(options);
-    if (!this.lazy || !supplied.scope.length || this.overlays.size) {
+    if (
+      !this.lazy ||
+      !!supplied.scope.length === !!supplied.indexOnly ||
+      this.overlays.size
+    ) {
       throw new Error(
-        'A supplied program requires a fixed lazy scope without overlays.'
+        'A supplied program requires a fixed lazy scope or an index-only request without overlays.'
       );
     }
     const previous = this.state;

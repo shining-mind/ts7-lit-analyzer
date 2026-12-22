@@ -45,6 +45,7 @@ import {
   resolveAttribute,
 } from '../packages/analyzer-core/dist/index.js';
 import {collectManifestDocumentation} from '../packages/cem-analyzer-ts7/dist/embedded.js';
+import {TemplateLanguages} from '../packages/analyzer-core/dist/template/language.js';
 import {StartupDocumentation} from '../packages/analyzer-core/dist/server/startup-documentation.js';
 import {TemplateAnalysisSessionImpl} from '../packages/analyzer-core/dist/template/analysis.js';
 
@@ -143,7 +144,7 @@ test('startup manifests follow the selected consumer routes and reject obsolete 
         savedOverlay
       );
       assert.equal(matched.current(savedOverlay), true);
-      const startup = new StartupDocumentation({
+      const startupOptions = {
         acquired: {
           project,
           snapshot,
@@ -154,7 +155,26 @@ test('startup manifests follow the selected consumer routes and reject obsolete 
         active: () => true,
         beforeDiscovery: () => true,
         announce: () => true,
+      };
+      const styles = new StartupDocumentation({
+        ...startupOptions,
+        languages: new TemplateLanguages({scssTemplateTags: ['html']}),
       });
+      try {
+        assert.equal(
+          await styles.query(
+            file,
+            source.indexOf('app>') + 3,
+            'completion',
+            new AbortController().signal
+          ),
+          undefined
+        );
+        assert.equal(styles.forFile(project, file)?.records.length, 1);
+      } finally {
+        await styles.dispose();
+      }
+      const startup = new StartupDocumentation(startupOptions);
       try {
         const early = await startup.query(
           file,
@@ -233,6 +253,14 @@ for (const documented of [false, true]) {
             name: 'Direct',
             tagName: 'x-direct',
             superclass: ancestor,
+            cssProperties: [
+              {name: '--manifest-accent', description: 'Accent from CEM'},
+              {
+                name: '--manifest-ghost',
+                inheritedFrom: {module: 'dist/other.js', name: 'Base'},
+              },
+            ],
+            cssParts: [{name: 'another'}],
             events: [
               {
                 name: 'opened',
@@ -274,7 +302,7 @@ for (const documented of [false, true]) {
     const file = join(app, 'view.ts');
     const configFileName = join(app, 'tsconfig.json');
     const source =
-      "import {html} from 'lit'; import 'metadata-kit/cards'; html`<x-direct @opened=${() => {}}></x-direct>`;";
+      "import {html, css} from 'lit'; import 'metadata-kit/cards'; css`x-direct::part(heading) { color: var(--manifest-accent) }`; html`<x-direct @opened=${() => {}}></x-direct>`;";
     await writeFile(file, source);
     const api = new API({cwd: app, runExternalCode: false});
     const snapshot = await api.createSnapshot({
@@ -323,6 +351,27 @@ for (const documented of [false, true]) {
       diagnostics.some(({source}) => source === 'no-unknown-event'),
       documented
     );
+    assert.ok(!diagnostics.some(({source}) => source === 'no-invalid-css'));
+    const variable = source.indexOf('--manifest-accent') + 5;
+    const suggestions = async () =>
+      (await session.complete(file, variable)).filter(({label}) =>
+        label.startsWith('--manifest-')
+      );
+    const proposed = await suggestions();
+    assert.deepEqual(
+      proposed.map(({documentation}) => documentation),
+      ['Accent from CEM']
+    );
+    assert.equal(await session.definition(file, variable), undefined);
+    remainingChecks = 1;
+    assert.deepEqual(await suggestions(), []);
+    assert.equal(
+      session.isMarkupDocumentationCurrent(
+        await session.complete(file, variable)
+      ),
+      true
+    );
+    remainingChecks = Infinity;
     const start = source.indexOf('@opened') + 1;
     const names = () => session.complete(file, start + 'opened'.length);
     const hover = () => session.hover(file, start + 1);

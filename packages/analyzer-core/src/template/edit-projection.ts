@@ -40,10 +40,19 @@ function splitCharacter(text: string, offset: number) {
   );
 }
 
-function exactRange(
+export function exactTemplateRange(
   doc: EditableDocument,
   {start, end}: SourceRange
 ): SourceRange | undefined {
+  if (
+    !('elements' in doc) &&
+    start === 0 &&
+    end === 0 &&
+    !doc.virtualText.length &&
+    doc.sourceRange.start === doc.sourceRange.end
+  ) {
+    return doc.sourceRange;
+  }
   const index = virtualCharacterIndex(doc.mappings, start);
   const at = doc.mappings[index];
   const before =
@@ -326,7 +335,7 @@ function projectExactEdits(
     )
       return {ok: false, reason: 'invalid'};
 
-    const mapped = exactRange(document, range);
+    const mapped = exactTemplateRange(document, range);
     if (
       !mapped ||
       splitCharacter(virtualText, start) ||

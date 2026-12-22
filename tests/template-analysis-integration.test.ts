@@ -1763,7 +1763,10 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
         [
           `${tag} event`,
           `<${tag}>text</${tag}><input @input=\${42}/>`,
-          ['no-noncallable-event-binding'],
+          [
+            ...(tag === 'style' ? ['no-invalid-css'] : []),
+            'no-noncallable-event-binding',
+          ],
         ],
         [
           `${tag} empty closing prefix`,
@@ -1778,7 +1781,10 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
         [
           `${tag} interrupted closing name`,
           `<${tag}>text</${tag}</${tag}><input @input=\${42}/>`,
-          ['no-noncallable-event-binding'],
+          [
+            ...(tag === 'style' ? ['no-invalid-css'] : []),
+            'no-noncallable-event-binding',
+          ],
         ],
       ]
     ),

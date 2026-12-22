@@ -180,7 +180,10 @@ export function publishedEvidence(
     sourceLength,
     issues: result.issues,
     diagnostics: result.diagnostics,
-    templates: result.documents.map((doc) => doc.templateRange),
+    templates: [
+      ...result.documents,
+      ...result.cssDocuments.filter((doc) => doc.origin === 'tag'),
+    ].map((doc) => doc.templateRange),
     segments: result.documents.flatMap((doc) =>
       doc.mappings
         .filter(

@@ -52,6 +52,12 @@ function client(): ServerConnection & {closed: number} {
     async openProject() {
       throw new Error('No project expected');
     },
+    async openStylesheetProject() {
+      throw new Error('No stylesheet project expected');
+    },
+    async refreshStylesheetProject() {
+      throw new Error('No stylesheet refresh expected');
+    },
     async dispose() {
       this.closed++;
     },
@@ -84,6 +90,40 @@ suite('Native-preview connection', () => {
       await tick();
       assert.equal(owner.current(), current);
       assert.equal(connections, 1);
+    } finally {
+      await owner.dispose();
+      events.dispose();
+    }
+  });
+
+  test('stylesheet demand does not establish template readiness', async () => {
+    const events = new EventEmitter<TypeScriptSDK>();
+    const current = client();
+    const states: string[] = [];
+    let file = '';
+    let checks = 0;
+    current.defaultProject = async () => {
+      checks++;
+      return {id: 'app', currentDirectory: '/workspace'};
+    };
+    const owner = new NativeConnection(
+      {onLanguageServerInitialized: events.event},
+      () => file,
+      ({status}) => states.push(status),
+      async () => current,
+      () => true
+    );
+    try {
+      events.fire(sdk('7.1.0-beta'));
+      await tick();
+      assert.equal(states.at(-1), 'stylesheet');
+      assert.equal(checks, 0);
+      file = '/workspace/app.ts';
+      owner.resume();
+      owner.resume();
+      await tick();
+      assert.equal(states.at(-1), 'ready');
+      assert.equal(checks, 1);
     } finally {
       await owner.dispose();
       events.dispose();

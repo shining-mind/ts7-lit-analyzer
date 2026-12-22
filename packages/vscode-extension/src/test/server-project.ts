@@ -1,6 +1,15 @@
 import {createRegistryView} from '@ts7-lit-analyzer/analyzer-core';
 import type {ServerProject} from '@ts7-lit-analyzer/analyzer-core/server';
 
+export const unexpectedStylesheets = {
+  async openStylesheetProject() {
+    throw new Error('Unexpected stylesheet project');
+  },
+  async refreshStylesheetProject() {
+    throw new Error('Unexpected stylesheet refresh');
+  },
+};
+
 export const project = {id: 'app', currentDirectory: '/app'};
 
 export function view(generation = 1) {
@@ -32,7 +41,16 @@ export function candidate(
     async dispose() {
       this.disposed++;
     },
+    async stylesheetParts() {
+      throw new Error('Unexpected stylesheet query');
+    },
     templates: {
+      async documentColors() {
+        return [];
+      },
+      async colorPresentations() {
+        return [];
+      },
       isMarkupDocumentationCurrent: () => true,
       async projectEdits() {
         throw new Error('Unexpected edit projection');

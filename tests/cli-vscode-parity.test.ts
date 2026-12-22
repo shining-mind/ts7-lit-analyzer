@@ -39,6 +39,28 @@ test('CLI and VS Code agree on registrations and a referenced count binding', as
   const manifest = JSON.parse(
     await readFile(join(cli, 'package.json'), 'utf8')
   );
+  const style = JSON.parse(
+    await readFile(join(workspace, 'style-finding.json'), 'utf8')
+  );
+  const css = spawnSync(
+    process.execPath,
+    [
+      resolve(cli, manifest.bin['ts7-lit-analyzer']),
+      '--format',
+      'list',
+      '--no-color',
+      'styles.ts',
+    ],
+    {cwd: workspace, encoding: 'utf8'}
+  );
+  assert.equal(css.status, 0, css.stderr);
+  const location = (pair: number[]) => pair.map((part) => part + 1).join(':');
+  assert.ok(
+    css.stdout.includes(
+      `styles.ts:${location(style.start)}–${location(style.end)}  warning  ${style.message}  (no-invalid-css)`
+    ),
+    css.stdout
+  );
   const levels = JSON.parse(
     await readFile(join(workspace, 'levels.json'), 'utf8')
   );

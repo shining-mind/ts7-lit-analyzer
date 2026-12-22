@@ -123,3 +123,15 @@ export {
   type MarkupCompletion,
   type MarkupHover,
 } from './template/markup-features.js';
+
+export type {
+  CssColor,
+  CssColorInformation,
+  CssColorPresentation,
+} from './template/css-service.js';
+export {
+  stylesheetHasPartReceivers,
+  stylesheetVariable,
+} from './template/css-selectors.js';
+export type {StylesheetPartResult} from './template/css-metadata.js';
+export {stylesheetVariables} from './template/css-metadata.js';

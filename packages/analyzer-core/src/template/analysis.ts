@@ -59,6 +59,14 @@ import {
 import {scanHtmlPropertyName} from './html-scanner.js';
 import type {LitBindingRecord, LitTemplateDocument} from './lit-document.js';
 import type {CssTemplateDocument} from './css-document.js';
+import type {
+  CssColor,
+  CssColorInformation,
+  CssColorPresentation,
+} from './css-service.js';
+import {cssComponentIds} from './css-metadata.js';
+import {templateCssSelectors} from './css-selectors.js';
+import type {TemplateLanguages} from './language.js';
 import {mapSourcePosition} from './source-map.js';
 import {
   TemplateDocumentsCache,
@@ -112,6 +120,16 @@ export interface TemplateAnalysisSession {
     position: number,
     options?: DiscoveryOperationOptions
   ): Promise<MarkupDefinition | undefined>;
+  documentColors(
+    fileName: string,
+    options?: DiscoveryOperationOptions
+  ): Promise<readonly CssColorInformation[]>;
+  colorPresentations(
+    fileName: string,
+    range: SourceRange,
+    color: CssColor,
+    options?: DiscoveryOperationOptions
+  ): Promise<readonly CssColorPresentation[]>;
   /** Map one virtual batch to original UTF-16 ranges without changing the source. */
   projectEdits(
     result: TemplateAnalysisResult,
@@ -212,6 +230,7 @@ async function mapFiles<Input, Output>(
 export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
   private readonly htmlData?: HtmlVocabulary;
   private readonly selectPolicy: () => RulePolicy;
+  private readonly selectLanguages: (() => TemplateLanguages) | undefined;
   private readonly published = new WeakSet<TemplateAnalysisResult>();
   private readonly registry: RegistrySession;
   private readonly documentationGuards = new WeakMap<object, () => boolean>();
@@ -227,7 +246,8 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
     selectPolicy?: () => RulePolicy,
     manifestDocumentation?: (
       fileName: string
-    ) => MarkupDocumentation | undefined
+    ) => MarkupDocumentation | undefined,
+    selectLanguages?: () => TemplateLanguages
   ) {
     this.manifestDocumentation = manifestDocumentation;
     if (options.htmlData?.length)
@@ -240,6 +260,7 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
     this.registry = registry;
     this.results = new CurrentResults(registry);
     this.cache = new TemplateDocumentsCache(options);
+    this.selectLanguages = selectLanguages;
   }
 
   current(): TemplateAnalysisResult | undefined {
@@ -598,7 +619,11 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
     countWork('templates', records.length);
-    const parsed = await this.cache.prepare(records, checks);
+    const parsed = await this.cache.prepare(
+      records,
+      checks,
+      this.selectLanguages?.()
+    );
     checks.assertCurrent();
     assertCurrentView(this.registry, view);
     let components: string[] = [];
@@ -611,6 +636,7 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
       components = requiredComponentIds(
         view,
         parsed.documents,
+        parsed.cssDocuments,
         policy,
         source && mayConfigureMembers(source) ? source.fileName : undefined
       );
@@ -647,6 +673,7 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
         registry: this.registry,
         checks,
         documents,
+        cssDocuments,
         options: currentSnapshotOnly(options),
         htmlData: this.htmlData,
       },
@@ -697,13 +724,36 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
         offset,
         options,
         completeMarkup,
-        'completion'
+        'completion',
+        async (document, offset, {view, checks, manifestDocumentation}) => {
+          const source = await checks.source();
+          const {completeCss} = await import('./css-service.js');
+          return source
+            ? completeCss(
+                document,
+                offset,
+                view,
+                source.text,
+                manifestDocumentation
+              )
+            : [];
+        }
       )) ?? []
     );
   }
 
   hover(fileName: string, offset: number, options?: DiscoveryOperationOptions) {
-    return this.query(fileName, offset, options, markupHover);
+    return this.query(
+      fileName,
+      offset,
+      options,
+      markupHover,
+      'hover',
+      async (document, position, {view}) => {
+        const {hoverCss} = await import('./css-service.js');
+        return hoverCss(document, position, view);
+      }
+    );
   }
 
   definition(
@@ -716,8 +766,76 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
       offset,
       options,
       markupDefinition,
-      'definition'
+      'definition',
+      async (document, position, {view}) => {
+        const {definitionCss} = await import('./css-service.js');
+        return definitionCss(document, position, view);
+      }
     );
+  }
+
+  async documentColors(fileName: string, options?: DiscoveryOperationOptions) {
+    const result = await this.analysisForFile(fileName, options);
+    throwIfCancelled(options);
+    const view = assertAnalysisView(this.registry, result);
+    if (!result.cssDocuments.length) return [];
+    const {documentCssColors} = await import('./css-service.js');
+    const colors = result.cssDocuments.flatMap(documentCssColors);
+    throwIfCancelled(options);
+    assertCurrentView(this.registry, view);
+    return deepFreeze(colors);
+  }
+
+  async colorPresentations(
+    fileName: string,
+    range: SourceRange,
+    color: CssColor,
+    options?: DiscoveryOperationOptions
+  ) {
+    const result = await this.analysisForFile(fileName, options);
+    const view = assertAnalysisView(this.registry, result);
+    throwIfCancelled(options);
+    const document = result.cssDocuments.findLast(
+      (item) =>
+        item.sourceRange.start <= range.start &&
+        range.end <= item.sourceRange.end
+    );
+    if (!document) return [];
+    const {cssColorPresentations} = await import('./css-service.js');
+    const presentations = await contextFor(this.registry).read(
+      view,
+      async (access) => {
+        const source = await readProgramSource(access.program, fileName);
+        access.assertCurrent();
+        return source
+          ? cssColorPresentations(document, source.text, range, color)
+          : [];
+      }
+    );
+    throwIfCancelled(options);
+    assertCurrentView(this.registry, view);
+    return deepFreeze(presentations);
+  }
+
+  private async enrichView(
+    view: RegistryView,
+    ids: readonly string[],
+    options?: DiscoveryOperationOptions
+  ) {
+    if (!ids.length || this.registry.eagerness !== 'lazy') return view;
+    const enriched = await (this.registry as LazyRegistrySession).enrich(
+      ids,
+      forEnrichment(view.generation, options)
+    );
+    throwIfCancelled(options);
+    if (
+      enriched.project.id !== view.project.id ||
+      enriched.snapshotId !== view.snapshotId ||
+      this.registry.current() !== enriched
+    ) {
+      throw new Error('Template feature was superseded during enrichment.');
+    }
+    return enriched;
   }
 
   private missingReceiver(
@@ -765,36 +883,43 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
       position: MarkupPosition,
       input: SemanticInput
     ) => T | Promise<T>,
-    mode: 'completion' | 'hover' | 'definition' = 'hover'
+    mode: 'completion' | 'hover' | 'definition',
+    cssOperation: (
+      document: CssTemplateDocument,
+      offset: number,
+      input: SemanticInput
+    ) => T | Promise<T>
   ): Promise<T | undefined> {
     countWork('queries');
     const result = await this.analysisForFile(fileName, options);
     throwIfCancelled(options);
     let view = assertAnalysisView(this.registry, result);
+    const style = result.cssDocuments.findLast(
+      (document) =>
+        document.sourceRange.start <= offset &&
+        offset <= document.sourceRange.end
+    );
     const position = markupPosition(result, offset, mode);
-    if (!position) {
-      return;
+    let styleOffset: number | undefined;
+    if (style) {
+      const {cssOffset} = await import('./css-service.js');
+      styleOffset = cssOffset(style, offset);
+      if (styleOffset !== undefined && this.registry.eagerness === 'lazy') {
+        view = await this.enrichView(
+          view,
+          cssComponentIds(view, templateCssSelectors(style)),
+          options
+        );
+      }
     }
+    if ((!style || styleOffset === undefined) && !position) return;
     const documentation =
       mode === 'definition'
         ? undefined
         : this.manifestDocumentation?.(fileName);
-    const missing = this.missingReceiver(view, position, mode, documentation);
-    if (missing) {
-      const enriched = await (this.registry as LazyRegistrySession).enrich(
-        [missing],
-        forEnrichment(view.generation, options)
-      );
-      throwIfCancelled(options);
-      if (
-        enriched.project.id !== view.project.id ||
-        enriched.snapshotId !== view.snapshotId ||
-        this.registry.current() !== enriched
-      ) {
-        throw new Error('Template feature was superseded during enrichment.');
-      }
-      view = enriched;
-    }
+    const missing =
+      position && this.missingReceiver(view, position, mode, documentation);
+    if (missing) view = await this.enrichView(view, [missing], options);
 
     const value = await contextFor(this.registry).read(view, async (access) => {
       const checks = new BindingContext(
@@ -803,17 +928,26 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
         fileName,
         options
       );
-      const answer = await this.withDocumentation(
-        position,
-        {
-          checks,
-          view,
-          registry: this.registry,
-          options: currentSnapshotOnly(options),
-        },
-        operation,
-        documentation
-      );
+      const input = {
+        checks,
+        view,
+        registry: this.registry,
+        options: currentSnapshotOnly(options),
+      };
+      const answer =
+        style && styleOffset !== undefined
+          ? await this.withDocumentation(
+              styleOffset,
+              input,
+              (at, context) => cssOperation(style, at, context),
+              documentation
+            )
+          : await this.withDocumentation(
+              position!,
+              input,
+              operation,
+              documentation
+            );
       checks.assertCurrent();
       return answer;
     });
@@ -824,13 +958,10 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
     return deepFreeze(value);
   }
 
-  private async withDocumentation<T extends object | undefined>(
-    position: MarkupPosition,
+  private async withDocumentation<T extends object | undefined, P>(
+    position: P,
     input: SemanticInput,
-    operation: (
-      position: MarkupPosition,
-      input: SemanticInput
-    ) => T | Promise<T>,
+    operation: (position: P, input: SemanticInput) => T | Promise<T>,
     documentation: MarkupDocumentation | undefined
   ): Promise<T> {
     if (!documentation?.current()) return operation(position, input);
@@ -1059,6 +1190,7 @@ function propertyBindingAt(
 function requiredComponentIds(
   view: RegistryView,
   documents: readonly LitTemplateDocument[],
+  cssDocuments: readonly CssTemplateDocument[],
   policy: RulePolicy,
   configurationFile: string | undefined
 ): string[] {
@@ -1096,6 +1228,15 @@ function requiredComponentIds(
           'not-collected'
       )
         ids.add(component.declarationEvidence.id);
+    }
+  }
+  if (
+    cssDocuments.length &&
+    policy.active.some(({id}) => id === 'no-invalid-css')
+  ) {
+    for (const style of cssDocuments) {
+      for (const id of cssComponentIds(view, templateCssSelectors(style), true))
+        ids.add(id);
     }
   }
   return [...ids];

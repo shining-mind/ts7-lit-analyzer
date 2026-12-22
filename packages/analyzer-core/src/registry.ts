@@ -126,7 +126,9 @@ export function componentEntry(
   const properties = fields
     ? candidate.properties.filter(({name}) => fields.has(name))
     : candidate.properties;
-  const events = candidate.events.filter(({declaredBy}) => {
+  const confirmedOwner = ({
+    declaredBy,
+  }: ManifestClassDocumentation['events'][number]) => {
     if (!declaredBy) return false;
     if (
       declaredBy.module === candidate.module &&
@@ -140,11 +142,19 @@ export function componentEntry(
         base.className === declaredBy.className &&
         (!base.packageRoot || base.packageRoot === candidate.packageRoot)
     );
-  });
+  };
+  const events = candidate.events.filter(confirmedOwner);
+  const cssProperties = candidate.cssProperties.filter(confirmedOwner);
   return {
     source: 'mixed',
     component,
-    documentation: {...candidate, attributes, properties, events},
+    documentation: {
+      ...candidate,
+      attributes,
+      properties,
+      events,
+      cssProperties,
+    },
   };
 }
 

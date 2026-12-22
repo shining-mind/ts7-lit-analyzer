@@ -24,7 +24,7 @@ type ManifestInput = NonNullable<
 /** Provisional input for the project's component entries, scoped to one lease. */
 export class StartupDocumentation {
   private readonly inputs = new Map<string, ManifestInput>();
-  private readonly languages = new TemplateLanguages({});
+  private readonly languages: TemplateLanguages;
   private readonly acquired: SuppliedProgram;
   private readonly active: () => boolean;
   private readonly beforeDiscovery: () => boolean;
@@ -45,6 +45,7 @@ export class StartupDocumentation {
 
   constructor(options: {
     acquired: SuppliedProgram;
+    languages?: TemplateLanguages;
     previous?: StartupDocumentation;
     reuseRoutes?: boolean;
     files: ReadonlyMap<string, string>;
@@ -56,6 +57,7 @@ export class StartupDocumentation {
     }): boolean;
   }) {
     this.acquired = options.acquired;
+    this.languages = options.languages ?? new TemplateLanguages({});
     this.active = options.active;
     this.beforeDiscovery = options.beforeDiscovery;
     this.announce = options.announce;

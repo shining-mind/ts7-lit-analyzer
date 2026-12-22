@@ -254,7 +254,7 @@ function describe(
     cssStates: new Map<string, DocumentedName>(),
   };
   const visited = new Set<string>();
-  const declaredEvents: {key: string; events: unknown}[] = [];
+  const chain: {key: string; record: Record<string, unknown>}[] = [];
   let current: string | undefined = key;
   let description: string | undefined;
   while (current && !visited.has(current) && visited.size < 32) {
@@ -302,37 +302,35 @@ function describe(
         declaredBy
       );
     }
-    for (const section of [
-      'slots',
-      'cssParts',
-      'cssProperties',
-      'cssStates',
-    ] as const) {
+    for (const section of ['slots', 'cssParts', 'cssStates'] as const) {
       append(names[section], record[section], declaredBy);
     }
-    declaredEvents.push({key: current, events: record.events});
+    chain.push({key: current, record});
     current = classReference(manifest, location.path, record.superclass);
   }
-  for (const [index, records] of declaredEvents.entries()) {
-    const location = split(records.key)!;
-    if (!Array.isArray(records.events)) continue;
-    for (const event of records.events) {
-      if (!object(event)) continue;
-      const owner =
-        event.inheritedFrom === undefined
-          ? records.key
-          : classReference(manifest, location.path, event.inheritedFrom);
-      if (
-        !owner ||
-        (event.inheritedFrom !== undefined &&
-          declaredEvents.findIndex((entry) => entry.key === owner) <= index)
-      )
-        continue;
-      const declaration = split(owner)!;
-      appendName(names.events, event, {
-        module: declaration.path,
-        className: declaration.name,
-      });
+  for (const [index, {key, record}] of chain.entries()) {
+    const location = split(key)!;
+    for (const section of ['events', 'cssProperties'] as const) {
+      const entries = record[section];
+      if (!Array.isArray(entries)) continue;
+      for (const fact of entries) {
+        if (!object(fact)) continue;
+        const owner =
+          fact.inheritedFrom === undefined
+            ? key
+            : classReference(manifest, location.path, fact.inheritedFrom);
+        if (
+          !owner ||
+          (fact.inheritedFrom !== undefined &&
+            chain.findIndex((entry) => entry.key === owner) <= index)
+        )
+          continue;
+        const declaration = split(owner)!;
+        appendName(names[section], fact, {
+          module: declaration.path,
+          className: declaration.name,
+        });
+      }
     }
   }
   return {

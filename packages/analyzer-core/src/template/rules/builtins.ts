@@ -6,6 +6,7 @@ import {rule as noIncompatiblePropertyType} from './no-incompatible-property-typ
 import {rule as noIncompatibleTypeBinding} from './no-incompatible-type-binding/rule.js';
 import {rule as noInvalidAttributeName} from './no-invalid-attribute-name/rule.js';
 import {rule as noInvalidBooleanBinding} from './no-invalid-boolean-binding/rule.js';
+import {rule as noInvalidCss} from './no-invalid-css/rule.js';
 import {rule as noInvalidDirectiveBinding} from './no-invalid-directive-binding/rule.js';
 import {rule as noInvalidTagName} from './no-invalid-tag-name/rule.js';
 import {rule as noLegacyAttribute} from './no-legacy-attribute/rule.js';
@@ -35,7 +36,7 @@ export const builtins = [
 
   noIncompatiblePropertyType,
   noInvalidAttributeName,
-  {id: 'no-invalid-css', defaults: 'warn', strict: 'error'},
+  noInvalidCss,
   noInvalidBooleanBinding,
   noInvalidDirectiveBinding,
   noInvalidTagName,

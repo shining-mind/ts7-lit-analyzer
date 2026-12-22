@@ -77,7 +77,7 @@ test('explicit template names select one language per session and preserve canon
         htmlTemplateTags: ['x'],
         cssTemplateTags: ['x'],
       }),
-    /both HTML and CSS/
+    /overlaps/
   );
 
   const first = await session.analyzeFile(fileName);
@@ -112,7 +112,7 @@ test('CSS from real Lit aliases stays opaque and does not enrich components', as
     t,
     source,
     'lazy',
-    {},
+    {rules: {'no-invalid-css': 'off'}},
     "export {css as theme} from 'lit';"
   );
   const result = await session.analyzeFile(fileName);
@@ -149,6 +149,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
     ].join('\r\n');
     const {registry, session} = await fixture(t, source, eagerness, {
       retentionBound: 0,
+      rules: {'no-invalid-css': 'off'},
     });
     const result = await session.analyzeFile(fileName);
     const [html] = result.documents;

@@ -104,6 +104,8 @@ for (const mode of ['lazy', 'eager'] as const) {
         [
           ['extra', 'error', 'v\\u0061lue'],
           ['no-expressionless-property-binding', 'error', 'v\\u0061lue'],
+          ['no-invalid-css', 'error', 'broken'],
+          ['no-invalid-css', 'error', ''],
         ]
       );
 
@@ -112,8 +114,13 @@ for (const mode of ['lazy', 'eager'] as const) {
       assert.deepEqual(other.ids, [
         'no-expressionless-property-binding',
         'no-unclosed-tag',
+        'no-invalid-css',
+        'no-invalid-css',
       ]);
-      assert.equal(other.diagnostics.at(-1)?.severity, 'warning');
+      assert.deepEqual(
+        other.diagnostics.map(({severity}) => severity),
+        ['error', 'warning', 'warning', 'warning']
+      );
       assert.throws(
         () => createTemplateAnalysisSession(registry, options),
         /extra/
@@ -126,7 +133,7 @@ for (const mode of ['lazy', 'eager'] as const) {
       ).analyzeFile(fileName);
       assert.deepEqual(
         strict.diagnostics.map((item) => item.severity),
-        ['warning', 'error', 'error']
+        ['warning', 'error', 'error', 'error', 'error']
       );
     }
   );

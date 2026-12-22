@@ -24,6 +24,8 @@
     "onLanguage:typescriptreact",
     "onLanguage:javascript",
     "onLanguage:javascriptreact",
+    "onLanguage:css",
+    "onLanguage:scss",
     "onStartupFinished"
   ],
   "contributes": {

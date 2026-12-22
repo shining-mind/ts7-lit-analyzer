@@ -1,5 +1,5 @@
 import {grammars} from './syntaxes/grammars.mjs';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {isBuiltin} from 'node:module';
 import {join} from 'node:path';
 
@@ -34,17 +34,45 @@ function notices(modules) {
       .map(([name, dir]) => {
         const read = (file) => readFileSync(join(dir, file), 'utf8');
         const {version} = JSON.parse(read('package.json'));
-        const license = read(
-          name === 'vscode-jsonrpc'
-            ? 'License.txt'
-            : name === 'jsonc-parser'
-              ? 'LICENSE.md'
-              : 'LICENSE'
+        const files = readdirSync(dir);
+        const license = files.find((file) =>
+          /^license(?:\.(?:md|txt))?$/i.test(file)
         );
+        // The published l10n tarball omits its upstream MIT license.
+        const fallback =
+          name === '@vscode/l10n' && version === '0.0.18'
+            ? readFileSync(
+                join(
+                  import.meta.dirname,
+                  'licenses/vscode-l10n-0.0.18.LICENSE'
+                ),
+                'utf8'
+              )
+            : undefined;
+        if (!license && !fallback)
+          throw new Error('Missing license for ' + name);
+        const thirdParty = files.filter((file) =>
+          /^(?:notice|thirdpartynotices)\.txt$/i.test(file)
+        );
+        if (name === 'vscode-css-languageservice') {
+          const beautifier = read('lib/esm/beautify/beautify-css.js');
+          const beautifierLicense = beautifier.match(
+            /The MIT License \(MIT\)[^]*?SOFTWARE\./
+          )?.[0];
+          if (!beautifierLicense)
+            throw new Error('Missing CSS beautifier license');
+          return [
+            name + '@' + version,
+            read(license),
+            'CSS documentation includes content from MDN Web Docs contributors (https://developer.mozilla.org/docs/Web), licensed under CC BY-SA 2.5 (https://creativecommons.org/licenses/by-sa/2.5/).',
+            'Bundled js-beautify',
+            beautifierLicense,
+          ].join('\n');
+        }
         return [
           name + '@' + version,
-          license,
-          ...(name === 'typescript' ? [read('NOTICE.txt')] : []),
+          license ? read(license) : fallback,
+          ...thirdParty.map(read),
         ].join('\n');
       })
       .join('\n\n')

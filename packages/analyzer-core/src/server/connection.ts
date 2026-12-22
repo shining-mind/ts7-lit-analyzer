@@ -1,5 +1,6 @@
 import {isDeepStrictEqual} from 'node:util';
 import {NodeFlags} from 'typescript/ast';
+import {normalize} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import type {API, Project, Snapshot} from 'typescript/async';
 import {
@@ -73,8 +74,13 @@ class ServerConnectionImpl implements ServerConnection {
   private readonly epoch = randomUUID();
   private readonly projects = new Map<
     ServerProject,
-    {context: ProjectContext; association: ServerProjectAssociation}
+    {
+      context: ProjectContext;
+      association: ServerProjectAssociation;
+      stylesheet?: string;
+    }
   >();
+  private readonly stylesheetClaims = new Set<string>();
   private readonly pending = new Set<Promise<unknown>>();
   private closing: Promise<void> | undefined;
 
@@ -103,6 +109,155 @@ class ServerConnectionImpl implements ServerConnection {
     });
   }
 
+  openStylesheetProject(
+    configFileName: string,
+    signal?: AbortSignal,
+    options?: ServerProjectOptions
+  ): Promise<ServerProject> {
+    const config = normalize(configFileName);
+    return this.track(async () => {
+      this.check(signal);
+      if (this.stylesheetClaims.has(config))
+        throw new Error('The stylesheet project is already open.');
+      this.stylesheetClaims.add(config);
+      const release = async () => {
+        try {
+          if (!this.closing && !this.disconnected.aborted) {
+            const snapshot = await this.client.getCurrentLanguageServerSnapshot(
+              {closeProjects: [config]}
+            );
+            await snapshot.dispose();
+          }
+        } finally {
+          this.stylesheetClaims.delete(config);
+        }
+      };
+      let context: ProjectContext | undefined;
+      try {
+        const supplied = await this.stylesheetSnapshot(config, signal, options);
+        context = new ProjectContext(this.client, 0, supplied);
+        const project = await prepareProject(
+          this.client,
+          context,
+          supplied.project,
+          [],
+          false,
+          async (released) => {
+            this.projects.delete(released);
+            await release();
+          }
+        );
+        supplied.assertCurrent?.();
+        this.projects.set(project, {
+          context,
+          association: this.association(supplied.project),
+          stylesheet: config,
+        });
+        return project;
+      } catch (error) {
+        try {
+          await context?.dispose();
+        } finally {
+          await release();
+        }
+        throw error;
+      }
+    });
+  }
+
+  refreshStylesheetProject(
+    project: ServerProject,
+    signal?: AbortSignal,
+    options?: ServerProjectOptions
+  ) {
+    return this.track(async () => {
+      this.check(signal);
+      const owner = this.projects.get(project);
+      const config = owner?.stylesheet;
+      if (!owner || !config)
+        throw new Error('The stylesheet project is inactive.');
+      return owner.context.refresh(
+        (base) => this.stylesheetSnapshot(config, signal, options, base),
+        signal ? {signal} : {}
+      );
+    });
+  }
+
+  private async stylesheetSnapshot(
+    config: string,
+    signal?: AbortSignal,
+    options?: ServerProjectOptions,
+    base?: Snapshot
+  ): Promise<SuppliedProgram> {
+    const assertCurrent = () => {
+      this.check(signal);
+      if (options?.isCurrent && !options.isCurrent()) {
+        throw new DOMException(
+          'The stylesheet project was superseded.',
+          'AbortError'
+        );
+      }
+    };
+    assertCurrent();
+    const prior = base
+      ?.getProjects()
+      .find(
+        ({configFileName}) =>
+          configFileName && normalize(configFileName) === config
+      );
+    const snapshot = await this.client.getCurrentLanguageServerSnapshot(
+      {
+        ...(!base && {openProjects: [config]}),
+        ensurePrograms: prior ? [prior.id] : true,
+      },
+      base
+    );
+    try {
+      assertCurrent();
+      const project = snapshot
+        .getProjects()
+        .find(
+          ({configFileName}) =>
+            configFileName && normalize(configFileName) === config
+        );
+      if (!project || (prior && prior.id !== project.id))
+        throw new ServerSynchronizationError(undefined, 'association');
+      const expected = new Map(options?.expected);
+      const verification = new ProfileVerification(this.client, expected);
+      const inputs = await captureInputs(project, undefined, verification);
+      verification.seal();
+      const validate = createSourceValidator(
+        project,
+        prior,
+        [],
+        expected,
+        new Set(options?.absent),
+        inputs,
+        assertCurrent,
+        options?.verifyRoots && {
+          files: new Set(options.verifyRoots),
+          client: this.client,
+        }
+      );
+      await validate();
+      assertCurrent();
+      return {
+        snapshot,
+        project,
+        scope: [],
+        indexOnly: true,
+        assertCurrent,
+        validate,
+        ...(options?.metadataOverlays && {
+          metadataOverlays: options.metadataOverlays,
+        }),
+      };
+    } catch (error) {
+      await snapshot.dispose();
+      throw error;
+    }
+  }
+
   openProject(
     association: ServerProjectAssociation,
     files: readonly string[],
@@ -121,7 +276,9 @@ class ServerConnectionImpl implements ServerConnection {
           supplied.project,
           supplied.scope,
           options?.collectTiming ?? false,
-          (released) => this.projects.delete(released),
+          (released) => {
+            this.projects.delete(released);
+          },
           options?.preloadManifests
         );
         supplied.assertCurrent?.();

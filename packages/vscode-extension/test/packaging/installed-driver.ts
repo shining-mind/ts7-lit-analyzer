@@ -447,6 +447,53 @@ async function verifyButton(workspace: vscode.Uri) {
   }
 }
 
+async function verifyStylesheets(workspace: vscode.Uri) {
+  for (const language of ['css', 'scss']) {
+    const file = vscode.Uri.joinPath(workspace, 'src', 'first.' + language);
+    const doc = await vscode.workspace.openTextDocument(file);
+    await vscode.window.showTextDocument(doc, {preview: false});
+    const text = doc.getText();
+    const completion = async (after: string, label: string) => {
+      const cursor = doc.positionAt(text.indexOf(after) + after.length);
+      const result =
+        await vscode.commands.executeCommand<vscode.CompletionList>(
+          'vscode.executeCompletionItemProvider',
+          doc.uri,
+          cursor
+        );
+      return result.items.find(
+        (item) =>
+          (typeof item.label === 'string' ? item.label : item.label.label) ===
+          label
+      );
+    };
+    const finding = await until('standalone ' + language, () =>
+      vscode.languages
+        .getDiagnostics(doc.uri)
+        .find(
+          (item) =>
+            item.source === 'ts7-lit-analyzer' &&
+            item.code === 'no-undocumented-css-part'
+        )
+    );
+    assert.equal(doc.getText(finding.range), 'missing');
+    assert.equal(finding.severity, vscode.DiagnosticSeverity.Warning);
+    const item = await completion('::part(he', 'heading');
+    assert.ok(item?.range instanceof vscode.Range);
+    assert.equal(doc.getText(item.range), 'he');
+    assert.ok(await completion('backg', 'background'));
+    assert.ok(
+      !vscode.workspace.textDocuments.some(
+        (document) =>
+          document.languageId === 'typescript' &&
+          !document.isClosed &&
+          document.uri.scheme === 'file'
+      )
+    );
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+  }
+}
+
 async function verify() {
   const root = dirname(import.meta.dirname);
   const workspace = vscode.workspace.workspaceFolders![0]!.uri;
@@ -477,6 +524,7 @@ async function verify() {
       assert.equal(sdk.version, '7.0.2');
       return;
     }
+    await verifyStylesheets(workspace);
     const name = 'src/incompatible-type-binding.ts';
     const document = await vscode.workspace.openTextDocument(
       vscode.Uri.joinPath(workspace, name)

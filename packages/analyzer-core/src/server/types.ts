@@ -2,10 +2,13 @@ import type {
   ObservedTransition,
   AnalyzerWork,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import type {StylesheetPartResult} from '../template/css-metadata.js';
+import type {CssTemplateDocument} from '../template/css-document.js';
 import type {SourceRange} from '../contracts.js';
 import type {BuiltinRuleId} from '../template/rules/builtins.js';
 import type {RuleLevel} from '../template/rule-engine/policy.js';
 import type {RegistryView} from '../registry.js';
+import type {TemplateTagOptions} from '../template/language.js';
 import type {ServerTemplateSession} from '../template/analysis.js';
 import type {
   MarkupCompletion,
@@ -37,6 +40,7 @@ export interface ServerProjectInputs {
     readonly strict: boolean;
     readonly rules: Readonly<Partial<Record<BuiltinRuleId, RuleLevel>>>;
     readonly warning?: string;
+    readonly templateTags?: TemplateTagOptions;
   };
   readonly configResolutionFiles?: readonly string[];
   readonly metadataFiles?: readonly string[];
@@ -71,6 +75,14 @@ export interface MappedLocation extends DefinitionSpans {
 /** An independent registry lifetime with one committed scope at a time. */
 export interface ServerProject {
   readonly templates: ServerTemplateSession;
+  stylesheetParts(
+    text: string,
+    language: CssTemplateDocument['language'],
+    offset: number | undefined,
+    signal: AbortSignal
+  ): Promise<
+    StylesheetPartResult & {severity: 'warning' | 'error' | undefined}
+  >;
   /** Changes with the committed lease, independently of lazy enrichment. */
   inputs(): ServerProjectInputs | undefined;
   /** Read canonical text from this project's leased program, including dependencies. */
@@ -152,6 +164,16 @@ export interface ServerConnection {
     fileName: string,
     signal?: AbortSignal
   ): Promise<ServerProjectAssociation | undefined>;
+  openStylesheetProject(
+    configFileName: string,
+    signal?: AbortSignal,
+    options?: ServerProjectOptions
+  ): Promise<ServerProject>;
+  refreshStylesheetProject(
+    project: ServerProject,
+    signal?: AbortSignal,
+    options?: ServerProjectOptions
+  ): Promise<void>;
   openProject(
     association: ServerProjectAssociation,
     files: readonly string[],

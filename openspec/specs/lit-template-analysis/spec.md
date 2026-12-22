@@ -125,7 +125,7 @@ Unless explicitly configured, Lit HTML templates SHALL be recognized by resolvin
 
 ### Requirement: Explicit template language selection
 
-The core SHALL accept optional lists of exact, case-sensitive simple and dotted tag names for HTML and CSS. An explicit match SHALL select the language before canonical discovery. Unmatched tags SHALL retain automatic recognition. The same spelling configured for both languages MUST be rejected before analysis.
+The core SHALL accept optional lists of exact, case-sensitive simple and dotted tag names for HTML, CSS and SCSS. An explicit match SHALL select the language before canonical discovery. Unmatched tags SHALL retain automatic recognition. The same spelling configured for more than one language MUST be rejected before analysis.
 
 #### Scenario: Explicit wrapper or namespace
 
@@ -141,7 +141,7 @@ The core SHALL accept optional lists of exact, case-sensitive simple and dotted 
 
 #### Scenario: Conflicting options or separate sessions
 
-- **WHEN** a spelling appears in both lists in one session
+- **WHEN** a spelling appears in more than one list in one session
 - **THEN** session creation fails with an actionable configuration error
 - **AND** independent sessions with different valid choices never share a conflicting interpretation
 
@@ -166,7 +166,7 @@ Each recognized HTML template SHALL produce virtual HTML in which every interpol
 
 ### Requirement: CSS documents and style regions
 
-The core SHALL expose immutable, host-safe CSS documents for canonical Lit `css` tags, explicitly configured CSS tags and reliably delimited HTML `style` bodies. Each document SHALL retain file identity, original source extent, virtual text, issues and bidirectional UTF-16 mappings. Template expressions SHALL remain opaque. CSS content MUST NOT produce HTML binding verdicts.
+The core SHALL expose immutable, host-safe CSS documents for canonical Lit `css` tags, explicitly configured CSS and SCSS tags and reliably delimited HTML `style` bodies. Each document SHALL retain file identity, original source extent, virtual text, issues and bidirectional UTF-16 mappings. Template expressions SHALL remain opaque. CSS content MUST NOT produce HTML binding verdicts.
 
 #### Scenario: CSS identity and substitutions
 
@@ -189,6 +189,12 @@ The core SHALL expose immutable, host-safe CSS documents for canonical Lit `css`
 
 - **WHEN** a style boundary is missing or uncertain or a cooked segment is unavailable
 - **THEN** analysis reports the uncertainty, preserves reliable independent documents and offers no edits through the uncertain region
+
+#### Scenario: An explicitly configured SCSS tag
+
+- **WHEN** an exact `scssTemplateTags` name selects a template
+- **THEN** the document uses SCSS and preserves the same map and opacity rules as CSS
+- **AND** overlapping explicit HTML, CSS and SCSS assignments are rejected
 
 ### Requirement: Bidirectional UTF-16 source mapping
 

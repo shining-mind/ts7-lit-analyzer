@@ -15,6 +15,7 @@ import {
 
 export interface CssTemplateDocument {
   fileName: string;
+  language: 'css' | 'scss';
   origin: 'tag' | 'style';
   /** The complete tagged template, including the enclosing HTML tag for style bodies. */
   templateRange: SourceRange;
@@ -28,11 +29,13 @@ export interface CssTemplateDocument {
 
 export function cssTemplate(
   record: TaggedTemplateRecord,
-  markers: readonly string[]
+  markers: readonly string[],
+  language: CssTemplateDocument['language']
 ): CssTemplateDocument {
   const virtual = mapTemplate(record, markers, 'css');
   return deepFreeze({
     fileName: record.fileName,
+    language,
     origin: 'tag' as const,
     templateRange: record.range,
     sourceRange: {
@@ -159,6 +162,7 @@ export function styleBody(
   if (type && type !== 'text/css') return undefined;
   return deepFreeze({
     origin: 'style' as const,
+    language: 'css' as const,
     fileName: record.fileName,
     templateRange: record.range,
     parentElementId,

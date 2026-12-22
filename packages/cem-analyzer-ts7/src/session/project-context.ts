@@ -97,6 +97,8 @@ export interface SuppliedProgram extends ProjectSnapshot {
   };
   metadataOverlays?: ReadonlyMap<string, string>;
   metadataChanged?(): never;
+  /** Index the configured project without admitting any source for full collection. */
+  indexOnly?: true;
   scope: readonly string[];
   collectTiming?: boolean;
   validate?(
