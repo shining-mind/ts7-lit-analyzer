@@ -5,6 +5,10 @@ import type {
   TemplateAnalysisResult,
 } from '@ts7-lit-analyzer/analyzer-core';
 import {
+  Color,
+  ColorInformation,
+  ColorPresentation,
+  TextEdit,
   CompletionItem,
   CompletionItemKind,
   Diagnostic,
@@ -18,6 +22,7 @@ import {
   type CancellationToken,
   type Disposable,
   type HoverProvider,
+  type DocumentColorProvider,
   type TextDocument,
 } from 'vscode';
 import {NameContinuation} from './name-continuation.js';
@@ -41,6 +46,7 @@ const kinds = {
   toggle: CompletionItemKind.Field,
   literal: CompletionItemKind.EnumMember,
   slot: CompletionItemKind.Value,
+  css: CompletionItemKind.Property,
 };
 
 const source = 'ts7-lit-analyzer';
@@ -69,9 +75,11 @@ function documentation(text: string) {
 function renderHover(document: TextDocument, hover: MarkupHover) {
   const body = new MarkdownString().appendCodeblock(
     hover.signature,
-    'typescript'
+    hover.language ?? 'typescript'
   );
   if (hover.detail) body.appendCodeblock(hover.detail, 'typescript');
+  if (hover.documentationMarkdown)
+    body.appendMarkdown('\n\n' + hover.documentationMarkdown);
   if (hover.documentation)
     body.appendMarkdown('\n\n' + documentation(hover.documentation).value);
   return new Hover(body, range(document, hover.range));
@@ -97,6 +105,7 @@ function completions(
     }
     completion.range = range(document, item.range);
     completion.insertText = item.insertText;
+    if (item.sortText) completion.sortText = item.sortText;
     if (
       item.kind === 'event' ||
       item.kind === 'property' ||
@@ -110,7 +119,9 @@ function completions(
     if (item.typeText) {
       completion.detail = item.typeText;
     }
-    if (item.documentation) {
+    if (item.documentationMarkdown) {
+      completion.documentation = new MarkdownString(item.documentationMarkdown);
+    } else if (item.documentation) {
       completion.documentation = documentation(item.documentation);
     }
     return completion;
@@ -153,6 +164,7 @@ function renderDiagnostic(
 
 export class LitProviders implements Publication, Disposable {
   readonly hover: HoverProvider;
+  readonly colors: DocumentColorProvider;
   private readonly diagnostics = languages.createDiagnosticCollection(source);
   private readonly registrations: Disposable[];
   private readonly continuation: NameContinuation;
@@ -167,7 +179,7 @@ export class LitProviders implements Publication, Disposable {
     // request, including a cancellation before a coordinator was available.
     function admission(
       document: TextDocument,
-      offset: number,
+      offset: number | undefined,
       token: CancellationToken,
       kind: FeatureKind
     ) {
@@ -179,7 +191,7 @@ export class LitProviders implements Publication, Disposable {
         document,
         offset,
         token,
-        kind === 'definition' ? undefined : kind
+        kind === 'hover' || kind === 'completion' ? kind : undefined
       );
       if (candidate && !(candidate instanceof Promise))
         return {...candidate, wait: undefined};
@@ -196,13 +208,13 @@ export class LitProviders implements Publication, Disposable {
             ? current()
             : undefined;
         const trace = owner
-          ? owner.beginFeature(document.uri, kind, version, offset, wait)
+          ? owner.beginFeature(document.uri, kind, version, offset ?? 0, wait)
           : new EditorWork(logger).feature(
               undefined,
               kind,
               document.fileName,
               version,
-              offset,
+              offset ?? 0,
               wait
             );
         trace?.finish(token.isCancellationRequested ? 'cancelled' : reason);
@@ -227,8 +239,8 @@ export class LitProviders implements Publication, Disposable {
     async function request<T extends object | undefined>(
       document: TextDocument,
       token: CancellationToken,
-      kind: 'hover' | 'definition',
-      offset: number,
+      kind: Exclude<FeatureKind, 'completion'>,
+      offset: number | undefined,
       feature: (
         project: ServerProject,
         signal: AbortSignal,
@@ -249,12 +261,13 @@ export class LitProviders implements Publication, Disposable {
         document.uri,
         kind,
         version,
-        offset,
+        offset ?? 0,
         wait
       );
       if (
         token.isCancellationRequested ||
-        !owner.mayContainTemplate(document.uri, offset)
+        (offset !== undefined &&
+          !owner.mayContainTemplate(document.uri, offset))
       ) {
         trace?.finish(token.isCancellationRequested ? 'cancelled' : 'skipped');
         return;
@@ -325,6 +338,68 @@ export class LitProviders implements Publication, Disposable {
       },
     };
 
+    const colorVersions = new WeakMap<
+      TextDocument,
+      {version: number; current: () => boolean}
+    >();
+    this.colors = {
+      async provideDocumentColors(document, token) {
+        const version = document.version;
+        const result = await request(
+          document,
+          token,
+          'colors',
+          undefined,
+          async (project, signal) => {
+            const colors = await project.templates.documentColors(
+              document.fileName,
+              {signal}
+            );
+            return colors.map(
+              ({range: span, color}) =>
+                new ColorInformation(
+                  range(document, span),
+                  new Color(color.red, color.green, color.blue, color.alpha)
+                )
+            );
+          }
+        );
+        const guard = current()?.featureGuard(document.uri);
+        if (result && document.version === version && guard)
+          colorVersions.set(document, {version, current: guard});
+        return result;
+      },
+      provideColorPresentations(color, {document, range: original}, token) {
+        const prior = colorVersions.get(document);
+        if (prior?.version !== document.version || !prior.current()) return;
+        const span = {
+          start: document.offsetAt(original.start),
+          end: document.offsetAt(original.end),
+        };
+        return request(
+          document,
+          token,
+          'colorPresentation',
+          span.start,
+          async (project, signal) => {
+            const presentations = await project.templates.colorPresentations(
+              document.fileName,
+              span,
+              color,
+              {signal}
+            );
+            return presentations.map(({label, edit}) => {
+              const result = new ColorPresentation(label);
+              result.textEdit = TextEdit.replace(
+                range(document, edit.range),
+                edit.newText
+              );
+              return result;
+            });
+          }
+        );
+      },
+    };
     const continuation = new NameContinuation(current);
     this.continuation = continuation;
     this.registrations = [
@@ -420,10 +495,14 @@ export class LitProviders implements Publication, Disposable {
         '?',
         '@',
         ' ',
+        ':',
+        '(',
+        '-',
         '=',
         '"',
         "'"
       ),
+      languages.registerColorProvider(selector, this.colors),
       languages.registerHoverProvider(selector, this.hover),
       languages.registerDefinitionProvider(selector, {
         provideDefinition(document, position, token) {

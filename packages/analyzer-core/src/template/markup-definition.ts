@@ -11,7 +11,17 @@ import type {SemanticInput} from './semantics/context.js';
 import {Targets} from './semantics/targets.js';
 
 export type MarkupDefinitionTarget =
-  DeclarationEvidence | DocumentationEvidence | EventDispatchEvidence;
+  | DeclarationEvidence
+  | DocumentationEvidence
+  | EventDispatchEvidence
+  | StylesheetDefinitionTarget;
+
+interface StylesheetDefinitionTarget {
+  kind: 'stylesheet';
+  fileName: string;
+  range: SourceRange;
+  identifierRange: SourceRange;
+}
 
 export interface MarkupDefinition {
   originRange: SourceRange;
@@ -50,7 +60,7 @@ function nearest(
   };
 }
 
-function documented(
+export function documented(
   component: WebComponentRecord,
   range: SourceRange,
   name: string,

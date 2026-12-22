@@ -167,6 +167,9 @@ for (const eagerness of ['eager', 'lazy'] as const) {
           prefix
         );
       }
+      assert.ok(
+        (await complete('<style>.fo')).every((item) => item.kind === 'css')
+      );
       const fields = await complete('.disP');
       const field = fields.find((item) => item.label === 'displayName');
       assert.ok(field);
@@ -214,7 +217,6 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         'label="prefix',
         '?enabled=${',
         '<!-- <x-card .wr',
-        '<style>.fo',
       ]) {
         assert.deepEqual(await labels(prefix), [], prefix);
       }

@@ -866,6 +866,34 @@ export class EditorAnalysisCoordinator implements Disposable {
     }
   }
 
+  /** A deferred owner still owns the request. Let feature reject it so
+   * stylesheet queries cannot reopen that project and bypass onSave. */
+  configuredFeature(config: string, folder: string, signal: AbortSignal) {
+    const target = physicalPath(config);
+    const runtime = [...this.runtimes.values()].find((candidate) => {
+      const association = candidate.association;
+      return (
+        candidate.resident &&
+        association.workspaceFolder === folder &&
+        association.configFileName &&
+        physicalPath(association.configFileName) === target
+      );
+    });
+    const document =
+      runtime &&
+      this.tracker
+        .documents()
+        .find((item) => runtime.openFiles.has(item.uri) && isInput(item));
+    if (!document) return;
+    return <T>(operation: Feature<T>) =>
+      this.feature(
+        Uri.parse(document.uri),
+        document.version,
+        signal,
+        operation
+      );
+  }
+
   async feature<T>(
     uri: Uri,
     version: number,

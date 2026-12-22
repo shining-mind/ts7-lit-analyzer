@@ -59,7 +59,8 @@ export class TemplateDocumentsCache {
 
   async prepare(
     records: readonly TaggedTemplateRecord[],
-    checks: BindingContext
+    checks: BindingContext,
+    languages = this.languages
   ): Promise<PreparedTemplates> {
     const documents: LitTemplateDocument[] = [];
     const cssDocuments: CssTemplateDocument[] = [];
@@ -68,7 +69,7 @@ export class TemplateDocumentsCache {
     let literals: ReadonlyMap<number, string> | undefined;
 
     for (const record of records) {
-      const kind = this.languages.select(record.tag);
+      const kind = languages.select(record.tag);
       if (!kind) continue;
       const substitutions =
         kind === 'static-html'
@@ -121,8 +122,12 @@ export class TemplateDocumentsCache {
 
     countWork('templateParses');
     const document =
-      language === 'css'
-        ? {styles: [cssTemplate(record, createExpressionMarkers(record))]}
+      language === 'css' || language === 'scss'
+        ? {
+            styles: [
+              cssTemplate(record, createExpressionMarkers(record), language),
+            ],
+          }
         : parseHtml(record, substitutions ?? {}, substitutions?.names);
     pendingDocuments.set(key, document);
     return document;

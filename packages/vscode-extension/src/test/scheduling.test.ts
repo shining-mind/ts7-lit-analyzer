@@ -25,7 +25,12 @@ import type {
   ServerProjectInputs,
 } from '@ts7-lit-analyzer/analyzer-core/server';
 import type {TrackedDocument} from '../host/documents.js';
-import {candidate, project, view} from './server-project.js';
+import {
+  candidate,
+  project,
+  view,
+  unexpectedStylesheets,
+} from './server-project.js';
 
 const settings: CoordinatorSettings = {
   trigger: 'onType',
@@ -116,6 +121,7 @@ async function scheduling(
       current: () => true,
       disconnected: () => assert.fail('Unexpected disconnect'),
       connection: {
+        ...unexpectedStylesheets,
         disconnected: new AbortController().signal,
         async defaultProject() {
           return project;

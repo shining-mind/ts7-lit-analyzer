@@ -530,11 +530,11 @@ test('reject invalid settings and data before checking or disabling', async (t) 
     {logging: 'trace'},
     {disable: 0},
     {securitySystem: 'ClosureSafeTypes'},
-    {skipCssChecks: true},
+    {skipCssChecks: 1},
     {maxProjectImportDepth: 1},
     {format: {}},
     {disableSuggestions: true},
-    {rules: {'no-invalid-css': 'off'}},
+    {rules: {'no-invalid-css': 'sometimes'}},
     {rules: {unknown: true}},
     {rules: {'no-unknown-event': ['error', {}]}},
     {rules: {'no-unknown-event': 'sometimes'}},
@@ -567,7 +567,6 @@ test('reject invalid settings and data before checking or disabling', async (t) 
     '--maxWarnings',
     '--failFast',
     '--rules.bad',
-    '--rules.no-invalid-css',
   ])
     assert.ok(check(cwd, 2, flag, '0').includes(flag));
   for (const value of [
@@ -1006,4 +1005,31 @@ test('inline names and referenced sets apply with ordinary case-sensitive events
   assert.match(result, /no-incompatible-type-binding/);
   assert.match(result, /3 errors\.$/m);
   assert.doesNotMatch(result, /Incomplete coverage|[0-9] warning/);
+});
+
+test('CSS and configured SCSS share skip, rule and flag precedence', async (t) => {
+  const options = {skipCssChecks: true, scssTemplateTags: ['theme.sheet']};
+  const cwd = await fixture(t, {
+    'views/a.ts':
+      tag +
+      'html`<style>a { typo-css: red }</style>`;\r\ntheme.sheet`$ink: red; a { typo-sass: $ink }`;',
+    'tsconfig.json': settings(options),
+  });
+  const flags = ['--format', 'list', '--no-color'];
+  assert.doesNotMatch(check(cwd, 0, ...flags), /no-invalid-css/);
+  await writeFile(
+    join(cwd, 'tsconfig.json'),
+    settings({...options, rules: {'no-invalid-css': [2]}})
+  );
+  const result = check(cwd, 1, ...flags);
+  assert.match(result, /3:17–3:25.*error.*typo-css.*no-invalid-css/);
+  assert.match(result, /4:28–4:37.*error.*typo-sass.*no-invalid-css/);
+  assert.match(
+    check(cwd, 0, ...flags, '--rules.no-invalid-css=warn'),
+    /2 warnings/
+  );
+  assert.doesNotMatch(
+    check(cwd, 0, ...flags, '--rules.no-invalid-css=off'),
+    /no-invalid-css/
+  );
 });

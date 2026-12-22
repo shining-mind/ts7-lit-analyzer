@@ -144,7 +144,11 @@ export async function definitionLinks(
     const key = JSON.stringify([fileName, range, identifierRange]);
     const candidate: Candidate = {fallback, key};
     candidates.push(candidate);
-    if (candidates.length > 64) continue;
+    if (
+      candidates.length > 64 ||
+      ('kind' in target && target.kind === 'stylesheet')
+    )
+      continue;
 
     try {
       if (work) work.counts.mapLookups = (work.counts.mapLookups ?? 0) + 1;

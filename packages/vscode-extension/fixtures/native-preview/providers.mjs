@@ -3,7 +3,7 @@ import {
   interruptRequest,
 } from '../../.test-dist/test/provider-races.js';
 import assert from 'node:assert/strict';
-import {realpath, writeFile} from 'node:fs/promises';
+import {readFile, realpath, writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import * as vscode from 'vscode';
 
@@ -934,6 +934,233 @@ async function verifyScheduling(document) {
   }
 }
 
+async function verifyStandaloneStyles() {
+  const connection = host.testing.connection();
+  const original = connection.openStylesheetProject;
+  const claims = [];
+  connection.openStylesheetProject = async function (...args) {
+    const project = await original.apply(this, args);
+    const dispose = project.dispose.bind(project);
+    const claim = {project, closed: false};
+    project.dispose = async () => {
+      await dispose();
+      claim.closed = true;
+    };
+    claims.push(claim);
+    return project;
+  };
+  const names = async (doc, prefix) => {
+    const offset = doc.getText().indexOf(prefix) + prefix.length;
+    return (
+      await execute(
+        'vscode.executeCompletionItemProvider',
+        doc.uri,
+        doc.positionAt(offset)
+      )
+    ).items.map(completionLabel);
+  };
+  const close = () => execute('workbench.action.revertAndCloseActiveEditor');
+  try {
+    const variables = await open('alpha/variables.css');
+    assert.ok((await names(variables, 'var(--')).includes('--local-accent'));
+    assert.equal(claims.length, 0);
+    await close();
+    const first = await open('alpha/card.css');
+    const invalid = (doc) =>
+      findings(doc).find((item) => item.code === 'no-undocumented-css-part');
+    await until('first stylesheet project', () => invalid(first));
+    assert.equal(invalid(first).severity, vscode.DiagnosticSeverity.Error);
+    const view = claims[0].project.current();
+    assert.deepEqual(
+      view.byTagName('x-local-card').declaration.cssParts.map(({name}) => name),
+      ['alpha']
+    );
+    assert.deepEqual(view.byTagName('x-unused-card').declaration.cssParts, []);
+    const path = uri('alpha/card.ts').fsPath;
+    const saved = await readFile(path, 'utf8');
+    await writeFile(path, saved.replace('@csspart alpha', '@csspart gamma'));
+    await until('closed source changed on disk', async () =>
+      (await names(first, '::part(')).includes('gamma')
+    );
+    await writeFile(path, saved);
+    await until('closed source restored on disk', async () =>
+      (await names(first, '::part(')).includes('alpha')
+    );
+    const live = () => claims.filter((claim) => !claim.closed);
+    const shared = live()[0];
+    const second = await open('alpha/card.scss');
+    await until('same project SCSS', () => invalid(second));
+    assert.equal(live().length, 1);
+    assert.equal(live()[0], shared);
+    assert.ok((await names(second, '::part(')).includes('alpha'));
+    await close();
+    const other = await open('beta/card.css');
+    await until('independent stylesheet project', () => invalid(other));
+    assert.equal(invalid(other).severity, vscode.DiagnosticSeverity.Warning);
+    const suggestions = await names(other, '::part(');
+    assert.ok(suggestions.includes('beta') && !suggestions.includes('alpha'));
+    assert.equal(live().length, 2);
+    assert.ok(!shared.closed);
+    const independent = live()[1];
+    await close();
+    await until('second project released', () => independent.closed);
+    await vscode.window.showTextDocument(first);
+    await change(first, 'missing', 'alpha');
+    await until(
+      'accepted documented part',
+      async () =>
+        !invalid(first) && (await names(first, '::part(')).includes('alpha')
+    );
+    const component = await open('alpha/card.ts');
+    await change(component, '@csspart alpha', '@csspart updated');
+    await until('standalone metadata update', () => invalid(first));
+    assert.equal(first.getText(invalid(first).range), 'alpha');
+    const trigger = (mode) =>
+      vscode.workspace
+        .getConfiguration('ts7LitAnalyzer')
+        .update('analysis.trigger', mode, vscode.ConfigurationTarget.Workspace);
+    try {
+      await trigger('onSave');
+      await until(
+        'save-only stylesheet owner',
+        () => host.testing.coordinator().settings.trigger === 'onSave'
+      );
+      await host.orchestration.idle();
+      await change(component, '@csspart updated', '@csspart deferred');
+      const count = claims.length;
+      assert.ok(!(await names(first, '::part(')).includes('deferred'));
+      assert.equal(claims.length, count);
+      assert.equal(invalid(first), undefined);
+      assert.ok(await component.save());
+      await until('saved stylesheet metadata', async () =>
+        (await names(first, '::part(')).includes('deferred')
+      );
+    } finally {
+      await trigger(undefined);
+      await until(
+        'restore onType',
+        () => host.testing.coordinator().settings.trigger === 'onType'
+      );
+    }
+    await close();
+    await vscode.window.showTextDocument(first);
+    await close();
+    await until('last stylesheet released', () =>
+      claims.every((item) => item.closed)
+    );
+  } finally {
+    connection.openStylesheetProject = original;
+  }
+}
+
+async function verifyStyles() {
+  const doc = await open('styles.ts');
+  const text = doc.getText();
+  const at = (word, delta = 1) => {
+    assert.ok(text.includes(word));
+    return doc.positionAt(text.indexOf(word) + delta);
+  };
+  await until('embedded CSS findings', () =>
+    findings(doc).some((item) => doc.getText(item.range) === 'typo-css')
+  );
+  const diagnostics = findings(doc).filter(
+    (item) => item.code === 'no-invalid-css'
+  );
+  assert.ok(
+    diagnostics.every(
+      (item) =>
+        item.severity === vscode.DiagnosticSeverity.Warning &&
+        item.range.start.line !== 4
+    )
+  );
+  const typo = diagnostics.find(
+    (item) => doc.getText(item.range) === 'typo-css'
+  );
+  await writeFile(
+    uri('style-finding.json').fsPath,
+    JSON.stringify({
+      start: [typo.range.start.line, typo.range.start.character],
+      end: [typo.range.end.line, typo.range.end.character],
+      message: typo.message,
+    })
+  );
+  const complete = async (position, name) =>
+    (
+      await execute('vscode.executeCompletionItemProvider', doc.uri, position)
+    ).items.find((item) => completionLabel(item) === name);
+  assert.equal(
+    doc.getText((await complete(at('backg', 5), 'background')).range),
+    'backg'
+  );
+  assert.equal(
+    doc.getText((await complete(at('part(he`', 7), 'heading')).range),
+    'he'
+  );
+  const hover = await execute(
+    'vscode.executeHoverProvider',
+    doc.uri,
+    at('--accent', 3)
+  );
+  assert.ok(
+    hover.some((item) =>
+      item.contents.some((part) => part.value.includes('Accent color'))
+    )
+  );
+  for (const word of ['x-style-card', '--accent']) {
+    const links = await execute(
+      'vscode.executeDefinitionProvider',
+      doc.uri,
+      at(word, 3)
+    );
+    assert.ok(
+      links.some(
+        (item) =>
+          (item.targetUri ?? item.uri).fsPath === uri('style-card.ts').fsPath
+      )
+    );
+  }
+  const colors = await execute('vscode.executeDocumentColorProvider', doc.uri);
+  assert.ok(colors.some((item) => doc.getText(item.range) === '#abcdef'));
+  const literal = colors.find((item) => doc.getText(item.range) === '#123456');
+  assert.ok(literal);
+  const presentations = (range) =>
+    execute(
+      'vscode.executeColorPresentationProvider',
+      new vscode.Color(0, 1, 0, 1),
+      {uri: doc.uri, range}
+    );
+  const options = await presentations(literal.range);
+  const edit = options.find(
+    (item) => item.textEdit?.newText.toLowerCase() === '#00ff00'
+  )?.textEdit;
+  assert.ok(edit?.range.isEqual(literal.range));
+  const changes = new vscode.WorkspaceEdit();
+  changes.set(doc.uri, [edit]);
+  assert.ok(await vscode.workspace.applyEdit(changes));
+  assert.equal(doc.getText(), text.replace('#123456', edit.newText));
+  await change(doc, edit.newText, '${12}');
+  // The aggregate VS Code command can fall back to its generic color picker.
+  const token = new vscode.CancellationTokenSource();
+  try {
+    const stale = await host.testing.colors.provideColorPresentations(
+      literal.color,
+      {document: doc, range: literal.range},
+      token.token
+    );
+    assert.ok(!stale?.length);
+  } finally {
+    token.dispose();
+  }
+  const component = await open('style-card.ts');
+  await change(component, '@csspart heading', '@csspart title');
+  await until('updated part documentation', () =>
+    findings(doc).some((item) => doc.getText(item.range) === 'heading')
+  );
+  await execute('workbench.action.revertAndCloseActiveEditor');
+  await vscode.window.showTextDocument(doc);
+  await execute('workbench.action.revertAndCloseActiveEditor');
+}
+
 async function verifyProviders(events) {
   const extension = vscode.extensions.getExtension(
     'ts7-lit-analyzer.ts7-lit-extension'
@@ -1050,6 +1277,8 @@ async function verifyProviders(events) {
   await verifySdk(events, beforeLibraryRestart);
   await checkLibraries();
   await execute('workbench.action.revertAndCloseActiveEditor');
+  await verifyStandaloneStyles();
+  await verifyStyles();
   const levels = await open('levels.ts');
   await until(
     'warning and unsuppressed native error',

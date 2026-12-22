@@ -78,6 +78,9 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
   const typeScriptRequire = createRequire(
     discoveryRequire.resolve('typescript/package.json')
   );
+  const cssRequire = createRequire(
+    coreRequire.resolve('vscode-css-languageservice')
+  );
   const productionDependencies = {
     commander: cliRequire,
     'jsonc-parser': coreRequire,
@@ -85,6 +88,11 @@ test('packed artifacts install and run in a standalone fixture', async (t) => {
     semver: extensionRequire,
     'custom-elements-manifest': discoveryRequire,
     parse5: coreRequire,
+    'vscode-css-languageservice': coreRequire,
+    'vscode-languageserver-textdocument': coreRequire,
+    'vscode-languageserver-types': cssRequire,
+    '@vscode/l10n': cssRequire,
+    'vscode-uri': cssRequire,
     entities: parse5Require,
     typescript: discoveryRequire,
     [`@typescript/typescript-${process.platform}-${process.arch}`]:
@@ -645,11 +653,25 @@ customElements.define('packed-element', PackedElement);`,
     (await readdir(nested)).some((name) => name.startsWith('.lit-')),
     false
   );
+  await writeFile(
+    first,
+    prelude + '\nview`<style>a { wrong-ink: red }</style>`;'
+  );
+  const css = runCli(
+    'a.ts',
+    '--rules.no-invalid-css=error',
+    '--format',
+    'list',
+    '--no-color'
+  );
+  assert.equal(css.status, 1, css.stderr);
+  assert.match(css.stdout, /wrong-ink.*no-invalid-css/);
+  await writeFile(first, source);
   const original = await readFile(shared);
   await writeFile(
     shared,
     JSON.stringify({
-      compilerOptions: {plugins: [{...options, skipCssChecks: true}]},
+      compilerOptions: {plugins: [{...options, skipCssChecks: 1}]},
     })
   );
   const unsupported = runNested(ci);

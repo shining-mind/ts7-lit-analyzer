@@ -162,7 +162,9 @@ test('a scoped implementation decision displaces only the matching manifest attr
     events: [{name: 'updated', declaredBy: {module, className: 'Card'}}],
     slots: [{name: 'headline'}],
     cssParts: [{name: 'content'}],
-    cssProperties: [{name: '--card-color'}],
+    cssProperties: [
+      {name: '--card-color', declaredBy: {module, className: 'Card'}},
+    ],
     cssStates: [],
   };
   const documentation = [manifest];

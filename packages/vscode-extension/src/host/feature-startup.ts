@@ -72,21 +72,16 @@ export class FirstPublication {
 // Only on the first request before a verified template range exists. The
 // standalone scanner distinguishes text from substitutions, including nested
 // templates. It cannot establish that a tag is Lit or authorize a result.
-function possibleMarkup(document: TextDocument, offset: number) {
+function possibleTemplate(document: TextDocument, offset: number) {
   const text = document.getText();
-  if (
-    text.lastIndexOf('`', offset - 1) < 0 ||
-    text.lastIndexOf('<', offset - 1) < 0
-  )
-    return false;
+  if (text.lastIndexOf('`', offset - 1) < 0) return false;
   const scanner = createScanner(true, undefined, text);
-  const stack: {braces: number; markup: boolean}[] = [];
+  const stack: {braces: number}[] = [];
   while (scanner.getTokenEnd() < offset) {
     let token = scanner.scan();
     if (token === Kind.EndOfFile || scanner.getTokenStart() >= offset)
       return false;
     const frame = stack.at(-1);
-    let markup = false;
     if (frame && token === Kind.OpenBraceToken) frame.braces++;
     else if (frame && token === Kind.CloseBraceToken) {
       if (frame.braces) {
@@ -94,7 +89,6 @@ function possibleMarkup(document: TextDocument, offset: number) {
         continue;
       }
       stack.pop();
-      markup = frame.markup;
       token = scanner.reScanTemplateToken(true);
     }
     const head = token === Kind.TemplateHead || token === Kind.TemplateMiddle;
@@ -106,11 +100,8 @@ function possibleMarkup(document: TextDocument, offset: number) {
       continue;
     const end =
       scanner.getTokenEnd() - (scanner.isUnterminated() ? 0 : head ? 2 : 1);
-    markup ||= text
-      .slice(scanner.getTokenStart() + 1, Math.min(end, offset))
-      .includes('<');
-    if (offset <= end) return markup;
-    if (head) stack.push({braces: 0, markup});
+    if (offset <= end) return true;
+    if (head) stack.push({braces: 0});
   }
   return false;
 }
@@ -163,7 +154,7 @@ export class FeatureStartup {
 
   admit(
     document: TextDocument,
-    offset: number,
+    offset: number | undefined,
     token: CancellationToken,
     kind?: StartupMarkup['kind']
   ): Admission | Promise<Admission | undefined> | undefined {
@@ -172,8 +163,9 @@ export class FeatureStartup {
     if (
       token.isCancellationRequested ||
       document.isClosed ||
-      offset <= 0 ||
-      !possibleMarkup(document, offset)
+      (offset === undefined
+        ? !document.getText().includes('`')
+        : offset <= 0 || !possibleTemplate(document, offset))
     )
       return;
     return this.wait(document, offset, token, kind);
@@ -181,7 +173,7 @@ export class FeatureStartup {
 
   private wait(
     document: TextDocument,
-    offset: number,
+    offset: number | undefined,
     token: CancellationToken,
     kind: StartupMarkup['kind'] | undefined
   ): Promise<Admission | undefined> {
@@ -222,7 +214,13 @@ export class FeatureStartup {
       if (project?.pending && !project.pending.due)
         owner.promoteInitial(document, project);
       const initial = project?.startupMarkup;
-      if (!kind || !initial || attempted === initial || project?.deferred)
+      if (
+        offset === undefined ||
+        !kind ||
+        !initial ||
+        attempted === initial ||
+        project?.deferred
+      )
         return;
       attempted = initial;
       void initial(document.fileName, offset, kind, controller.signal).then(

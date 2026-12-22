@@ -192,7 +192,7 @@ export async function synchronizedProject(
   throw new ServerSynchronizationError();
 }
 
-async function diskText(file: string, signal: AbortSignal) {
+export async function diskText(file: string, signal: AbortSignal) {
   try {
     return (await readFile(file, {encoding: 'utf8', signal})).replace(
       /^\uFEFF/,

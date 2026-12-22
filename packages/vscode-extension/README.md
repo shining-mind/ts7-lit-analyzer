@@ -1,6 +1,6 @@
 # TypeScript 7 Lit Extension
 
-The extension uses the TypeScript server already running in VS Code. It displays errors and warnings from the project's rule profile in **Problems**. A static `<!-- @ts-ignore -->` suppresses findings on the next element subtree. Unsaved edits refresh both severities. It offers completion, hover and Go to Definition for Lit markup. These features cover the [core's supported Lit subset](../../docs/parity.md). CSS language services, fixes and full legacy rule parity remain outside this scope.
+The extension uses the TypeScript server already running in VS Code. It displays errors and warnings from the project's rule profile in **Problems**. A static `<!-- @ts-ignore -->` suppresses findings on the next element subtree. Unsaved edits refresh both severities. It offers completion, hover and Go to Definition for Lit markup. These features cover the [core's supported Lit subset](../../docs/parity.md). Fixes and full legacy rule parity remain outside this scope.
 
 Property completion and hover also work when another file in the same project registers the component. The consumer can import only Lit. The registry describes known components and cannot guarantee that registration runs at runtime.
 
@@ -48,7 +48,11 @@ The extension reads the `ts7-lit-analyzer` entry in the owning project's saved `
 }
 ```
 
-By default the extension uses the ordinary profile. TypeScript's own `compilerOptions.strict` is independent. Analyzer `strict` sets the starting rule levels. The [CLI's supported rule aliases](../analyzer-cli/README.md) apply next and explicit `rules` win. The editor uses only those rule settings. CLI flags, report settings, HTML data and tag filters have no effect on the editor.
+By default the extension uses the ordinary profile. TypeScript's own `compilerOptions.strict` is independent. Analyzer `strict` sets the starting rule levels. The [CLI's supported rule aliases](../analyzer-cli/README.md) apply next and explicit `rules` win. The editor also reads `htmlTemplateTags`, `cssTemplateTags` and `scssTemplateTags`. CLI flags, report settings and external HTML data have no effect on the editor.
+
+In Lit CSS, configured styles and closed HTML style bodies, use completion, hover and the color picker. F12 can follow a component selector, a local CSS variable or a uniquely documented custom property. `no-invalid-css` checks mapped stylesheet syntax and documented part names. Use `skipCssChecks` or change the rule level to control findings independently of suggestions.
+
+In standalone CSS and SCSS tabs the extension supplements the built-in providers. An explicit receiver such as `x-card.primary::part(` can load the nearest configured TypeScript project in the workspace. Closing the last requesting tab releases its claim. A completed part absent from a nonempty list produces `no-undocumented-css-part` at the project's CSS rule level. This describes the available documentation. A computed selector, an unresolved `&` or a missing component cannot establish a mismatch. A `var(--` request can use the nearest saved `custom-elements.json` within the project and workspace, even before a TypeScript tab opens. Manifest hints cannot authorize part diagnostics.
 
 The last explicit plugin array in the `extends` chain wins. The child's own array replaces inherited arrays. An empty array, the old `ts-lit-plugin` name alone and inferred projects use defaults. Save changes to the configuration to refresh the open consumers in that project. Duplicate analyzer entries or invalid rule settings select defaults for that project and produce a `configuration.invalid` message in Output. A valid save restores the profile. The CLI continues to reject invalid configuration.
 

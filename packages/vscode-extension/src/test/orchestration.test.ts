@@ -12,7 +12,7 @@ import {
 } from '../host/coordinator.js';
 import {LitProviders} from '../host/providers.js';
 import {FeatureStartup} from '../host/feature-startup.js';
-import {candidate, project} from './server-project.js';
+import {candidate, project, unexpectedStylesheets} from './server-project.js';
 import {SpawnedProjectRouter} from './spawned-project-router.js';
 
 function fixtureUri(folder: string, ...segments: string[]): vscode.Uri {
@@ -113,6 +113,7 @@ async function startupFixture(
       current: () => true,
       disconnected: () => assert.fail('unexpected disconnect'),
       connection: {
+        ...unexpectedStylesheets,
         disconnected: new AbortController().signal,
         async defaultProject() {
           return project;
@@ -545,6 +546,7 @@ suite('Editor document tracking and routing', () => {
           current: () => true,
           disconnected: () => assert.fail('Unexpected disconnect'),
           connection: {
+            ...unexpectedStylesheets,
             disconnected: new AbortController().signal,
             async defaultProject() {
               return project;

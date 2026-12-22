@@ -19,7 +19,12 @@ import {
   type ServerProject,
   type AnalyzerWork,
 } from '@ts7-lit-analyzer/analyzer-core/server';
-import {project, candidate, view} from './server-project.js';
+import {
+  project,
+  candidate,
+  view,
+  unexpectedStylesheets,
+} from './server-project.js';
 import {ProjectRuntime} from '../host/project-runtime.js';
 import {RunAcceptance, type AnalysisRun} from '../host/run-acceptance.js';
 import {
@@ -87,6 +92,7 @@ function fixture(output?: Publication) {
         active = false;
       },
       connection: {
+        ...unexpectedStylesheets,
         disconnected: new AbortController().signal,
         async defaultProject() {
           return project;

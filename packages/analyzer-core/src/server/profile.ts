@@ -6,7 +6,11 @@ import {type ProjectFiles} from '../project-settings/index.js';
 import {type ProfileVerification} from './profile-evidence.js';
 import type {Project} from 'typescript/async';
 import {countWork} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
-import {projectSettings, ruleProfile} from '../project-settings/index.js';
+import {
+  projectSettings,
+  ruleProfile,
+  templateTagOptions,
+} from '../project-settings/index.js';
 import {ProfileError} from '../project-settings/config.js';
 import type {ServerProjectInputs} from './types.js';
 
@@ -53,10 +57,12 @@ function profile(settings: Record<string, unknown>, warning?: string) {
   const levels = Object.entries(rules).sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0
   );
-  const key = JSON.stringify([strict, levels, warning]);
+  const templateTags = templateTagOptions(settings);
+  const key = JSON.stringify([strict, levels, warning, templateTags]);
   return Object.freeze({
     strict,
     rules: Object.freeze(rules),
+    templateTags,
     key,
     ...(warning && {warning}),
   });

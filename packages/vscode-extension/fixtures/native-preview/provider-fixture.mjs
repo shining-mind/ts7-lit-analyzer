@@ -93,6 +93,9 @@ declare global {
         target: 'ESNext',
         module: 'NodeNext',
         types: [],
+        plugins: [
+          {name: 'ts7-lit-analyzer', scssTemplateTags: ['theme.sheet']},
+        ],
       },
       include: ['*.ts', 'src/*.ts'],
       exclude: ['counter.ts'],
@@ -125,6 +128,77 @@ declare global {
       "class Override extends HTMLElement { override popover:any=0; } customElements.define('x-override',Override);",
       "html`<input .extra=${'bad'} .frozen=${1} .variant=${1}><input .variant=${'ok'}><x-native .popover=${1}></x-native><x-override .popover=${1}></x-override>`;",
     ].join('\n')
+  );
+  for (const name of ['alpha', 'beta']) {
+    const folder = join(root, name);
+    await mkdir(folder);
+    const plugins = [{name: 'ts7-lit-analyzer', strict: name === 'alpha'}];
+    await writeFile(
+      join(folder, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {plugins, types: []},
+        files: ['card.ts'],
+      })
+    );
+    await writeFile(
+      join(folder, 'card.ts'),
+      [
+        '/** @csspart ' + name + ' - Local part */',
+        'export class Card extends HTMLElement {}',
+        "customElements.define('x-local-card', Card);",
+        '/** @csspart unrelated - Unused part */',
+        'export class Other extends HTMLElement {}',
+        "customElements.define('x-unused-card', Other);",
+      ].join('\n')
+    );
+    for (const language of ['css', 'scss']) {
+      await writeFile(
+        join(folder, 'card.' + language),
+        'x-local-card::part(missing) { color: red }'
+      );
+    }
+    await writeFile(join(folder, 'variables.css'), ':root { color: var(--); }');
+    await writeFile(
+      join(folder, 'custom-elements.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        modules: [
+          {
+            kind: 'javascript-module',
+            path: 'card.js',
+            declarations: [
+              {
+                kind: 'class',
+                name: 'Card',
+                cssProperties: [{name: '--local-accent'}],
+              },
+            ],
+          },
+        ],
+      })
+    );
+  }
+  await writeFile(
+    join(root, 'style-card.ts'),
+    [
+      '/** Style card.',
+      ' * @csspart heading - Heading text',
+      ' * @cssprop --accent - Accent color',
+      ' */',
+      'export class StyleCard extends HTMLElement {}',
+      "customElements.define('x-style-card', StyleCard);",
+    ].join('\n')
+  );
+  await writeFile(
+    join(root, 'styles.ts'),
+    [
+      "import {html, css} from 'lit';",
+      'declare const theme: {sheet: typeof css};',
+      'css`/* 😀 */ x-style-card::part(heading) { color: var(--accent); width: ${12}px; typo-css: red }`;',
+      'html`<style>x-style-card { color: #123456; backg: none }</style>`;',
+      'theme.sheet`$ink: #abcdef; a { color: $ink; }`;',
+      'css`x-style-card::part(he`;',
+    ].join('\r\n')
   );
   await writeFile(
     join(root, 'levels.ts'),

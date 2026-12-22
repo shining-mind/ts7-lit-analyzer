@@ -19,6 +19,7 @@ import {
 } from './host/native-connection.js';
 import {NativeProjectRouter} from './host/native-project-router.js';
 import {LitProviders} from './host/providers.js';
+import {StylesheetProviders} from './host/stylesheet-providers.js';
 import {readSettings} from './host/settings.js';
 
 export interface ExtensionApi {
@@ -41,11 +42,17 @@ export async function activate(
   const draining = new Set<Promise<void>>();
   const providers = new LitProviders(() => coordinator, logger);
   providers.startup.connecting();
+  const stylesheets = new StylesheetProviders(
+    () => owner?.resume(),
+    () => coordinator,
+    logger
+  );
   let firstInitialization = true;
 
   function stop() {
     const previous = coordinator;
     coordinator = undefined;
+    stylesheets.connection(undefined);
     providers.reset();
     if (previous) {
       const pending = previous
@@ -58,6 +65,10 @@ export async function activate(
 
   function report(state: ConnectionState) {
     if (closing) return;
+    if (state.status === 'stylesheet') {
+      stylesheets.connection(state.connection);
+      return;
+    }
     if (state.status !== 'ready') {
       stop();
       if (state.status === 'unavailable') {
@@ -70,6 +81,7 @@ export async function activate(
       return;
     }
     const {connection} = state;
+    stylesheets.connection(connection);
     coordinator = new EditorAnalysisCoordinator({
       router: new NativeProjectRouter(owner!),
       server: {
@@ -93,7 +105,9 @@ export async function activate(
     const api = await extension?.activate();
     if (!api?.onLanguageServerInitialized)
       throw new Error('Missing native-preview API');
-    owner = new NativeConnection(api, editorFile, report);
+    owner = new NativeConnection(api, editorFile, report, undefined, () =>
+      stylesheets.demand()
+    );
   } catch {
     providers.startup.reset();
     logger.error('server.unavailable', {
@@ -124,7 +138,7 @@ export async function activate(
     providers.startup.reset();
     for (const subscription of subscriptions) subscription.dispose();
     stop();
-    await Promise.all([...draining, owner?.dispose()]);
+    await Promise.all([...draining, stylesheets.dispose(), owner?.dispose()]);
     providers.dispose();
     logger.dispose();
   }
@@ -136,6 +150,7 @@ export async function activate(
       testing: {
         logger,
         hover: providers.hover,
+        colors: providers.colors,
         coordinator: () => coordinator,
         connection: () => owner?.current(),
       },

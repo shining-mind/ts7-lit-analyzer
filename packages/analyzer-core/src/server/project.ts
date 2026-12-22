@@ -1,3 +1,7 @@
+import {forEnrichment} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import type {LazyRegistrySession} from '../session.js';
+import {cssComponentIds, cssParts} from '../template/css-metadata.js';
+import {cssSelectors} from '../template/css-selectors.js';
 import {isDeepStrictEqual} from 'node:util';
 import {isAbsolute} from 'node:path';
 import {verifyLocations} from './locations.js';
@@ -10,6 +14,7 @@ import {
   type SuppliedProgram,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {openRegistry} from '../session.js';
+import {TemplateLanguages} from '../template/language.js';
 import {TemplateAnalysisSessionImpl} from '../template/analysis.js';
 import {projectProfile, type ProfileVerification} from './profile.js';
 import {RulePolicy} from '../template/rule-engine/policy.js';
@@ -173,7 +178,7 @@ export async function prepareProject(
   project: Project,
   scope: readonly string[],
   collectTiming: boolean,
-  onRelease: (project: ServerProject) => void,
+  onRelease: (project: ServerProject) => void | Promise<void>,
   preload?: ServerProjectOptions['preloadManifests']
 ): Promise<ServerProject> {
   const options = project.configFileName
@@ -200,6 +205,7 @@ export async function prepareProject(
     if (!base || !files.size) return;
     const startup = new StartupDocumentation({
       acquired: candidate,
+      languages: new TemplateLanguages(base.ruleProfile?.templateTags ?? {}),
       files,
       ...(previous && {previous}),
       ...(reuseRoutes && {reuseRoutes}),
@@ -245,28 +251,75 @@ export async function prepareProject(
   let lastProject: Project | undefined;
   let lastSelection: ServerProjectInputs | undefined;
   let localRoots = false;
-  let rules: {key: string | undefined; policy: RulePolicy} | undefined;
-  const selectPolicy = () => {
+  let rules:
+    | {
+        key: string | undefined;
+        policy: RulePolicy;
+        languages: TemplateLanguages;
+      }
+    | undefined;
+  const selectProfile = () => {
     const active = context.supplied?.project;
     const profile = active && inputs.get(active)?.ruleProfile;
     if (!rules || rules.key !== profile?.key)
       rules = {
         key: profile?.key,
         policy: new RulePolicy(builtins, profile ?? {}),
+        languages: new TemplateLanguages(profile?.templateTags ?? {}),
       };
-    return rules.policy;
+    return rules;
   };
+  let disposal: Promise<void> | undefined;
   const session: ServerProject = {
     templates: new TemplateAnalysisSessionImpl(
       registry,
       {},
       builtins,
-      selectPolicy,
+      () => selectProfile().policy,
       (file) => {
         const active = context.supplied?.project;
         return active && documentation.get(active)?.forFile(active, file);
-      }
+      },
+      () => selectProfile().languages
     ),
+    async stylesheetParts(text, language, offset, signal) {
+      signal.throwIfAborted();
+      const initial = registry.current();
+      if (!initial) throw new Error('Stylesheet project is inactive.');
+      const selectors = cssSelectors(text, language);
+      const level = selectProfile().policy.active.find(
+        ({id}) => id === 'no-invalid-css'
+      )?.severity;
+      if (!level && offset === undefined)
+        return {severity: level, completions: [], findings: []};
+      const requested =
+        offset === undefined
+          ? selectors
+          : {
+              ...selectors,
+              parts: selectors.parts.filter(
+                ({range}) => range.start <= offset && offset <= range.end
+              ),
+            };
+      const ids = cssComponentIds(initial, requested, true);
+      const view = ids.length
+        ? await (registry as LazyRegistrySession).enrich(
+            ids,
+            forEnrichment(initial.generation, {signal})
+          )
+        : initial;
+      signal.throwIfAborted();
+      if (
+        registry.current() !== view ||
+        view.snapshotId !== initial.snapshotId
+      ) {
+        throw new DOMException(
+          'The stylesheet feature was superseded.',
+          'AbortError'
+        );
+      }
+      return {...cssParts(requested, view, offset), severity: level};
+    },
     current: () => registry.current(),
     inputs() {
       const current = context.supplied?.project;
@@ -357,7 +410,9 @@ export async function prepareProject(
     },
     dispose() {
       prepareManifestRefresh.delete(session);
-      return registry.dispose().finally(() => onRelease(session));
+      return (disposal ??= registry
+        .dispose()
+        .finally(() => onRelease(session)));
     },
   };
   prepareManifestRefresh.set(

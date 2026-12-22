@@ -21,11 +21,20 @@ import {acceptsBoolean} from './lit-binding.js';
 
 export interface MarkupCompletion {
   kind:
-    'tag' | 'property' | 'attribute' | 'toggle' | 'event' | 'literal' | 'slot';
+    | 'tag'
+    | 'property'
+    | 'attribute'
+    | 'toggle'
+    | 'event'
+    | 'literal'
+    | 'slot'
+    | 'css';
   label: string;
   insertText: string;
+  sortText?: string;
   range: SourceRange;
   documentation?: string;
+  documentationMarkdown?: string;
   typeText?: string;
   /** Component events alone carry a receiver. Documentation is display-only. */
   componentEvent?: {tagName: string; documentedType?: string};
@@ -34,6 +43,8 @@ export interface MarkupCompletion {
 export interface MarkupHover {
   range: SourceRange;
   signature: string;
+  language?: 'css';
+  documentationMarkdown?: string;
   typeText?: string;
   detail?: string;
   documentation?: string;
