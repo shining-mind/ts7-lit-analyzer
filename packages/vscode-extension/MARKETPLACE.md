@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="icon.png" alt="TypeScript 7 Lit Extension" width="104" />
-</p>
-
 <h1 align="center">TypeScript 7 Lit Extension</h1>
 
 <p align="center"><strong>Type checking, IntelliSense and Go to Definition for Lit templates in VS Code</strong></p>
