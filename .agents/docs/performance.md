@@ -73,7 +73,7 @@ Only the sixth profile loads a temporary copy of the bundled extension with obse
 
 Keep the hooks aligned with the bundled class names. They use weak identity sets between checkpoints. Memory includes the shared Extension Host and instrumentation overhead. No production code, installed VSIX or timed bundle is modified.
 
-Repeat the series before proposing fixture-specific budgets. Keep results in [#26](https://github.com/shining-mind/ts7-lit-analyzer/issues/26). Run `pnpm test:parity` separately for saved cross-host ranges, referenced unsaved changes and cancellation.
+Repeat the series before proposing fixture-specific budgets. Keep results in [#26](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/26). Run `pnpm test:parity` separately for saved cross-host ranges, referenced unsaved changes and cancellation.
 
 ### Editing a large project
 
@@ -94,7 +94,7 @@ Run `pnpm perf large-member` to exercise edits that require a full index refresh
 
 ## Selected template consumers
 
-Build with `pnpm build`, prepare the frozen webcomponents fixture and set the [pinned Native Preview archive](./tooling.md#native-preview-archive) for the editor. Leave `TS_API_TIMING_DIR`, `LIT_PERF_RESOURCES` and `LIT_TEST_SHOW_WINDOW` unset. Run the following commands serially from the repository root on an idle machine. Use the sequential commands on the starting revision with the same drivers, then repeat them and run the batch commands on the candidate. The editor control requires the resident project API from [#70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70). The sequential drivers can run without `analyzeFiles`. Keep results outside the checkout and record the full revision and any local changes with each series.
+Build with `pnpm build`, prepare the frozen webcomponents fixture and set the [pinned Native Preview archive](./tooling.md#native-preview-archive) for the editor. Leave `TS_API_TIMING_DIR`, `LIT_PERF_RESOURCES` and `LIT_TEST_SHOW_WINDOW` unset. Run the following commands serially from the repository root on an idle machine. Use the sequential commands on the starting revision with the same drivers, then repeat them and run the batch commands on the candidate. The editor control requires the resident project API from [#70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70). The sequential drivers can run without `analyzeFiles`. Keep results outside the checkout and record the full revision and any local changes with each series.
 
 ```sh
 node tests/performance/batch.mjs cli sequential

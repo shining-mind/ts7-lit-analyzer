@@ -99,7 +99,7 @@ You'll need [**Node** 26](https://nodejs.org/en) and **pnpm** 12.14.0 installed 
 node -v
 v26.0.0
 
-git clone https://github.com/shining-mind/ts7-lit-analyzer.git
+git clone https://github.com/ts7-lit-analyzer/ts7-lit-analyzer.git
 cd ts7-lit-analyzer
 pnpm install --frozen-lockfile
 pnpm build

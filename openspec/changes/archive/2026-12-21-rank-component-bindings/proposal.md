@@ -2,7 +2,7 @@
 
 An alphabetical list mixes every DOM event with component events. A documented event can be present yet hidden far below the initial suggestions.
 
-[Issue #8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8)
+[Issue #8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8)
 
 ## What Changes
 

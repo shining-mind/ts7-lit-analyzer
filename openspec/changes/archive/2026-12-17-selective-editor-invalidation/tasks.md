@@ -40,4 +40,4 @@ The base at `9d1d86a` missed the creation. Before the fix, the controlled schedu
 
 ## Workflow follow-up
 
-- Keep production batch adoption and cross-file warm provider caching in [#8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8). Reuse the independent, referenced and disk-edit controls there.
+- Keep production batch adoption and cross-file warm provider caching in [#8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8). Reuse the independent, referenced and disk-edit controls there.

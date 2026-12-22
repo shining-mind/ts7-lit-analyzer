@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #34](https://github.com/shining-mind/ts7-lit-analyzer/issues/34) showed that independent TS7 requests can share transport work. The original prototype covered only members and parameters. The project still waits sequentially across files, exports, registrations and classes.
+[Issue #34](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/34) showed that independent TS7 requests can share transport work. The original prototype covered only members and parameters. The project still waits sequentially across files, exports, registrations and classes.
 
 ## What Changes
 

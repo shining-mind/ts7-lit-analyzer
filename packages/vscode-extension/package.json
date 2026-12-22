@@ -1,12 +1,12 @@
 {
   "name": "ts7-lit-extension",
   "displayName": "TypeScript 7 Lit Extension",
-  "description": "Type-aware Lit tooling for TypeScript 7 projects",
+  "description": "Check Lit bindings, complete properties and events, and jump to component declarations with TypeScript 7 and Native Preview.",
   "icon": "icon.png",
   "publisher": "ts7-lit-analyzer",
   "repository": {
     "type": "git",
-    "url": "https://github.com/shining-mind/ts7-lit-analyzer.git",
+    "url": "https://github.com/ts7-lit-analyzer/ts7-lit-analyzer.git",
     "directory": "packages/vscode-extension"
   },
   "license": "BSD-3-Clause",
@@ -169,7 +169,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json --noEmit",
     "test:vscode": "pnpm run build:test && node .test-dist/helpers/native-preview.js --mocha",
     "build:packaging": "tsc -p test/tsconfig.json",
-    "package:vsix": "vsce package --no-dependencies --out dist",
+    "package:vsix": "vsce package --no-dependencies --readme-path MARKETPLACE.md --baseImagesUrl https://raw.githubusercontent.com/ts7-lit-analyzer/ts7-lit-analyzer/main/packages/vscode-extension --out dist",
     "test:providers": "pnpm --filter ts7-lit-extension... build && pnpm run test:providers:built",
     "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run build:test && pnpm run build:packaging && pnpm run test:probe",
     "test:vsix": "node --test .test-dist/packaging/vsix.test.js",

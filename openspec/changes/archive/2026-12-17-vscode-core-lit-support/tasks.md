@@ -1,6 +1,6 @@
 # Tasks
 
-Track [#8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8) as one milestone. Land the following slices in order. Only the orchestrator runs performance measurements, serially on an idle machine. Keep timings and raw traces outside version control.
+Track [#8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8) as one milestone. Land the following slices in order. Only the orchestrator runs performance measurements, serially on an idle machine. Keep timings and raw traces outside version control.
 
 ## 1. First PR — syntax highlighting and attribution
 

@@ -2,7 +2,7 @@
 
 - Date: 2026-12-16
 - Base: `6ea6f35ee52ab1d86a7ded07e95b41011f0b7d58`
-- Issue: [#49](https://github.com/shining-mind/ts7-lit-analyzer/issues/49)
+- Issue: [#49](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/49)
 - Specification review: **Pass — no open findings**
 - Implementation review: **Pass — no open findings**
 

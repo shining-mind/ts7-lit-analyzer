@@ -2,7 +2,7 @@
 
 - Date: 2026-12-16
 - Base: `9d1d86a`
-- Issue: [#71](https://github.com/shining-mind/ts7-lit-analyzer/issues/71)
+- Issue: [#71](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/71)
 - Specification review: **Pass — no open findings**
 - Implementation review: **Pass — previous merge blocker resolved**
 

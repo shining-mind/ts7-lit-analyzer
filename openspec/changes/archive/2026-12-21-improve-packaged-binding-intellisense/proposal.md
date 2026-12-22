@@ -26,4 +26,4 @@ None.
 
 ## Impact
 
-This follows [#8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8), [#87](https://github.com/shining-mind/ts7-lit-analyzer/issues/87) and [#89](https://github.com/shining-mind/ts7-lit-analyzer/issues/89). The consumer checker remains authoritative in both hosts. No new dependency, source project, public configuration or plugin execution is needed.
+This follows [#8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8), [#87](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/87) and [#89](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/89). The consumer checker remains authoritative in both hosts. No new dependency, source project, public configuration or plugin execution is needed.

@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #89](https://github.com/shining-mind/ts7-lit-analyzer/issues/89) exposed project-wide work during template editing. Even after the template fix, an ordinary method edit next to an unchanged global tag map still visits every program input and resolved import, and the Output channel does not explain that cost.
+[Issue #89](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/89) exposed project-wide work during template editing. Even after the template fix, an ordinary method edit next to an unchanged global tag map still visits every program input and resolved import, and the Output channel does not explain that cost.
 
 ## What Changes
 

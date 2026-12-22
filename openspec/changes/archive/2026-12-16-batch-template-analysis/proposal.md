@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #49](https://github.com/shining-mind/ts7-lit-analyzer/issues/49) tracks repeated template work across files in one project. The CLI checks files sequentially, and the editor can check A, B and C twice when D enriches the registry after their first checks.
+[Issue #49](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/49) tracks repeated template work across files in one project. The CLI checks files sequentially, and the editor can check A, B and C twice when D enriches the registry after their first checks.
 
 ## What Changes
 
@@ -26,4 +26,4 @@ None.
 
 The change affects the public template session, CLI adapter, test doubles, integration fixtures and local performance drivers. No new runtime dependency, CLI option or editor setting is required. Rule decisions and project ownership stay unchanged.
 
-[Issue #70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70) owns reuse across server snapshots. This change batches work within one snapshot. The editor driver exercises the public core API directly. [Issue #8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8) owns production editor adoption after integration with the refreshed project lifecycle.
+[Issue #70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70) owns reuse across server snapshots. This change batches work within one snapshot. The editor driver exercises the public core API directly. [Issue #8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8) owns production editor adoption after integration with the refreshed project lifecycle.

@@ -2,7 +2,7 @@
 
 ## Context
 
-[Issue #5](https://github.com/shining-mind/ts7-lit-analyzer/issues/5) builds on the documents from #3 and the effective configuration records from #4. At `a98eccc`, #4 is merged but its discovery and registry deltas still live under `complete-lit-registry-metadata`. Consume those contracts as delivered. Archiving #4 independently must leave this change applicable.
+[Issue #5](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/5) builds on the documents from #3 and the effective configuration records from #4. At `a98eccc`, #4 is merged but its discovery and registry deltas still live under `complete-lit-registry-metadata`. Consume those contracts as delivered. Archiving #4 independently must leave this change applicable.
 
 In `packages/analyzer-core/src/template/analysis.ts` the session currently selects three expression-only checks, reports other parts through `addUnsupportedBindingIssues` and looks up a same-named property when boolean attribute resolution fails. `lit-binding.ts` classifies whole unions containing directives and sentinels as unsupported. `AnalyzerDiagnostic` has only `error`. The CLI counts every finding as an error and VS Code hardcodes Error.
 

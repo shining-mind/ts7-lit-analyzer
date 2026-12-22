@@ -2,7 +2,7 @@
 
 ## Context
 
-The [proposal](proposal.md) covers the remaining extraction and mapping work in [#3](https://github.com/shining-mind/ts7-lit-analyzer/issues/3). The engine already returns raw and cooked segments, tag text and declaration evidence, interpolation ranges and expression ranges. Core currently classifies HTML in `template/analysis.ts`, prepares HTML-aware markers in `source-map.ts` and uses parse5 locations and a scanner in `lit-document.ts`. An enclosing mapping is enough for some diagnostics but cannot safely identify replacement text.
+The [proposal](proposal.md) covers the remaining extraction and mapping work in [#3](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/3). The engine already returns raw and cooked segments, tag text and declaration evidence, interpolation ranges and expression ranges. Core currently classifies HTML in `template/analysis.ts`, prepares HTML-aware markers in `source-map.ts` and uses parse5 locations and a scanner in `lit-document.ts`. An enclosing mapping is enough for some diagnostics but cannot safely identify replacement text.
 
 The pinned legacy [document parser](https://github.com/runem/lit-analyzer/blob/a518bf7c84ac338a7e8ab3db9dad006c06144426/packages/lit-analyzer/src/lib/analyze/parse/document/parse-documents-in-source-file.ts) extracts CSS tags and closed root style bodies. Its [plugin](https://github.com/runem/lit-analyzer/blob/a518bf7c84ac338a7e8ab3db9dad006c06144426/packages/ts-lit-plugin/src/decorate-language-service.ts) registers quick fixes. [Formatting is disabled for nested templates](https://github.com/runem/lit-analyzer/blob/a518bf7c84ac338a7e8ab3db9dad006c06144426/packages/vscode-lit-plugin/README.md#L780).
 

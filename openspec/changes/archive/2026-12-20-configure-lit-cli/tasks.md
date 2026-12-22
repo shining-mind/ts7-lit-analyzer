@@ -1,6 +1,6 @@
 # Tasks
 
-[Issue #7](https://github.com/shining-mind/ts7-lit-analyzer/issues/7). Only the orchestrator runs performance checks, serially without competing builds or tests. Keep raw measurements outside version control.
+[Issue #7](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/7). Only the orchestrator runs performance checks, serially without competing builds or tests. Keep raw measurements outside version control.
 
 ## 1. Capture the baseline
 

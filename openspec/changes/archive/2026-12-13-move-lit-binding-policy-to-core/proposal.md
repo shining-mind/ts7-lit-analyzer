@@ -1,10 +1,10 @@
 # Proposal
 
-Tracking issue [#44](https://github.com/shining-mind/ts7-lit-analyzer/issues/44) depends on the completed [#39](https://github.com/shining-mind/ts7-lit-analyzer/issues/39) and blocks [#34](https://github.com/shining-mind/ts7-lit-analyzer/issues/34).
+Tracking issue [#44](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/44) depends on the completed [#39](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/39) and blocks [#34](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/34).
 
 ## Why
 
-[Template analysis #37](https://github.com/shining-mind/ts7-lit-analyzer/pull/37) left Lit usage rules in the component discovery engine. This change gives the core ownership of the TS7 context used by embedded discovery and moves consumer checks onto that same context in one PR.
+[Template analysis #37](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/37) left Lit usage rules in the component discovery engine. This change gives the core ownership of the TS7 context used by embedded discovery and moves consumer checks onto that same context in one PR.
 
 ## What Changes
 
@@ -31,4 +31,4 @@ None.
 
 This PR combines steps 2 and 3 of the [architecture migration](../archive/2026-12-13-separate-snapshot-semantics/design.md#migration-plan). First verify shared context ownership with the existing adapter. Then switch the core to direct binding checks and remove that adapter before merge. The intermediate state is a test checkpoint within this change.
 
-Update both packages, dependency metadata, callers, tests and architecture guidance together. No new workspace package, additional TS7 process, host feature or framework plugin API is required. [Batching #34](https://github.com/shining-mind/ts7-lit-analyzer/issues/34) follows independent verification of the sequential implementation.
+Update both packages, dependency metadata, callers, tests and architecture guidance together. No new workspace package, additional TS7 process, host feature or framework plugin API is required. [Batching #34](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/34) follows independent verification of the sequential implementation.

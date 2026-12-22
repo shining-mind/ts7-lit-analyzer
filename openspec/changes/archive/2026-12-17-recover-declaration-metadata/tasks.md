@@ -1,6 +1,6 @@
 # Tasks
 
-[#81](https://github.com/shining-mind/ts7-lit-analyzer/issues/81) owns the [research and decision](../../../docs/research/2026-12-17-declaration-metadata-recovery.md). The following work is for [#6](https://github.com/shining-mind/ts7-lit-analyzer/issues/6) and [#62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62) after approval. Keep declaration-map navigation independently deliverable. Only the orchestrator runs performance measurements, serially without competing builds or tests.
+[#81](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/81) owns the [research and decision](../../../docs/research/2026-12-17-declaration-metadata-recovery.md). The following work is for [#6](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/6) and [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62) after approval. Keep declaration-map navigation independently deliverable. Only the orchestrator runs performance measurements, serially without competing builds or tests.
 
 ## 1. Controlled baseline and shared evidence
 

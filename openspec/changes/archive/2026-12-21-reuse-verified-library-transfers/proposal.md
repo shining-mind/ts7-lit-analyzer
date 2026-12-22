@@ -2,7 +2,7 @@
 
 A first resident refresh can transfer almost every standard library twice because validation requests the previous sources only after acquiring the successor.
 
-[Issue #76](https://github.com/shining-mind/ts7-lit-analyzer/issues/76)
+[Issue #76](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/76)
 
 ## What Changes
 

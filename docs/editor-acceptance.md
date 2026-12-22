@@ -1,80 +1,37 @@
-# Manual acceptance of the VS Code Lit extension
+# Test the VS Code extension manually
 
-21 December 2026 · Checklist for a candidate VSIX · No results recorded
-
-Can you edit ordinary TypeScript, hold Backspace through a binding and still trust the next suggestion, diagnostic and definition? Run the [short pass](#short-pass) in a focused desktop VS Code window. Use the independent cases to isolate failures. Record each case as **pass**, **fail** or **blocked** with the missing prerequisite.
+Use the [short pass](#short-pass) to check a candidate VSIX in a focused VS Code window. It covers diagnostics in two files, automatic suggestions, deletion and recovery without saving. Record each case as **pass**, **fail** or **blocked** and include any missing prerequisite.
 
 ## Prepare a disposable workspace
 
-Use Node 26 and pnpm 12.14.0. From the repository root, prepare the dependencies once if needed. These steps can require network access.
+From the repository root, [build the VSIX](../packages/vscode-extension/README.md#build-a-vsix), then run these commands. Choose a new or empty directory outside the checkout.
 
 ```sh
-pnpm install --frozen-lockfile
 pnpm perf:setup
+pnpm editor:prepare ../lit-editor-standard
 ```
 
-Run `pnpm editor:prepare <empty-dir> [--size 250] [--material]` from the same root. Use a new or empty local directory outside the checkout. For example, generate the standard workspace and a smaller comparison workspace.
+The generator compiles the demo libraries and checks the apps offline. Keep the generated folder in place because its settings include an absolute SDK path.
 
-```sh
-pnpm editor:prepare ../lit-editor-standard --size 250
-pnpm editor:prepare ../lit-editor-small --size 0
-```
+1. In a temporary desktop VS Code profile, enable TypeScript Native Preview, install the candidate VSIX and disable competing Lit providers. Record the VSIX revision or checksum, OS and extension versions.
+2. Open the **generated root**. Pin `apps/catalog/src/a.ts` and `b.ts` side by side. These are **A** and **B** in the checklist.
+3. [Verify the running SDK](../packages/vscode-extension/MARKETPLACE.md#enable-template-checks). If needed, select the generated `node_modules/typescript` SDK and restart the TypeScript server. Record the active version.
+4. Open **View → Output → TypeScript 7 Lit Analyzer** and look for `server.ready`. If it is missing, [check the connection](../packages/vscode-extension/README.md#troubleshooting) before continuing.
 
-The [generator](../tests/fixtures/editor-acceptance.mjs) copies local Lit and TypeScript dependencies, compiles the demo libraries and checks the apps offline. It needs the native SDK for this machine and support for directory links. Only Search gains the extra `src/catalog/item-*.ts` files. The default is 250. Skip the second command unless comparing sizes. Use the printed paths in place because the settings include an absolute SDK path.
-
-- [ ] Use a temporary profile in desktop VS Code 1.140.0 or later. Enable TypeScript Native Preview, install the candidate **TypeScript 7 Lit Extension** using **Extensions → Install from VSIX** and disable competing Lit providers. Record the VSIX revision or checksum, OS, editor and Native Preview versions.
-- [ ] Open the **generated root** as the workspace. Its settings enable `js/ts.experimental.useTsgo` and point `js/ts.tsdk.path` at its copy of TypeScript. With a TypeScript tab active, verify the **running** SDK in the version picker. Select the generated `node_modules/typescript` SDK if necessary, restart the TypeScript server and record the actual version. The extension requires a compatible SDK at least 7.1.0-beta.
-- [ ] Check the effective workspace settings. Start with `ts7LitAnalyzer.analysis.trigger` set to `onType`, default intervals, Auto Save and format on save off, trigger characters enabled and word suggestions off. Change settings at **Workspace** scope for the cases below. Keep the editor focused when checking the automatic suggestion list.
-
-For the larger comparison in T15, run `pnpm editor:prepare ../lit-editor-material --size 2000 --material`. This adds the local Material Web package and its imports, a second template-producing method with an inferred return type and a generated import tree. Use the standard project for the short pass and exact diagnostic counts.
+Keep the generated workspace settings for the short pass. They enable `onType`, automatic suggestions and debug logging, and disable Auto Save, format on save and word suggestions.
 
 ### Files and expected starting results
 
-Each app has its own `tsconfig.json`. Pin the specified tabs side by side. With default rules, each open consumer below has one `ts7-lit-analyzer` error with code `no-incompatible-type-binding` on the named property alone.
+With default rules, expect one `no-incompatible-type-binding` error per open file in this table. The underline covers the property name.
 
-- **Catalog** uses `apps/catalog/src/`. A (`a.ts`) flags `count` beside `'bad'` and B (`b.ts`) flags `count` beside `'two'`. A's numeric binding is clean. `counter.ts` supplies the field and `register.ts` registers the tag.
-- **Search** uses `apps/search/src/`. `filters.ts` flags `trigger` beside `"invalid"` and `results.ts` flags `side` beside `"left"`. The Custom Elements Manifest (CEM) supplies `badge-label` but its conversion is unknown. Expect `attribute-conversion-unavailable` in Output separately from the two errors.
+| App       | File under `apps/<app>/src/` | Property  | Invalid value |
+| --------- | ---------------------------- | --------- | ------------- |
+| `catalog` | `a.ts`                       | `count`   | `'bad'`       |
+| `catalog` | `b.ts`                       | `count`   | `'two'`       |
+| `search`  | `filters.ts`                 | `trigger` | `"invalid"`   |
+| `search`  | `results.ts`                 | `side`    | `"left"`      |
 
-## Capture debug Output
-
-1. The workspace sets `ts7LitAnalyzer.logging.level` to `debug`. Open **View → Output** and choose **TypeScript 7 Lit Analyzer**. Keep Info visible. Debug entries carry a `[DEBUG]` prefix. Note the start time, workspace size and case ID.
-2. Open A and B. Look for `server.ready`. If setup fails, save the channel and check for `server.unavailable`, `project.unavailable` or `analysis.failed`. Check SDK selection, dependencies and project membership before judging editor features.
-3. Before reloading or clearing Output, focus the channel text, select all and copy into a new plain text file. Save it outside both workspaces as `case-id-size-trigger.log`. Keep original logs local. Redact paths, user names, source text and private module names from any shared excerpts.
-4. Record the trigger, open and dirty files, caret, keystrokes, expected and actual Problems ranges, menu item, inserted text and navigation target. Note typing pauses separately from delays after release. Repeat slow cases at `normal` because debug instrumentation adds work.
-
-### Read one edit in Output
-
-Keep the lines for the whole session, including the initial open. Project and operation numbers are local to the running extension. A single event can affect several projects. A single analysis can serve several requests.
-
-| Entry            | How to follow it                                                                                                                                                                                                                                            |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `work.document`  | Start with the file, `action`, `version` and `id`. A `disk` event uses version 0. Check `dirty` and `deferred` before expecting immediate results.                                                                                                          |
-| `work.routing`   | The initial owner lookup has its own cost. Match `eventId` when available. `resolved` means that TypeScript returned an association.                                                                                                                        |
-| `work.scheduled` | Match `eventId` to the document ID. Record the `project` and `run` for each affected resident. A deferred event can wait for an open, save or close.                                                                                                        |
-| `work.analysis`  | Match the same `project` and `id` equal to the scheduled `run`. Check `revision`, `outcome` and `generation`. The last cause supplies `action` and `file`. `eventCount` counts all events in the batch. `events` keeps the last eight IDs.                  |
-| `work.feature`   | Find `kind` (`completion`, `hover` or `definition`), file, version and UTF-16 `offset`. Each request gets an ID. The optional `run` connects it to shared work in that project. `results` counts suggestions or definition targets. For hover it is 0 or 1. |
-
-For example, document 17 and document 19 can both schedule run 18 in project 3. If two completions also name run 18, count the analysis **once**. A cancelled request can finish before the shared work ends. A new run can supersede an earlier one. Use the IDs even when two updates touch the same path and position.
-
-- **Waiting and execution.** For analysis, `waitingMs` runs from the first contributing event to execution and includes debounce and queueing. `executionMs` includes waits for the server. For a provider, `responseMs` ends at the reply or cancellation. On an early request `startupMs` is the part of `responseMs` spent waiting for the connection and the first publication. A request cancelled before association can have no project or run. The time before the extension received a request, including editor activation, is outside that interval. `durationMs` can include work that finished later. Provider `executionMs` covers the operation it initiated. The remainder is `waitingMs`. Adding the shared analysis time again would double count overlapping work.
-- **Replies.** A `prepared` response uses names from an admitted generation while analysis is running. A `continuation` hands off the prepared list for the matching prefix. A `query` executes a provider operation. Look at `outcome` for empty, skipped, deferred, cancelled, stale or failed requests. Only an `accepted` analysis advances the accepted project revision. A returned item does not prove that the widget appeared or inserted it.
-- **Work.** `counts` records logical operations. Zero means the operation was measured and did not occur. Treat null or missing evidence as unknown. These numbers do not measure transport bytes, individual disk reads or work internal to TypeScript. `decisions` records up to twelve reasons, in order.
-
-| Question                                           | Useful fields under `counts`                                                                                                                                                                                                                                                            |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Did we reacquire the program?                      | `acquisitions`, `defaultProjects`, `ownerChecks`. Retries contribute to the total.                                                                                                                                                                                                      |
-| Did the project re-read settings?                  | `configLookups` includes evidence from config sources, saved files, SDK confirmation, candidate paths and manifests. Initial and structural runs can require these. An ordinary edit under continuous observation should have zero.                                                     |
-| Did a long list of names cause source reads?       | `membershipLists` and `members` measure listing. `metadataChecks` counts `getSourceFileMetadata`. `metadataByPath` counts separate `getSourceFileMetadataByPath` calls. `sourceLookups` counts source requests and `sourceFiles` counts distinct requested paths, including cache hits. |
-| Did we resolve imports or traverse existing edges? | `resolutionChecks`, `modeChecks`, `referenceResolutions`, `resolutionFallbacks`, `graphModules`, `graphEdges`, `signatureEdges`. A changed shortest import path can affect traversal without another resolution.                                                                        |
-| Did we repeat package searches?                    | `packageProbes` counts filesystem existence checks for package owners and importer scopes in the resolution watch index. With continuous observation, a method edit or a move of a relative import should need none.                                                                    |
-| Did we rebuild component data?                     | `strategyFiles`, `registrationChecks`, `indexFiles`, `classCollections`, `memberOrderChecks`, `enriched`, `dependencyParses`, `artifactChecks`. `physicalChecks` includes resolving watched paths and package overlays.                                                                 |
-| Did we rebuild lookup tables?                      | `publicRecords` counts entries in an ordered result. `lookupRecords` and `templateLookupRecords` count records used to build tag, declaration, file and ambiguity indexes. Both can stay zero when only the ranges of a record move.                                                    |
-| Did we run template rules?                         | `checkedFiles` is the total. The top-level `checked` lists up to eight file checks. `kept` counts consumers retained at publication. `templateParses`, `preparedNames`, `queries` and `cacheHits` describe separate work.                                                               |
-| Did F12 read a declaration map?                    | Check `mapLookups`, `mapReads`, `sourceReads`, `sourceVerification` and `navigationHits` on the request.                                                                                                                                                                                |
-
-For the complete method edit in T1, look for `local-implementation`, a check of Filters, no new resolutions and no dependency parses. For an API change look for `affected-sources` and checks of both consumers. A settled save can report `unchanged`. Investigate repeated `verify-unobserved-inputs` or `verify-uncertain-inputs` on ordinary typing. Include earlier disk, configuration, close and cancellation events when reporting them. A cold open, restart or changed package can legitimately require wider work.
-
-The [performance report](research/2026-12-21-performance-report.md) explains how to reproduce the measurements without the debug instrumentation.
+In Search, the Custom Elements Manifest supplies `badge-label` without its converter. Expect `attribute-conversion-unavailable` in Output separately from the two errors.
 
 ## Short pass
 
@@ -87,6 +44,17 @@ Inspect **Problems** across all files, filtering by source `ts7-lit-analyzer`. W
 - [ ] **S5 · Repair and undo.** Replace `'bad'` with `2`. Only B's error remains. Undo without saving. Both S1 errors return once at their original names. Confirm B's hover and F12 again.
 
 ## Independent cases
+
+Choose a case by the behavior you want to test.
+
+| Cases   | What to check                                                           |
+| ------- | ----------------------------------------------------------------------- |
+| T1–T9   | Edits, suggestions, save and discard, closing tabs and server restart   |
+| T10–T13 | Inheritance, installed packages, declaration maps and separate projects |
+| T14–T16 | Workspace size, imports and a package open through two paths            |
+| T17–T18 | Compiled mixins, attribute values, slots and event documentation        |
+| T19–T20 | Inherited rules and window restore                                      |
+| T21–T22 | Readonly fields and inherited static declarations                       |
 
 Start from the generated files, `onType` and the consumers listed for the case. For Catalog or Search, keep both files open unless the case says otherwise. Wait for the starting results. Back up files outside the workspace before saving edits. After each case revert unsaved changes, restore saved files and settings, close extra tabs and check the starting results. If necessary generate a fresh workspace in a different empty directory.
 
@@ -176,10 +144,14 @@ Use Search and a separate editor for disk writes. Edit only the generated worksp
 
 ### T14 · Compare workspace sizes
 
+Run `pnpm editor:prepare ../lit-editor-small --size 0` to create a second workspace. The standard workspace adds 250 files under `apps/search/src/catalog/`.
+
 - [ ] Run Search alone in each generated root, one window at a time. Verify the SDK in each. Use the same VSIX, settings, tab order and key repeat. Wait for both initial errors, then repeat T1's complete edit, its reversal, sustained deletion and T10's `.si` completion. Repeat the same sequence after warming each project.
 - [ ] **Work check.** Compare equivalent accepted edits at sizes 0 and 250. Record the consumers checked, source and metadata queries, import checks, registration scans and dependency processing. Adding unrelated items should not cause a scan of all those items per neutral edit. Record the reason for any wider work. Compare initial opening separately. Repeat with `normal` logging to assess typing and suggestion responsiveness.
 
 ### T15 · Imports and inferred methods
+
+For the Material case, run `pnpm editor:prepare ../lit-editor-material --size 2000 --material`. This adds Material Web, a generated import tree and the `renderBadge` method.
 
 - [ ] **Search.** Pin Filters and Results. In Filters insert `import './results.js';` above the first line. Then add `import '../optional/0.js';` on its own line. The first file is already a project member. The second brings in a new component. In a template start typing `<x-option-`. Expect `x-option-0`, then remove the partial tag. Add `import './missing.js';` and check for an unresolved import in Output. The popover suggestions should remain available. Remove all three imports. Verify the optional tag is gone, the import gap clears and the original diagnostic ranges return.
 - [ ] **Repeated additions.** Paste complete lines for `../optional/0.js` through `../optional/5.js` with about half a second between pastes. Remove them, then repeat about one second apart. Also try adding the next import while the previous revision is running. Expect one new tag per reachable component. Check the last accepted revision and look for missed keys, a stale list or an increasing backlog. An earlier check can be cancelled or combined with a later one. Use the [scripted comparison](research/2026-12-21-performance-report.md) for precise intervals.
@@ -237,6 +209,47 @@ customElements.define('x-image', DemoImage);
 - [ ] Invoke value completion between the empty quotes. Expect 14 distinct values for `variant`, eight for `shape` and five for `size`. Hover `variant="outline"` and `.variant=`. Both should expand the same 14 literals. F12 should select `variant` in `node_modules/@demo/actions/dist/base/base.d.ts`.
 - [ ] Keep the file open. On `<x-simple-action |>`, expect the shared fields `variant`, `shape`, `size` and `width` along with its own `label`. The direct subclass and the subclass using a mixin both call a static function inherited from another package.
 - [ ] Open `apps/actions/src/maps.ts`. Both `x-mapped-action` and `x-mapped-simple` disable `variant` through their own property maps. Both keep `shape`, `size` and `width`. Expect `caption` only on the first and `label` only on the second. The unrelated `x-unrelated-action` has a lookalike static object that should supply neither attribute. Return to `action.ts` and confirm that both original tags still offer `variant`.
+
+## Capture debug Output
+
+1. The workspace sets `ts7LitAnalyzer.logging.level` to `debug`. Open **View → Output** and choose **TypeScript 7 Lit Analyzer**. Keep Info visible. Debug entries carry a `[DEBUG]` prefix. Note the start time, workspace size and case ID.
+2. Open the files for the case. Look for `server.ready`. If setup fails, save the channel and check for `server.unavailable`, `project.unavailable` or `analysis.failed`. Check SDK selection, dependencies and project membership before judging editor features.
+3. Before reloading or clearing Output, focus the channel text, select all and copy into a new plain text file. Save it outside both workspaces as `case-id-size-trigger.log`. Keep original logs local. Redact paths, user names, source text and private module names from any shared excerpts.
+4. Record the trigger, open and dirty files, caret, keystrokes, expected and actual Problems ranges, menu item, inserted text and navigation target. Note typing pauses separately from delays after release. Repeat slow cases at `normal` because debug instrumentation adds work.
+
+### Read one edit in Output
+
+Keep the lines for the whole session, including the initial open. Project and operation numbers are local to the running extension. A single event can affect several projects. A single analysis can serve several requests.
+
+| Entry            | How to follow it                                                                                                                                                                                                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `work.document`  | Start with the file, `action`, `version` and `id`. A `disk` event uses version 0. Check `dirty` and `deferred` before expecting immediate results.                                                                                                          |
+| `work.routing`   | The initial owner lookup has its own cost. Match `eventId` when available. `resolved` means that TypeScript returned an association.                                                                                                                        |
+| `work.scheduled` | Match `eventId` to the document ID. Record the `project` and `run` for each affected resident. A deferred event can wait for an open, save or close.                                                                                                        |
+| `work.analysis`  | Match the same `project` and `id` equal to the scheduled `run`. Check `revision`, `outcome` and `generation`. The last cause supplies `action` and `file`. `eventCount` counts all events in the batch. `events` keeps the last eight IDs.                  |
+| `work.feature`   | Find `kind` (`completion`, `hover` or `definition`), file, version and UTF-16 `offset`. Each request gets an ID. The optional `run` connects it to shared work in that project. `results` counts suggestions or definition targets. For hover it is 0 or 1. |
+
+For example, document 17 and document 19 can both schedule run 18 in project 3. If two completions also name run 18, count the analysis **once**. A cancelled request can finish before the shared work ends. A new run can supersede an earlier one. Use the IDs even when two updates touch the same path and position.
+
+- **Waiting and execution.** For analysis, `waitingMs` runs from the first contributing event to execution and includes debounce and queueing. `executionMs` includes waits for the server. For a provider, `responseMs` ends at the reply or cancellation. On an early request `startupMs` is the part of `responseMs` spent waiting for the connection and the first publication. A request cancelled before association can have no project or run. The time before the extension received a request, including editor activation, is outside that interval. `durationMs` can include work that finished later. Provider `executionMs` covers the operation it initiated. The remainder is `waitingMs`. Adding the shared analysis time again would double count overlapping work.
+- **Replies.** A `prepared` response uses names from an admitted generation while analysis is running. A `continuation` hands off the prepared list for the matching prefix. A `query` executes a provider operation. Look at `outcome` for empty, skipped, deferred, cancelled, stale or failed requests. Only an `accepted` analysis advances the accepted project revision. A returned item does not prove that the widget appeared or inserted it.
+- **Work.** `counts` records logical operations. Zero means the operation was measured and did not occur. Treat null or missing evidence as unknown. These numbers do not measure transport bytes, individual disk reads or work internal to TypeScript. `decisions` records up to twelve reasons, in order.
+
+| Question                                           | Useful fields under `counts`                                                                                                                                                                                                                                                            |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Did we reacquire the program?                      | `acquisitions`, `defaultProjects`, `ownerChecks`. Retries contribute to the total.                                                                                                                                                                                                      |
+| Did the project re-read settings?                  | `configLookups` includes evidence from config sources, saved files, SDK confirmation, candidate paths and manifests. Initial and structural runs can require these. An ordinary edit under continuous observation should have zero.                                                     |
+| Did a long list of names cause source reads?       | `membershipLists` and `members` measure listing. `metadataChecks` counts `getSourceFileMetadata`. `metadataByPath` counts separate `getSourceFileMetadataByPath` calls. `sourceLookups` counts source requests and `sourceFiles` counts distinct requested paths, including cache hits. |
+| Did we resolve imports or traverse existing edges? | `resolutionChecks`, `modeChecks`, `referenceResolutions`, `resolutionFallbacks`, `graphModules`, `graphEdges`, `signatureEdges`. A changed shortest import path can affect traversal without another resolution.                                                                        |
+| Did we repeat package searches?                    | `packageProbes` counts filesystem existence checks for package owners and importer scopes in the resolution watch index. With continuous observation, a method edit or a move of a relative import should need none.                                                                    |
+| Did we rebuild component data?                     | `strategyFiles`, `registrationChecks`, `indexFiles`, `classCollections`, `memberOrderChecks`, `enriched`, `dependencyParses`, `artifactChecks`. `physicalChecks` includes resolving watched paths and package overlays.                                                                 |
+| Did we rebuild lookup tables?                      | `publicRecords` counts entries in an ordered result. `lookupRecords` and `templateLookupRecords` count records used to build tag, declaration, file and ambiguity indexes. Both can stay zero when only the ranges of a record move.                                                    |
+| Did we run template rules?                         | `checkedFiles` is the total. The top-level `checked` lists up to eight file checks. `kept` counts consumers retained at publication. `templateParses`, `preparedNames`, `queries` and `cacheHits` describe separate work.                                                               |
+| Did F12 read a declaration map?                    | Check `mapLookups`, `mapReads`, `sourceReads`, `sourceVerification` and `navigationHits` on the request.                                                                                                                                                                                |
+
+For the complete method edit in T1, look for `local-implementation`, a check of Filters, no new resolutions and no dependency parses. For an API change look for `affected-sources` and checks of both consumers. A settled save can report `unchanged`. Investigate repeated `verify-unobserved-inputs` or `verify-uncertain-inputs` on ordinary typing. Include earlier disk, configuration, close and cancellation events when reporting them. A cold open, restart or changed package can legitimately require wider work.
+
+The [performance report](research/2026-12-21-performance-report.md) explains how to reproduce the measurements without the debug instrumentation.
 
 ## Interpretation and cleanup
 

@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8) extends the working property providers to the main Lit editing workflow. Today markup has no bundled syntax highlighting, navigation selects whole declarations, and alternating between open consumers can repeat checks.
+[Issue #8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8) extends the working property providers to the main Lit editing workflow. Today markup has no bundled syntax highlighting, navigation selects whole declarations, and alternating between open consumers can repeat checks.
 
 ## What Changes
 
@@ -10,7 +10,7 @@
 - Expose context-sensitive tag, property, attribute, boolean, event, literal and slot completion. Share target resolution with hover and definition. Preserve known components without a local import and the existing diagnostic policy.
 - Show binding syntax, checker types, bounded alias details and safe documentation, including built-in HTML data. Navigate to exact class and member identifiers while preserving full declaration ranges.
 - Navigate from HTML bindings, tag names and slot values to source-backed JSDoc when the corresponding code declaration is absent. Support event dispatch locations and multiple targets. CSS navigation remains in #9.
-- Use [#49](https://github.com/shining-mind/ts7-lit-analyzer/issues/49) batches for scheduled and interactive refreshes. Retain bounded current results for alternating queries and preserve [#71](https://github.com/shining-mind/ts7-lit-analyzer/issues/71) freshness across projects.
+- Use [#49](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/49) batches for scheduled and interactive refreshes. Retain bounded current results for alternating queries and preserve [#71](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/71) freshness across projects.
 - Keep verified Problems visible in VS Code when one diagnostic cannot be displayed. Resolve captured documents by URI, recover from model drift and reserve coverage transitions for complete publications. Keep CLI validation strict.
 
 ## Capabilities

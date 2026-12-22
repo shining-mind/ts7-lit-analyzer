@@ -1,6 +1,6 @@
 ## Why
 
-[Issue #89](https://github.com/shining-mind/ts7-lit-analyzer/issues/89) reduced indexing while typing. The editor still verifies every import and source, then scans the framework metadata of the whole project to enrich the component containing the edit. The cost grows with dependencies that have already been analyzed.
+[Issue #89](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/89) reduced indexing while typing. The editor still verifies every import and source, then scans the framework metadata of the whole project to enrich the component containing the edit. The cost grows with dependencies that have already been analyzed.
 
 ## What Changes
 

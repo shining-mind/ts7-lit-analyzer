@@ -2,7 +2,7 @@
 
 Date: 2026-12-20
 Base: `86ad3fb` plus the reviewed working-tree artifacts
-Issue: [#72](https://github.com/shining-mind/ts7-lit-analyzer/issues/72)
+Issue: [#72](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/72)
 Stage: specification and implementation review
 
 ## Overall verdict

@@ -1,6 +1,6 @@
 # Recovering Lit metadata from declaration-backed dependencies
 
-**2026-12-17 · [#81](https://github.com/shining-mind/ts7-lit-analyzer/issues/81) · [#6](https://github.com/shining-mind/ts7-lit-analyzer/issues/6) · [#62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62)**
+**2026-12-17 · [#81](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/81) · [#6](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/6) · [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62)**
 
 ## Question and result
 
@@ -58,7 +58,7 @@ These counts exclude other helper formats and indirect imports. A name match can
 
 ## Consumer experiment in the Extension Development Host
 
-At [`0e54f73`](https://github.com/shining-mind/ts7-lit-analyzer/commit/0e54f73ecdef228c97e62aa49339a7d7a567efb5), the [host probe](./2026-12-17-declaration-metadata-recovery-probes/host.mjs) builds an ESM library with TS7 and Lit 3.3.2, links it under `node_modules` and opens only the consuming `view.ts`. Separate `types` and `default` exports point at the declaration and implementation. An unregistered base declares `variant: 'compact' | 'wide'` with the attribute alias `appearance` and String conversion. The emitted JS contains the decorator configuration. The emitted base declaration contains no alias. There is no manifest.
+At [`0e54f73`](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/commit/0e54f73ecdef228c97e62aa49339a7d7a567efb5), the [host probe](./2026-12-17-declaration-metadata-recovery-probes/host.mjs) builds an ESM library with TS7 and Lit 3.3.2, links it under `node_modules` and opens only the consuming `view.ts`. Separate `types` and `default` exports point at the declaration and implementation. An unregistered base declares `variant: 'compact' | 'wide'` with the attribute alias `appearance` and String conversion. The emitted JS contains the decorator configuration. The emitted base declaration contains no alias. There is no manifest.
 
 The [driver](./2026-12-17-declaration-metadata-recovery-probes/host-driver.mjs) inspects the active server inputs and registry after publication, then invokes VS Code hover, completion and definition providers. A second element with an unfinished `app` prefix avoids filtering out an already assigned attribute.
 
@@ -125,13 +125,13 @@ observes the TS7 client and actual Program creation and disposal.
 
 ## Verification scope
 
-[#81](https://github.com/shining-mind/ts7-lit-analyzer/issues/81) owns the evidence policy and feature decisions. [#6](https://github.com/shining-mind/ts7-lit-analyzer/issues/6) owns the optional manifest reader. [#62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62) owns consumer integration, supplementary JS and navigation.
+[#81](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/81) owns the evidence policy and feature decisions. [#6](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/6) owns the optional manifest reader. [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62) owns consumer integration, supplementary JS and navigation.
 
 The [implementation scenarios](../../tests/declaration-metadata.test.mjs) cover discovery, registry, template analysis and CLI diagnostics. Verify direct inheritance, constructor intersections, shadowing, partial and stale CEM, conditional exports, symlinks, missing files and cancellation. Decide how to verify CEM freshness economically and which additional emit formats can be supported. Compare cold and warm runs with shared dependencies, recording supplementary reads and project counts. Repeat the CLI and host experiment after recovery, including missing and stale files. These baseline checks do not prove post-recovery parity.
 
 ## Reproduce
 
-The probe gave identical results with the core and discovery sources at [`31619f2`](https://github.com/shining-mind/ts7-lit-analyzer/commit/31619f2d1876a0c6458016a7975cd68123c99fe8) and the working copy with pending #8 changes. Run from the repository root with Node 26.12.1 and pnpm 12.14.0. TS7 7.1.0-beta emits the sample and powers the registry. The pinned legacy fixture supplies TypeScript 5.2.2 solely for package syntax traversal. The probe strips unsupported CSS import attributes before parsing and checks for parse errors.
+The probe gave identical results with the core and discovery sources at [`31619f2`](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/commit/31619f2d1876a0c6458016a7975cd68123c99fe8) and the working copy with pending #8 changes. Run from the repository root with Node 26.12.1 and pnpm 12.14.0. TS7 7.1.0-beta emits the sample and powers the registry. The pinned legacy fixture supplies TypeScript 5.2.2 solely for package syntax traversal. The probe strips unsupported CSS import attributes before parsing and checks for parse errors.
 
 ```sh
 pnpm install --frozen-lockfile

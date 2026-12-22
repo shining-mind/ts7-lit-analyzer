@@ -2,7 +2,7 @@
 
 ## Context
 
-The [proposal](proposal.md) covers the navigation portion of [#62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62). The existing HTML definition result already selects the declaring base or documentation owner and supplies UTF-16 spans. The provider reads that file through the current project lease. The [metadata study](../../../docs/research/2026-12-17-declaration-metadata-recovery.md) shows that a decorator-only edit can leave declaration bytes unchanged. The existing built fixture emits declarations without enabling declaration maps.
+The [proposal](proposal.md) covers the navigation portion of [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62). The existing HTML definition result already selects the declaring base or documentation owner and supplies UTF-16 spans. The provider reads that file through the current project lease. The [metadata study](../../../docs/research/2026-12-17-declaration-metadata-recovery.md) shows that a decorator-only edit can leave declaration bytes unchanged. The existing built fixture emits declarations without enabling declaration maps.
 
 ## Goals / Non-Goals
 

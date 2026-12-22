@@ -37,8 +37,8 @@
 
 - [x] 6.3 Prevent repeated transfers of the same large declaration source during cold batch enrichment. Verify one enrichment, bounded parallelism, consistent final results and a functional regression that counts source requests.
 
-The refreshed baseline is `6ea6f35ee52ab1d86a7ded07e95b41011f0b7d58` including [#70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70). Compare both paths using the same resident lifecycle on this base in 5.2. The original independent-open measurements predate that change.
+The refreshed baseline is `6ea6f35ee52ab1d86a7ded07e95b41011f0b7d58` including [#70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70). Compare both paths using the same resident lifecycle on this base in 5.2. The original independent-open measurements predate that change.
 
 ## Workflow follow-up
 
-- Coordinate production use in scheduled and provider-triggered editor checks under [#8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8) after [#70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70). Keep project refresh, version checks and accepted publication in the host.
+- Coordinate production use in scheduled and provider-triggered editor checks under [#8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8) after [#70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70). Keep project refresh, version checks and accepted publication in the host.

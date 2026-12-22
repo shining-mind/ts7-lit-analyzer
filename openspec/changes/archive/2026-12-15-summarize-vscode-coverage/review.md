@@ -4,7 +4,7 @@ Status: accepted.
 
 Base: `7180c5d51e1a3e6becf67b956c1273a4cda5018a`
 
-Issue: [#61](https://github.com/shining-mind/ts7-lit-analyzer/issues/61)
+Issue: [#61](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/61)
 
 ## Findings
 

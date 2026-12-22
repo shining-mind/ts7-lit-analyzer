@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #7](https://github.com/shining-mind/ts7-lit-analyzer/issues/7) needs a standalone CLI that teams can adopt in local checks and CI. The existing command selects a project, runs one batch and renders three formats, but callers cannot configure the core, enforce warning or coverage limits, or migrate existing analyzer settings.
+[Issue #7](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/7) needs a standalone CLI that teams can adopt in local checks and CI. The existing command selects a project, runs one batch and renders three formats, but callers cannot configure the core, enforce warning or coverage limits, or migrate existing analyzer settings.
 
 ## What Changes
 

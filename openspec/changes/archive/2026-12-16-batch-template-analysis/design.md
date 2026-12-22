@@ -2,7 +2,7 @@
 
 ## Context
 
-[Issue #49](https://github.com/shining-mind/ts7-lit-analyzer/issues/49) covers one project at a time. The CLI already calls `collectScope` for the selection. Each subsequent `analyzeFile` can enrich a different component and publish its own generation. In VS Code, `analyzeScope` rechecks earlier files whose generation no longer matches. Concurrent single-file calls would still compete for publication.
+[Issue #49](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/49) covers one project at a time. The CLI already calls `collectScope` for the selection. Each subsequent `analyzeFile` can enrich a different component and publish its own generation. In VS Code, `analyzeScope` rechecks earlier files whose generation no longer matches. Concurrent single-file calls would still compete for publication.
 
 ## Goals / Non-Goals
 

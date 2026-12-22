@@ -2,7 +2,7 @@
 
 Compiler-emitted declaration maps can mark only the start and end of an entire JSDoc comment. Requiring a dedicated segment for an event inside that block leaves F12 in the declaration even when the exact original block is available.
 
-[Issue #62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62)
+[Issue #62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62)
 
 ## What Changes
 

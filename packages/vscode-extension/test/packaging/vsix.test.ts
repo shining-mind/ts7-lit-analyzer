@@ -103,6 +103,24 @@ async function verifyRuntime(root: string) {
 
   assert.equal(pkg.main, './dist/index.js');
   assert.equal(pkg.icon, 'icon.png');
+  const imageBase =
+    'https://raw.githubusercontent.com/ts7-lit-analyzer/ts7-lit-analyzer/main/packages/vscode-extension/';
+  const guide = await readFile(join(extensionRoot, 'MARKETPLACE.md'), 'utf8');
+  const readme = await readFile(join(root, 'readme.md'), 'utf8');
+  assert.ok(
+    readme.includes(`src="${imageBase}media/live-bindings.gif"`),
+    'Missing live bindings demo'
+  );
+  assert.doesNotMatch(
+    readme,
+    /icon\.png/,
+    'Duplicate extension icon in README'
+  );
+  assert.equal(
+    readme.replaceAll(imageBase, ''),
+    guide,
+    'Packaged README differs from the Marketplace description'
+  );
   assert.deepEqual(
     await readFile(join(root, pkg.icon)),
     await readFile(join(extensionRoot, pkg.icon)),

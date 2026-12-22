@@ -1,6 +1,6 @@
 # Tasks
 
-[Issue #62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62) builds on the [completed recovery change](../archive/2026-12-17-recover-declaration-metadata/tasks.md). Only the orchestrator runs performance measurements, serially without other builds or tests.
+[Issue #62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62) builds on the [completed recovery change](../archive/2026-12-17-recover-declaration-metadata/tasks.md). Only the orchestrator runs performance measurements, serially without other builds or tests.
 
 ## 1. Establish the baseline
 

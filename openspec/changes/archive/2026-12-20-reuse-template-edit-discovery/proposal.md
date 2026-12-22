@@ -2,7 +2,7 @@
 
 Typing a tag or event inside a render method can repeat a project registration scan and JS metadata recovery on every character. An unchanged global tag map currently defeats local invalidation.
 
-[Issue #89](https://github.com/shining-mind/ts7-lit-analyzer/issues/89)
+[Issue #89](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/89)
 
 ## What Changes
 

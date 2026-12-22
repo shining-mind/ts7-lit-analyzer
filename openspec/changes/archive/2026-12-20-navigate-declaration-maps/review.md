@@ -3,7 +3,7 @@
 Date: 2026-12-20
 Specification base: `86ad3fb`
 Implementation base: `0a857f6` plus the reviewed working-tree artifacts
-Issue: [#62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62)
+Issue: [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62)
 Stage: specification and implementation review
 
 ## Overall verdict

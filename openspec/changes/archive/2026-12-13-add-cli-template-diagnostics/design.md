@@ -2,7 +2,7 @@
 
 ## Context
 
-See [proposal.md](proposal.md) for [#24](https://github.com/shining-mind/ts7-lit-analyzer/issues/24). The version-only bin has two callers that assume no arguments print the version. The CLI module exports nothing. Its only workspace dependency is the analyzer core.
+See [proposal.md](proposal.md) for [#24](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/24). The version-only bin has two callers that assume no arguments print the version. The CLI module exports nothing. Its only workspace dependency is the analyzer core.
 
 The pinned `lit-analyzer@2.0.3` and [upstream CLI](https://github.com/runem/lit-analyzer/tree/a518bf7c84ac338a7e8ab3db9dad006c06144426/packages/lit-analyzer/src/lib/cli) provide the comparison. From `tests/fixtures/legacy`, run `node_modules/.bin/lit-analyzer src/incompatible-type-binding.ts --format list --noColor` and repeat with `code` and `markdown`. The invalid property produces one error with or without `--strict`. The same source in the configured TS7 consumer gives one error over `[182, 187)` and no issues.
 

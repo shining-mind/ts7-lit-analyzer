@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70) tracks a gap between lazy discovery and the Native Preview integration. Opening a second consumer or changing one template currently releases the editor's registry and rebuilds discovery for the entire open scope, including components whose inputs are unchanged.
+[Issue #70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70) tracks a gap between lazy discovery and the Native Preview integration. Opening a second consumer or changing one template currently releases the editor's registry and rebuilds discovery for the entire open scope, including components whose inputs are unchanged.
 
 ## What Changes
 

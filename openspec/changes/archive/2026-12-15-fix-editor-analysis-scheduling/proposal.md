@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #69](https://github.com/shining-mind/ts7-lit-analyzer/issues/69) reproduces a missed maximum wait when another edit arrives after the deadline but before the analysis queue becomes available. Changing a timer setting also clears valid editor results and reopens projects even when no source changed.
+[Issue #69](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/69) reproduces a missed maximum wait when another edit arrives after the deadline but before the analysis queue becomes available. Changing a timer setting also clears valid editor results and reopens projects even when no source changed.
 
 ## What Changes
 
@@ -23,4 +23,4 @@ None.
 
 ## Impact
 
-The VS Code scheduler, coordinator, project lifecycle tests and settings documentation are affected. Keep the existing shared queue, configuration defaults, publication checks and provider APIs. Cross-project concurrency belongs to [#73](https://github.com/shining-mind/ts7-lit-analyzer/issues/73). Discovery reuse and multi-file template analysis remain independent.
+The VS Code scheduler, coordinator, project lifecycle tests and settings documentation are affected. Keep the existing shared queue, configuration defaults, publication checks and provider APIs. Cross-project concurrency belongs to [#73](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/73). Discovery reuse and multi-file template analysis remain independent.
