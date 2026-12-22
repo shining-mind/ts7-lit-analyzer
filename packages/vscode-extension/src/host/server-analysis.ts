@@ -9,7 +9,9 @@ import {
 } from './project-inputs.js';
 import {transportFailed} from './transport.js';
 import {readFile} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
+import {isAbsolute, relative, sep} from 'node:path';
 import type {
   RegistryView,
   TemplateAnalysisResult,
@@ -20,12 +22,13 @@ import {
   type ServerConnection,
   type ServerProject,
   type ServerProjectInputs,
+  type StartupMarkupQuery,
 } from '@ts7-lit-analyzer/analyzer-core/server';
 import {reportCoverage} from './coverage.js';
 import type {EditorWork} from './work.js';
 import {observeEdit, publishedEvidence, transition} from './editor-changes.js';
 import {isSupported, type TrackedDocument} from './documents.js';
-import {workspace} from 'vscode';
+import {Uri, workspace} from 'vscode';
 import type {CoordinatorLogger} from './logging.js';
 import type {ProjectRuntime} from './project-runtime.js';
 import type {AnalysisRun, RunAcceptance} from './run-acceptance.js';
@@ -70,6 +73,35 @@ function consumers(run: AnalysisRun): TrackedDocument[] {
   return [...run.versions.values()].filter((doc) =>
     run.runtime.openFiles.has(doc.uri)
   );
+}
+
+function manifestConsumers(documents: readonly TrackedDocument[]) {
+  const files = new Map<string, string>();
+  if (!workspace.isTrusted) return files;
+  const local = (root: string, file: string) => {
+    const path = relative(root, file);
+    return (
+      path &&
+      !isAbsolute(path) &&
+      !path.split(sep).some((part) => part === '..' || part === 'node_modules')
+    );
+  };
+  for (const document of documents) {
+    const uri = Uri.parse(document.uri);
+    if (uri.scheme !== 'file') continue;
+    const workspaceFolder = workspace.getWorkspaceFolder(uri);
+    if (
+      !workspaceFolder ||
+      /\.d\.[cm]?ts$/i.test(document.fileName) ||
+      !local(workspaceFolder.uri.fsPath, document.fileName) ||
+      !existsSync(document.fileName)
+    )
+      continue;
+    const root = physicalPath(workspaceFolder.uri.fsPath);
+    if (local(root, physicalPath(document.fileName)))
+      files.set(document.fileName, root);
+  }
+  return files;
 }
 
 function contributors(run: AnalysisRun): TrackedDocument[] {
@@ -174,6 +206,7 @@ async function diskText(file: string, signal: AbortSignal) {
 
 export class ServerAnalysis {
   reconsider?: (runtime: ProjectRuntime) => void;
+  startupReady?: (runtime: ProjectRuntime) => void;
   refreshDocument?: (uri: string) => void;
   watches: ProjectWatches | undefined;
   private readonly host: ServerHost;
@@ -414,11 +447,14 @@ export class ServerAnalysis {
     }
 
     const resident = runtime.serverProject;
+    const startupFiles = manifestConsumers(documents);
     const edit = runtime.pendingEdit;
     const priorInputs = edit && resident?.inputs();
     if (edit) edit.submitted = versions;
     const restored = new Map<string, string | undefined>();
     let pendingWatches: InputSubscription | undefined;
+    let observingStartup = true;
+    let startupMarkup: StartupMarkupQuery | undefined;
     // Install each candidate's path index before any membership query,
     // including the query that checks concurrent changes in other tabs.
     const watch = (inputs: ServerProjectInputs) => {
@@ -457,6 +493,54 @@ export class ServerAnalysis {
       }),
       ...(runtime.structuralChange && {verifyRoots: runtime.restoreFiles}),
       ensureProgram: false,
+      ...(startupFiles.size && {
+        preloadManifests: {
+          files: startupFiles,
+          observe: (inputs: ServerProjectInputs) => {
+            if (!observingStartup && runtime.acceptedRun !== run) return false;
+            const current = runtime.serverProject?.inputs();
+            const observed = current
+              ? {
+                  ...inputs,
+                  ...(current.lookupDirectories && {
+                    lookupDirectories: current.lookupDirectories,
+                  }),
+                  metadataFiles: [
+                    ...new Set([
+                      ...(current.metadataFiles ?? []),
+                      ...(inputs.metadataFiles ?? []),
+                    ]),
+                  ],
+                  resolutionFiles: [
+                    ...new Set([
+                      ...(current.resolutionFiles ?? []),
+                      ...(inputs.resolutionFiles ?? []),
+                    ]),
+                  ],
+                }
+              : inputs;
+            if (!this.admitInputs(run, observed)) return false;
+            watch(observed);
+            if (!observingStartup) transfer();
+            return this.current(run);
+          },
+          ready: (query: StartupMarkupQuery) => {
+            if (
+              resident ||
+              runtime.reactivating ||
+              runtime.view ||
+              !this.current(run)
+            )
+              return;
+            startupMarkup = (file, offset, kind, signal) =>
+              runtime.startupMarkup === startupMarkup && this.current(run)
+                ? query(file, offset, kind, signal)
+                : Promise.resolve(undefined);
+            runtime.startupMarkup = startupMarkup;
+            this.startupReady?.(runtime);
+          },
+        },
+      }),
       inspectInputs: async (inputs: ServerProjectInputs) => {
         signal.throwIfAborted();
         if (inputs.sources !== priorInputs?.sources) watch(inputs);
@@ -626,6 +710,7 @@ export class ServerAnalysis {
                 pendingNames,
                 checked === documents ? undefined : files
               );
+        observingStartup = false;
         if (view !== initial) checked = documents;
         if (
           !this.current(run) ||
@@ -705,6 +790,9 @@ export class ServerAnalysis {
       }
       throw error;
     } finally {
+      observingStartup = false;
+      if (runtime.startupMarkup === startupMarkup)
+        runtime.startupMarkup = undefined;
       pendingWatches?.dispose();
       if (runtime.revision === run.revision) runtime.pendingEdit = undefined;
     }

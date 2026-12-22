@@ -7,17 +7,51 @@ import {
   suppliedSourceNames,
   countWork,
   type ProjectContext,
+  type SuppliedProgram,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {openRegistry} from '../session.js';
 import {TemplateAnalysisSessionImpl} from '../template/analysis.js';
 import {projectProfile, type ProfileVerification} from './profile.js';
 import {RulePolicy} from '../template/rule-engine/policy.js';
 import {builtins} from '../template/rules/builtins.js';
-import type {ServerProject, ServerProjectInputs} from './types.js';
+import type {
+  ServerProject,
+  ServerProjectInputs,
+  ServerProjectOptions,
+} from './types.js';
+import {StartupDocumentation} from './startup-documentation.js';
 
 // The committed context selects the project synchronously, including while its
 // predecessor is retiring. Never key evidence by a reusable native project ID.
 const inputs = new WeakMap<Project, ServerProjectInputs>();
+type ManifestPreload = NonNullable<ServerProjectOptions['preloadManifests']>;
+
+/** Attach candidates to the existing registry lifetime without changing its
+ * semantic generation. Only a committed program can supply verified prose. */
+export const prepareManifestRefresh = new WeakMap<
+  ServerProject,
+  (
+    acquired: SuppliedProgram,
+    preload: ManifestPreload | undefined,
+    predecessor: SuppliedProgram | undefined,
+    reuseRoutes: boolean
+  ) => void
+>();
+
+function mergePaths(
+  base: readonly string[] | undefined,
+  extra: readonly string[] | undefined,
+  previous: readonly string[] | undefined
+) {
+  if (!extra?.length) return base;
+  const paths = [...new Set([...(base ?? []), ...extra])];
+  if (
+    previous?.length === paths.length &&
+    paths.every((path, i) => path === previous[i])
+  )
+    return previous;
+  return paths;
+}
 
 /** Only exclude an outside source if ordinary config selection and
  * module lookup are both bounded. Existing roots alone cannot rule out
@@ -139,22 +173,75 @@ export async function prepareProject(
   project: Project,
   scope: readonly string[],
   collectTiming: boolean,
-  onRelease: (project: ServerProject) => void
+  onRelease: (project: ServerProject) => void,
+  preload?: ServerProjectOptions['preloadManifests']
 ): Promise<ServerProject> {
   const options = project.configFileName
     ? ({mode: 'consumer', configFileName: project.configFileName} as const)
     : ({mode: 'standalone', rootFiles: scope} as const);
-  const registry = await openRegistry(
-    {
-      ...options,
-      collectTiming,
-      currentDirectory: project.currentDirectory,
-      eagerness: 'lazy',
-    },
-    context
-  );
-
+  const acquired = context.supplied;
+  const documentation = new WeakMap<Project, StartupDocumentation>();
+  const pending = new Set<StartupDocumentation>();
+  function prepareDocumentation(
+    candidate: SuppliedProgram,
+    source: ManifestPreload,
+    initial: boolean,
+    predecessor?: SuppliedProgram,
+    reuseRoutes?: boolean
+  ) {
+    const previous = predecessor && documentation.get(predecessor.project);
+    const base = inputs.get(candidate.project);
+    const files = new Map(
+      candidate.scope.flatMap((file) => {
+        const workspace = source.files.get(file);
+        return workspace ? [[file, workspace] as const] : [];
+      })
+    );
+    if (!base || !files.size) return;
+    const startup = new StartupDocumentation({
+      acquired: candidate,
+      files,
+      ...(previous && {previous}),
+      ...(reuseRoutes && {reuseRoutes}),
+      active: () => {
+        const lease = context.supplied;
+        return (
+          lease?.snapshot === candidate.snapshot &&
+          lease.project === candidate.project
+        );
+      },
+      beforeDiscovery: () => initial && !context.committedResult,
+      announce: (observed) => source.observe({...base, ...observed}),
+    });
+    documentation.set(candidate.project, startup);
+    pending.add(startup);
+    return startup;
+  }
+  const first =
+    preload && acquired && prepareDocumentation(acquired, preload, true);
+  let registry;
+  try {
+    if (first) preload.ready(first.query.bind(first));
+    registry = await openRegistry(
+      {
+        ...options,
+        collectTiming,
+        currentDirectory: project.currentDirectory,
+        eagerness: 'lazy',
+      },
+      context,
+      async () => {
+        await Promise.all([...pending].map((item) => item.dispose()));
+      }
+    );
+  } catch (error) {
+    await first?.dispose();
+    throw error;
+  }
   let last: ServerProjectInputs | undefined;
+  let lastStartup: ReturnType<StartupDocumentation['watched']>;
+  let lastMetadata: readonly string[] | undefined;
+  let lastResolutions: readonly string[] | undefined;
   let lastProject: Project | undefined;
   let lastSelection: ServerProjectInputs | undefined;
   let localRoots = false;
@@ -174,7 +261,11 @@ export async function prepareProject(
       registry,
       {},
       builtins,
-      selectPolicy
+      selectPolicy,
+      (file) => {
+        const active = context.supplied?.project;
+        return active && documentation.get(active)?.forFile(active, file);
+      }
     ),
     current: () => registry.current(),
     inputs() {
@@ -193,20 +284,35 @@ export async function prepareProject(
       } = context.committedResult ?? {};
       const lookupDirectories = localRoots ? directories : undefined;
       const resolutionFiles = files?.length ? files : undefined;
+      const observed = documentation.get(current)?.watched(current);
       if (
         current === lastProject &&
         last &&
-        last.metadataFiles === metadataFiles &&
+        lastMetadata === metadataFiles &&
         last.lookupDirectories === lookupDirectories &&
-        last.resolutionFiles === resolutionFiles
+        lastResolutions === resolutionFiles &&
+        lastStartup === observed
       )
         return last;
       const {observedTransition} = context;
       lastProject = current;
+      lastStartup = observed;
+      lastMetadata = metadataFiles;
+      lastResolutions = resolutionFiles;
+      const observedMetadata = mergePaths(
+        metadataFiles,
+        observed?.metadataFiles,
+        last?.metadataFiles
+      );
+      const observedResolutions = mergePaths(
+        resolutionFiles,
+        observed?.resolutionFiles,
+        last?.resolutionFiles
+      );
       last = {
         ...base,
-        ...(metadataFiles && {metadataFiles}),
-        ...(resolutionFiles && {resolutionFiles}),
+        ...(observedMetadata && {metadataFiles: observedMetadata}),
+        ...(observedResolutions && {resolutionFiles: observedResolutions}),
         ...(lookupDirectories && {lookupDirectories}),
         ...(observedTransition && {observedTransition}),
       };
@@ -249,7 +355,30 @@ export async function prepareProject(
         return source?.text;
       });
     },
-    dispose: () => registry.dispose().finally(() => onRelease(session)),
+    dispose() {
+      prepareManifestRefresh.delete(session);
+      return registry.dispose().finally(() => onRelease(session));
+    },
   };
+  prepareManifestRefresh.set(
+    session,
+    (candidate, source, predecessor, reuseRoutes) => {
+      const previous = predecessor && documentation.get(predecessor.project);
+      const startup =
+        source &&
+        !(reuseRoutes && (!previous || previous.hasNoManifest())) &&
+        prepareDocumentation(
+          candidate,
+          source,
+          false,
+          predecessor,
+          reuseRoutes
+        );
+      if (!previous) return;
+      void (startup ? startup.settled() : Promise.resolve())
+        .then(() => previous.dispose())
+        .then(() => pending.delete(previous));
+    }
+  );
   return session;
 }

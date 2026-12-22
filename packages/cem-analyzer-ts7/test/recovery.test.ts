@@ -8,9 +8,11 @@ import {
   symlink,
   realpath,
   rename,
+  truncate,
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {Artifacts} from '../dist/recovery/artifacts.js';
+import {Artifacts, ManifestReadBudget} from '../dist/recovery/artifacts.js';
+import {readManifest} from '../dist/recovery/manifest.js';
 import {withAnalyzerWork, type AnalyzerWork} from '../dist/embedded.js';
 import {test} from 'node:test';
 import {API, ModuleKind, Snapshot} from 'typescript/async';
@@ -97,6 +99,120 @@ test('isolated recovery uses only supplied strategies and releases both successf
   } finally {
     await api.close();
   }
+});
+
+test('manifest bytes do not affect supplemental reads or bypass their limits', async (t) => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'artifact-manifest-'))
+  );
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const manifestPath = join(root, 'design-metadata.json');
+  const body = JSON.stringify({schemaVersion: '1.0.0', modules: []});
+  const size = 8 * 1024 * 1024;
+  const manifest = body + ' '.repeat(size);
+  const pkg = {name: 'components', customElements: './design-metadata.json'};
+  const js = join(root, 'component.js');
+  const largeJs = join(root, 'large.js');
+  await Promise.all([
+    writeFile(manifestPath, manifest),
+    writeFile(js, 'export {};'),
+    writeFile(largeJs, ' '.repeat(size)),
+  ]);
+
+  const store = new Artifacts({}, new Map());
+  assert.equal(store.read(root, manifestPath).status, 'blocked');
+  assert.equal(readManifest(store, root, pkg)?.file, manifestPath);
+  assert.equal(store.read(root, manifestPath).status, 'blocked');
+  assert.equal(store.read(root, js).status, 'read');
+  assert.equal(store.read(root, largeJs).status, 'blocked');
+  assert.equal(store.current(), true);
+  assert.ok(store.files().includes(manifestPath));
+
+  await writeFile(manifestPath, manifest + ' ');
+  assert.equal(store.current(), false);
+  const denied = new Artifacts({allowRead: () => false}, new Map());
+  assert.equal(readManifest(denied, root, pkg), undefined);
+});
+
+test('manifest file and shared preload budgets are enforced before parsing', async (t) => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'manifest-budget-'))
+  );
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const file = join(root, 'large.json');
+  const exceeded = join(root, 'oversize.json');
+  const supplement = join(root, 'component.js');
+  const body = JSON.stringify({schemaVersion: '1.0.0', modules: []});
+  const perFile = 32 * 1024 * 1024;
+  await Promise.all([
+    writeFile(file, body.padEnd(perFile - 1)),
+    writeFile(exceeded, body),
+    writeFile(supplement, 'export {};'),
+  ]);
+  await truncate(exceeded, perFile + 1);
+  const budget = new ManifestReadBudget();
+  const paths = {customElements: './large.json'};
+  const parseCounts = {reads: 0, parses: 0};
+  const options = {
+    observe: (event: keyof typeof parseCounts) => parseCounts[event]++,
+  };
+  const synchronous = new Artifacts(options, new Map(), budget);
+  assert.ok(readManifest(synchronous, root, paths));
+  assert.equal(
+    readManifest(synchronous, root, {customElements: './oversize.json'}),
+    undefined
+  );
+  synchronous.releaseText();
+
+  for (let i = 0; i < 3; i++) {
+    const startup = new Artifacts(options, new Map(), budget);
+    assert.equal(
+      (await startup.readStartupManifest(root, file)).status,
+      'read'
+    );
+    assert.equal(
+      (await startup.readStartupManifest(root, exceeded)).status,
+      'blocked'
+    );
+    startup.releaseText();
+  }
+  const exhausted = new Artifacts(options, new Map(), budget);
+  assert.equal(
+    (await exhausted.readStartupManifest(root, file)).status,
+    'blocked'
+  );
+  assert.equal(exhausted.readManifest(root, file).status, 'blocked');
+  assert.equal(exhausted.read(root, supplement).status, 'read');
+  assert.deepEqual(parseCounts, {reads: 5, parses: 1});
+});
+
+test('startup checks the saved revision even with an unchanged matching overlay', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'manifest-saved-')));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const file = join(root, 'custom-elements.json');
+  const matching = '{"name":"same"}';
+  const replacement = '{"name":"next"}';
+  const overlay = new Map([[file, matching]]);
+  await writeFile(file, matching);
+  const read = new Artifacts({}, overlay);
+  assert.equal((await read.readStartupManifest(root, file)).status, 'read');
+  assert.equal(read.current(overlay), true);
+
+  await writeFile(file, replacement);
+  assert.equal(read.current(overlay), false);
+  const mismatched = new Artifacts({}, overlay);
+  assert.equal(
+    (await mismatched.readStartupManifest(root, file)).status,
+    'blocked'
+  );
+  assert.equal(mismatched.current(overlay), true);
+
+  await writeFile(file, matching);
+  assert.equal(mismatched.current(overlay), false);
+  const restored = new Artifacts({}, overlay);
+  assert.equal((await restored.readStartupManifest(root, file)).status, 'read');
+  assert.equal(restored.current(overlay), true);
+  assert.equal(restored.current(new Map([[file, replacement]])), false);
 });
 
 test('installed metadata follows a directory alias without accepting conflicting overlays or a package escape', async (t) => {

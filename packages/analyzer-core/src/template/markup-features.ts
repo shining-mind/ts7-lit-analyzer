@@ -1,11 +1,20 @@
 import {bindingOrder} from './binding-order.js';
 import {SymbolFlags, TypeFlags, type Type} from 'typescript/async';
 import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import type {
+  DocumentedName,
+  ManifestClassDocumentation,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {SourceRange} from '../contracts.js';
-import {findEvent, findMember, resolveAttribute} from '../registry.js';
+import {
+  componentEntry,
+  findEvent,
+  findMember,
+  resolveAttribute,
+} from '../registry.js';
 import {settleAll} from './binding-context.js';
 import {valueInserter} from './edit-projection.js';
-import type {MarkupPosition} from './markup-position.js';
+import type {MarkupLocation, MarkupPosition} from './markup-position.js';
 import type {SemanticInput} from './semantics/context.js';
 import {Targets, type AttributeTarget} from './semantics/targets.js';
 import {acceptsBoolean} from './lit-binding.js';
@@ -28,6 +37,92 @@ export interface MarkupHover {
   typeText?: string;
   detail?: string;
   documentation?: string;
+}
+
+function manifestNames(
+  position: MarkupLocation,
+  documentation: readonly ManifestClassDocumentation[]
+):
+  | {
+      kind: 'tag' | 'property' | 'event' | 'attribute';
+      names: readonly DocumentedName[];
+    }
+  | undefined {
+  if (position.kind === 'value') return;
+  if (position.kind === 'tag') {
+    const tags = new Set(documentation.flatMap((item) => item.tags));
+    const names: DocumentedName[] = [];
+    for (const tag of tags) {
+      const entry = componentEntry(undefined, documentation, tag);
+      if (entry?.source === 'manifest')
+        names.push({
+          name: tag,
+          ...(entry.documentation.description && {
+            description: entry.documentation.description,
+          }),
+        });
+    }
+    return {kind: 'tag', names};
+  }
+  const entry = componentEntry(undefined, documentation, position.tagName);
+  if (entry?.source !== 'manifest') return;
+  if (position.modifier === '.')
+    return {kind: 'property', names: entry.documentation.properties};
+  if (position.modifier === '@')
+    return {kind: 'event', names: entry.documentation.events};
+  if (!position.modifier)
+    return {kind: 'attribute', names: entry.documentation.attributes};
+  return undefined;
+}
+
+export function completeManifestMarkup(
+  position: MarkupLocation,
+  offset: number,
+  documentation: readonly ManifestClassDocumentation[]
+): MarkupCompletion[] {
+  const choices = manifestNames(position, documentation);
+  if (!choices) return [];
+  const {kind, names} = choices;
+  const assigned = new Set(position.assigned.map(bindingKey));
+  const normalize = (name: string) =>
+    kind === 'attribute' || kind === 'tag' ? name.toLowerCase() : name;
+  const prefix = normalize(
+    position.name.slice(0, offset - position.range.start)
+  );
+  return names
+    .filter(
+      ({name}) =>
+        isMarkupCompletionName(name) &&
+        normalize(name).startsWith(prefix) &&
+        !assigned.has(bindingKey(position.modifier + name))
+    )
+    .map(({name, description}) => ({
+      kind,
+      label: name,
+      insertText: name,
+      range: position.range,
+      ...(description && {documentation: description}),
+      ...(kind === 'event' && {componentEvent: {tagName: position.tagName}}),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export function manifestMarkupHover(
+  position: MarkupLocation,
+  documentation: readonly ManifestClassDocumentation[]
+): MarkupHover | undefined {
+  const choices = manifestNames(position, documentation);
+  const item = choices?.names.find(
+    ({name}) =>
+      bindingKey(position.modifier + name) ===
+      bindingKey(position.modifier + position.name)
+  );
+  if (!item || !choices) return;
+  return {
+    range: position.range,
+    signature: `(${choices.kind}) ${position.modifier}${item.name}`,
+    ...(item.description && {documentation: item.description}),
+  };
 }
 
 async function literalValues(target: AttributeTarget) {
@@ -132,6 +227,36 @@ export async function completeMarkup(
       }
     }
   }
+  if (
+    input.manifestDocumentation &&
+    position.kind === 'binding' &&
+    !targets.conflict(tag)
+  ) {
+    const entry = componentEntry(input.view, input.manifestDocumentation, tag);
+    if (entry?.source === 'mixed') {
+      const {documentation} = entry;
+      const names =
+        modifier === '.'
+          ? documentation.properties
+          : modifier === '@'
+            ? documentation.events
+            : documentation.attributes;
+      const existing = new Set(position.assigned.map(bindingKey));
+      for (const {name, description} of names) {
+        const answer = items.get(name);
+        if (answer && !answer.documentation && description) {
+          items.set(name, {...answer, documentation: description});
+        } else if (
+          !answer &&
+          modifier === '@' &&
+          !existing.has(bindingKey('@' + name)) &&
+          !(await input.rejectsDocumentedEvent?.(targets, tag, name))
+        ) {
+          add('event', name, description, undefined, name, {tagName: tag});
+        }
+      }
+    }
+  }
   const component = position.kind === 'binding' && targets.component(tag);
   const compare = component
     ? bindingOrder(component, modifier)
@@ -157,7 +282,22 @@ async function tagNames(targets: Targets, add: AddChoice) {
   for (const component of input.view.components()) {
     for (const registration of component.registrations) {
       if (!targets.conflict(registration.tagName)) {
-        add('tag', registration.tagName, component.declaration.description);
+        const entry =
+          !component.declaration.description &&
+          input.manifestDocumentation &&
+          componentEntry(
+            input.view,
+            input.manifestDocumentation,
+            registration.tagName
+          );
+        add(
+          'tag',
+          registration.tagName,
+          component.declaration.description ||
+            (entry && entry.source === 'mixed'
+              ? entry.documentation.description
+              : undefined)
+        );
       }
     }
   }
@@ -531,6 +671,39 @@ export async function markupHover(
           : target.conversion === 'Number'
             ? 'number'
             : 'string';
+    }
+  }
+  if (!documentation && input.manifestDocumentation) {
+    const entry = componentEntry(input.view, input.manifestDocumentation, tag);
+    if (entry?.source === 'mixed') {
+      const manifest = entry.documentation;
+      if (kind === 'tag') documentation = manifest.description;
+      else if (
+        kind === 'property' &&
+        (typeText || findMember(entry.component, name))
+      ) {
+        documentation = manifest.properties.find(
+          (fact) => fact.name === name
+        )?.description;
+      } else if (
+        kind === 'attribute' &&
+        resolveAttribute(entry.component, name)
+      ) {
+        documentation = manifest.attributes.find(
+          (fact) => fact.name === name
+        )?.description;
+      } else if (kind === 'event') {
+        const documented = manifest.events.find((fact) => fact.name === name);
+        if (
+          documented &&
+          (knownTarget ||
+            typeText ||
+            !(await input.rejectsDocumentedEvent?.(targets, tag, name)))
+        ) {
+          documentation = documented.description;
+          knownTarget = true;
+        }
+      }
     }
   }
   if (!typeText && !documentation && !knownTarget) {

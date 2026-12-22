@@ -1,5 +1,6 @@
 import type {
   MarkupCompletion,
+  MarkupHover,
   SourceRange,
   TemplateAnalysisResult,
 } from '@ts7-lit-analyzer/analyzer-core';
@@ -63,6 +64,17 @@ function documentation(text: string) {
   const body = new MarkdownString().appendText(text.replaceAll('&', '&amp;'));
   body.value = body.value.replaceAll('&nbsp;', ' ');
   return body;
+}
+
+function renderHover(document: TextDocument, hover: MarkupHover) {
+  const body = new MarkdownString().appendCodeblock(
+    hover.signature,
+    'typescript'
+  );
+  if (hover.detail) body.appendCodeblock(hover.detail, 'typescript');
+  if (hover.documentation)
+    body.appendMarkdown('\n\n' + documentation(hover.documentation).value);
+  return new Hover(body, range(document, hover.range));
 }
 
 function completions(
@@ -163,9 +175,14 @@ export class LitProviders implements Publication, Disposable {
       const wait = logger?.debugEnabled
         ? {session: logger.debugSession, started: performance.now()}
         : undefined;
-      const candidate = startup.owner(document, offset, token);
+      const candidate = startup.admit(
+        document,
+        offset,
+        token,
+        kind === 'definition' ? undefined : kind
+      );
       if (candidate && !(candidate instanceof Promise))
-        return {owner: candidate, wait: undefined};
+        return {...candidate, wait: undefined};
 
       // The document can acquire an owner while a request waits for the
       // server. Never attribute a cancelled wait to a replacement connection.
@@ -194,14 +211,14 @@ export class LitProviders implements Publication, Disposable {
         rejected('skipped');
         return;
       }
-      return candidate.then((owner) => {
+      return candidate.then((answer) => {
         if (
-          owner &&
-          owner === current() &&
+          answer &&
+          answer.owner === current() &&
           version === document.version &&
           !document.isClosed
         )
-          return {owner, wait};
+          return {...answer, wait};
         rejected('stale');
         return undefined;
       });
@@ -216,13 +233,17 @@ export class LitProviders implements Publication, Disposable {
         project: ServerProject,
         signal: AbortSignal,
         work?: AnalyzerWork
-      ) => Promise<T | (() => T)>
+      ) => Promise<T | (() => T)>,
+      initialHover?: (hover: MarkupHover) => T
     ) {
       const version = document.version;
       const candidate = admission(document, offset, token, kind);
       const currentRequest =
         candidate instanceof Promise ? await candidate : candidate;
       if (!currentRequest) return;
+      const initial = currentRequest.markup;
+      if (initial?.kind === 'hover' && initialHover && initial.current())
+        return initialHover(initial.hover);
       const {owner, wait} = currentRequest;
       const trace = owner.beginFeature(
         document.uri,
@@ -292,20 +313,14 @@ export class LitProviders implements Publication, Disposable {
               offset,
               {signal}
             );
-            if (!hover) return;
-            const body = new MarkdownString().appendCodeblock(
-              hover.signature,
-              'typescript'
-            );
-            if (hover.detail) {
-              body.appendCodeblock(hover.detail, 'typescript');
-            }
-            if (hover.documentation)
-              body.appendMarkdown(
-                '\n\n' + documentation(hover.documentation).value
-              );
-            return new Hover(body, range(document, hover.range));
-          }
+            return hover
+              ? () =>
+                  project.templates.isMarkupDocumentationCurrent(hover)
+                    ? renderHover(document, hover)
+                    : undefined
+              : undefined;
+          },
+          (hover) => renderHover(document, hover)
         );
       },
     };
@@ -324,6 +339,13 @@ export class LitProviders implements Publication, Disposable {
             const currentRequest =
               candidate instanceof Promise ? await candidate : candidate;
             if (!currentRequest) return;
+            const initial = currentRequest.markup;
+            if (
+              initial?.kind === 'completion' &&
+              initial.current() &&
+              !token.isCancellationRequested
+            )
+              return completions(document, initial.items);
             const {owner, wait} = currentRequest;
             if (
               token.isCancellationRequested ||

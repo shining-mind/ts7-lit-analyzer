@@ -10,8 +10,16 @@ import {
 } from 'vscode';
 import type {EditorAnalysisCoordinator} from './coordinator.js';
 import type {ProjectRuntime} from './project-runtime.js';
+import type {
+  StartupMarkup,
+  StartupMarkupQuery,
+} from '@ts7-lit-analyzer/analyzer-core/server';
 
 type Owner = EditorAnalysisCoordinator | undefined;
+interface Admission {
+  owner: EditorAnalysisCoordinator;
+  markup?: StartupMarkup;
+}
 
 /** A document's first accepted publication can span multiple attempts if
  * another restored tab joins the same project during its first acquisition. */
@@ -147,8 +155,20 @@ export class FeatureStartup {
   }
 
   owner(document: TextDocument, offset: number, token: CancellationToken) {
+    const admission = this.admit(document, offset, token);
+    return admission instanceof Promise
+      ? admission.then((value) => value?.owner)
+      : admission?.owner;
+  }
+
+  admit(
+    document: TextDocument,
+    offset: number,
+    token: CancellationToken,
+    kind?: StartupMarkup['kind']
+  ): Admission | Promise<Admission | undefined> | undefined {
     const owner = this.current();
-    if (!this.pending && !owner?.starting(document)) return owner;
+    if (!this.pending && !owner?.starting(document)) return owner && {owner};
     if (
       token.isCancellationRequested ||
       document.isClosed ||
@@ -156,19 +176,23 @@ export class FeatureStartup {
       !possibleMarkup(document, offset)
     )
       return;
-    return this.wait(document, token);
+    return this.wait(document, offset, token, kind);
   }
 
   private wait(
     document: TextDocument,
-    token: CancellationToken
-  ): Promise<Owner> {
+    offset: number,
+    token: CancellationToken,
+    kind: StartupMarkup['kind'] | undefined
+  ): Promise<Admission | undefined> {
     const version = document.version;
-    const result = Promise.withResolvers<Owner>();
+    const result = Promise.withResolvers<Admission | undefined>();
+    const controller = new AbortController();
     const cancel = () => result.resolve(undefined);
     const key = document.uri.toString(true);
     let joined: EditorAnalysisCoordinator | undefined;
     let project: ProjectRuntime | undefined;
+    let attempted: StartupMarkupQuery | undefined;
     const check = () => {
       const owner = this.current();
       if (
@@ -191,9 +215,33 @@ export class FeatureStartup {
         return;
       }
       project = current;
-      if (!owner.starting(document)) result.resolve(owner);
-      else if (project?.pending && !project.pending.due)
+      if (!owner.starting(document)) {
+        result.resolve({owner});
+        return;
+      }
+      if (project?.pending && !project.pending.due)
         owner.promoteInitial(document, project);
+      const initial = project?.startupMarkup;
+      if (!kind || !initial || attempted === initial || project?.deferred)
+        return;
+      attempted = initial;
+      void initial(document.fileName, offset, kind, controller.signal).then(
+        (markup) => {
+          if (
+            markup?.current() &&
+            project?.startupMarkup === initial &&
+            this.current() === owner &&
+            !document.isClosed &&
+            version === document.version &&
+            !token.isCancellationRequested
+          ) {
+            result.resolve({owner, markup});
+          }
+        },
+        () => {
+          // A failed provisional query leaves the ordinary startup wait active.
+        }
+      );
     };
     // A native extension may never announce a usable SDK. Do not hold
     // VS Code's other language providers indefinitely in that case.
@@ -222,9 +270,14 @@ export class FeatureStartup {
       }),
     ];
     if (!this.pending) check();
-    return result.promise.finally(() => {
-      clearTimeout(timeout);
-      for (const subscription of subscriptions) subscription.dispose();
-    });
+    return result.promise
+      .then((answer) => {
+        if (!answer?.markup) controller.abort();
+        return answer;
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        for (const subscription of subscriptions) subscription.dispose();
+      });
   }
 }

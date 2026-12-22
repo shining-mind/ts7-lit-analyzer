@@ -177,6 +177,16 @@ export interface MetadataOptions {
 
 export interface WebComponentRecord {
   bindingEvidence?: BindingEvidence[];
+  /** Verified class identities usable when attaching manifest documentation. */
+  manifestClassEvidence?: readonly {
+    readonly declarationId: string;
+    readonly declarationFile: string;
+    readonly module: string;
+    readonly className: string;
+    readonly packageRoot?: string;
+  }[];
+  /** Present only when the collector can rule out missing public instance fields. */
+  publicFields?: readonly string[];
   declaration: CustomElementDeclaration;
   declarationEvidence: DeclarationEvidence;
   project: ProjectIdentity;

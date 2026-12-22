@@ -7,6 +7,21 @@ import type {BuiltinRuleId} from '../template/rules/builtins.js';
 import type {RuleLevel} from '../template/rule-engine/policy.js';
 import type {RegistryView} from '../registry.js';
 import type {ServerTemplateSession} from '../template/analysis.js';
+import type {
+  MarkupCompletion,
+  MarkupHover,
+} from '../template/markup-features.js';
+
+export type StartupMarkup =
+  | {kind: 'completion'; items: readonly MarkupCompletion[]; current(): boolean}
+  | {kind: 'hover'; hover: MarkupHover; current(): boolean};
+
+export type StartupMarkupQuery = (
+  fileName: string,
+  offset: number,
+  kind: StartupMarkup['kind'],
+  signal: AbortSignal
+) => Promise<StartupMarkup | undefined>;
 
 export interface ServerProjectAssociation {
   readonly id: string;
@@ -72,6 +87,12 @@ export interface ServerProject {
 }
 
 export interface ServerProjectOptions {
+  /** Start only for eligible open consumers and subscribe before serving CEM facts. */
+  readonly preloadManifests?: {
+    readonly files: ReadonlyMap<string, string>;
+    observe(inputs: ServerProjectInputs): boolean;
+    ready(query: StartupMarkupQuery): void;
+  };
   /** Observed changes that may redirect imports without changing membership. */
   readonly resolutionChanges?: ReadonlySet<string>;
   /** The editor continuously observed all inputs since this verified lease.

@@ -48,6 +48,12 @@ On the server entry point, `ServerProject.inputs()` describes the committed prog
 
 A continuously observing editor can supply `documentEdit` with the committed base snapshot, previous text and every other pending change. It must revoke the operation on any unaccounted input. The supplied program still checks scope, ownership and current contents. After refresh, `observedTransition` on the committed inputs describes semantic impact separately from whether the watched membership stayed the same. A committed lease alone never establishes diagnostic acceptance. Without this evidence the server reconciles the program independently.
 
+A server host can supply `preloadManifests` for eligible open consumers. The
+ready callback follows validation of the native program. Its documentation
+query reuses the ordinary tagged-template extractor and maps completions and
+hover back to the source. It can supply custom element, property, attribute and
+event names with available prose before the first discovery commit.
+
 For newly created files, also pass their paths in `verifyRoots`. If an expected path is missing from a configured program, the server client parses its configuration once per candidate to check for new root matches. A match blocks publication until the canonical program contains the expected text.
 
 Use `templates.analyzeFiles(['src/main.ts', 'src/detail.ts'], {signal})` for several consumers in the same project. Both entry points accept an optional abort signal. The batch validates the whole selection before template extraction, prepares the union of lazy component requirements and checks all files against one final generation. A server-backed selection must fit the supplied project scope. File work is bounded during preparation and checking.

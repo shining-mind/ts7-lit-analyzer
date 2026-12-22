@@ -14,6 +14,7 @@ import {createDeclarationEvidence, selectDeclaration} from './collection.js';
 export interface ClassTarget {
   classSymbol: Symbol;
   className: string;
+  classDeclaration: Declaration;
   instanceType: Type;
   declarationEvidence: DeclarationEvidence;
 }
@@ -71,7 +72,7 @@ export class ClassTargets {
       className,
       exportSymbol.name
     );
-    return {className, declarationEvidence};
+    return {className, classDeclaration, declarationEvidence};
   }
 
   async fromSymbol(
@@ -81,7 +82,7 @@ export class ClassTargets {
   ): Promise<ClassTarget | undefined> {
     const exported = await this.exportEvidence(exportSymbol, classSymbol);
     if (!exported) return;
-    const {className, declarationEvidence} = exported;
+    const {className, classDeclaration, declarationEvidence} = exported;
     if (candidates && !candidates.has(declarationEvidence.id)) {
       return undefined;
     }
@@ -91,7 +92,13 @@ export class ClassTargets {
     if (!constructSignature) return undefined;
     const instanceType =
       await this.checker.getReturnTypeOfSignature(constructSignature);
-    return {classSymbol, className, instanceType, declarationEvidence};
+    return {
+      classSymbol,
+      className,
+      classDeclaration,
+      instanceType,
+      declarationEvidence,
+    };
   }
 }
 

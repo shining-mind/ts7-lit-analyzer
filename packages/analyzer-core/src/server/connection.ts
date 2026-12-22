@@ -20,7 +20,11 @@ import {ServerSynchronizationError} from './types.js';
 import {createSourceValidator} from './synchronization.js';
 import {ProfileVerification} from './profile-evidence.js';
 import {openPipe} from './pipe.js';
-import {prepareProject, captureInputs} from './project.js';
+import {
+  prepareProject,
+  prepareManifestRefresh,
+  captureInputs,
+} from './project.js';
 
 export type {AnalyzerWork} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 export type {PreparedNames} from '../template/analysis.js';
@@ -34,6 +38,8 @@ export type {
   ServerProjectOptions,
   ServerProjectInputs,
   ServerProjectAssociation,
+  StartupMarkup,
+  StartupMarkupQuery,
 } from './types.js';
 
 function sameConfiguration(
@@ -115,7 +121,8 @@ class ServerConnectionImpl implements ServerConnection {
           supplied.project,
           supplied.scope,
           options?.collectTiming ?? false,
-          (released) => this.projects.delete(released)
+          (released) => this.projects.delete(released),
+          options?.preloadManifests
         );
         supplied.assertCurrent?.();
         this.projects.set(result, {context, association: owner});
@@ -146,10 +153,36 @@ class ServerConnectionImpl implements ServerConnection {
         signal,
         options
       );
-      return owner.context.refresh(acquire, {
-        ...(signal && {signal}),
-        observedEdit: !!options?.documentEdit,
-      });
+      let candidate: SuppliedProgram | undefined;
+      let predecessor: SuppliedProgram | undefined;
+      try {
+        await owner.context.refresh(
+          async (base) => {
+            predecessor = owner.context.supplied;
+            candidate = await acquire(base);
+            return candidate;
+          },
+          {
+            ...(signal && {signal}),
+            observedEdit: !!options?.documentEdit,
+          }
+        );
+      } finally {
+        const committed = owner.context.supplied;
+        if (
+          candidate &&
+          committed?.snapshot === candidate.snapshot &&
+          committed.project === candidate.project
+        ) {
+          const change = owner.context.observedTransition;
+          prepareManifestRefresh.get(project)?.(
+            candidate,
+            options?.preloadManifests,
+            predecessor,
+            !!change?.stableInputs && change.impact !== 'shared'
+          );
+        }
+      }
     });
   }
 

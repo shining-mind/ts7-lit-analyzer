@@ -37,12 +37,70 @@ export interface TaggedTemplateExtractionOptions {
   snapshotId: string;
   fileName: string;
   registerExpressionNode?(range: SourceRange, node: Expression): void;
+  /** Reuse startup extraction when discovery later admits this exact Program. */
+  retainForDiscovery?: boolean;
 }
 
 type TemplatePart =
   NoSubstitutionTemplateLiteral | TemplateHead | TemplateMiddle | TemplateTail;
 
+interface PreparedExtraction {
+  records: TaggedTemplateRecord[];
+  expressions: [SourceRange, Expression][];
+}
+
+const prepared = new WeakMap<
+  Program,
+  Map<string, Promise<PreparedExtraction>>
+>();
+
+/** Retire startup-only nodes when their consumer or lease is discarded. */
+export function forgetTaggedTemplateExtraction(
+  program: Program,
+  fileName: string
+) {
+  prepared.get(program)?.delete(fileName);
+}
+
 export async function extractTaggedTemplates(
+  options: TaggedTemplateExtractionOptions
+): Promise<TaggedTemplateRecord[]> {
+  let sources = prepared.get(options.program);
+  if (!sources && options.retainForDiscovery)
+    prepared.set(options.program, (sources = new Map()));
+  let pending = sources?.get(options.fileName);
+  if (!pending && sources && options.retainForDiscovery) {
+    const expressions: PreparedExtraction['expressions'] = [];
+    pending = extract({
+      ...options,
+      registerExpressionNode: (range, node) => expressions.push([range, node]),
+    }).then((records) => ({records, expressions}));
+    sources.set(options.fileName, pending);
+    void pending.catch(() => {
+      if (sources.get(options.fileName) === pending)
+        sources.delete(options.fileName);
+    });
+  }
+  if (!pending) return extract(options);
+  try {
+    const {records, expressions} = await pending;
+    for (const [range, node] of expressions)
+      options.registerExpressionNode?.(range, node);
+    return records.map((record) => ({
+      ...record,
+      projectId: options.project.id,
+      snapshotId: options.snapshotId,
+    }));
+  } finally {
+    if (
+      !options.retainForDiscovery &&
+      sources?.get(options.fileName) === pending
+    )
+      sources.delete(options.fileName);
+  }
+}
+
+async function extract(
   options: TaggedTemplateExtractionOptions
 ): Promise<TaggedTemplateRecord[]> {
   const sourceFile = await readProgramSource(options.program, options.fileName);

@@ -7,6 +7,7 @@ import {
 import type {
   ServerProject,
   ServerProjectInputs,
+  StartupMarkupQuery,
 } from '@ts7-lit-analyzer/analyzer-core/server';
 import type {DocumentEdit, PublishedEvidence} from './editor-changes.js';
 import type {CoverageSummary} from './coverage.js';
@@ -51,6 +52,7 @@ export class ProjectRuntime {
   readonly openFiles = new Set<string>();
   session: LazyRegistrySession | undefined;
   serverProject: ServerProject | undefined;
+  startupMarkup: StartupMarkupQuery | undefined;
   candidateInputs: ServerProjectInputs | undefined;
   reactivating = false;
   watches: InputSubscription | undefined;
@@ -91,6 +93,7 @@ export class ProjectRuntime {
     const session = this.serverProject ?? this.session;
     this.session = undefined;
     this.serverProject = undefined;
+    this.startupMarkup = undefined;
     this.acceptedRun = undefined;
     this.acceptedProfileKey = undefined;
     this.profileWarning = undefined;

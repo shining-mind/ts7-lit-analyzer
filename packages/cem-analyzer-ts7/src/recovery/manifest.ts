@@ -15,6 +15,39 @@ export function readManifest(
   root: string,
   pkg: Record<string, unknown>
 ) {
+  const file = manifestPath(store, root, pkg);
+  if (!file) return;
+  return parseManifest(
+    store,
+    root,
+    pkg.name,
+    file,
+    store.readManifest(root, file)
+  );
+}
+
+export async function readStartupManifest(
+  store: Artifacts,
+  root: string,
+  pkg: Record<string, unknown>
+) {
+  const file = manifestPath(store, root, pkg);
+  if (!file) return;
+  return parseManifest(
+    store,
+    root,
+    pkg.name,
+    file,
+    await store.readStartupManifest(root, file),
+    true
+  );
+}
+
+function manifestPath(
+  store: Artifacts,
+  root: string,
+  pkg: Record<string, unknown>
+) {
   const explicit = store.options.manifests;
   const name = pkg.name;
   const path =
@@ -24,13 +57,25 @@ export function readManifest(
   if (typeof path !== 'string') return;
   const file = local(root, root, path);
   if (!file || !file.endsWith('.json')) return;
-  const input = store.read(root, file);
+  return file;
+}
+
+function parseManifest(
+  store: Artifacts,
+  root: string,
+  name: unknown,
+  file: string,
+  input: ReturnType<Artifacts['readManifest']>,
+  includeExports = false
+) {
   if (input.status !== 'read') return;
   store.options.observe?.('parses');
   const data = json(input.text);
   if (!data || data.schemaVersion !== '1.0.0' || !Array.isArray(data.modules))
     return;
   const modules = new Map<string, Record<string, unknown>[]>();
+  const exports = new Map<string, Set<string>>();
+  const aliases = new Map<string, Map<string, Set<string>>>();
   const definitions = new Map<string, Set<string>>();
   function define(module: string, name: string, tag: unknown) {
     if (typeof tag !== 'string' || !tag.includes('-') || /[\s<>]/.test(tag))
@@ -64,7 +109,7 @@ export function readManifest(
       for (const item of module.exports) {
         if (
           !object(item) ||
-          item.kind !== 'custom-element-definition' ||
+          (item.kind !== 'custom-element-definition' && item.kind !== 'js') ||
           !object(item.declaration)
         )
           continue;
@@ -78,7 +123,21 @@ export function readManifest(
           ref.module === undefined
             ? id
             : typeof ref.module === 'string' && local(root, root, ref.module);
-        if (target) define(target, ref.name, item.name);
+        if (!target) continue;
+        if (item.kind === 'custom-element-definition') {
+          define(target, ref.name, item.name);
+          if (includeExports) {
+            const reachable = exports.get(id) ?? new Set<string>();
+            reachable.add(target + '#' + ref.name);
+            exports.set(id, reachable);
+          }
+        } else if (includeExports && typeof item.name === 'string') {
+          const names = aliases.get(id) ?? new Map<string, Set<string>>();
+          const references = names.get(item.name) ?? new Set<string>();
+          references.add(target + '#' + ref.name);
+          names.set(item.name, references);
+          aliases.set(id, names);
+        }
       }
     modules.set(id, declarations);
   }
@@ -96,7 +155,15 @@ export function readManifest(
     });
     registrations.set(key, entries);
   }
-  return {file, modules, root, packageName: name, registrations};
+  return {
+    file,
+    modules,
+    exports,
+    aliases,
+    root,
+    packageName: name,
+    registrations,
+  };
 }
 
 export type Manifest = ReturnType<typeof readManifest>;

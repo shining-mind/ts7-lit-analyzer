@@ -1049,7 +1049,7 @@ The host SHALL analyze a restored, supported active document without requiring a
 #### Scenario: The editor asks for a feature during startup
 
 - **WHEN** a provider receives a live request within plausible template markup before the current connection or the document's initial association finishes
-- **THEN** it can join that bounded startup work and use its first current result without another editor command, duplicate project analysis or unconditional project scan
+- **THEN** it can join that bounded startup work and receive eligible manifest documentation from the first validated program or wait for the first current discovery result without another editor command, duplicate project analysis or unconditional project scan
 - **AND** cancellation releases only the waiting request, and close, replacement, supersession, unavailability and disposal cannot deliver obsolete results or strand a request
 - **AND** ordinary TypeScript text, unrelated documents and deferred save-only changes cannot start or promote analysis through that wait
 
@@ -1121,3 +1121,44 @@ The editor SHALL keep the active rule profile and template results consistent wi
 - **WHEN** a new observation starts while the project service still exposes an inherited configuration that is no longer readable or present
 - **THEN** the old program text alone cannot establish the saved profile and a later synchronized configuration can recover
 - **AND** changing between an inherited and an explicit analyzer entry can use SDK-confirmed settings only when the effective entries of all other plugins, including those masked by the local array, are unchanged
+
+### Requirement: Document-scoped preload during startup
+
+After validating the current TypeScript program and consumer source, the host SHALL consider the advertised manifest of the document's package and those of resolved direct static runtime imports before the first discovery commit. Preload MUST NOT broaden scope, block program acquisition, create another project, change scheduling policy or replace verified discovery.
+
+#### Scenario: The workspace contains unused dependencies and restored tabs
+
+- **WHEN** a supported local document opens in a tab with one directly imported package, an unused declared dependency, a type-only import, a dynamic import, unrelated sibling packages and dormant tab descriptors
+- **THEN** preload considers its enclosing package and the direct runtime package only, without listing installed packages, following unrelated manifests or loading dormant models
+- **AND** opening a split shares the document's lifetime
+- **AND** dependency sources, excluded inputs and untrusted inputs cannot initiate this work
+
+#### Scenario: A related package becomes apparent later
+
+- **WHEN** a component can be reached only through a route that preload did not resolve
+- **THEN** absence of early evidence leaves ordinary canonical resolution, project-wide registration indexing and lazy enrichment available
+- **AND** resolving a different project, path or package revokes the incompatible provisional contribution without broadening the consumer program
+
+#### Scenario: A provider starts waiting before the program is ready
+
+- **WHEN** a provider starts waiting and the first TypeScript program becomes current for the live source before discovery commits
+- **THEN** the request can finish using the program's template context and applicable CEM documentation without waiting for registration indexing or rules
+- **AND** the eligible pending check is still promoted once where required, a miss retains the existing bounded wait and caller cancellation does not cancel shared work
+- **AND** no answer establishes readiness, a successful analysis, coverage history or a reusable provider authorization
+
+#### Scenario: The project already has a committed discovery view
+
+- **WHEN** the first current discovery view commits, or another consumer joins a project with an existing discovery view
+- **THEN** preliminary delivery stops for that resident project even if the rules are pending and some components are still indexed only
+- **AND** the host retains applicable CEM contributions in the shared entries and uses the ordinary prepared and accepted query paths under their existing guards
+- **AND** uncertainty about a resident project's current evidence cannot re-enable an unverified response
+
+### Requirement: Freshness of manifest contributions
+
+The host SHALL check that the document, project and contributing artifacts are current through delivery. Deferred inputs MUST obey the ordinary save policy. A closed document, superseded request or disposed project MUST NOT deliver obsolete documentation.
+
+#### Scenario: A relevant artifact changes during a provider request
+
+- **WHEN** a contributing package file or manifest is replaced while a completion or hover is pending
+- **THEN** obsolete evidence cannot answer, including after a same-length replacement while an unchanged manifest overlay exists
+- **AND** ordinary input refresh can supply current documentation

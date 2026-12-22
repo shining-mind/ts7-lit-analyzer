@@ -111,6 +111,14 @@ Changing an import can bring a new declaration, registration or global augmentat
 
 An eligible request can use binding names from the admitted generation before unrelated enrichment or diagnostics finish. The editor checks the owner, receiver, generation and live contributors again before returning the list. This cannot publish Problems or update coverage. Value suggestions, hover and navigation still wait for publication. A request at a known non-template position leaves pending work on its ordinary schedule. The CLI has no editor event history and verifies the selected project independently.
 
+During the first analysis in a trusted workspace, ordinary Lit completion and
+hover can use local Custom Elements Manifest (CEM) names and prose once Native
+Preview supplies the validated program. The extension selects the open
+consumer's package and directly imported runtime packages. Discovery takes over
+when its first view commits. A name from an outdated manifest can appear briefly
+and then change. Problems, navigation and binding types come from the usual
+discovery and checker path.
+
 ## Local verification
 
 From the repository root, [locate or download the pinned darwin-arm64 archive](../../.agents/docs/tooling.md#native-preview-archive). Other platforms need their own verified archive. The first run may download VS Code 1.140.0.
@@ -134,6 +142,15 @@ The editor can run work for two different resident registries at once on a share
 After a build, `node packages/vscode-extension/fixtures/native-preview/run.mjs --isolation` checks the shared connection and holds delivery of a completed hover while another project requests features and publishes an edit. Use `--isolation --baseline` on a build with the previous global queue to release the hold on a timer. These controlled delays are separate from `pnpm perf editor`.
 
 After a build, `node packages/vscode-extension/fixtures/native-preview/run.mjs --selective` checks independent and referenced projects under both triggers. It counts analysis starts, synchronization attempts, template checks, accepted publications and Problems withdrawals. Disk changes run with and without a separate snapshot reader. The test waits for Problems before requesting features. To reproduce the earlier behavior, run the same fixture with `--baseline` against a build from before #71.
+
+After a build, run `node packages/vscode-extension/fixtures/native-preview/cem-startup.mjs --verify`
+to check when CEM hints become available and when a verified alias replaces
+them. The test pauses program admission and discovery independently. Use
+`--verify-barrel` to check the same transition through a renamed re-export.
+Both cases check inherited event documentation before and after the first commit.
+For timing, pass a local JSON output path, `control`, `material-direct`, or `material-barrel`
+as the workload, and `production` as the mode. Use the same command with the
+baseline and candidate bundles and keep the output outside the checkout.
 
 The extension tests run independently of the analyzer CLI. After a workspace build, `pnpm test:e2e` runs the Mocha orchestration tests, connection probe, [root parity test](../../tests/cli-vscode-parity.test.ts) and selective refresh suite. The parity test runs the provider suite once and compares its Problems report with CLI output on the same saved project.
 

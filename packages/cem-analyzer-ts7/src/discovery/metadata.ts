@@ -317,6 +317,38 @@ async function mergeComponent(
       baseDocumentation.map((b) => b.declarationId),
       framework.uncertainMap
     );
+  const classEvidence = [
+    component.declarationEvidence.id,
+    ...baseDocumentation.map(({declarationId}) => declarationId),
+  ].flatMap((declarationId) => {
+    const separator = declarationId.lastIndexOf('#');
+    const declarationFile = declarationId.slice(0, separator);
+    const installed = context.recovery?.owners.get(declarationId);
+    if (installed?.runtimeClass && !installed.ambiguous) {
+      return [
+        {
+          declarationId,
+          declarationFile,
+          module: installed.path,
+          className: installed.runtimeClass,
+          packageRoot: installed.root,
+        },
+      ];
+    }
+    // An exact program module can also describe its own class directly.
+    // No path substitution is possible without a verified installed route.
+    return declarationId === component.declarationEvidence.id
+      ? []
+      : [
+          {
+            declarationId,
+            declarationFile,
+            module: declarationFile,
+            className: declarationId.slice(separator + 1),
+          },
+        ];
+  });
+  if (classEvidence.length) component.manifestClassEvidence = classEvidence;
   return component;
 }
 

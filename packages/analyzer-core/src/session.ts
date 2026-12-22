@@ -198,10 +198,16 @@ export async function createRegistrySession(
 /** @internal */
 export async function openRegistry(
   options: DiscoveryOptions,
-  context: ProjectContext
+  context: ProjectContext,
+  beforeDispose?: () => Promise<void>
 ): Promise<RegistrySession> {
   const engine = await createEmbeddedDiscovery(options, context);
-  return new RegistrySessionImpl(engine, options.eagerness === 'lazy', context);
+  return new RegistrySessionImpl(
+    engine,
+    options.eagerness === 'lazy',
+    context,
+    beforeDispose
+  );
 }
 
 class RegistrySessionImpl implements LazyRegistrySession {
@@ -227,13 +233,17 @@ class RegistrySessionImpl implements LazyRegistrySession {
   }
 
   private disposed = false;
+  private closing: Promise<void> | undefined;
+  private readonly beforeDispose: (() => Promise<void>) | undefined;
 
   constructor(
     engine: DiscoverySession,
     lazy: boolean,
-    context: ProjectContext
+    context: ProjectContext,
+    beforeDispose?: () => Promise<void>
   ) {
     this[projectContext] = context;
+    this.beforeDispose = beforeDispose;
     this.engine = engine;
     this.lazy = lazy;
     this.eagerness = lazy ? 'lazy' : 'eager';
@@ -422,9 +432,13 @@ class RegistrySessionImpl implements LazyRegistrySession {
   }
 
   dispose(): Promise<void> {
+    if (this.closing) return this.closing;
     this.disposed = true;
     releaseResults(this);
-    return this[projectContext].dispose();
+    const release = () => this[projectContext].dispose();
+    return (this.closing = this.beforeDispose
+      ? this.beforeDispose().then(release)
+      : release());
   }
 
   private apply(

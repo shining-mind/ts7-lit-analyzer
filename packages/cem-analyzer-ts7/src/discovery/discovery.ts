@@ -240,6 +240,10 @@ function* semanticSources(record: WebComponentRecord) {
   for (const entry of record.memberConfigurations ?? []) yield entry.fileName;
   for (const entry of record.eventDispatches ?? []) yield entry.fileName;
   for (const entry of record.documentationEvidence ?? []) yield entry.fileName;
+  for (const {declarationFile, module} of record.manifestClassEvidence ?? []) {
+    yield declarationFile;
+    if (declarationFile !== module) yield module;
+  }
 }
 
 /** All sources required by a published record. Consumer aliases can

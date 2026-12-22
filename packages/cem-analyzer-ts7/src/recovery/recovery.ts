@@ -56,6 +56,8 @@ export interface Owner {
   standalone?: ReturnType<typeof hints>['standalone'];
   manifestFile?: string;
   path: string;
+  /** Established by matching the declaration and implementation export routes. */
+  runtimeClass?: string;
 }
 
 /** One scope of resolved declarations. Only serializable metadata outlives the syntax leases. */
@@ -651,6 +653,7 @@ export class Recovery {
               ? {standalone, manifestFile: manifest.file}
               : {}),
             fragment,
+            ...(matched && {runtimeClass: ref.name}),
             status: matched
               ? 'read'
               : js.status === 'absent'
@@ -785,13 +788,15 @@ export class Recovery {
             readSupplement(file, specifier) {
               const origin = store.observations.get(file);
               if (
-                origin?.result.status !== 'read' ||
+                origin?.supplement?.result.status !== 'read' ||
                 !/^\.\.?\//.test(specifier)
               )
                 return;
               const {
                 root,
-                result: {file: canonical},
+                supplement: {
+                  result: {file: canonical},
+                },
               } = origin;
               if (dirname(canonical) !== dirname(file)) return;
               const path = local(root, dirname(canonical), specifier);

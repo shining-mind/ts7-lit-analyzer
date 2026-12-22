@@ -10,6 +10,7 @@ import {
   isImportDeclaration,
   isImportEqualsDeclaration,
   isImportTypeNode,
+  isNamedImports,
   isLiteralTypeNode,
   isModuleDeclaration,
   isSourceFile,
@@ -28,6 +29,7 @@ import {
   ModuleResolutionKind,
   type API,
   type ModuleResolver,
+  type Program,
   type Project,
   type RawCompilerOptions,
   type ResolutionMode,
@@ -248,6 +250,82 @@ function resolutionKey(text: string, mode: ResolutionMode | undefined) {
   return JSON.stringify([text, mode]);
 }
 
+type ProgramResolution = ReturnType<Program['getResolvedModule']>;
+const earlyResolutions = new WeakMap<Program, Map<string, ProgramResolution>>();
+
+function programResolution(
+  program: Program,
+  file: string,
+  name: string,
+  mode: ResolutionMode | undefined,
+  retain = false
+) {
+  let early = earlyResolutions.get(program);
+  if (!early && retain) earlyResolutions.set(program, (early = new Map()));
+  const key = early && JSON.stringify([file, name, mode]);
+  const prior = key === undefined ? undefined : early?.get(key);
+  if (prior) return prior;
+  const resolution = program.getResolvedModule(
+    file,
+    name,
+    mode ?? ModuleKind.None
+  );
+  if (key !== undefined && retain) early?.set(key, resolution);
+  return resolution;
+}
+
+/** Use the admitted program for this consumer's direct static runtime imports. */
+export async function directRuntimeImports(
+  project: Project,
+  file: SourceFile,
+  exists: (file: string) => boolean
+) {
+  const modes = nodeResolution(project.parsedCommandLine.options)
+    ? new Map<string, Promise<ModuleKind>>()
+    : undefined;
+  const imports = getModuleSpecifiers(file).filter(({node}) => {
+    const declaration = node.parent;
+    if (!isImportDeclaration(declaration) || declaration.parent !== file)
+      return false;
+    const clause = declaration.importClause;
+    if (clause?.phaseModifier === SyntaxKind.TypeKeyword) return false;
+    const names = clause?.namedBindings;
+    return !clause?.name &&
+      names &&
+      isNamedImports(names) &&
+      names.elements.length
+      ? names.elements.some((item) => !item.isTypeOnly)
+      : true;
+  });
+  return mapInBatches(imports, 32, async (specifier) => {
+    const mode =
+      (await usageMode(specifier, file, project, modes)) === ModuleKind.CommonJS
+        ? ModuleKind.CommonJS
+        : specifier.resolutionMode;
+    const edge = resolutionInput(
+      file.fileName,
+      specifier.text,
+      mode,
+      specifier.sideEffectOnly
+    );
+    const resolved = await programResolution(
+      project.program,
+      file.fileName,
+      specifier.text,
+      mode,
+      true
+    );
+    if (resolved)
+      recordResolution(
+        edge,
+        normalizeFileName(resolved.resolvedFileName),
+        resolved,
+        exists
+      );
+    return edge;
+  });
+}
+
 interface PackageHint {
   packageName?: string;
   packageVersion?: string;
@@ -445,10 +523,11 @@ export async function buildModuleGraph(
           if (!directoryResult?.resolvedModule) countWork('resolutionChecks');
           const resolved =
             directoryResult?.resolvedModule ??
-            (await current.project.program.getResolvedModule(
+            (await programResolution(
+              current.project.program,
               source.sourceFile.fileName,
               specifier.text,
-              resolutionMode ?? ModuleKind.None
+              resolutionMode
             ));
           const dependency = resolutionInput(
             source.sourceFile.fileName,
@@ -791,7 +870,7 @@ export function recordResolution(
   }
 }
 
-function findPackageManifests(
+export function findPackageManifests(
   fileNames: readonly string[],
   fileExists: (fileName: string) => boolean
 ): string[] {
