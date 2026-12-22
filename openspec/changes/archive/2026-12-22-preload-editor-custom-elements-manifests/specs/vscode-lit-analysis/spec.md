@@ -2,7 +2,7 @@
 
 ### Requirement: Editor presentation of recovered dependency facts
 
-Except for initial manifest documentation, VS Code SHALL present only confirmed component bindings and independently validated public documentation. It SHALL preserve the original spelling and distinguish a property type from an unverified attribute conversion. It SHALL retain the existing declaration or named-document target when supported. A supplementary implementation MUST NOT replace canonical declaration evidence.
+VS Code SHALL limit component presentation to confirmed bindings and independently validated public documentation, with provisional names allowed during initial manifest documentation. It SHALL preserve the original spelling and distinguish a property type from an unverified attribute conversion. It SHALL retain the existing declaration or named-document target when supported. A supplementary implementation MUST NOT replace canonical declaration evidence.
 
 #### Scenario: An inherited alias resolves through a barrel
 

@@ -1,9 +1,11 @@
 # Tasks
 
+The maintained specifications capture the behavior verified for [PR #96](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/96). Verification included the pinned Native Preview Extension Development Host, direct and renamed-barrel queries, inherited events, and manifest replacement during provider delivery. Unchecked items preserve the broader reconciliation and verification plan. The [pre-archive draft](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/tree/199125eb51bd94b3aa97bd25a8c397ce3fe6bd35/openspec/changes/preload-editor-custom-elements-manifests) records the original delta scenarios.
+
 ## 1. Establish the baseline after design approval
 
-- [ ] 1.1 Link the production issue to [#83](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/83), this change and its [large-manifest prerequisite](../allow-large-custom-elements-manifests/proposal.md). Confirm the starting revision passes the large-CEM replacement test.
-- [ ] 1.2 Before editing runtime code, capture the scenarios in [the performance guide](../../../.agents/docs/performance.md), including core, discovery, metadata, editor startup and typing. Keep local measurements outside Git. Verify the starting build's completion, Problems and navigation. Check that the source and target types in each checker operation belong to the same current TypeScript project and snapshot.
+- [ ] 1.1 Link the production issue to [#83](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/83), this change and its [large-manifest prerequisite](../2026-12-22-allow-large-custom-elements-manifests/proposal.md). Confirm the starting revision passes the large-CEM replacement test.
+- [ ] 1.2 Before editing runtime code, capture the scenarios in [the performance guide](../../../../.agents/docs/performance.md), including core, discovery, metadata, editor startup and typing. Keep local measurements outside Git. Verify the starting build's completion, Problems and navigation. Check that the source and target types in each checker operation belong to the same current TypeScript project and snapshot.
 - [x] 1.3 Extend the isolated #83 driver to exercise actual activation, package lookup and provider calls without injecting a known package or patching recovery. Document and run the same driver against the baseline. Verify early, verified and full-index observations are distinguishable, including misses.
 
 ## 2. Produce evidence in discovery

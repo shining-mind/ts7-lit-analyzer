@@ -2,7 +2,7 @@
 
 ### Requirement: Source-aware markup feature results
 
-For project analysis, core SHALL return serializable completion, hover and definition data using the same binding evidence as diagnostics and eligible independent documentation. Only the initial documentation query may use provisional names. Core SHALL preserve property-only entry points and exclude editor APIs. Every result SHALL identify the appropriate original UTF-16 range and remain subject to cancellation and final view validation.
+Core SHALL return serializable completion, hover and definition data for supported HTML positions. It SHALL preserve property-only entry points, use the same current binding evidence as diagnostics, admit eligible documentation and exclude editor APIs. Only the initial documentation query may use provisional names. Every result SHALL identify the appropriate original UTF-16 range and remain subject to cancellation and final view validation.
 
 #### Scenario: An unfinished name has surrounding markup
 
@@ -33,12 +33,13 @@ For project analysis, core SHALL return serializable completion, hover and defin
 - **WHEN** a tag hover requests a documented component whose barrel association has yet to be verified
 - **THEN** the query may obtain evidence for that component without enriching unrelated tags
 - **AND** the first hover can show prose from the matching manifest class
+- **AND** tag completion can list the indexed name while its optional description awaits that evidence
 
 ## ADDED Requirements
 
 ### Requirement: Initial documentation query for markup names
 
-Before the first discovery view commits, core SHALL support a documentation query using the validated consumer source and ordinary Lit template extraction from the first TypeScript `Program`. It MAY return names and prose for a safely mapped token. It MUST NOT add a source scanner or parser, publish template analysis, start enrichment, evaluate substitutions or authorize semantic operations.
+Before the first discovery view commits, core SHALL support a documentation query using the validated consumer source and ordinary Lit template extraction from the first TypeScript `Program`. It MAY return names and prose for a safely mapped token. It MUST use that extraction path and MUST NOT publish template analysis, start enrichment, evaluate substitutions or authorize semantic operations.
 
 #### Scenario: The current program supplies a Lit template before discovery
 

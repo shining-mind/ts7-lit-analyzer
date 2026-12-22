@@ -2,7 +2,7 @@
 
 ## Why
 
-The [#83 study](../../../docs/research/2026-12-22-cem-startup.md) found useful names in local Custom Elements Manifests (CEMs) before TypeScript was ready. The production design takes its first chance to use those names from the current TypeScript program, before discovery finishes. This reuses the ordinary template extraction path and avoids a separate source scanner.
+The [#83 study](../../../../docs/research/2026-12-22-cem-startup.md) found useful names in local Custom Elements Manifests (CEMs) before TypeScript was ready. The production design takes its first chance to use those names from the current TypeScript program, before discovery finishes. This reuses the ordinary template extraction path and avoids a separate source scanner.
 
 ## What Changes
 
@@ -27,4 +27,4 @@ None.
 
 ## Impact
 
-This production follow-up to [#83](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/83) depends on [independent CEM byte accounting](../allow-large-custom-elements-manifests/proposal.md). Track implementation separately from the experiment. It reuses the existing native TypeScript session and template extractor. Standalone CSS and SCSS support remains in [#9](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/9).
+This production follow-up to [#83](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/83) depends on [independent CEM byte accounting](../2026-12-22-allow-large-custom-elements-manifests/proposal.md). Track implementation separately from the experiment. It reuses the existing native TypeScript session and template extractor. Standalone CSS and SCSS support remains in [#9](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/9).

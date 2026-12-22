@@ -26,7 +26,7 @@ Discovery SHALL support obtaining manifest documentation before registration ind
 
 - **WHEN** a requested manifest is missing, denied, malformed, unsupported, remote, a non-file or escapes its package through a path or link
 - **THEN** no rejected input supplies documentation or authorizes executing package code
-- **AND** independent supported manifests remain eligible, including files above the supplemental byte limits, without consuming the implementation byte budget
+- **AND** independent supported manifests remain eligible, including files above the supplemental byte limits and within the separate manifest budgets
 
 #### Scenario: A workspace package and an installed copy have the same name
 
@@ -36,7 +36,7 @@ Discovery SHALL support obtaining manifest documentation before registration ind
 
 ### Requirement: Evidence for completed discovery decisions
 
-Discovery SHALL distinguish a settled fact, an explicit negative and a proven exhaustive set from uncertainty and work outside the analyzed scope. Each decision SHALL identify the class selected for the element, the class that declares the member or configures the binding, the capability, the applicable key or set, the dependencies and the origin. Completing extraction, indexing or a request MUST NOT by itself establish absence or erase independent evidence.
+Discovery SHALL distinguish a settled fact, an explicit negative and a proven exhaustive set from uncertainty and work outside the analyzed scope. Binding evidence SHALL retain the origin of the affected mapping. Discovery SHALL expose an exhaustive public field set only where the declaration and checker establish it. Completing extraction, indexing or a request MUST NOT by itself establish absence or erase independent evidence.
 
 #### Scenario: Lazy registration precedes member analysis
 

@@ -278,7 +278,7 @@ An unchanged open consumer SHALL reflect the latest verified component declarati
 
 ### Requirement: Editor presentation of recovered dependency facts
 
-VS Code SHALL present only confirmed component bindings, preserve the original spelling, and distinguish a property type from an unverified attribute conversion. It SHALL retain the existing declaration or named-document target when supported. A supplementary implementation MUST NOT replace canonical declaration evidence.
+VS Code SHALL limit component presentation to confirmed bindings and independently validated public documentation, with provisional names allowed during initial manifest documentation. It SHALL preserve the original spelling and distinguish a property type from an unverified attribute conversion. It SHALL retain the existing declaration or named-document target when supported. A supplementary implementation MUST NOT replace canonical declaration evidence.
 
 #### Scenario: An inherited alias resolves through a barrel
 
@@ -525,3 +525,40 @@ The editor SHALL interpret the unique effective `compilerOptions.plugins` entry 
 - **AND** `skipTypeChecking` covers the same seven rules as in the CLI and explicit levels still win
 - **AND** an override of `[2]` is an error level while a string `"2"` or a `no-invalid-css` override is invalid
 - **AND** configuration feedback never copies raw setting values or source text to Output
+
+### Requirement: Initial manifest documentation
+
+Once the first current TypeScript program has been validated, the ordinary providers MAY present an unambiguous manifest name and untrusted text before the first discovery view commits. VS Code SHALL use its existing presentation, with no source badge, duplicate candidate or implied type. Only the ordinary verified path may supply semantic details, conversions, navigation, value choices, diagnostics or coverage.
+
+#### Scenario: An imported element has documentation before analysis
+
+- **WHEN** the current program identifies supported Lit markup and applicable CEM evidence is ready while discovery is still pending
+- **THEN** tag, public instance field, explicitly documented ordinary attribute and event names can be presented with exact ranges and available prose
+- **AND** methods, static, nonpublic or readonly fields cannot supply a property insertion, and a field cannot supply a guessed attribute
+- **AND** the existing modifier appears exactly once after acceptance, a documented event identifies the tag on which it is offered, and documentation cannot execute commands or active markup
+
+#### Scenario: The initial answer is enriched
+
+- **WHEN** discovery confirms the component class selected for the element and the inherited member and the project publishes its current result
+- **THEN** another completion or hover uses the current spelling, documentation and any verified details once, and a new definition request uses the verified declaring target when available
+- **AND** an unresolved conversion still grants no conversion-dependent choice and no manifest location substitutes for a declaration or verified documentation span
+
+#### Scenario: An accepted result still has independent documentation
+
+- **WHEN** discovery verifies the component class and its public fields but leaves events undocumented, and the current manifest explicitly documents `opened` for that same class
+- **THEN** completion and hover retain that event and its description once without inventing a dispatch type, source target or diagnostic coverage
+- **AND** an unconfirmed field-to-attribute association cannot supply an ordinary attribute after admission
+- **AND** a later verified event replaces the overlapping presentation while unrelated descriptions remain available
+
+#### Scenario: Initial documentation was stale
+
+- **WHEN** an early response suggested `appearance` and discovery settles `variant-name` or disables the mapping
+- **THEN** no subsequent delivered response revives the displaced alias for that field, even when the original lookup finishes late or another capability remains incomplete
+- **AND** verifying the component class selected for the element later can correct future responses without rewriting an insertion the user already accepted
+- **AND** Problems, strict CLI diagnostics and incomplete coverage agree with ordinary discovery on the same inputs
+
+#### Scenario: No suitable documented candidate exists
+
+- **WHEN** no candidate matches the requested context or prefix, the tag maps to more than one possible component class or the request requires a verified answer
+- **THEN** an empty preliminary result cannot end the normal wait for current analysis
+- **AND** the normal providers remain available for native tags, unopened registering roots, inherited bindings and other supported templates without duplicate registration or duplicate answers

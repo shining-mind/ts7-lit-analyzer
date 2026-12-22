@@ -21,7 +21,7 @@ Use the first validated TS7 program to show eligible manifest names and
 descriptions while ordinary discovery continues. The production design uses
 the program's import resolution and template extractor. The experiment found
 no evidence that preloading can replace implementation verification or advance
-the first correct Problems publication. See the [production proposal](../../openspec/changes/preload-editor-custom-elements-manifests/proposal.md).
+the first correct Problems publication. See the [production proposal](../../openspec/changes/archive/2026-12-22-preload-editor-custom-elements-manifests/proposal.md).
 
 ## Reproduce
 
