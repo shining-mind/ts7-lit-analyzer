@@ -72,7 +72,7 @@ export function compare(workspace) {
 function parseTs7(markdown) {
   const rows = [];
   const pattern =
-    /^\| (.*?) \| (\d+):(\d+)–\d+:\d+ \| (issue|error) \| (\S+) \| (.*) \|$/;
+    /^\| (.*?) \| (\d+):(\d+)–\d+:\d+ \| (issue|warning|error) \| (\S+) \| (.*) \|$/;
   for (const text of markdown.split(/\r?\n/)) {
     const match = pattern.exec(text);
     if (!match) continue;
@@ -87,13 +87,20 @@ function parseTs7(markdown) {
     });
   }
 
-  const errors = markdown.match(/^Checked .*?\. (\d+) error/m);
+  const totals = markdown.match(
+    /^Checked .*?\. (\d+) errors?\.(?: (\d+) warnings?\.)?$/m
+  );
   const issues = markdown.match(/^## Incomplete coverage — (\d+)/m);
-  assert.ok(errors, 'Missing TS7 summary');
+  assert.ok(totals, 'Missing TS7 summary');
   assert.equal(
     rows.filter(isError).length,
-    Number(errors[1]),
+    Number(totals[1]),
     'TS7 error count'
+  );
+  assert.equal(
+    rows.filter((row) => row.severity === 'warning').length,
+    Number(totals[2] ?? 0),
+    'TS7 warning count'
   );
   assert.equal(
     rows.filter((row) => row.severity === 'issue').length,
@@ -299,7 +306,7 @@ function librarySummary(mutations, dynamic, production, mutated, library) {
   }
 
   for (const mode of modes) {
-    const misses = mutations.filter((row) => !row[mode]);
+    const misses = groups['All library positions'].filter((row) => !row[mode]);
     summary.push(`${mode} missed — ${counts(misses, (row) => row.tag)}`);
     const before = new Map(
       production[mode]
