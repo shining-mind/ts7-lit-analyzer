@@ -1,10 +1,10 @@
 # Tasks
 
-Plan two independently verifiable commits in one PR for [#44](https://github.com/shining-mind/ts7-lit-analyzer/issues/44). Groups 1–2 establish shared ownership with the current adapter. Groups 3–6 migrate checks to the core, remove the adapter and verify the combined result.
+Plan two independently verifiable commits in one PR for [#44](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/44). Groups 1–2 establish shared ownership with the current adapter. Groups 3–6 migrate checks to the core, remove the adapter and verify the combined result.
 
 ## 1. Verify the starting point
 
-- [x] 1.1 Start from the merged collector split [#39](https://github.com/shining-mind/ts7-lit-analyzer/issues/39). Review the three proposed deltas alongside accepted discovery, registry and template contracts. Identify the current client, snapshot and adapter owners and verify no batching changes are present.
+- [x] 1.1 Start from the merged collector split [#39](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/39). Review the three proposed deltas alongside accepted discovery, registry and template contracts. Identify the current client, snapshot and adapter owners and verify no batching changes are present.
 - [x] 1.2 Check the current self-managed discovery and registry entry points with explicit roots and consumer projects. Record how the tests cover eager and lazy initialization, configured references, graph expansion, cancellation, retention and disposal.
 - [x] 1.3 Run `pnpm perf` serially for all seven workloads following the [performance guide](../../../.agents/docs/performance.md). Record the revision, environment, timings and counters in the task conversation only.
 - [x] 1.4 Characterize public results with `tests/template-analysis-integration.test.ts` and the engine's `binding-types.test.ts` and `template-session.test.ts`. Pin diagnostic and issue codes, ordering, severity, type text, UTF-16 ranges, feature DTOs and incomplete cases for comparison after migration.
@@ -85,4 +85,4 @@ Engine suite paths below are relative to `packages/cem-analyzer-ts7/test/`.
 ## Workflow follow-up
 
 - Review shared ownership and binding migration together in one PR. Archive the change separately after acceptance.
-- Resume [batching #34](https://github.com/shining-mind/ts7-lit-analyzer/issues/34) on the verified sequential implementation. Adapt the prototype and measure again before and after that work.
+- Resume [batching #34](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/34) on the verified sequential implementation. Adapt the prototype and measure again before and after that work.

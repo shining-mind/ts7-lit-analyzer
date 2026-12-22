@@ -8,7 +8,7 @@ The [LSP probe](../../../docs/research/2026-11-13-typescript-7-api.md#notificati
 
 ## Goals / Non-Goals
 
-Deliver the four editor features in [#25](https://github.com/shining-mind/ts7-lit-analyzer/issues/25) with shared semantics, live cross-document updates and reproducible installed execution. Preserve the existing host scheduler, observable settings, CLI, standalone discovery and project boundaries.
+Deliver the four editor features in [#25](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/25) with shared semantics, live cross-document updates and reproducible installed execution. Preserve the existing host scheduler, observable settings, CLI, standalone discovery and project boundaries.
 
 Defer full editor parity, new rules, inferred standalone JavaScript support beyond existing host coverage, editor-wide background indexing, CLI batching, content mappers and LSP middleware transformations. This change targets the desktop Node extension host.
 

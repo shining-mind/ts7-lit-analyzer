@@ -2,11 +2,11 @@
 
 ## Why
 
-[Issue #5](https://github.com/shining-mind/ts7-lit-analyzer/issues/5) needs diagnostics beyond the two fixed expression checks. [#3](https://github.com/shining-mind/ts7-lit-analyzer/issues/3) supplies mapped template documents and [#4](https://github.com/shining-mind/ts7-lit-analyzer/issues/4) supplies effective Lit option evidence, so the core can now distinguish property writes, attribute conversion and missing information.
+[Issue #5](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/5) needs diagnostics beyond the two fixed expression checks. [#3](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/3) supplies mapped template documents and [#4](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/4) supplies effective Lit option evidence, so the core can now distinguish property writes, attribute conversion and missing information.
 
 ## What Changes
 
-- Preserve the legacy default and strict profiles. Apply session-local `off`, `warn` and `error` overrides after profile selection, including for rules disabled by the profile. Specify ownership and verification for all 23 legacy IDs. Implement the 22 non-CSS rules here and reserve `no-invalid-css` for [#9](https://github.com/shining-mind/ts7-lit-analyzer/issues/9).
+- Preserve the legacy default and strict profiles. Apply session-local `off`, `warn` and `error` overrides after profile selection, including for rules disabled by the profile. Specify ownership and verification for all 23 legacy IDs. Implement the 22 non-CSS rules here and reserve `no-invalid-css` for [#9](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/9).
 - Use one rule pipeline for policy, diagnostics, HTML suppression and snapshot lifetime. Keep it open to future trusted rules. Public registration, loading and sandboxing are outside #5.
 - Report ordinary invalid element values through `no-incompatible-type-binding`. Reserve `no-invalid-directive-binding` for proven placement or arity violations of actual directives.
 - Check native and inherited DOM members, aliases, ordinary attributes, listeners, child and element parts, sentinel values and directives using the current TS7 project. Report unresolved evidence separately.

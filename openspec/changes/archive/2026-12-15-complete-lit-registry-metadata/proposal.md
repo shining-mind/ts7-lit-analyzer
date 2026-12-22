@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #4](https://github.com/shining-mind/ts7-lit-analyzer/issues/4) still needs accurate attribute names and conversion metadata for Lit components. Today a default attribute for `readOnly` retains the property spelling, and discovery drops the options that explain how a component converts attributes.
+[Issue #4](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/4) still needs accurate attribute names and conversion metadata for Lit components. Today a default attribute for `readOnly` retains the property spelling, and discovery drops the options that explain how a component converts attributes.
 
 ## What Changes
 
@@ -24,4 +24,4 @@ None.
 
 ## Impact
 
-The discovery record gains optional serializable evidence. Consumers relying on the incorrect mixed-case default must use the Lit attribute name or query the original property. The core continues to adopt the engine contracts. The existing VS Code providers need real-host regression coverage. No new dependency, manifest, project selection mode or ordinary attribute binding rule is required. [#2](https://github.com/shining-mind/ts7-lit-analyzer/issues/2) is complete. This work is independent of [#3](https://github.com/shining-mind/ts7-lit-analyzer/issues/3) and preserves project-wide discovery for [#54](https://github.com/shining-mind/ts7-lit-analyzer/issues/54).
+The discovery record gains optional serializable evidence. Consumers relying on the incorrect mixed-case default must use the Lit attribute name or query the original property. The core continues to adopt the engine contracts. The existing VS Code providers need real-host regression coverage. No new dependency, manifest, project selection mode or ordinary attribute binding rule is required. [#2](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/2) is complete. This work is independent of [#3](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/3) and preserves project-wide discovery for [#54](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/54).

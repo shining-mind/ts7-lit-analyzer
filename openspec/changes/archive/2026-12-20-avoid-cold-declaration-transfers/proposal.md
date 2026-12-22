@@ -2,7 +2,7 @@
 
 Indexing a single consumer can repeatedly transfer and decode large third-party declaration trees that add neither registration evidence nor imports. The graph and checker must still cover every configured root.
 
-[Issue #54](https://github.com/shining-mind/ts7-lit-analyzer/issues/54)
+[Issue #54](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/54)
 
 ## What Changes
 

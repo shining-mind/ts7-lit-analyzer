@@ -2,7 +2,7 @@
 
 ## Context
 
-The baseline is [#79](https://github.com/shining-mind/ts7-lit-analyzer/pull/79) on `main`. The verified #49 batch contract and the still-active #70 and #71 changes apply together. Preserve their admission, lease, cancellation, publication and selective invalidation behavior even if those changes move to the archive during #8.
+The baseline is [#79](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/79) on `main`. The verified #49 batch contract and the still-active #70 and #71 changes apply together. Preserve their admission, lease, cancellation, publication and selective invalidation behavior even if those changes move to the archive during #8.
 
 The extension manifest contributes settings only. The VSIX excludes everything except named files and its installation test checks exact contents. `LitProviders` derives a dot prefix from one editor line, requests property DTOs and sets both target ranges to the full declaration. `ServerAnalysis.analyzeScope` checks files successively and can repeat earlier files after enrichment. Core publishes a batch atomically, but `analysisForFile` can only hit `currentResult`. The parsed document cache and weak edit-projection ownership set serve different purposes.
 

@@ -1,6 +1,6 @@
 ## Why
 
-[Issue #25](https://github.com/shining-mind/ts7-lit-analyzer/issues/25) brings the Lit checks from [#24](https://github.com/shining-mind/ts7-lit-analyzer/issues/24) into VS Code. The current extension schedules spawned registry sessions but exposes no binding diagnostics or property providers, and its VSIX omits runtime dependencies. The [direct LSP experiment](../../../docs/research/2026-11-13-typescript-7-api.md#native-lsp-pipe-integration) leaves editor synchronization and reconnection unverified.
+[Issue #25](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/25) brings the Lit checks from [#24](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/24) into VS Code. The current extension schedules spawned registry sessions but exposes no binding diagnostics or property providers, and its VSIX omits runtime dependencies. The [direct LSP experiment](../../../docs/research/2026-11-13-typescript-7-api.md#native-lsp-pipe-integration) leaves editor synchronization and reconnection unverified.
 
 ## What Changes
 

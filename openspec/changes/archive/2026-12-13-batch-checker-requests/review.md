@@ -2,7 +2,7 @@
 
 - Date: 2026-12-13
 - Base: `c41af56a` (merge of the previous OpenSpec archive)
-- Issue: [#34](https://github.com/shining-mind/ts7-lit-analyzer/issues/34)
+- Issue: [#34](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/34)
 - Original review result: **Changes requested — one medium-severity scheduling gap and one low-severity redundant-work finding**
 - Re-review result: **Pass — no open findings remain**
 

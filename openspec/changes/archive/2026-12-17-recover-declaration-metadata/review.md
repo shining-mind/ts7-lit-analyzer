@@ -2,7 +2,7 @@
 
 Date: 2026-12-17
 Base: `0e54f73` plus the reviewed working-tree artifacts
-Issues: [#81](https://github.com/shining-mind/ts7-lit-analyzer/issues/81), [#6](https://github.com/shining-mind/ts7-lit-analyzer/issues/6), [#62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62)
+Issues: [#81](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/81), [#6](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/6), [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62)
 
 ## Overall verdict
 

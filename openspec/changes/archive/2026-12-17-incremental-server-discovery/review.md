@@ -2,7 +2,7 @@
 
 - Date: 2026-12-16
 - Base: `6b14932`
-- Issue: [#70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70)
+- Issue: [#70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70)
 - Specification review: **Pass — no open findings**
 - Implementation review: **Pass — no open findings**
 
@@ -50,7 +50,7 @@ The focused test at `packages/analyzer-core/test/server.test.ts:299-351` covers 
 
 ### Medium, tracked in #76: The first scope extension rereads standard-library sources and makes opening B slower
 
-This is a known issue explicitly deferred to [#76](https://github.com/shining-mind/ts7-lit-analyzer/issues/76), including its `lib.*.d.ts` AST-transfer cause and acceptance criteria. It is retained here as review evidence, not as a merge blocker for #70.
+This is a known issue explicitly deferred to [#76](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/76), including its `lib.*.d.ts` AST-transfer cause and acceptance criteria. It is retained here as review evidence, not as a merge blocker for #70.
 
 References:
 

@@ -1,6 +1,6 @@
 # Tasks
 
-[Issue #72](https://github.com/shining-mind/ts7-lit-analyzer/issues/72) covers the shared evidence and the VS Code reporting change. Only the orchestrator runs performance checks, serially with no concurrent builds or tests.
+[Issue #72](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/72) covers the shared evidence and the VS Code reporting change. Only the orchestrator runs performance checks, serially with no concurrent builds or tests.
 
 ## 1. Baseline and regression
 

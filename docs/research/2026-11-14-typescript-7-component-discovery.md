@@ -5,7 +5,7 @@
 
 ## Purpose and conclusions
 
-Issue [#21](https://github.com/shining-mind/ts7-lit-analyzer/issues/21) needs a component registry built on reliable TypeScript 7 semantics. This document extends [TypeScript 7 API and architecture research](./2026-11-13-typescript-7-api.md) with JavaScript dependency, declaration, module-resolution, and unsaved-update probes.
+Issue [#21](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/21) needs a component registry built on reliable TypeScript 7 semantics. This document extends [TypeScript 7 API and architecture research](./2026-11-13-typescript-7-api.md) with JavaScript dependency, declaration, module-resolution, and unsaved-update probes.
 
 The probes support these design decisions:
 

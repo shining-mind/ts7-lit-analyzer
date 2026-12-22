@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62) still sends Go to Definition to a dependency's emitted declaration even when the library ships a declaration map and the original source is available locally. [Metadata recovery](../archive/2026-12-17-recover-declaration-metadata/proposal.md) established which installed facts the consumer can use. Navigation can now follow the actual declaration to its authoring location.
+[Issue #62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62) still sends Go to Definition to a dependency's emitted declaration even when the library ships a declaration map and the original source is available locally. [Metadata recovery](../archive/2026-12-17-recover-declaration-metadata/proposal.md) established which installed facts the consumer can use. Navigation can now follow the actual declaration to its authoring location.
 
 ## What Changes
 

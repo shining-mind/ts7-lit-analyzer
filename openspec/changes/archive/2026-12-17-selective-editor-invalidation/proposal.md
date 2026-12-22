@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #71](https://github.com/shining-mind/ts7-lit-analyzer/issues/71) tracks two ways the extension loses freshness. Typing in one project can withdraw valid Problems and hover in another, while an edit to a dependency without a tab can leave a consumer showing an obsolete type.
+[Issue #71](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/71) tracks two ways the extension loses freshness. Typing in one project can withdraw valid Problems and hover in another, while an edit to a dependency without a tab can leave a consumer showing an obsolete type.
 
 ## What Changes
 
@@ -25,4 +25,4 @@ None.
 
 ## Impact
 
-The extension owns event handling and routing. The core server entry point supplies evidence from the canonical program and uses [#70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70) for synchronized successors. No new setting, analyzer rule, CLI behavior or server process is required. Production use of the [#49](https://github.com/shining-mind/ts7-lit-analyzer/issues/49) batch API and warm multi-file provider caching remain in [#8](https://github.com/shining-mind/ts7-lit-analyzer/issues/8).
+The extension owns event handling and routing. The core server entry point supplies evidence from the canonical program and uses [#70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70) for synchronized successors. No new setting, analyzer rule, CLI behavior or server process is required. Production use of the [#49](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/49) batch API and warm multi-file provider caching remain in [#8](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/8).

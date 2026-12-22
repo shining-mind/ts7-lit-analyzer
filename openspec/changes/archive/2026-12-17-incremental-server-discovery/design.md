@@ -4,7 +4,7 @@
 
 `ServerAnalysis.analyze` releases the resident server project before `synchronizedProject` opens a candidate. Each attempt builds a `ProjectContext`, registry, project-wide registration index and template session before comparing source text. The supplied-program path fixes the scope at initialization. Its overlay and scope mutation guards protect the external server.
 
-The engine already has graph reuse, affected-file propagation, record invalidation and lazy reference successors for overlay updates. The editor needs the same guarantees when Native Preview supplies the next canonical program. See [#70](https://github.com/shining-mind/ts7-lit-analyzer/issues/70).
+The engine already has graph reuse, affected-file propagation, record invalidation and lazy reference successors for overlay updates. The editor needs the same guarantees when Native Preview supplies the next canonical program. See [#70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70).
 
 ## Goals / Non-Goals
 

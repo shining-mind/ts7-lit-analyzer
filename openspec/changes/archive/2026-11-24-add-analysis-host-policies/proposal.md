@@ -2,7 +2,7 @@
 
 ## Why
 
-Issue [#22](https://github.com/shining-mind/ts7-lit-analyzer/issues/22) remains open because the registry foundation delivered session/snapshot mechanics but not the host policies needed for interactive analysis. Research proved a minimal TypeScript 7 project-reference case, but the production session drops parsed `projectReferences` when it creates its synthetic program; cancellation and editor orchestration are absent, and TypeScript 7 timing is not exposed through the engine/core API.
+Issue [#22](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/22) remains open because the registry foundation delivered session/snapshot mechanics but not the host policies needed for interactive analysis. Research proved a minimal TypeScript 7 project-reference case, but the production session drops parsed `projectReferences` when it creates its synthetic program; cancellation and editor orchestration are absent, and TypeScript 7 timing is not exposed through the engine/core API.
 
 ## What Changes
 

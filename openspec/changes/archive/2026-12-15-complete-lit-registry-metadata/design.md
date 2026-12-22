@@ -2,7 +2,7 @@
 
 ## Context
 
-[Issue #4](https://github.com/shining-mind/ts7-lit-analyzer/issues/4) builds on the discovery, registry and editor sessions already on main. In `strategies/lit.ts` the three configuration paths share `parseReactiveOptions` and `addReactiveProperty`. They keep only some attribute and reflection options. `strategies/index.ts` canonicalizes implementation fragments onto declarations. `discovery/metadata.ts` combines direct, inherited and documented members. The registry performs exact attribute lookup. Current editor fixtures import the component in the consumer.
+[Issue #4](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/4) builds on the discovery, registry and editor sessions already on main. In `strategies/lit.ts` the three configuration paths share `parseReactiveOptions` and `addReactiveProperty`. They keep only some attribute and reflection options. `strategies/index.ts` canonicalizes implementation fragments onto declarations. `discovery/metadata.ts` combines direct, inherited and documented members. The registry performs exact attribute lookup. Current editor fixtures import the component in the consumer.
 
 ## Goals / Non-Goals
 
@@ -12,7 +12,7 @@ Represent the public configuration once and expose it consistently through stand
 
 **Non-Goals**
 
-No converter execution, attribute-value assignability policy ([#5](https://github.com/shining-mind/ts7-lit-analyzer/issues/5)), missing-import rule, template-derived API, second checker or new project graph. No dependency on a manifest or on the template changes in #3.
+No converter execution, attribute-value assignability policy ([#5](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/5)), missing-import rule, template-derived API, second checker or new project graph. No dependency on a manifest or on the template changes in #3.
 
 ## Decisions
 

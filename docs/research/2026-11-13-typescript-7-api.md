@@ -331,7 +331,7 @@ Material Web is a stress-test candidate, not a claim that one kit covers all sup
 - [Custom Elements Manifest schema](https://raw.githubusercontent.com/webcomponents/custom-elements-manifest/main/schema.d.ts)
 - [open-wc analyzer package](https://github.com/open-wc/custom-elements-manifest/tree/master/packages/analyzer)
 - [Material Web](https://github.com/material-components/material-web)
-- [Issue #2 — Prove end-to-end Lit analysis with TypeScript 7](https://github.com/shining-mind/ts7-lit-analyzer/issues/2)
+- [Issue #2 — Prove end-to-end Lit analysis with TypeScript 7](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/2)
 
 ## Appendix A: project-reference fixture
 

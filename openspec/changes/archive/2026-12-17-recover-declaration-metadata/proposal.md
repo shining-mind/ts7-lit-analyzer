@@ -2,7 +2,7 @@
 
 ## Why
 
-[The consumer experiment](../../../docs/research/2026-12-17-declaration-metadata-recovery.md#consumer-experiment-in-the-extension-development-host) resolves an inherited property in all four cases, yet three lose its HTML alias and a change to that alias can leave declaration bytes unchanged. [#81](https://github.com/shining-mind/ts7-lit-analyzer/issues/81) defines how both hosts can recover those facts while keeping the consumer's TypeScript project authoritative.
+[The consumer experiment](../../../docs/research/2026-12-17-declaration-metadata-recovery.md#consumer-experiment-in-the-extension-development-host) resolves an inherited property in all four cases, yet three lose its HTML alias and a change to that alias can leave declaration bytes unchanged. [#81](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/81) defines how both hosts can recover those facts while keeping the consumer's TypeScript project authoritative.
 
 ## What Changes
 
@@ -11,7 +11,7 @@
 - Accept a uniquely linked CEM binding in a declaration-only install. Withhold a CEM-only binding when its installed implementation resolves but cannot establish the mapping. Report the affected gap and retry when evidence changes.
 - Keep a confirmed name usable when conversion is unknown. Lowercase only proven implicit or enabled Lit names and retain explicit aliases exactly. Share the same decisions for HTML bindings in VS Code and CLI diagnostics. Keep unverified checks visible as incomplete.
 - Refresh affected records on artifact changes, including alias-only rebuilds, removal and creation. Keep stable queries cheap. Use a temporary, bounded JS Program on the existing TS7 connection. Keep dependency projects out of the workspace and never execute dependency code. Run checker-backed strategies in isolation and transfer only serializable facts.
-- Deliver the manifest adapter in [#6](https://github.com/shining-mind/ts7-lit-analyzer/issues/6) and integrate supplementary JS and consumers in [#62](https://github.com/shining-mind/ts7-lit-analyzer/issues/62). This change plans that shared behavior. The separate navigation slice of #62 can follow verified declaration maps independently. A mapped source never establishes installed runtime behavior.
+- Deliver the manifest adapter in [#6](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/6) and integrate supplementary JS and consumers in [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62). This change plans that shared behavior. The separate navigation slice of #62 can follow verified declaration maps independently. A mapped source never establishes installed runtime behavior.
 
 ## Capabilities
 

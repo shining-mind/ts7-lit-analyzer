@@ -1,6 +1,6 @@
 # Native-preview API in a VS Code Extension Development Host
 
-13 December 2026 · [#25](https://github.com/shining-mind/ts7-lit-analyzer/issues/25) · base `c835636` · macOS arm64 · Node 26.12.1 · pnpm 12.14.0
+13 December 2026 · [#25](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/25) · base `c835636` · macOS arm64 · Node 26.12.1 · pnpm 12.14.0
 
 ## Reproduce the compatibility probe
 

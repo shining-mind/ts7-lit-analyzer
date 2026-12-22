@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #24](https://github.com/shining-mind/ts7-lit-analyzer/issues/24) needs a command that checks Lit bindings in a real project. The current executable prints its version even when given a source file, while the core already reports precise binding diagnostics.
+[Issue #24](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/24) needs a command that checks Lit bindings in a real project. The current executable prints its version even when given a source file, while the core already reports precise binding diagnostics.
 
 ## What Changes
 

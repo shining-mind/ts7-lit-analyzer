@@ -2,7 +2,7 @@
 
 ## Context
 
-The [collector split](../archive/2026-12-13-separate-snapshot-semantics/design.md#migration-plan) landed in [#42](https://github.com/shining-mind/ts7-lit-analyzer/pull/42) and was archived in [#43](https://github.com/shining-mind/ts7-lit-analyzer/pull/43). Discovery now separates component collection, member resolution and snapshot semantics. The template session still asks the registry for `getTemplateBindingSemantics('lit')`. The registry delegates to discovery, where a framework strategy inspects native types.
+The [collector split](../archive/2026-12-13-separate-snapshot-semantics/design.md#migration-plan) landed in [#42](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/42) and was archived in [#43](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/43). Discovery now separates component collection, member resolution and snapshot semantics. The template session still asks the registry for `getTemplateBindingSemantics('lit')`. The registry delegates to discovery, where a framework strategy inspects native types.
 
 The [proposal](./proposal.md) combines embedded discovery and migration of consumer checks in one PR. The current [package guidance](../../../.agents/docs/architecture.md) and [registry session contract](../../specs/component-registry/spec.md#requirement-discovery-backed-registry-session) still require delegation to the engine. Update these boundaries in this change, alongside the direct TypeScript dependency and the [registry delta](./specs/component-registry/spec.md).
 
@@ -113,10 +113,10 @@ Keep existing generic registry operations for non-template callers. The core tem
 
 ## Migration Plan
 
-Use one PR for [#44](https://github.com/shining-mind/ts7-lit-analyzer/issues/44) with two independently verifiable implementation commits.
+Use one PR for [#44](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/44) with two independently verifiable implementation commits.
 
 1. Start from the merged collector split. Characterize existing behavior and record the local sequential performance baseline.
 2. **First commit.** Implement both context ownership paths, checked member access and coordinated publication. Verify the shared checker and lifecycle with the current adapter before switching any binding callers.
 3. **Second commit.** Move expression and binding checks, switch callers and remove the adapter. Update package guidance and verify standalone and embedded consumers, template outputs, host integration and performance.
 4. Merge both stages together. If rollback is necessary, revert the combined change to the collector split. No persisted data needs conversion.
-5. Resume [#34](https://github.com/shining-mind/ts7-lit-analyzer/issues/34) separately after review. Take a new baseline on the resulting sequential implementation.
+5. Resume [#34](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/34) separately after review. Take a new baseline on the resulting sequential implementation.

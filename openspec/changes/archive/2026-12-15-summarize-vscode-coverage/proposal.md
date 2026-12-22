@@ -2,7 +2,7 @@
 
 ## Why
 
-[Issue #61](https://github.com/shining-mind/ts7-lit-analyzer/issues/61) describes repeated Output entries that hide changes in analysis coverage. An importer and the code `unresolved-module` alone cannot distinguish two missing imports in the same file.
+[Issue #61](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/61) describes repeated Output entries that hide changes in analysis coverage. An importer and the code `unresolved-module` alone cannot distinguish two missing imports in the same file.
 
 ## What Changes
 
@@ -24,4 +24,4 @@ None.
 
 ## Impact
 
-Discovery already knows the specifier. Its shared issue type gains an optional field that the core registry passes through. The VS Code host owns grouping and output policy. Existing `vscode-lit-analysis` requirements for Problems and separate coverage reporting continue to apply. No new dependencies, settings or resolution rules are needed. This change can be developed independently of [#60](https://github.com/shining-mind/ts7-lit-analyzer/issues/60).
+Discovery already knows the specifier. Its shared issue type gains an optional field that the core registry passes through. The VS Code host owns grouping and output policy. Existing `vscode-lit-analysis` requirements for Problems and separate coverage reporting continue to apply. No new dependencies, settings or resolution rules are needed. This change can be developed independently of [#60](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/60).
