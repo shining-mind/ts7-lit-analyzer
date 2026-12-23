@@ -8,7 +8,11 @@ import {
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {bindingOrder} from './binding-order.js';
 import {markupDefinition, type MarkupDefinition} from './markup-definition.js';
-import {markupPosition, type MarkupPosition} from './markup-position.js';
+import {
+  markupPosition,
+  svgChildContext,
+  type MarkupPosition,
+} from './markup-position.js';
 import {
   completeMarkup,
   markupHover,
@@ -405,7 +409,8 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
           prepared.some((file) =>
             file.documents.some((document) =>
               document.elements.some((element) => {
-                const owner = initial.byTagName(element.tagName);
+                const owner =
+                  !element.namespace && initial.byTagName(element.tagName);
                 return (
                   owner &&
                   capabilityStatus(owner, AnalysisCapability.semantics) !==
@@ -844,6 +849,10 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
     mode: 'completion' | 'hover' | 'definition',
     documentation?: MarkupDocumentation
   ) {
+    if (position.namespace && position.kind !== 'value') {
+      return;
+    }
+
     const tag =
       position.kind === 'value' && position.name === 'slot'
         ? position.parent
@@ -1150,13 +1159,20 @@ function completionTarget(
 
     const startTag = scanHtmlPropertyName(
       document.virtualText,
-      virtualPosition
+      virtualPosition,
+      document.elements
     );
     if (!startTag) continue;
-
     const element = document.elements.find(
       (candidate) => candidate.startTagRange.start === startTag.startTagStart
     );
+    if (
+      element?.namespace ||
+      (!element && svgChildContext(document, startTag.startTagStart))
+    ) {
+      return;
+    }
+
     return {
       document,
       tagName: element?.tagName ?? startTag.tagName.toLowerCase(),
@@ -1176,6 +1192,7 @@ function propertyBindingAt(
 
     const binding = document.bindings.find(
       (candidate) =>
+        !candidate.namespace &&
         candidate.kind === 'property' &&
         candidate.shape !== 'unknown' &&
         candidate.nameRange &&
@@ -1209,6 +1226,7 @@ function requiredComponentIds(
     const tags = new Set<string>();
     for (const binding of document.bindings) {
       if (
+        !binding.namespace &&
         binding.nameRange &&
         binding.elementTagName &&
         (binding.kind === 'property' ||
@@ -1218,8 +1236,14 @@ function requiredComponentIds(
       )
         tags.add(binding.elementTagName);
     }
-    if (policy.needs('slots'))
-      for (const element of document.elements) tags.add(element.tagName);
+    if (policy.needs('slots')) {
+      for (const element of document.elements) {
+        if (!element.namespace) {
+          tags.add(element.tagName);
+        }
+      }
+    }
+
     for (const tag of tags) {
       const component = view.byTagName(tag);
       if (

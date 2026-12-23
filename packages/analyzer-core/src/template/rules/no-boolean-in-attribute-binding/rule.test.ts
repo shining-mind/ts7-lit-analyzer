@@ -6,22 +6,38 @@ testRule('no-boolean-in-attribute-binding', {
     markup('<input required="">'),
     markup('<div aria-expanded=${true}></div>'),
     markup('<input ?required=${false}>'),
+    markup('<svg focusable="false"></svg>'),
+    markup('<svg focusable=${String(false)}></svg>'),
+    markup('<svg aria-expanded=${false}></svg>'),
   ],
   invalid: [
     {
       code: markup('<input [|disabled|]=${false}>'),
       message:
-        'Check boolean presence with ?disabled or serialize the value explicitly.',
+        'Use ?disabled with a boolean expression to toggle the attribute.',
     },
     {
       code: markup('<input [|maxlength|]=${true}>'),
-      message:
-        'Check boolean presence with ?maxlength or serialize the value explicitly.',
+      message: "Use a numeric value for 'maxlength' instead of a boolean.",
     },
     {
       code: markup('<input [|required|]="false">'),
       message:
-        'Check boolean presence with ?required or serialize the value explicitly.',
+        'Use ?required with a boolean expression to toggle the attribute.',
+    },
+    {
+      code: markup('<svg [|focusable|]=${false}></svg>'),
+      message:
+        "Serialize the boolean value for 'focusable' explicitly as text.",
+    },
+    {
+      code: markup('<svg><feConvolveMatrix [|preserveAlpha|]=${true}/></svg>'),
+      message:
+        "Serialize the boolean value for 'preserveAlpha' explicitly as text.",
+    },
+    {
+      code: markup('<input [|type|]=${true}>'),
+      message: "Use an allowed value for 'type' instead of a boolean.",
     },
   ],
 });

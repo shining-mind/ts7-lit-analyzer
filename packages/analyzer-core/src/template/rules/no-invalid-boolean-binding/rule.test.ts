@@ -8,6 +8,10 @@ testRule('no-invalid-boolean-binding', {
   ],
   invalid: [
     {
+      code: markup('<svg ?[|focusable|]=${false}></svg>'),
+      message: "Boolean binding 'focusable' targets a non-boolean attribute.",
+    },
+    {
       code: markup('<input ?[|type|]=${true}>'),
       message: "Boolean binding 'type' targets a non-boolean attribute.",
     },

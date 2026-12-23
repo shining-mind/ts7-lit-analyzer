@@ -130,9 +130,15 @@ export function matchedNames(
   return mappings.every(({kind, virtualRange: {start, end}}) => {
     if (kind !== 'static-name') return true;
     const element = byPosition.get(start);
-    if (!element || element.tagName !== text.slice(start, end).toLowerCase())
+    if (
+      !element ||
+      element.tagName.toLowerCase() !== text.slice(start, end).toLowerCase()
+    )
       return false;
-    if (!element.endTagRange) return voidElement.test(element.tagName);
+    if (!element.endTagRange) {
+      return element.selfClosing || voidElement.test(element.tagName);
+    }
+
     return /^<\/[a-z][a-z0-9._-]*[\t\n\f\r ]*>$/i.test(
       text.slice(element.endTagRange.start, element.endTagRange.end)
     );

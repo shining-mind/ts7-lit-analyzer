@@ -1,6 +1,7 @@
 import type {TaggedTemplateTag} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
-export type TemplateLanguage = 'html' | 'static-html' | 'css' | 'scss';
+export type TemplateLanguage =
+  'html' | 'static-html' | 'svg' | 'static-svg' | 'css' | 'scss';
 
 export interface TemplateTagOptions {
   htmlTemplateTags?: readonly string[];
@@ -54,6 +55,10 @@ export class TemplateLanguages {
     }
 
     if (this.html.has(text)) return 'html';
+    if (packageName === 'lit-html' && declaration?.exportName === 'svg') {
+      return /\/static(?:\.d\.ts|\.js)$/.test(file) ? 'static-svg' : 'svg';
+    }
+
     if (
       packageName === '@lit/reactive-element' &&
       declaration?.exportName === 'css' &&

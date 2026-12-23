@@ -24,6 +24,10 @@ export const rule = defineRule({
     return {
       async element({document, element}) {
         const {tagName: tag, tagRange: range} = element;
+        if (element.namespace === 'svg') {
+          return;
+        }
+
         const record = context.targets.component(tag);
         if (!range || !record) {
           return;

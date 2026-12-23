@@ -704,3 +704,226 @@ test('unavailable cooked text cannot turn a style body into HTML bindings', asyn
     undefined
   );
 });
+
+test('Lit SVG uses canonical symbols and keeps nested namespaces and source offsets', async (t) => {
+  const text = [
+    "import {html, svg as icon} from 'lit';",
+    "import * as lit from 'lit';",
+    "import {drawing} from './other.js';",
+    'const svg = String.raw;',
+    'svg`<wrong/>`; const unrelated = `<wrong/>`;',
+    'icon`<linearGradient/><use xlink:href="#g"/>`;',
+    'lit.svg`<circle/>`;',
+    'html`😀<svg viewBox="0 0 1 1"><foreignObject><x-demo><svg><path/></svg></x-demo></foreignObject><g>${drawing`<rect width=${1}/>`}</g></svg><a></a>`;',
+  ].join('\n');
+  const {session} = await fixture(
+    t,
+    text,
+    'lazy',
+    {},
+    "export {svg as drawing} from 'lit';"
+  );
+  const {documents} = await session.analyzeFile(fileName);
+  assert.deepEqual(
+    documents.map((doc) =>
+      doc.elements.map((el) => [el.tagName, el.namespace ?? 'html'])
+    ),
+    [
+      [
+        ['linearGradient', 'svg'],
+        ['use', 'svg'],
+      ],
+      [['circle', 'svg']],
+      [
+        ['svg', 'svg'],
+        ['foreignObject', 'svg'],
+        ['x-demo', 'html'],
+        ['svg', 'svg'],
+        ['path', 'svg'],
+        ['g', 'svg'],
+        ['a', 'html'],
+      ],
+      [['rect', 'svg']],
+    ]
+  );
+  assert.deepEqual(
+    documents.flatMap((doc) =>
+      doc.bindings
+        .filter((item) => item.nameRange)
+        .map(({nameRange, namespace}) => [
+          text.slice(nameRange!.start, nameRange!.end),
+          namespace,
+        ])
+    ),
+    [
+      ['xlink:href', 'svg'],
+      ['viewBox', 'svg'],
+      ['width', 'svg'],
+    ]
+  );
+});
+
+test('SVG markup queries preserve case, receiver, replacement and declaration ranges', async (t) => {
+  const text = [
+    "import {html, svg} from 'lit';",
+    'const radius=2;',
+    'html`😀<svg viewBox="0 0 1 1"><linearGradient></linearGradient><circle cx=${radius} cy="3" /></svg>`;',
+    'html`<svg><foreignObject><bu`;',
+    'html`<svg><foreignObject><svg><lin`;',
+    'html`<svg><g/><`;',
+    'svg`<circle c`;',
+    'svg`<circle @cl`;',
+    'svg`<circle .i`;',
+    'svg`<linearGradient gradientU`;',
+    'svg`<a .h`;',
+    'html`<a .h`;',
+    'html`<cir`;',
+  ].join('\r\n');
+  const {session} = await fixture(t, text, 'lazy', {strict: true});
+  const at = (prefix: string) => text.indexOf(prefix) + prefix.length;
+  for (const [prefix, typed, label, exclude] of [
+    ['<foreignObject><bu', 'bu', 'button', 'circle'],
+    ['<svg><lin', 'lin', 'linearGradient', 'button'],
+    ['<g/><', '', 'circle', 'x-demo'],
+    ['svg`<circle c', 'c', 'cx', 'd'],
+    ['svg`<circle @cl', 'cl', 'click', 'cx'],
+    ['svg`<circle .i', 'i', 'id', 'cx'],
+    ['gradientU', 'gradientU', 'gradientUnits', 'viewBox'],
+    ['html`<a .h', 'h', 'hidden', 'ownerSVGElement'],
+    ['svg`<a .h', 'h', 'id', 'hidden'],
+    ['html`<cir', 'cir', 'svg', 'circle'],
+    ['<circle cx', 'cx', 'cx', 'cy'],
+  ] as const) {
+    const end = at(prefix);
+    const items = await session.complete(fileName, end);
+    assert.ok(
+      !items.some((item) => item.label === exclude),
+      prefix + ' excludes ' + exclude
+    );
+    const match = items.find((item) => item.label === label);
+    assert.equal(match?.insertText, label, prefix);
+    assert.deepEqual(match.range, {start: end - typed.length, end});
+  }
+  for (const [name, type] of [
+    ['linearGradient', 'SVGLinearGradientElement'],
+    ['viewBox', 'string'],
+    ['cx', 'string'],
+  ] as const) {
+    const offset = at(name) - 1;
+    const hover = await session.hover(fileName, offset);
+    assert.equal(hover?.typeText, type, name);
+    const definition = await session.definition(fileName, offset);
+    assert.ok(definition?.target.identifierRange, name);
+    assert.match(definition.target.fileName, /lib.dom.d.ts$/);
+    assert.equal(
+      text.slice(definition.originRange.start, definition.originRange.end),
+      name
+    );
+    const {identifierRange} = definition.target;
+    assert.equal(
+      identifierRange.end - identifierRange.start,
+      (type === 'string' ? name : type).length
+    );
+  }
+  assert.deepEqual(await session.complete(fileName, at('cx=${rad')), []);
+  assert.equal(await session.hover(fileName, at('cx=${rad')), undefined);
+  assert.equal(
+    (await session.hover(fileName, at('</linearG')))?.typeText,
+    'SVGLinearGradientElement'
+  );
+});
+
+test('static SVG only projects proven names and respects explicit language selection', async (t) => {
+  const text = [
+    "import {svg, literal, unsafeStatic} from 'lit/static-html.js';",
+    "import {svg as wrapper} from 'lit';",
+    'const shape=literal`linearGradient`;',
+    'svg`<${shape} gradientUnits="userSpaceOnUse"/>`;',
+    'svg`<${unsafeStatic("path")} .id=${1}/>`;',
+    'wrapper`<button></button>`;',
+  ].join('\n');
+  const {session} = await fixture(t, text, 'lazy', {
+    htmlTemplateTags: ['wrapper'],
+  });
+  const result = await session.analyzeFile(fileName);
+  const [gradient, uncertain, html] = result.documents;
+  assert.equal(gradient.elements[0]?.tagName, 'linearGradient');
+  assert.equal(gradient.elements[0]?.namespace, 'svg');
+  const start = gradient.virtualText.indexOf('userSpaceOnUse');
+  const projection = await session.projectEdits(result, gradient, [
+    edit(start, start + 'userSpaceOnUse'.length, 'objectBoundingBox'),
+  ]);
+  assert.equal(projection.ok, true);
+  assert.equal(uncertain.hasStaticValueUncertainty, true);
+  assert.deepEqual(result.diagnostics, []);
+  assert.equal(html.elements[0]?.namespace, undefined);
+});
+
+test('incomplete SVG names keep the following delimiter and closing namespace', async (t) => {
+  const text = [
+    "import {html, svg} from 'lit';",
+    'html`<svg><circle c</svg><a .hidden=${true}></a>`;',
+    'svg`<g><circle c</g>`;',
+    'html`<svg><cir</svg>`;',
+    'html`<svg><foreignObject><div></div></foreignObj`;',
+    'svg`<desc>ok</de`;',
+  ].join('\n');
+  const {session} = await fixture(t, text, 'lazy', {strict: true});
+  for (const [prefix, typed, label, suffix] of [
+    ['<svg><circle c', 'c', 'cx', '</svg>'],
+    ['<g><circle c', 'c', 'cx', '</g>'],
+    ['<svg><cir</svg>', 'cir', 'circle', '</svg>'],
+    ['</foreignObj', 'foreignObj', 'foreignObject', '`'],
+    ['</de', 'de', 'desc', '`'],
+  ] as const) {
+    const end =
+      text.indexOf(prefix) +
+      prefix.length -
+      (prefix.endsWith(suffix) ? suffix.length : 0);
+    const items = await session.complete(fileName, end);
+    assert.ok(!items.some((item) => item.label === 'button'));
+    const item = items.find((item) => item.label === label);
+    assert.ok(item, prefix);
+    assert.deepEqual(item.range, {start: end - typed.length, end});
+    const inserted = item.insertText + text.slice(item.range.end);
+    assert.ok(inserted.startsWith(label + suffix), inserted);
+  }
+
+  assert.deepEqual((await session.analyzeFile(fileName)).diagnostics, []);
+});
+
+test('SVG title permits HTML children and reflected names link to the DOM', async (t) => {
+  const text = [
+    "import {html,svg} from 'lit';",
+    'svg`<title><span id="ok">hi</span></title>`;',
+    'html`<title><span id="raw">text</span></title>`;',
+    'svg`<rect tabindex="0"/><use xlink:href="#shape"/>`;',
+  ].join('\n');
+  const {session} = await fixture(t, text);
+  const title = text.indexOf('id="ok"') + 1;
+  const raw = text.indexOf('id="raw"') + 1;
+  assert.ok(
+    (await session.complete(fileName, title)).some(
+      (item) => item.label === 'id'
+    )
+  );
+  assert.equal((await session.hover(fileName, title))?.typeText, 'string');
+  assert.deepEqual(await session.complete(fileName, raw), []);
+  assert.equal(await session.hover(fileName, raw), undefined);
+  for (const [name, member] of [
+    ['tabindex', 'tabIndex'],
+    ['xlink:href', 'href'],
+  ] as const) {
+    const definition = await session.definition(
+      fileName,
+      text.indexOf(name) + 1
+    );
+    assert.ok(definition?.target.identifierRange);
+    const {identifierRange} = definition.target;
+    assert.equal(identifierRange.end - identifierRange.start, member.length);
+    assert.equal(
+      text.slice(definition.originRange.start, definition.originRange.end),
+      name
+    );
+  }
+});

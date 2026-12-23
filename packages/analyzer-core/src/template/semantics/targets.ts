@@ -19,6 +19,7 @@ import type {SemanticInput} from './context.js';
 import type {HtmlVocabulary} from './html-data.js';
 import {conversion, type Conversion} from './conversion.js';
 import {evidence} from './evidence.js';
+import {hasSvgAttribute} from './svg-data.js';
 import {nodeAt} from './nodes.js';
 
 const globalNames = new Set(
@@ -129,16 +130,40 @@ export class Targets {
   private readonly attributes = new Map<string, Promise<AttributeTarget>>();
   private readonly iterations = new Map<number, Promise<Type[] | undefined>>();
 
-  constructor(context: SemanticInput) {
+  readonly svg: boolean;
+  private svgTargets?: Targets;
+
+  constructor(context: SemanticInput, svg = false) {
     this.context = context;
+    this.svg = svg;
+  }
+
+  forNamespace(namespace?: 'svg'): Targets {
+    if (namespace === 'svg' && !this.svg) {
+      return (this.svgTargets ??= new Targets(this.context, true));
+    }
+
+    return this;
+  }
+
+  elementMap() {
+    return this.global(
+      this.svg ? 'SVGElementTagNameMap' : 'HTMLElementTagNameMap'
+    );
+  }
+
+  eventMap() {
+    return this.global(this.svg ? 'SVGElementEventMap' : 'HTMLElementEventMap');
   }
 
   conflict(tag: string) {
-    return evidence(this.context.view).conflicts.has(tag);
+    return !this.svg && evidence(this.context.view).conflicts.has(tag);
   }
 
   component(tag: string) {
-    return this.conflict(tag) ? undefined : this.context.view.byTagName(tag);
+    return this.svg || this.conflict(tag)
+      ? undefined
+      : this.context.view.byTagName(tag);
   }
 
   async isUnknownEvent(
@@ -146,7 +171,7 @@ export class Targets {
     name: string,
     vocabulary: HtmlVocabulary | undefined = this.context.htmlData
   ) {
-    if (vocabulary?.hasEvent(tag, name)) return false;
+    if (!this.svg && vocabulary?.hasEvent(tag, name)) return false;
     const component = this.component(tag);
     if (component) {
       if (
@@ -159,7 +184,7 @@ export class Targets {
       return false;
     }
 
-    const events = await this.global('HTMLElementEventMap');
+    const events = await this.eventMap();
     return !!events && !(await events.getProperty(name));
   }
 
@@ -252,7 +277,7 @@ export class Targets {
       );
     }
 
-    const map = await this.global('HTMLElementTagNameMap');
+    const map = await this.elementMap();
     return map ? checker.getTypeOfPropertyOfType(map, tag) : undefined;
   }
 
@@ -340,6 +365,27 @@ export class Targets {
     tag: string,
     name: string
   ): Promise<AttributeTarget> {
+    if (this.svg) {
+      const instance = await this.instance(tag);
+      if (!instance || instance.isErrorType()) {
+        return {kind: 'unavailable'};
+      }
+
+      if (
+        hasSvgAttribute(tag, name) ||
+        /^data-.+/.test(name) ||
+        (name.startsWith('aria-') && aria.has(name.slice(5)))
+      ) {
+        return {
+          kind: 'known',
+          conversion: 'String',
+          acceptsBooleanText: name.startsWith('aria-'),
+        };
+      }
+
+      return {kind: 'missing'};
+    }
+
     if (this.conflict(tag)) return {kind: 'unavailable'};
     const component = this.component(tag);
     if (component) {

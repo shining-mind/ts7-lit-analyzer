@@ -1,17 +1,47 @@
 import type {SourceRange} from '../contracts.js';
 import type {TemplateAnalysisResult} from './analysis.js';
 import {HtmlScanner, type MarkupToken} from './html-scanner.js';
-import type {LitTemplateDocument} from './lit-document.js';
+import type {LitTemplateDocument, LitElementRecord} from './lit-document.js';
 import {mapSourcePosition, mapVirtualPosition} from './source-map.js';
 
 export interface MarkupPosition extends MarkupToken {
   document: LitTemplateDocument;
+  namespace?: 'svg';
   range: SourceRange;
   parent?: string;
 }
 
 export interface MarkupLocation extends MarkupToken {
   range: SourceRange;
+}
+
+function usesSvgChildren(
+  document: LitTemplateDocument,
+  parent: LitElementRecord | undefined
+) {
+  return parent
+    ? parent.namespace === 'svg' &&
+        !['foreignObject', 'desc', 'title'].includes(parent.tagName)
+    : document.svgFragment;
+}
+
+/** parse5 drops unfinished start tags. Find the closest open ancestor. */
+export function svgChildContext(
+  document: LitTemplateDocument,
+  start: number,
+  closing = false
+) {
+  const parent = document.elements.findLast(
+    (item) =>
+      item.startTagRange.end <= start &&
+      start < (item.endTagRange?.start ?? item.range.end) &&
+      !item.selfClosing
+  );
+  if (closing && parent) {
+    return parent.namespace === 'svg';
+  }
+
+  return usesSvgChildren(document, parent);
 }
 
 export function markupPosition(
@@ -28,17 +58,46 @@ export function markupPosition(
   if (!document || document.hasStaticValueUncertainty) return;
   const token = markupLocation(document, offset, mode);
   if (!token) return;
-  const element = document.elements.find(
-    (item) => item.startTagRange.start === token.startTagStart
+  const {elements, virtualText} = document;
+  const start = token.startTagStart;
+  const closing = virtualText.startsWith('</', start);
+  const element = elements.find(
+    (item) => (closing ? item.endTagRange : item.startTagRange)?.start === start
   );
   const parent = element?.parentId
-    ? document.elements.find((item) => item.elementId === element.parentId)
+    ? elements.find((item) => item.elementId === element.parentId)
     : undefined;
-  return {...token, document, ...(parent ? {parent: parent.tagName} : {})};
+  const svgParent = element
+    ? usesSvgChildren(document, parent)
+    : svgChildContext(document, start, closing);
+  const svg =
+    mode === 'completion' && token.kind === 'tag' && !closing
+      ? svgParent
+      : element
+        ? element.namespace === 'svg'
+        : svgParent || token.tagName === 'svg';
+  const tagName =
+    element?.tagName ??
+    (svg
+      ? virtualText.slice(
+          start + (closing ? 2 : 1),
+          start + (closing ? 2 : 1) + token.tagName.length
+        )
+      : token.tagName);
+
+  return {
+    ...token,
+    document,
+    tagName,
+    ...(token.kind === 'tag' && {name: tagName}),
+    ...(svg && {namespace: 'svg'}),
+    ...(parent && !parent.namespace ? {parent: parent.tagName} : {}),
+  };
 }
 
 export function markupLocation(
-  document: Pick<LitTemplateDocument, 'mappings' | 'virtualText' | 'issues'>,
+  document: Pick<LitTemplateDocument, 'mappings' | 'virtualText' | 'issues'> &
+    Partial<Pick<LitTemplateDocument, 'elements'>>,
   offset: number,
   mode: 'completion' | 'hover' | 'definition'
 ): MarkupLocation | undefined {
@@ -65,7 +124,7 @@ export function markupLocation(
   }
 
   const completion = mode === 'completion';
-  const token = new HtmlScanner().tokenAt(
+  const token = new HtmlScanner(document.elements).tokenAt(
     virtualText,
     cursor,
     completion && document.issues.length > 0

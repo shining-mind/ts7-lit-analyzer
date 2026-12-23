@@ -5,11 +5,11 @@ import {
   type LitElementRecord,
   type LitTemplateDocument,
   elementRecord,
+  parseMarkupFragment,
   visitElements,
 } from './lit-document.js';
 import {matchedNames} from './static-names.js';
 import {mapVirtualPosition, virtualCharacterIndex} from './source-map.js';
-import {parseFragment} from 'parse5';
 
 export interface TemplateEdit {
   range: SourceRange;
@@ -161,7 +161,7 @@ function preservesHtmlRegions(
 
   const elements: LitElementRecord[] = [];
   let valid = true;
-  const tree = parseFragment(updated, {
+  const tree = parseMarkupFragment(updated, doc.svgFragment, {
     sourceCodeLocationInfo: true,
     onParseError() {
       valid = false;
@@ -169,7 +169,9 @@ function preservesHtmlRegions(
   });
   visitElements(tree, (element) => {
     if (names.length && element.sourceCodeLocation?.startTag)
-      elements.push(elementRecord(element, `element-${elements.length}`));
+      elements.push(
+        elementRecord(element, `element-${elements.length}`, updated)
+      );
     if (element.tagName !== 'style') return;
     const loc = element.sourceCodeLocation;
     if (
@@ -220,12 +222,16 @@ async function canSupplyQuotes(
   let valid = true;
   let matched = false;
   let bare: string | undefined;
-  const preview = parseFragment(text.slice(0, start) + repair + suffix, {
-    sourceCodeLocationInfo: true,
-    onParseError() {
-      valid = false;
-    },
-  });
+  const preview = parseMarkupFragment(
+    text.slice(0, start) + repair + suffix,
+    document.svgFragment,
+    {
+      sourceCodeLocationInfo: true,
+      onParseError() {
+        valid = false;
+      },
+    }
+  );
   visitElements(preview, (element) => {
     const location = element.sourceCodeLocation;
     if (

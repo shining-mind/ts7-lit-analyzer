@@ -335,7 +335,7 @@ test('native augmentation, readonly, inherited platform members and asymmetric o
 test('no DOM library leaves native writes incomplete', async (t) => {
   const {analyze} = await project(
     t,
-    imports + markup('<input .value=${1}>'),
+    imports + markup('<input .value=${1}><svg><circle .id=${1}/></svg>'),
     'lazy',
     {},
     {lib: ['lib.es2022.d.ts']}
@@ -343,7 +343,10 @@ test('no DOM library leaves native writes incomplete', async (t) => {
 
   const result = await analyze({strict: true});
   assert.deepEqual(result.ids, []);
-  assert.ok(result.codes.length);
+  assert.deepEqual(result.codes, [
+    'unknown-template-component',
+    'unknown-template-component',
+  ]);
 });
 
 test('unknown names need evidence and slots belong to direct children', async (t) => {
@@ -1336,6 +1339,36 @@ for (const mode of ['lazy', 'eager'] as const) {
         'busy',
       ]);
       assert.deepEqual(result.issues, []);
+    }
+  );
+}
+
+for (const mode of ['lazy', 'eager'] as const) {
+  test(
+    mode +
+      ' SVG and HTML anchors have independent targets and keep checking after typos',
+    async (t) => {
+      const source =
+        imports +
+        "import {svg} from 'lit';\n" +
+        'type SVGElementTagNameMap = {};\n' +
+        markup(
+          '😀<a .hidden=${true}></a><svg><a .hidden=${true}/><foreignObject><a .hidden=${true}></a><svg><circle .id=${42}/></svg></foreignObject></svg>'
+        ) +
+        'svg`<circel/><path d="M1 1" @click=${42}/>`;';
+      const {analyze} = await project(t, source, mode);
+      const result = await analyze({strict: true});
+      assert.deepEqual(result.names, ['hidden', 'id', 'circel', 'click']);
+      assert.deepEqual(result.ids, [
+        'no-unknown-property',
+        mismatch,
+        'no-unknown-tag-name',
+        'no-noncallable-event-binding',
+      ]);
+      assert.equal(
+        result.diagnostics[0].range.start,
+        source.indexOf('hidden', source.indexOf('<svg>'))
+      );
     }
   );
 }
