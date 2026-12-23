@@ -30,6 +30,7 @@ Add `"extends": "./base.json"` to `tsconfig.json`. Create `names.json` as shown 
 - Relative bases and HTML data paths resolve from the file that declares them. This keeps settings intact when you run from a subdirectory, where the legacy CLI could lose a relative base.
 - The last explicit `plugins` array replaces earlier arrays. Use `"plugins": []` in a child to reset the settings. An unresolved base fails even if a later file overrides its settings.
 - Lit imports and aliases work automatically. Add other spellings such as `view` or `theme.sheet` to exactly one of `htmlTemplateTags`, `cssTemplateTags` or `scssTemplateTags`.
+- If you listed Lit's `svg` tag or its alias in `htmlTemplateTags`, remove that entry. It forces HTML parsing and prevents [SVG fragment checks](svg.md).
 
 ## Migrate rule levels
 

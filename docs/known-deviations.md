@@ -16,7 +16,7 @@ The distinction matters for type checks. Retrieving the type of a member belongs
 
 ## BD-1: Consumer template extraction lives in discovery
 
-**Today.** `DiscoverySession.extractTaggedTemplates` resolves tags, records static segments and expression ranges, and caches the result per snapshot. Core uses those records to build HTML and CSS documents.
+**Today.** `DiscoverySession.extractTaggedTemplates` resolves tags, records static segments and expression ranges, and caches the result per snapshot. Core uses those records to build markup documents for HTML and SVG and stylesheet documents for CSS and SCSS.
 
 **Proposed change.** Move extraction, its public types and its cache into core. Keep the existing checker lease, resolve repeated tags once and register expression nodes during the same traversal.
 

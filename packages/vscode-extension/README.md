@@ -35,7 +35,7 @@ export NATIVE_PREVIEW_VSIX=/absolute/path/to/native-preview-1.0.2.vsix
 
 The first run may download VS Code. Test windows start hidden and can briefly take focus. Set `LIT_TEST_SHOW_WINDOW=1` for a visible run.
 
-For a [manual check](../../docs/editor-acceptance.md), run `pnpm editor:prepare ../lit-editor-check` with a new or empty destination.
+For a [manual check](../../docs/editor-acceptance.md), run `pnpm editor:prepare ../lit-editor-check` with a new or empty destination. [Case T23](../../docs/editor-acceptance.md#t23--inline-svg-and-lit-fragments) covers SVG completions, navigation and diagnostics.
 
 ### Typing regressions
 
