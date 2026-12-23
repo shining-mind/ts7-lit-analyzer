@@ -137,7 +137,7 @@ declare global {
       join(folder, 'tsconfig.json'),
       JSON.stringify({
         compilerOptions: {plugins, types: []},
-        files: ['card.ts'],
+        files: name === 'alpha' ? ['card.ts', 'vector.ts'] : ['card.ts'],
       })
     );
     await writeFile(
@@ -151,6 +151,18 @@ declare global {
         "customElements.define('x-unused-card', Other);",
       ].join('\n')
     );
+    if (name === 'alpha') {
+      await writeFile(
+        join(folder, 'vector.ts'),
+        [
+          "import {html, svg as icon} from 'lit';",
+          'html`😀<svg viewBox="0 0 16 16"><path d="M1 1"/><circel/></svg>`;',
+          'icon`<circle cx="8" .id=${42}/>`;',
+          'html`<svg>${icon`<path d="M1 1L4 4" stroke-opacity=${0.5}></path>`}</svg>`;',
+        ].join('\r\n')
+      );
+    }
+
     for (const language of ['css', 'scss']) {
       await writeFile(
         join(folder, 'card.' + language),

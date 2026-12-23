@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 
 const repository = resolve(import.meta.dirname, '..');
 
-test('CLI and VS Code agree on registrations and a referenced count binding', async (t) => {
+test('CLI and VS Code agree on SVG, registrations and a referenced count binding', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'lit-parity-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   const workspace = join(root, 'project');
@@ -96,35 +96,43 @@ test('CLI and VS Code agree on registrations and a referenced count binding', as
     await registry.dispose();
   }
 
-  const output = spawnSync(
-    process.execPath,
-    [
-      resolve(cli, manifest.bin['ts7-lit-analyzer']),
-      '--format',
-      'list',
-      '--no-color',
-      'levels.ts',
-    ],
-    {cwd: workspace, encoding: 'utf8'}
+  const vector = JSON.parse(
+    await readFile(join(workspace, 'vector.json'), 'utf8')
   );
-  assert.equal(output.status, 1, output.stderr);
-  assert.deepEqual(output.stdout.trimEnd().split(/\r?\n/), [
-    ...levels.map(
-      (item: {
-        start: number[];
-        end: number[];
-        severity: string;
-        message: string;
-        code: string;
-      }) => {
-        const position = (coords: number[]) =>
-          coords.map((n) => n + 1).join(':');
-        return `levels.ts:${position(item.start)}–${position(item.end)}  ${item.severity}  ${item.message}  (${item.code})`;
-      }
-    ),
-    '',
-    'Checked 1 file. 1 error. 1 warning.',
-  ]);
+  for (const [folder, file, expected] of [
+    [workspace, 'levels.ts', levels],
+    [join(workspace, 'alpha'), 'vector.ts', vector],
+  ] as const) {
+    const output = spawnSync(
+      process.execPath,
+      [
+        resolve(cli, manifest.bin['ts7-lit-analyzer']),
+        '--format',
+        'list',
+        '--no-color',
+        file,
+      ],
+      {cwd: folder, encoding: 'utf8'}
+    );
+    assert.equal(output.status, 1, output.stderr);
+    assert.deepEqual(output.stdout.trimEnd().split(/\r?\n/), [
+      ...expected.map(
+        (item: {
+          start: number[];
+          end: number[];
+          severity: string;
+          message: string;
+          code: string;
+        }) => {
+          const position = (coords: number[]) =>
+            coords.map((n) => n + 1).join(':');
+          return `${file}:${position(item.start)}–${position(item.end)}  ${item.severity}  ${item.message}  (${item.code})`;
+        }
+      ),
+      '',
+      'Checked 1 file. 1 error. 1 warning.',
+    ]);
+  }
   const files = [
     'src/incompatible-type-binding.ts',
     'src/decorated-counter-consumer.ts',

@@ -66,6 +66,8 @@ export async function run() {
       }
     }
     for (const [prefix, expected] of [
+      ['<svg viewBox', '(attribute) viewBox: string'],
+      ['<circle', '(tag) circle: SVGCircleElement'],
       ['.icons', '(property) .icons: IconType[]'],
       ['slot', '(attribute) slot: string'],
       ['tone', '(attribute) tone'],
@@ -239,6 +241,24 @@ export async function run() {
       unquoted.map((item) => item.label).sort(),
       special.map(([value]) => value).sort()
     );
+    for (const [prefix, name, target] of [
+      ['<circle', 'circle', 'SVGCircleElement'],
+      ['<svg viewBox', 'viewBox', 'viewBox'],
+    ]) {
+      const links = await execute(
+        'vscode.executeDefinitionProvider',
+        doc.uri,
+        at(prefix, -1)
+      );
+      const link = links.find((item) =>
+        item.targetUri?.fsPath.endsWith('lib.dom.d.ts')
+      );
+      assert.ok(link, JSON.stringify([prefix, links]));
+      assert.equal(doc.getText(link.originSelectionRange), name);
+      const dom = await vscode.workspace.openTextDocument(link.targetUri);
+      assert.equal(dom.getText(link.targetSelectionRange), target);
+    }
+
     const repeated = await execute(
       'vscode.executeDefinitionProvider',
       doc.uri,
@@ -374,6 +394,22 @@ export async function run() {
       options.some((item) => item.insertText === insert),
       JSON.stringify([prefix, options.map((item) => item.insertText)])
     );
+    if (insert === 'viewBox' || insert === 'linearGradient') {
+      const item = options.find((item) => item.insertText === insert);
+      const range = item.range.replacing ?? item.range;
+      assert.equal(doc.getText(range), typed);
+      if (!acceptCommands) {
+        assert.ok(
+          await editor.edit((edit) => edit.replace(range, item.insertText))
+        );
+        assert.equal(
+          doc.getText(),
+          before.slice(0, end - typed.length) + insert + before.slice(end)
+        );
+        await ready();
+      }
+    }
+
     if (!acceptCommands) {
       return;
     }
@@ -429,6 +465,8 @@ export async function run() {
       );
     }
   }
+  await accept('svg`<linearGra', 'linearGra', 'linearGradient');
+  await accept('edit svg <svg viewB', 'viewB', 'viewBox');
   for (const [value, encoded] of special) {
     const typed = value.match(/^[a-z]+/)[0];
     for (const quote of typed === 'zzwords' ? [''] : ['"', "'"]) {

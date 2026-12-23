@@ -42,6 +42,7 @@ export function grammars(host) {
   const hostCode = `-comment -string.quoted.single.${host} -string.quoted.double.${host} -string.template -string.regexp`;
   const blocks = [
     'meta.embedded.block.html.lit',
+    'meta.embedded.block.svg.lit',
     'meta.embedded.block.css.lit',
   ];
   return [
@@ -52,6 +53,8 @@ export function grammars(host) {
         `L:meta.template.expression.${host} ${hostCode}`,
       patterns: [
         template('html', 'text.html.basic'),
+        // The HTML grammar marks standalone SVG children as invalid without an enclosing <svg>.
+        template('svg', 'text.xml'),
         template('css', 'source.css'),
       ],
     },

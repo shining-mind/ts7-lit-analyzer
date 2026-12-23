@@ -1279,6 +1279,21 @@ async function verifyProviders(events) {
   await execute('workbench.action.revertAndCloseActiveEditor');
   await verifyStandaloneStyles();
   await verifyStyles();
+  const vector = await open('alpha/vector.ts');
+  await until('strict SVG diagnostics', () => findings(vector).length === 2);
+  const svgFindings = findings(vector).sort((a, b) =>
+    a.range.start.compareTo(b.range.start)
+  );
+  assert.deepEqual(
+    svgFindings.map((item) => [item.code, vector.getText(item.range)]),
+    [
+      ['no-unknown-tag-name', 'circel'],
+      ['no-incompatible-type-binding', 'id'],
+    ]
+  );
+  await saveFindings('vector.json', svgFindings);
+  await execute('workbench.action.closeActiveEditor');
+
   const levels = await open('levels.ts');
   await until(
     'warning and unsuppressed native error',
@@ -1302,18 +1317,7 @@ async function verifyProviders(events) {
     levels.offsetAt(items[0].range.start),
     levels.getText().lastIndexOf('value')
   );
-  await writeFile(
-    uri('levels.json').fsPath,
-    JSON.stringify(
-      items.map((item) => ({
-        start: [item.range.start.line, item.range.start.character],
-        end: [item.range.end.line, item.range.end.character],
-        severity: vscode.DiagnosticSeverity[item.severity].toLowerCase(),
-        message: item.message,
-        code: item.code,
-      }))
-    )
-  );
+  await saveFindings('levels.json', items);
   await change(levels, '<section>', '<section></section>');
   await until(
     'only the error remains',
@@ -1542,4 +1546,19 @@ async function verifyProviders(events) {
 
 export function completionLabel(item) {
   return typeof item.label === 'string' ? item.label : item.label.label;
+}
+
+async function saveFindings(file, items) {
+  await writeFile(
+    uri(file).fsPath,
+    JSON.stringify(
+      items.map((item) => ({
+        start: [item.range.start.line, item.range.start.character],
+        end: [item.range.end.line, item.range.end.character],
+        severity: vscode.DiagnosticSeverity[item.severity].toLowerCase(),
+        message: item.message,
+        code: item.code,
+      }))
+    )
+  );
 }
