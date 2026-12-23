@@ -72,7 +72,7 @@ export class TemplateDocumentsCache {
       const kind = languages.select(record.tag);
       if (!kind) continue;
       const substitutions =
-        kind === 'static-html'
+        kind === 'static-html' || kind === 'static-svg'
           ? await staticSubstitutions(
               record,
               (literals ??= literalNames(records)),
@@ -128,7 +128,14 @@ export class TemplateDocumentsCache {
               cssTemplate(record, createExpressionMarkers(record), language),
             ],
           }
-        : parseHtml(record, substitutions ?? {}, substitutions?.names);
+        : parseHtml(
+            record,
+            {
+              ...substitutions,
+              svgFragment: language === 'svg' || language === 'static-svg',
+            },
+            substitutions?.names
+          );
     pendingDocuments.set(key, document);
     return document;
   }

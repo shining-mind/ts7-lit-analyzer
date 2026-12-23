@@ -80,6 +80,7 @@
         ],
         "embeddedLanguages": {
           "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.svg.lit": "xml",
           "meta.embedded.block.css.lit": "css",
           "source.css": "css"
         }
@@ -102,6 +103,7 @@
         ],
         "embeddedLanguages": {
           "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.svg.lit": "xml",
           "meta.embedded.block.css.lit": "css",
           "source.css": "css"
         }
@@ -124,6 +126,7 @@
         ],
         "embeddedLanguages": {
           "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.svg.lit": "xml",
           "meta.embedded.block.css.lit": "css",
           "source.css": "css"
         }
@@ -146,6 +149,7 @@
         ],
         "embeddedLanguages": {
           "meta.embedded.block.html.lit": "html",
+          "meta.embedded.block.svg.lit": "xml",
           "meta.embedded.block.css.lit": "css",
           "source.css": "css"
         }

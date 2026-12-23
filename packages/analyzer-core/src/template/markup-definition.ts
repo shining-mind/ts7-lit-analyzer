@@ -4,6 +4,15 @@ import type {
   EventDispatchEvidence,
   WebComponentRecord,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import {
+  isInterfaceDeclaration,
+  isClassDeclaration,
+  isPropertySignatureDeclaration,
+  isPropertyDeclaration,
+  isGetAccessorDeclaration,
+  isSetAccessorDeclaration,
+  isIdentifier,
+} from 'typescript/ast';
 import type {SourceRange} from '../contracts.js';
 import {memberDeclaration, resolveAttribute} from '../registry.js';
 import type {MarkupPosition} from './markup-position.js';
@@ -14,10 +23,10 @@ export type MarkupDefinitionTarget =
   | DeclarationEvidence
   | DocumentationEvidence
   | EventDispatchEvidence
-  | StylesheetDefinitionTarget;
+  | NativeDefinitionTarget;
 
-interface StylesheetDefinitionTarget {
-  kind: 'stylesheet';
+interface NativeDefinitionTarget {
+  kind: 'stylesheet' | 'svg';
   fileName: string;
   range: SourceRange;
   identifierRange: SourceRange;
@@ -99,10 +108,72 @@ export function documented(
   return candidates?.length ? nearest(range, candidates) : undefined;
 }
 
-export function markupDefinition(
+const svgReflections = new Map([
+  ['tabindex', 'tabIndex'],
+  ['xlink:href', 'href'],
+  ['class', 'className'],
+]);
+
+async function svgDefinition(
+  position: MarkupPosition,
+  targets: Targets
+): Promise<MarkupDefinition | undefined> {
+  const {tagName, modifier, range, name, kind} = position;
+  const instance = await targets.instance(tagName);
+  if (!instance || instance.isErrorType() || modifier === '@') {
+    return;
+  }
+
+  if (
+    kind === 'binding' &&
+    modifier !== '.' &&
+    (await targets.attribute(tagName, name)).kind !== 'known'
+  ) {
+    return;
+  }
+
+  const symbol =
+    kind === 'tag'
+      ? await instance.getSymbol()
+      : await instance.getProperty(
+          modifier === '.' ? name : (svgReflections.get(name) ?? name)
+        );
+  for (const handle of symbol?.declarations ?? []) {
+    const node = await handle.resolve();
+    if (
+      !node ||
+      !(
+        isInterfaceDeclaration(node) ||
+        isClassDeclaration(node) ||
+        isPropertySignatureDeclaration(node) ||
+        isPropertyDeclaration(node) ||
+        isGetAccessorDeclaration(node) ||
+        isSetAccessorDeclaration(node)
+      ) ||
+      !node.name ||
+      !isIdentifier(node.name)
+    ) {
+      continue;
+    }
+
+    return {
+      originRange: range,
+      target: {
+        kind: 'svg',
+        fileName: node.getSourceFile().fileName,
+        range: {start: node.getStart(), end: node.end},
+        identifierRange: {start: node.name.getStart(), end: node.name.end},
+      },
+    };
+  }
+
+  return;
+}
+
+export async function markupDefinition(
   position: MarkupPosition,
   input: SemanticInput
-): MarkupDefinition | undefined {
+): Promise<MarkupDefinition | undefined> {
   const {tagName, modifier, name, range, parent} = position;
   const targets = new Targets(input);
   if (position.kind === 'value') {
@@ -118,6 +189,10 @@ export function markupDefinition(
       return documented(owner, range, slot, 'slot');
     }
     return;
+  }
+
+  if (position.namespace === 'svg') {
+    return svgDefinition(position, targets.forNamespace('svg'));
   }
 
   const component = targets.component(tagName);

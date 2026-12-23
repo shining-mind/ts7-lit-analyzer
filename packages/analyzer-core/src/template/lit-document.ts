@@ -1,4 +1,11 @@
-import {html, parseFragment, type DefaultTreeAdapterTypes} from 'parse5';
+import {
+  defaultTreeAdapter,
+  html,
+  parseFragment,
+  type ParserOptions,
+  type DefaultTreeAdapterMap,
+  type DefaultTreeAdapterTypes,
+} from 'parse5';
 
 import type {
   AnalysisIssue,
@@ -30,6 +37,7 @@ export type LitBindingShape =
   'expression-only' | 'mixed' | 'static' | 'unknown';
 
 export interface LitElementRecord {
+  namespace?: 'svg';
   parentId?: string;
   tagRange?: SourceRange;
   suppressedRange?: SourceRange;
@@ -46,6 +54,7 @@ export interface LitElementRecord {
 }
 
 export interface LitBindingRecord {
+  namespace?: 'svg';
   kind: LitBindingKind;
   shape: LitBindingShape;
   elementId?: string;
@@ -62,6 +71,7 @@ export interface LitBindingRecord {
 }
 
 export interface LitTemplateDocument {
+  svgFragment?: boolean;
   fileName: string;
   templateRange: SourceRange;
   virtualText: string;
@@ -74,6 +84,7 @@ export interface LitTemplateDocument {
 }
 
 export interface LitDocumentOptions {
+  svgFragment?: boolean;
   uncertainExpressionIndexes?: readonly number[];
 }
 
@@ -93,6 +104,17 @@ export function parseLitTemplate(
   options: LitDocumentOptions = {}
 ): LitTemplateDocument {
   return parseHtml(record, options).document;
+}
+
+export function parseMarkupFragment(
+  text: string,
+  svgFragment: boolean | undefined,
+  options: ParserOptions<DefaultTreeAdapterMap>
+): DefaultTreeAdapterTypes.DocumentFragment {
+  const context = svgFragment
+    ? defaultTreeAdapter.createElement('svg', html.NS.SVG, [])
+    : null;
+  return parseFragment(context, text, options);
 }
 
 export function parseHtml(
@@ -122,6 +144,7 @@ export function parseHtml(
   const elements: LitElementRecord[] = [];
   const bindings: LitBindingRecord[] = [];
   const document: LitTemplateDocument = {
+    ...(options.svgFragment && {svgFragment: true}),
     fileName: record.fileName,
     templateRange: record.range,
     virtualText: virtual.text,
@@ -135,7 +158,7 @@ export function parseHtml(
   if (issues.some((issue) => issue.code === 'cooked-text-unavailable'))
     return {styles, document: deepFreeze(document)};
 
-  const fragment = parseFragment(virtual.text, {
+  const parserOptions: ParserOptions<DefaultTreeAdapterMap> = {
     sourceCodeLocationInfo: true,
     onParseError(error) {
       if (error.code.startsWith('eof-')) document.hasUnfinishedMarkup = true;
@@ -150,13 +173,26 @@ export function parseHtml(
         ),
       });
     },
-  });
+  };
+
+  let fragment = parseMarkupFragment(
+    virtual.text,
+    options.svgFragment,
+    parserOptions
+  );
+
+  if (issues.some((issue) => issue.code === 'html-parse-error')) {
+    const recovered = recoverInterruptedTags(fragment, virtual.text);
+    if (recovered !== undefined) {
+      document.hasUnfinishedMarkup = true;
+      fragment = parseMarkupFragment(recovered, options.svgFragment, {
+        sourceCodeLocationInfo: true,
+      });
+    }
+  }
+
   const interpolationMappings = virtual.mappings.filter(
     (mapping) => mapping.kind === 'interpolation'
-  );
-  const attributeValueContexts = scanHtmlAttributeValues(
-    virtual.text,
-    interpolationMappings
   );
   const ids = new Map<DefaultTreeAdapterTypes.ParentNode, string>();
   const ignored = new Set<DefaultTreeAdapterTypes.Element>();
@@ -178,12 +214,7 @@ export function parseHtml(
       }
 
       ids.set(element, elementId);
-      const item = elementRecord(element, elementId);
-      if (
-        element.namespaceURI !== html.NS.HTML &&
-        virtual.text.endsWith('/>', item.startTagRange.end)
-      )
-        item.selfClosing = true;
+      const item = elementRecord(element, elementId, virtual.text);
       const parent = element.parentNode && ids.get(element.parentNode);
       if (parent) item.parentId = parent;
       const start = item.startTagRange.start + 1;
@@ -204,7 +235,12 @@ export function parseHtml(
       elements.push(item);
 
       for (const attribute of element.attrs) {
-        const attributeLocation = location.attrs?.[attribute.name];
+        // parse5 adjusts SVG names after recording lowercase tokenizer locations.
+        const key = attribute.prefix
+          ? attribute.prefix + ':' + attribute.name
+          : attribute.name;
+        const attributeLocation =
+          location.attrs?.[item.namespace === 'svg' ? key.toLowerCase() : key];
         if (attributeLocation) {
           bindings.push(
             createAttributeBinding(
@@ -212,8 +248,7 @@ export function parseHtml(
               virtual.mappings,
               interpolationMappings,
               markers,
-              element.tagName,
-              elementId,
+              item,
               attribute.name,
               attribute.value,
               {
@@ -260,6 +295,7 @@ export function parseHtml(
       !matchedNames(elements, virtual.mappings, virtual.text))
   ) {
     return parseHtml(record, {
+      ...options,
       uncertainExpressionIndexes: [...uncertain, ...names.keys()],
     });
   }
@@ -269,7 +305,7 @@ export function parseHtml(
     virtual.text,
     virtual.mappings,
     interpolationMappings,
-    attributeValueContexts,
+    scanHtmlAttributeValues(virtual.text, interpolationMappings, elements),
     bindings,
     elements,
     uncertain
@@ -301,15 +337,72 @@ export function parseHtml(
   return {styles, document: deepFreeze(document)};
 }
 
+/**
+ * parse5 can consume a following closing tag as attributes of an unfinished
+ * start tag. Remove only the interrupted prefix from the parser input, keeping
+ * UTF-16 offsets intact. Completion still scans the original virtual text.
+ */
+function recoverInterruptedTags(
+  fragment: DefaultTreeAdapterTypes.DocumentFragment,
+  text: string
+) {
+  const spans: SourceRange[] = [];
+  visitElements(fragment, (element) => {
+    const location = element.sourceCodeLocation;
+    if (!location?.startTag) {
+      return;
+    }
+
+    let offset = element.tagName.indexOf('<');
+    if (offset >= 0) {
+      spans.push({
+        start: location.startOffset,
+        end: location.startOffset + 1 + offset,
+      });
+      return;
+    }
+
+    for (const {name} of element.attrs) {
+      offset = name.indexOf('<');
+      const attribute = location.attrs?.[name];
+      if (offset >= 0 && attribute) {
+        spans.push({
+          start: location.startOffset,
+          end: attribute.startOffset + offset,
+        });
+        return;
+      }
+    }
+  });
+
+  if (!spans.length) {
+    return;
+  }
+
+  const parts: string[] = [];
+  let previous = 0;
+  for (const {start, end} of spans.sort((a, b) => a.start - b.start)) {
+    parts.push(text.slice(previous, start), ' '.repeat(end - start));
+    previous = end;
+  }
+
+  parts.push(text.slice(previous));
+  return parts.join('');
+}
+
 export function elementRecord(
   element: DefaultTreeAdapterTypes.Element,
-  elementId: string
+  elementId: string,
+  text: string
 ): LitElementRecord {
   const location = element.sourceCodeLocation!;
   if (!location.startTag)
     throw new Error('Expected a source-backed start tag.');
   return {
     elementId,
+    ...(element.namespaceURI !== html.NS.HTML &&
+      text.endsWith('/>', location.startTag.endOffset) && {selfClosing: true}),
+    ...(element.namespaceURI === html.NS.SVG && {namespace: 'svg'}),
     tagName: element.tagName,
     range: {start: location.startOffset, end: location.endOffset},
     startTagRange: {
@@ -342,13 +435,20 @@ export function visitElements(
   }
 }
 
+function bindingOwner(owner: LitElementRecord) {
+  return {
+    elementId: owner.elementId,
+    elementTagName: owner.tagName,
+    ...(owner.namespace && {namespace: owner.namespace}),
+  };
+}
+
 function createAttributeBinding(
   virtualText: string,
   mappings: readonly SourceMapping[],
   interpolationMappings: readonly SourceMapping[],
   markers: readonly string[],
-  elementTagName: string,
-  elementId: string,
+  owner: LitElementRecord,
   parserName: string,
   value: string,
   location: SourceRange,
@@ -419,8 +519,7 @@ function createAttributeBinding(
     ...(kind === 'element' ? {} : {strings}),
     kind,
     shape,
-    elementId,
-    elementTagName,
+    ...bindingOwner(owner),
     ...(name ? {name} : {name: parserName}),
     ...(nameRange ? {nameRange} : {}),
     expressionIndexes,
@@ -556,9 +655,7 @@ function addFallbackAttributeBindings(
           : expressionOnly
             ? 'expression-only'
             : 'mixed',
-      ...(owner
-        ? {elementId: owner.elementId, elementTagName: owner.tagName}
-        : {}),
+      ...(owner ? bindingOwner(owner) : {}),
       name,
       ...(nameRange ? {nameRange} : {}),
       expressionIndexes: [expressionIndex],
@@ -622,9 +719,7 @@ function addChildBindings(
     bindings.push({
       kind: 'child',
       shape: uncertain.has(expressionIndex) ? 'unknown' : 'expression-only',
-      ...(owner
-        ? {elementId: owner.elementId, elementTagName: owner.tagName}
-        : {}),
+      ...(owner ? bindingOwner(owner) : {}),
       expressionIndexes: [expressionIndex],
       expressionRanges: [expression.range],
     });

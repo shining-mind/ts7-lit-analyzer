@@ -14,6 +14,7 @@ Change a component's API and see which open templates need an update **before yo
 
 - **Write templates with IntelliSense.** Complete tags and attributes, type `.` for properties, `?` for Boolean attributes or `@` for events. Choose from valid values when the component declares a set of options.
 - **Explore a component.** Hover over a binding for its type and documentation. Press **F12** to jump to the declaration, including inherited properties in installed packages.
+- **Edit SVG.** Get diagnostics and IntelliSense in inline `<svg>` elements and [Lit `svg` fragments](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/main/docs/svg.md).
 - **Style a component.** Get suggestions for documented shadow parts in `::part()` and CSS custom properties in `var()`. These work in embedded styles and standalone CSS and SCSS files.
 
 ## Enable template checks

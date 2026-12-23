@@ -1,3 +1,4 @@
+import type {LitElementRecord} from './lit-document.js';
 import type {SourceMapping} from './source-map.js';
 
 export interface HtmlAttributeValueContext {
@@ -70,6 +71,26 @@ export class HtmlScanner {
   private quote: string | undefined;
   private selfClosing = false;
 
+  private readonly elements: readonly LitElementRecord[] | undefined;
+  private svgTitles?: Set<number>;
+
+  constructor(elements?: readonly LitElementRecord[]) {
+    this.elements = elements;
+  }
+
+  private isSvgTitle() {
+    if (!this.elements) {
+      return false;
+    }
+
+    this.svgTitles ??= new Set(
+      this.elements
+        .filter((item) => item.namespace === 'svg' && item.tagName === 'title')
+        .map((item) => item.startTagRange.start)
+    );
+    return this.svgTitles.has(this.startTagStart);
+  }
+
   write(text: string): void {
     for (let index = 0; index < text.length; index++) {
       this.writeCharacter(text[index]!, text.slice(index + 1));
@@ -129,7 +150,8 @@ export class HtmlScanner {
       return {
         kind: 'tag',
         tagName: name,
-        startTagStart: this.startTagStart,
+        startTagStart:
+          this.state === 'text' ? position - 1 : this.startTagStart,
         start,
         end,
         name,
@@ -195,7 +217,7 @@ export class HtmlScanner {
     }
     const start =
       this.state === 'attribute-name' ? this.attributeNameStart : position;
-    const end = position + (/^[^\s=/>]*/.exec(suffix)?.[0].length ?? 0);
+    const end = position + (/^[^\s=/<>]*/.exec(suffix)?.[0].length ?? 0);
     const raw = text.slice(start, end);
     const modifier = /^[.@?]/.exec(raw)?.[0] ?? '';
     const name = raw.slice(modifier.length);
@@ -206,6 +228,10 @@ export class HtmlScanner {
       this.attributeNames.length +
       (this.state !== 'attribute-name' && this.attributeName ? 1 : 0);
     for (let offset = position; offset < text.length; offset++) {
+      if (text[offset] === '<' && !this.quote) {
+        break;
+      }
+
       this.writeCharacter(text[offset]!, text.slice(offset + 1));
       if (text[offset] === '>' && !this.attributeValueContext()) {
         break;
@@ -423,7 +449,7 @@ export class HtmlScanner {
     }
 
     const tagName = this.tagName.toLowerCase();
-    if (tagName === 'textarea' || tagName === 'title') {
+    if (tagName === 'textarea' || (tagName === 'title' && !this.isSvgTitle())) {
       this.rawTextState = 'rcdata';
       this.rawTextTagName = tagName;
       this.state = 'rcdata';
@@ -450,9 +476,10 @@ export class HtmlScanner {
 
 export function scanHtmlAttributeValues(
   virtualText: string,
-  interpolations: readonly SourceMapping[]
+  interpolations: readonly SourceMapping[],
+  elements: readonly LitElementRecord[]
 ): (HtmlAttributeValueContext | undefined)[] {
-  const scanner = new HtmlScanner();
+  const scanner = new HtmlScanner(elements);
   const contexts: (HtmlAttributeValueContext | undefined)[] = [];
   let offset = 0;
 
@@ -470,9 +497,10 @@ export function scanHtmlAttributeValues(
 
 export function scanHtmlPropertyName(
   virtualText: string,
-  position: number
+  position: number,
+  elements: readonly LitElementRecord[]
 ): HtmlPropertyNameContext | undefined {
-  const scanner = new HtmlScanner();
+  const scanner = new HtmlScanner(elements);
   scanner.write(virtualText.slice(0, position));
   return scanner.propertyNameContext();
 }

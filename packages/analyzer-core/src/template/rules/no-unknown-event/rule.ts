@@ -15,7 +15,11 @@ export const rule = defineRule({
           return;
         }
 
-        if (await targets.isUnknownEvent(tag, name)) {
+        if (
+          await targets
+            .forNamespace(binding.namespace)
+            .isUnknownEvent(tag, name)
+        ) {
           report({document, range, message: `Unknown event '${name}'.`});
         }
       },

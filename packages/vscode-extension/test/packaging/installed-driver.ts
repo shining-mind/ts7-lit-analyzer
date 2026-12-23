@@ -20,6 +20,15 @@ async function until<T>(
 
 async function verifySyntax(root: string, extensions: string[]) {
   const source = [
+    'const vector = lit.svg`<linearGradient gradientUnits="userSpaceOnUse"><stop offset="${model.alpha}"/></linearGradient>`;',
+    'const glyph = html`<svg viewBox="0 0 2 2"><path d="${model.curve}"/>${items.map(i => svg`<circle cx=${i.center}/>`)}<rect/></svg>`;',
+    'const drawing = html`<svg height=${model.size}>',
+    '  ${svg`<path',
+    '    d="M1 1L4 4"',
+    '    stroke-opacity=${model.strokeOpacity}',
+    '  ></path>`}',
+    '  <polygon/>',
+    '</svg>`;',
     'const htmlView = lit.html`<article title="${model.label}">',
     '<style>.card { color: ${model.tint}; }</style>',
     '${when(model.visible, () => html`',
@@ -43,6 +52,45 @@ async function verifySyntax(root: string, extensions: string[]) {
     const scopes = (word: string) =>
       tokens.find((token) => token.c.includes(word))?.t ?? '';
     assert.match(scopes('article'), /entity.name.tag/, JSON.stringify(tokens));
+    for (const word of [
+      'linearGradient',
+      'stop',
+      'path',
+      'circle',
+      'rect',
+      'polygon',
+    ]) {
+      assert.match(
+        scopes(word),
+        /entity.name.tag/,
+        ext + ' ' + word + ' ' + scopes(word)
+      );
+      assert.doesNotMatch(scopes(word), /\binvalid\./);
+    }
+
+    const fragmentPaths = tokens.filter(
+      ({c, t}) => c === 'path' && t.includes('meta.embedded.block.svg.lit')
+    );
+    assert.equal(fragmentPaths.length, 2, ext + ' opening and closing path');
+    for (const {t} of fragmentPaths) {
+      assert.match(t, /entity\.name\.tag/);
+      assert.doesNotMatch(t, /\binvalid\./);
+    }
+
+    assert.doesNotMatch(scopes('polygon'), /meta\.embedded\.block\.svg\.lit/);
+    assert.match(
+      scopes('strokeOpacity'),
+      /meta\.template\.expression\..*meta\.template\.expression\./
+    );
+    for (const word of ['gradientUnits', 'viewBox', 'cx', 'stroke-opacity']) {
+      assert.match(
+        scopes(word),
+        /attribute-name/,
+        ext + ' ' + word + ' ' + scopes(word)
+      );
+    }
+
+    assert.match(scopes('linearGradient'), /meta\.embedded\.block\.svg\.lit/);
     assert.match(scopes('title'), /attribute-name/);
     for (const word of ['picture-box', 'strong', 'summary']) {
       assert.match(scopes(word), /entity.name.tag/, ext + ': ' + scopes(word));
@@ -63,7 +111,15 @@ async function verifySyntax(root: string, extensions: string[]) {
       assert.match(scopes(word), /property-name.*css/);
     }
     assert.match(scopes('icon'), /selector.*css/);
-    for (const word of ['label', 'choose', 'tint', 'fill']) {
+    for (const word of [
+      'label',
+      'choose',
+      'tint',
+      'fill',
+      'alpha',
+      'curve',
+      'center',
+    ]) {
       assert.match(scopes(word), /meta.template.expression\./);
     }
     for (const word of ['aside', 'footer', 'section', 'after']) {
@@ -76,9 +132,11 @@ async function verifySyntax(root: string, extensions: string[]) {
 async function verifyExpressions(workspace: vscode.Uri) {
   const uri = vscode.Uri.joinPath(workspace, 'src/expressions.ts');
   const source = [
-    "import {html,css} from 'lit';",
+    "import {html,css,svg} from 'lit';",
     "const model = {title: 'text'};",
     'model.title;',
+    'svg`<circle id=${model.title} cx="1"/>`;',
+    'html`<svg viewBox="0 0 1 1"><path id=${model.title}/></svg>`;',
     'html`<div class="card"></div>`;',
     '/**',
     ' * @attr {string} [tone=red] - Color',
@@ -112,6 +170,20 @@ async function verifyExpressions(workspace: vscode.Uri) {
       )
     );
   });
+  const svgHover = await vscode.commands.executeCommand<vscode.Hover[]>(
+    'vscode.executeHoverProvider',
+    uri,
+    document.positionAt(source.indexOf('<circle') + 2)
+  );
+  assert.ok(
+    svgHover.some((item) =>
+      item.contents.some(
+        (value) =>
+          typeof value !== 'string' && value.value.includes('SVGCircleElement')
+      )
+    )
+  );
+
   for (const [needle, name, tag] of [
     ['tone="blue"', 'tone', '@attr'],
     ['@reset=', 'reset', '@fires'],

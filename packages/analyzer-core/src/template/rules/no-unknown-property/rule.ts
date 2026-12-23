@@ -12,7 +12,11 @@ export const rule = defineRule({
           return;
         }
 
-        if ((await targets.property(tag, name)) === 'unknown-template-member') {
+        if (
+          (await targets
+            .forNamespace(binding.namespace)
+            .property(tag, name)) === 'unknown-template-member'
+        ) {
           report({
             document,
             range,

@@ -11,7 +11,7 @@ export const rule = defineRule({
     return {
       element({document, element, parent, slot}) {
         const range = element.tagRange;
-        if (!range || !parent) {
+        if (!range || !parent || parent.namespace === 'svg') {
           return;
         }
 

@@ -15,7 +15,10 @@ export const rule = defineRule({
           return;
         }
 
-        if ((await targets.attribute(tag, name)).kind === 'missing') {
+        if (
+          (await targets.forNamespace(binding.namespace).attribute(tag, name))
+            .kind === 'missing'
+        ) {
           report({
             document,
             range,

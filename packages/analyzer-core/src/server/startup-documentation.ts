@@ -8,9 +8,12 @@ import {
   type SuppliedProgram,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {TemplateLanguages} from '../template/language.js';
-import {createExpressionMarkers} from '../template/lit-document.js';
+import {
+  createExpressionMarkers,
+  parseLitTemplate,
+} from '../template/lit-document.js';
 import {buildVirtualTemplate} from '../template/source-map.js';
-import {markupLocation} from '../template/markup-position.js';
+import {markupLocation, markupPosition} from '../template/markup-position.js';
 import {
   completeManifestMarkup,
   manifestMarkupHover,
@@ -189,11 +192,13 @@ export class StartupDocumentation {
       template,
       createExpressionMarkers(template)
     );
-    const position = markupLocation(
-      {virtualText: text, mappings, issues},
-      offset,
-      kind
-    );
+    // A component outside the SVG subtree can still receive early names.
+    const position = /<svg[\s/>]/i.test(text)
+      ? markupPosition({documents: [parseLitTemplate(template)]}, offset, kind)
+      : markupLocation({virtualText: text, mappings, issues}, offset, kind);
+    if (position && 'namespace' in position && position.namespace === 'svg') {
+      return;
+    }
     if (!position) return;
     if (kind === 'hover') {
       const hover = manifestMarkupHover(position, input.documentation);

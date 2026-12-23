@@ -64,12 +64,13 @@ export type ValueFacts =
   | AttributeFacts;
 
 export async function inspectValue(
-  {targets, checks, incomplete: issue}: SemanticContext,
+  {targets: root, checks, incomplete: issue}: SemanticContext,
   part: Part,
   checkDirective: (part: Part, name: string, arity: number) => boolean
 ): Promise<ValueFacts | undefined> {
   const {binding, tag, name, range} = part;
   const {kind} = binding;
+  const targets = root.forNamespace(binding.namespace);
   const incomplete = (code = 'binding-type-unavailable') =>
     issue(
       code,

@@ -20,6 +20,8 @@ The CLI looks for `tsconfig.json` in the current directory and its parents. By d
 
 `--project` selects a configuration. File paths and quoted globs still start in the working directory. Imports can supply types without adding their templates to the report.
 
+For [inline SVG and Lit `svg` fragments](../../docs/svg.md), the default profile catches incompatible property writes and invalid listeners. Add `--strict` to catch misspellings such as `circel` and `viewbox`.
+
 ## Configure rules
 
 This `tsconfig.json` enables the [strict profile](../../docs/parity.md#rule-matrix) and treats unknown tags as errors. If you already have a `plugins` array, append the analyzer entry.

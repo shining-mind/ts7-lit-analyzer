@@ -1,3 +1,4 @@
+import {svgAttributes} from './semantics/svg-data.js';
 import {bindingOrder} from './binding-order.js';
 import {SymbolFlags, TypeFlags, type Type} from 'typescript/async';
 import type {WebComponentRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
@@ -194,7 +195,7 @@ export async function completeMarkup(
   input: SemanticInput
 ) {
   const {tagName: tag, modifier, range} = position;
-  const targets = new Targets(input);
+  const targets = new Targets(input, position.namespace === 'svg');
   const items = new Map<string, MarkupCompletion>();
   function add(
     kind: MarkupCompletion['kind'],
@@ -239,6 +240,7 @@ export async function completeMarkup(
     }
   }
   if (
+    !targets.svg &&
     input.manifestDocumentation &&
     position.kind === 'binding' &&
     !targets.conflict(tag)
@@ -286,6 +288,19 @@ type AddChoice = (
 
 async function tagNames(targets: Targets, add: AddChoice) {
   const input = targets.context;
+  if (targets.svg) {
+    const map = await targets.elementMap();
+    for (const symbol of (await map?.getProperties()) ?? []) {
+      add('tag', symbol.name);
+    }
+
+    return;
+  }
+
+  // Like native HTML names, the SVG entry point is available while typing
+  // without a checker round trip. Only its children need the SVG name map.
+  add('tag', 'svg');
+
   const {tags} = await import('./html-data.js');
   for (const [name, description] of tags) {
     add('tag', name, description);
@@ -328,9 +343,14 @@ async function valueChoices(
   let values: readonly string[];
   if (slot) {
     if (!position.parent) return;
-    const slots = targets.component(position.parent)?.declaration.slots ?? [];
+    const slots =
+      new Targets(input).component(position.parent)?.declaration.slots ?? [];
     values = slots.map((item) => item.name).filter(Boolean);
   } else {
+    if (targets.svg) {
+      return;
+    }
+
     const target = await targets.attribute(tag, name);
     values = mapped
       ? [...(await literalValues(target))]
@@ -389,7 +409,7 @@ async function propertyNames(
         }
       })
     );
-  } else if ((await platform(tag)).native) {
+  } else if (targets.svg || (await platform(tag)).native) {
     const instance = await targets.instance(tag);
     const fields = (await instance?.getProperties()) ?? [];
     await settleAll(
@@ -470,6 +490,29 @@ async function attributeNames(
 ) {
   const {tagName: tag, modifier} = position;
   const component = targets.component(tag);
+  if (targets.svg) {
+    if (!(await targets.instance(tag))) {
+      return;
+    }
+
+    if (modifier === '@') {
+      const events = await targets.eventMap();
+      for (const {name} of (await events?.getProperties()) ?? []) {
+        if (available(name)) {
+          add('event', name);
+        }
+      }
+    } else if (!modifier) {
+      for (const name of svgAttributes(tag)) {
+        if (available(name)) {
+          add('attribute', name);
+        }
+      }
+    }
+
+    return;
+  }
+
   const declaration = component?.declaration;
   const {attributes} = await platform(tag);
   if (modifier === '@') {
@@ -570,7 +613,7 @@ export async function markupHover(
   input: SemanticInput
 ): Promise<MarkupHover | undefined> {
   const {tagName: tag, modifier, name, range} = position;
-  const targets = new Targets(input);
+  const targets = new Targets(input, position.namespace === 'svg');
   if (targets.conflict(tag)) {
     return;
   }
@@ -581,7 +624,15 @@ export async function markupHover(
   let detail: string | undefined;
   let kind = 'attribute';
   let knownTarget = false;
-  if (position.kind === 'tag') {
+  if (targets.svg && position.kind === 'tag') {
+    const instance = await targets.instance(tag);
+    if (!instance || instance.isErrorType()) {
+      return;
+    }
+
+    kind = 'tag';
+    typeText = await checker.typeToString(instance);
+  } else if (position.kind === 'tag') {
     const native = (await platform(tag)).native;
     if (!component && !native) {
       return;
@@ -598,13 +649,15 @@ export async function markupHover(
       typeText = await eventTypeText(component, name, targets);
       documentation = custom.description;
     } else {
-      const events = await targets.global('HTMLElementEventMap');
+      const events = await targets.eventMap();
       const event =
         events && (await checker.getTypeOfPropertyOfType(events, name));
       if (event) {
         typeText = await checker.typeToString(event);
       }
-      documentation = (await platform(tag)).attributes.get('on' + name)?.[1];
+      if (!targets.svg) {
+        documentation = (await platform(tag)).attributes.get('on' + name)?.[1];
+      }
     }
   } else {
     const attribute =
@@ -670,7 +723,9 @@ export async function markupHover(
         typeText = await checker.typeToString(property);
       }
     } else {
-      const native = (await platform(tag)).attributes.get(name);
+      const native = targets.svg
+        ? undefined
+        : (await platform(tag)).attributes.get(name);
       const target = await targets.attribute(tag, name);
       if (!native && target.kind !== 'known') {
         return;
@@ -684,7 +739,7 @@ export async function markupHover(
             : 'string';
     }
   }
-  if (!documentation && input.manifestDocumentation) {
+  if (!targets.svg && !documentation && input.manifestDocumentation) {
     const entry = componentEntry(input.view, input.manifestDocumentation, tag);
     if (entry?.source === 'mixed') {
       const manifest = entry.documentation;

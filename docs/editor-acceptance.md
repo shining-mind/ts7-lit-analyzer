@@ -55,6 +55,7 @@ Choose a case by the behavior you want to test.
 | T17–T18 | Compiled mixins, attribute values, slots and event documentation        |
 | T19–T20 | Inherited rules and window restore                                      |
 | T21–T22 | Readonly fields and inherited static declarations                       |
+| T23     | Inline SVG, tagged fragments and HTML inside SVG                        |
 
 Start from the generated files, `onType` and the consumers listed for the case. For Catalog or Search, keep both files open unless the case says otherwise. Wait for the starting results. Back up files outside the workspace before saving edits. After each case revert unsaved changes, restore saved files and settings, close extra tabs and check the starting results. If necessary generate a fresh workspace in a different empty directory.
 
@@ -209,6 +210,12 @@ customElements.define('x-image', DemoImage);
 - [ ] Invoke value completion between the empty quotes. Expect 14 distinct values for `variant`, eight for `shape` and five for `size`. Hover `variant="outline"` and `.variant=`. Both should expand the same 14 literals. F12 should select `variant` in `node_modules/@demo/actions/dist/base/base.d.ts`.
 - [ ] Keep the file open. On `<x-simple-action |>`, expect the shared fields `variant`, `shape`, `size` and `width` along with its own `label`. The direct subclass and the subclass using a mixin both call a static function inherited from another package.
 - [ ] Open `apps/actions/src/maps.ts`. Both `x-mapped-action` and `x-mapped-simple` disable `variant` through their own property maps. Both keep `shape`, `size` and `width`. Expect `caption` only on the first and `label` only on the second. The unrelated `x-unrelated-action` has a lookalike static object that should supply neither attribute. Return to `action.ts` and confirm that both original tags still offer `variant`.
+
+### T23 · Inline SVG and Lit fragments
+
+- [ ] In Catalog A, replace the file contents without saving with the [SVG example](svg.md). Expect A's original error to disappear and B's to remain. In the fragment, hover `circle` and expect `SVGCircleElement`. Add `.id=${radius}` to `circle`. Check for `no-incompatible-type-binding` on `id` and undo that edit.
+- [ ] In the inline SVG, shorten `viewBox` to `viewB`. Accept `viewBox` and verify that the value stays intact. F12 should select the corresponding DOM member. Before `<rect`, type `<linearGra|` and check for `linearGradient`. Undo the insertion.
+- [ ] Insert `<foreignObject><bu|</foreignObject>` before `</svg>`. Expect `button` at the caret. Replace `<bu` with `<svg><lin|` and check that `linearGradient` returns. Revert A and confirm both original errors.
 
 ## Capture debug Output
 

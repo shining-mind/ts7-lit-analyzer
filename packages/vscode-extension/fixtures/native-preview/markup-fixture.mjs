@@ -131,9 +131,12 @@ export async function markupFixture(root) {
   await writeFile(
     join(root, 'markup.ts'),
     [
-      "import {html} from 'lit';",
+      "import {html,svg} from 'lit';",
       'const fn=()=>{};',
       ...templates.map((text) => 'html`😀' + text + '`;'),
+      'html`<svg viewBox="0 0 1 1"><circle cx="2"/></svg>`;',
+      'svg`<linearGra`;',
+      'html`edit svg <svg viewB`;',
     ].join('\n')
   );
 }

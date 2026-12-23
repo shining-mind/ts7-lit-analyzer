@@ -11,6 +11,7 @@ customElements.define("x-card", Card);
 
 testRule('no-unknown-event', {
   valid: [
+    markup('<svg><path @click=${console.log}/></svg>'),
     markup('<input @input=${() => 1}>'),
     markup('<input @click=${console.log}>'),
     card + markup('<x-card @save=${console.log}></x-card>'),
@@ -18,6 +19,10 @@ testRule('no-unknown-event', {
     undocumented + markup('<x-card @custom=${console.log}></x-card>'),
   ],
   invalid: [
+    {
+      code: markup('<svg><path @[|clik|]=${console.log}/></svg>'),
+      message: "Unknown event 'clik'.",
+    },
     {
       code: markup('<input @[|oops|]=${() => 1}>'),
       message: "Unknown event 'oops'.",

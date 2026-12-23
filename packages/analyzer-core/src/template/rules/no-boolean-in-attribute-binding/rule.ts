@@ -6,33 +6,45 @@ export const rule = defineRule({
   defaults: 'error',
   strict: 'error',
 
-  attribute({document, range, name, binding}, {target, text, sources}) {
-    let usesBoolean: boolean;
+  attribute({document, range, name, binding}, {target, text, sources, finite}) {
     if (target.conversion === 'Boolean') {
       const explicitPresence = (source: Type) =>
         binding.shape === 'expression-only' &&
         isLiteralType(source) &&
         source.value === '';
-      usesBoolean =
-        text.some((value) => value !== '') ||
-        sources.some((source) => !explicitPresence(source));
-    } else {
-      usesBoolean =
-        !target.acceptsBooleanText &&
-        sources.some(
-          (source) =>
-            source.flags & (TypeFlags.Boolean | TypeFlags.BooleanLiteral)
-        );
+      if (
+        text.every((value) => value === '') &&
+        sources.every(explicitPresence)
+      ) {
+        return;
+      }
+
+      return {
+        document,
+        range,
+        message: `Use ?${name} with a boolean expression to toggle the attribute.`,
+      };
     }
 
-    if (!usesBoolean) {
+    if (
+      target.acceptsBooleanText ||
+      !sources.some(
+        (source) =>
+          source.flags & (TypeFlags.Boolean | TypeFlags.BooleanLiteral)
+      )
+    ) {
       return;
     }
 
-    return {
-      document,
-      range,
-      message: `Check boolean presence with ?${name} or serialize the value explicitly.`,
-    };
+    let message: string;
+    if (target.conversion === 'Number') {
+      message = `Use a numeric value for '${name}' instead of a boolean.`;
+    } else if (finite) {
+      message = `Use an allowed value for '${name}' instead of a boolean.`;
+    } else {
+      message = `Serialize the boolean value for '${name}' explicitly as text.`;
+    }
+
+    return {document, range, message};
   },
 });

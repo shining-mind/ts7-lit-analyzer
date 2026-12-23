@@ -54,9 +54,15 @@ Keep one registry per TypeScript project. Reuse it across requests and dispose o
 
 A lazy registry loads component details on demand. This can advance the registry generation even within one snapshot. Refresh stale results before reusing them. See the [component registry guide](../../docs/component-registry.md) for lookup and snapshot ownership.
 
+### Reading markup documents
+
+`result.documents` contains both HTML templates and [Lit SVG fragments](../../docs/svg.md). A fragment has `document.svgFragment === true`. An inline `<svg>` stays in its enclosing HTML document.
+
+For individual elements and bindings, check `namespace === 'svg'`. The document flag alone cannot distinguish an SVG `<a>` from an HTML `<a>` inside `<foreignObject>`. The core resolves the two anchors against separate DOM types in the same project snapshot.
+
 ### Projecting edits
 
-Choose a document from `result.documents` (HTML) or `result.cssDocuments` (CSS and SCSS). Call `templates.projectEdits(result, document, edits)` on the same session to map virtual edits back to source. Each edit uses a half-open UTF-16 range in the virtual document.
+Choose a document from `result.documents` (HTML and SVG) or `result.cssDocuments` (CSS and SCSS). Call `templates.projectEdits(result, document, edits)` on the same session to map virtual edits back to source. Each edit uses a half-open UTF-16 range in the virtual document.
 
 Keep edits within exact static text. Expressions, escaped characters and names projected from Lit literals are protected. On success, check the source version before applying the returned edits. On failure, inspect `reason` and discard the batch. If the result is stale, analyze the file again.
 
