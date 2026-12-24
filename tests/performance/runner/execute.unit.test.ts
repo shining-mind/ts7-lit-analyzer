@@ -135,21 +135,56 @@ test('a repeated tail regression is visible even when the median does not move',
   });
 });
 
-test('failed work contracts take precedence over faster samples and preserve the evidence', async () => {
-  function checked(time: number, reads: number) {
-    return fake(time, {
-      observe: () => ({reads}),
-      verify: (_, counts) => {
-        if (counts.reads !== 0) throw new Error('unexpected unchanged import');
-        return {warm: {medianMs: time, madMs: 0}};
-      },
-    });
+test.each([
+  {base: 0, head: 2, failures: ['head checks — unexpected reads 2']},
+  {base: 2, head: 0, failures: ['base checks — unexpected reads 2']},
+  {
+    base: 2,
+    head: 3,
+    failures: [
+      'base checks — unexpected reads 2',
+      'head checks — unexpected reads 3',
+    ],
+  },
+])(
+  'failed budgets preserve both checks and preclude a speedup with $base base and $head head reads',
+  async ({base, head, failures}) => {
+    const checked: number[] = [];
+    const driver = (time: number, reads: number) =>
+      fake(time, {
+        observe: () => ({reads}),
+        verify: (_, work) => {
+          checked.push(reads);
+          if (work.reads !== 0) {
+            throw new Error('unexpected reads ' + work.reads);
+          }
+          return {warm: {medianMs: time, madMs: 0}};
+        },
+      });
+
+    const result = await execute(driver(1, head), driver(10, base));
+    expect(checked).toEqual([base, head]);
+    expect(result.status).toBe('failed');
+    expect(result.reason.split('\n')).toEqual(failures);
+    expect(result.attempts).toHaveLength(1);
+    const [attempt] = result.attempts;
+    expect(attempt.base?.observations).toEqual({reads: base});
+    expect(attempt.head.observations).toEqual({reads: head});
+    expect(attempt.metrics).toBeUndefined();
   }
-  const result = await execute(checked(1, 2), checked(10, 0));
+);
+
+test('a missing base observation preserves the independent head evidence', async () => {
+  const result = await execute(
+    fake(10, {observe: () => ({reads: 1})}),
+    fake(10, {observe: () => ({})})
+  );
   expect(result.status).toBe('failed');
-  expect(result.reason).toContain('unexpected unchanged import');
-  expect(result.attempts[0].head.observations).toEqual({reads: 2});
-  expect(result.attempts).toHaveLength(1);
+  expect(result.reason).toContain(
+    'base observations — Missing work observations'
+  );
+  expect(result.attempts[0].head.observations).toEqual({reads: 1});
+  expect(result.attempts[0].metrics).toBeUndefined();
 });
 
 test('invalid samples, incompatible operations and execution errors cannot pass', async () => {

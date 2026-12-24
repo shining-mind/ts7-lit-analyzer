@@ -16,6 +16,11 @@ function empty(): Series {
   return {samples: [], summary: {}, observations: {}};
 }
 
+function failure(phase: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return phase + ' — ' + message;
+}
+
 export async function execute(
   head: Scenario,
   base?: Scenario,
@@ -64,23 +69,35 @@ export async function execute(
         }
       }
 
+      // Check both revisions even when the baseline already exceeds a budget.
+      const failures: string[] = [];
       for (const side of sides) {
         const driver = drivers[side]!;
         const series = current[side]!;
-        phase = side + ' observations';
-        if (driver.observe) {
-          series.observations = await driver.observe();
-          assert.ok(
-            Object.keys(series.observations).length,
-            'Missing work observations'
-          );
-        }
+        try {
+          phase = side + ' observations';
+          if (driver.observe) {
+            series.observations = await driver.observe();
+            assert.ok(
+              Object.keys(series.observations).length,
+              'Missing work observations'
+            );
+          }
 
-        phase = side + ' checks';
-        if (driver.verify)
-          series.summary = driver.verify(series.samples, series.observations);
-        if (driver.sizes)
-          series.growth = compareSizes(series.summary, driver.sizes);
+          phase = side + ' checks';
+          if (driver.verify) {
+            series.summary = driver.verify(series.samples, series.observations);
+          }
+          if (driver.sizes) {
+            series.growth = compareSizes(series.summary, driver.sizes);
+          }
+        } catch (error) {
+          failures.push(failure(phase, error));
+        }
+      }
+
+      if (failures.length) {
+        return {attempts, status: 'failed', reason: failures.join('\n')};
       }
 
       if (!current.base)
@@ -104,7 +121,6 @@ export async function execute(
 
     return {attempts, ...classify(assessments)};
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {attempts, status: 'failed', reason: phase + ' — ' + message};
+    return {attempts, status: 'failed', reason: failure(phase, error)};
   }
 }

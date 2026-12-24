@@ -83,7 +83,7 @@ Rendering reads the saved report without running fixtures or products. `--verbos
 
 ## Interpret the decision
 
-A single successful run is `measured`. Incorrect diagnostics, broken deterministic budgets and execution errors are `failed` and set a nonzero exit status. The report retains completed evidence and explains failures. Deliberate omissions are `skipped`. For example, [#119](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/119) tracks extra resolution checks during semantic edits in `editor-typing`. A failing check precludes a speed verdict.
+A single successful run is `measured`. Incorrect diagnostics, broken deterministic budgets and execution errors are `failed` and set a nonzero exit status. The report retains completed evidence and explains failures. Once both revisions have produced valid samples, the runner collects and checks their work independently. For example, if both exceed the resolution budget tracked in [#119](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/119), the `editor-typing` report identifies both failures. A failing check precludes a speed verdict. Deliberate omissions are `skipped`.
 
 The [comparison policy](../tests/performance/reporting/classification.ts) looks for a median change of at least 15% or a p95 change of at least 25%. A change must also reach the absolute floor of 5 ms for CLI and startup operations, 1 ms for other editor operations or 0.1 ms for other core operations. Directional median signals need at least 75% agreement. High MAD, opposite median and tail signals or fewer than four pairs limit the evidence.
 
