@@ -135,12 +135,7 @@ function record(value: unknown): value is Record<string, unknown> {
 // (including every editor checkpoint) is preserved in the saved document.
 function counters(series: Series, side: string) {
   const rows: string[][] = [];
-  const observed = series.observations;
-  const entries = observed.client
-    ? [['session', observed] as const]
-    : Object.entries(observed);
-  for (const [key, item] of entries) {
-    if (!record(item)) continue;
+  function collect(key: string, item: Record<string, unknown>) {
     const client = record(item.client) ? item.client : item;
     const memory = record(item.memory) ? item.memory : item;
     const host = record(item.sharedExtensionHost)
@@ -151,20 +146,31 @@ function counters(series: Series, side: string) {
       : [];
     const peak = host.length ? Math.max(...host) : memory.hostPeakRssBytes;
     if (
-      client.requestCount == null &&
-      peak == null &&
-      memory.sampledNativeRssBytes == null
+      client.requestCount != null ||
+      peak != null ||
+      memory.sampledNativeRssBytes != null
     )
-      continue;
-    rows.push([
-      key,
-      side,
-      String(client.requestCount ?? '—'),
-      String(client.sourceFilesFetched ?? '—'),
-      mib(peak),
-      mib(memory.sampledNativeRssBytes),
-    ]);
+      rows.push([
+        key || 'session',
+        side,
+        String(client.requestCount ?? '—'),
+        String(client.sourceFilesFetched ?? '—'),
+        mib(peak),
+        mib(memory.sampledNativeRssBytes),
+      ]);
+
+    // One session may report its own memory and separate first/warm clients.
+    // Skip the fields consumed above and keep the workload and phase names.
+    for (const [name, nested] of Object.entries(item)) {
+      if (
+        !record(nested) ||
+        ['client', 'memory', 'sharedExtensionHost'].includes(name)
+      )
+        continue;
+      collect(name === 'work' ? key : key ? key + '.' + name : name, nested);
+    }
   }
+  collect('', series.observations);
   return rows;
 }
 
@@ -289,7 +295,7 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
               'Observation',
               'Side',
               'RPCs',
-              'Sources',
+              'Source transfers',
               'Host MiB',
               'Native MiB',
             ],

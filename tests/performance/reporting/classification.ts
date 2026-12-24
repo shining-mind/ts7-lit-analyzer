@@ -12,7 +12,9 @@ type Metric = Decision &
 export type Assessment = Record<string, Metric>;
 
 function threshold(product: Product, name: string) {
-  if (product === 'cli' || /cold|create|first|open|launch/i.test(name))
+  // Size labels such as "4-open" describe the setup for every operation.
+  const operation = name.slice(name.lastIndexOf('.') + 1);
+  if (product === 'cli' || /cold|create|first|open|launch/i.test(operation))
     return 5;
   return product === 'editor' ? 1 : 0.1;
 }

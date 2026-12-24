@@ -44,6 +44,34 @@ test('pipes default to JSON and interactive terminals have an explicit override'
   expect(() => outputFormat('terminal', true)).toThrow('--json');
 });
 
+test('batch tables keep both phases and separate process memory without duplicate client rows', async () => {
+  const report = await example();
+  const attempt = report.results.probe.attempts[0];
+  const client = {requestCount: 123, sourceFilesFetched: 456};
+  attempt.head.observations = {
+    '1-files': {work: {client, hostPeakRssBytes: 19 * 1024 ** 2}},
+    '16-files': {
+      work: {
+        first: {client},
+        warm: {client: {requestCount: 8, sourceFilesFetched: 0}},
+      },
+      memory: {hostPeakRssBytes: 33 * 1024 ** 2},
+    },
+  };
+  const markdown = render(report, 'markdown');
+  const terminal = render(report, 'terminal');
+  for (const cells of [
+    ['1-files', 'head', '123', '456', '19', '—'],
+    ['16-files.first', 'head', '123', '456', '—', '—'],
+    ['16-files.warm', 'head', '8', '0', '—', '—'],
+    ['16-files', 'head', '—', '—', '33', '—'],
+  ]) {
+    expect(markdown).toContain('| ' + cells.join(' | ') + ' |');
+    expect(terminal.replace(/\s+/g, ' ')).toContain(cells.join(' '));
+  }
+  expect(markdown.match(/123 \| 456/g)).toHaveLength(2);
+});
+
 test('a saved document replays both tables without resampling or inventing a missing tail', async () => {
   const report = await example();
   const encoded = render(report, 'json');

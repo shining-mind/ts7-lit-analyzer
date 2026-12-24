@@ -25,6 +25,33 @@ test('single runs verify results without a relative verdict', async () => {
   expect(result.attempts[0].metrics).toBeUndefined();
 });
 
+test('open consumer counts do not give updates the higher startup floor', async () => {
+  const editor = (ms: number) =>
+    fake(ms, {
+      product: 'editor',
+      sample: () => ({
+        editToProblems: [ms],
+        '1-open.editToProblems': [ms],
+        '4-open.editToProblems': [ms],
+        '4-open.firstProblems': [ms],
+      }),
+    });
+  const result = await execute(editor(12), editor(10), 6);
+  expect(result.status).toBe('regression');
+  for (const {metrics} of result.attempts) {
+    expect(metrics?.editToProblems).toMatchObject({
+      status: 'regression',
+      minimumMs: 1,
+    });
+    expect(metrics?.['1-open.editToProblems']).toEqual(metrics?.editToProblems);
+    expect(metrics?.['4-open.editToProblems']).toEqual(metrics?.editToProblems);
+    expect(metrics?.['4-open.firstProblems']).toMatchObject({
+      status: 'stable',
+      minimumMs: 5,
+    });
+  }
+});
+
 test('each pair alternates with the same index and separate instrumentation', async () => {
   const log: string[] = [];
   const driver = (name: string) =>
