@@ -18,16 +18,31 @@ analyzer-cli     ──┐
 vscode-extension ──┘
 ```
 
-| If you need to change…       | Start in           | Responsibility                                                                                     |
-| ---------------------------- | ------------------ | -------------------------------------------------------------------------------------------------- |
-| Which files a command checks | `analyzer-cli`     | Select a project and files, apply command-line overrides, format reports and set the exit status.  |
-| When VS Code updates results | `vscode-extension` | Track open documents, route them to projects, schedule checks and display results.                 |
-| What a binding means         | `analyzer-core`    | Index components, parse templates, run rules and compute completion, hover and definition results. |
-| What a component exposes     | `cem-analyzer-ts7` | Discover registrations, inherited members, attribute mappings and documentation.                   |
+The [CLI](../packages/analyzer-cli/README.md) checks saved files in a configured project. The [VS Code extension](../packages/vscode-extension/README.md) also sees unsaved edits and can withdraw results as soon as a document changes. Sharing [analyzer core](../packages/analyzer-core/README.md) gives both hosts the same binding decisions for the same project inputs and rule settings.
 
-The discovery engine can also run independently. When the core embeds it, discovery and template analysis use the same TypeScript program. The engine has no workspace dependencies.
+The discovery engine can run on its own. It describes the public API of a component from registrations, declarations and metadata. Core uses that evidence to check a template. This separation is what lets the analyzer flag a misspelled property even when many templates use the same spelling.
 
-Some responsibilities still overlap. Discovery currently extracts tagged templates, classifies template edits, performs some assignability checks and records work across packages. The extension scans template syntax to decide whether a request can wait for startup. The [known deviations](known-deviations.md) describe the intended boundaries and the behavior to preserve when moving this work.
+Some responsibilities still overlap. For example, discovery extracts tagged templates and the editor scans text while the project starts up. The [known deviations](known-deviations.md) explain why these paths exist and which changes [#91](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/91) proposes.
+
+## Shared semantics in analyzer core
+
+A rule and a language feature often ask about the same binding. For example, an attribute can have a public alias that differs from its property name. The diagnostic needs the property's conversion settings, hover needs its documentation and Go to Definition needs the declaration. All three depend on the same mapping from attribute to property.
+
+The target design separates the facts about a binding from the decisions each caller makes. The arrows below show the flow of information within one project snapshot.
+
+```text
+Template documents      Component registry      TypeScript checker
+         └───────────────────────┼────────────────────────┘
+                         Shared Lit semantics
+                    ┌────────────┴────────────┐
+             Rules and rule engine      Language features
+                    │                         │
+                Diagnostics       Completion, hover, definition
+```
+
+A confirmed attribute name can support completion and navigation even when the analyzer lacks enough information to check a value. Conversely, suppressing a diagnostic leaves the declaration available for navigation. Each caller requests the facts it needs. A completion request need not wait for unrelated checks.
+
+Core already shares parts of target resolution. [BD-7](known-deviations.md#bd-7-rules-and-language-features-resolve-some-facts-separately) describes where the paths still diverge and how they could converge.
 
 ## How a binding is checked
 
@@ -38,6 +53,12 @@ Some responsibilities still overlap. Discovery currently extracts tagged templat
 5. **Return results.** The core separates diagnostics from checks it could not complete. The CLI can fail a run on incomplete coverage. VS Code reports coverage gaps in Output and displays diagnostics in Problems.
 
 Discovery can find a component registered in another file even if the template never imports it. The optional missing-import rule checks static import paths separately. Neither check can prove that the registration module runs at runtime.
+
+### Why a valid binding can look wrong on hover
+
+Suppose `<x-counter>` has a `count` setter that accepts `number | string` and a getter that returns `number`. The binding `.count=${"42"}` passes because the setter accepts strings. Hover over `.count` currently shows only `number`, the getter's return type.
+
+[Issue #100](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/100) proposes showing the write type (`number | string` here) on property bindings. If the write type is unavailable, hover would fall back to the read type when known. That fallback is for display only. The analyzer still reports incomplete coverage when it cannot check the write.
 
 ## Project and snapshot ownership
 

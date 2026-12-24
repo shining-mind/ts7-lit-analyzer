@@ -1,24 +1,16 @@
 # Formatting and linting
 
-Run these checks from the repository root. Each checks a different part of a change.
-
-| Command             | Purpose                                     |
-| ------------------- | ------------------------------------------- |
-| `pnpm format:check` | Check formatting without changing files.    |
-| `pnpm lint`         | Run Oxlint on JavaScript and TypeScript.    |
-| `pnpm typecheck`    | Check types across the workspace and tests. |
-
-To format selected files, run `pnpm exec prettier --write <paths>`. Use `pnpm format` to rewrite the whole workspace.
+Prettier handles layout, Oxlint checks the rules listed below and TypeScript checks types separately. The [contributor guide](../CONTRIBUTING.md#tests-and-validation) lists the commands for all three checks.
 
 ## Upstream baseline
 
-The project follows Lit's Prettier and ESLint configuration at revision `b17fb14470c69a68205c10b69451883da07f4dde`. The workspace pins tool versions in [package.json](../package.json). Recheck the mapping below when updating Oxlint or the Lit baseline.
+The project follows Lit's Prettier and ESLint configuration at revision `b17fb14470c69a68205c10b69451883da07f4dde`. The workspace pins tool versions in [package.json](../package.json).
 
 ## Prettier
 
 [Prettier](../.prettierrc.json) uses single quotes, no spaces inside braces and ES5-compatible trailing commas. The [ignore list](../.prettierignore) follows this repository's directory layout.
 
-Separate logical steps with blank lines as described in the [source guidelines](../.agents/docs/develop.md). Prettier preserves this spacing and Oxlint leaves it to the author.
+Prettier preserves a blank line between logical steps. Oxlint leaves that spacing to the author.
 
 ## Oxlint mapping
 
@@ -36,6 +28,6 @@ Separate logical steps with blank lines as described in the [source guidelines](
 
 ## Known differences and gaps
 
-- Check for focused tests and undeclared dependencies during review. The current setup does not enforce `no-only-tests/no-only-tests` or `import/no-extraneous-dependencies`.
+- Focused tests and undeclared dependencies can pass lint because `no-only-tests/no-only-tests` and `import/no-extraneous-dependencies` are absent.
 - Oxlint maintains its own correctness rules. Their coverage and behavior can differ from ESLint and TypeScript ESLint. JavaScript and TypeScript share the same local rules except for explicit overrides.
-- Type-aware Oxlint rules and `oxlint-tsgolint` remain disabled. Run `pnpm typecheck` separately.
+- Type-aware Oxlint rules and `oxlint-tsgolint` remain disabled.

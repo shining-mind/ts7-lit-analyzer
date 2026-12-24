@@ -20,12 +20,31 @@ The packaged guide loads its [demo GIF](media/live-bindings.gif) from GitHub. Ma
 
 ## Local verification
 
-Editor tests require a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](../../.agents/docs/tooling.md#native-preview-archive). After building, prepare the fixtures and set the archive path in the same shell.
+### Native Preview archive
+
+The editor tests and performance scenarios run in a macOS arm64 desktop session with `unzip`. They install TypeScript Native Preview 1.0.2 into an isolated profile. Set `NATIVE_PREVIEW_VSIX` to the absolute path of the archive in the shell that runs the checks.
+
+If you already have the pinned archive, reuse it. Otherwise, check the VS Code cache first. The cached file has no `.vsix` extension.
 
 ```sh
-pnpm perf:setup
-export NATIVE_PREVIEW_VSIX=/absolute/path/to/native-preview-1.0.2.vsix
+export NATIVE_PREVIEW_VSIX="$HOME/Library/Application Support/Code/CachedExtensionVSIXs/typescriptteam.native-preview-1.0.2-darwin-arm64"
 ```
+
+If the cached file is missing or has a different checksum, download the pinned VSIX from Visual Studio Marketplace into a temporary directory.
+
+```sh
+archive_dir=$(mktemp -d) &&
+  curl -fL --compressed \
+    'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/TypeScriptTeam/vsextensions/native-preview/1.0.2/vspackage?targetPlatform=darwin-arm64' \
+    -o "$archive_dir/native-preview.vsix" &&
+  export NATIVE_PREVIEW_VSIX="$archive_dir/native-preview.vsix"
+```
+
+Compare `shasum -a 256 "$NATIVE_PREVIEW_VSIX"` with the [digest in the test helper](test/helpers/native-preview.ts). The helper checks both the checksum and the platform before launching VS Code.
+
+### Run the checks
+
+After building, run `pnpm perf:setup` from the repository root to prepare the fixtures. Keep the archive path exported in the same shell.
 
 | What to check                                 | Command                                                |
 | --------------------------------------------- | ------------------------------------------------------ |

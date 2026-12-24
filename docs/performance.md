@@ -1,6 +1,6 @@
 # Performance checks
 
-Measure the same workload before and after a runtime change. Run one series at a time on an idle machine. Keep the fixture, SDK and editor settings the same across runs.
+The local benchmarks measure how long it takes to get a correct result and how much work the analyzer repeats. For a meaningful comparison, use the same fixture, SDK and settings on an idle machine and run one series at a time.
 
 ## Prepare the workspace
 
@@ -26,11 +26,11 @@ Each `pnpm perf` command builds the workspace before timing starts. With no argu
 | VS Code             | `pnpm perf editor`                         | Startup, first diagnostics and warm editor requests                       |
 | Typing in VS Code   | `pnpm perf editor-typing editor-discovery` | Completion response time and work repeated across open files              |
 
-Editor scenarios require a macOS arm64 desktop session and the [pinned Native Preview archive](../.agents/docs/tooling.md#native-preview-archive). The typing measurement ends when the provider returns suggestions. Use the [manual checklist](editor-acceptance.md#short-pass) to verify what appears in the editor.
+For editor scenarios, follow the [Native Preview setup](../packages/vscode-extension/README.md#native-preview-archive). The typing benchmark measures the time until suggestions reach the editor. The [manual checklist](editor-acceptance.md#short-pass) covers what appears on screen and what gets inserted.
 
 ## Compare two revisions
 
-For core and parser changes, compare the working tree with its starting revision. Use `HEAD` for uncommitted changes if that commit is your starting point.
+For core, discovery and parser scenarios, compare the working tree with its starting revision. Use `HEAD` for uncommitted changes if that commit is your starting point.
 
 ```sh
 pnpm perf:compare --base HEAD template edit
@@ -38,7 +38,9 @@ pnpm perf:compare --base HEAD template edit
 
 The runner alternates the order of the two builds. Read `pairedMs` and `paired%` for the median difference within pairs. Positive values mean the working tree was slower. Check the warm 95th percentile and work counters before drawing conclusions. A faster run that returned the wrong diagnostic fails the check.
 
-Report the commands, revisions, results and any skipped scenarios with the change. Keep local timings out of version control. The [measurement guide](../.agents/docs/performance.md#read-the-output) explains when to repeat a noisy run.
+For example, a lower median paired with a higher p95 means the typical request got faster while the slowest requests took longer. Repeat a noisy comparison with `--pairs 12` and look for changes in source reads or server calls.
+
+CLI and VS Code scenarios run separately on each revision. Compare the same commands before and after the change. Include both revisions, the commands, results and any skipped scenarios in your review notes. Keep local timings out of version control.
 
 ## Previous measurements
 

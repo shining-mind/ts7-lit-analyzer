@@ -10,7 +10,7 @@ Use the workspace scripts rather than invoking package-specific tool binaries di
 - `pnpm perf:setup` — install the two isolated performance fixtures from their frozen lockfiles.
 - `pnpm perf` — build and run the [local performance scenarios](./performance.md) serially. Select scenarios by name, e.g. `pnpm perf template large`. Keep benchmarks separate from parallel tests.
 - `pnpm perf:compare --base main template edit large` — compare two isolated builds in alternating pairs. Omit the scenario names to run all nine core and parser scenarios. See [paired comparisons](./performance.md#compare-two-revisions) for working tree, branch and JSON options.
-- `pnpm test` — run smoke/build and prepare the shared fixtures and VS Code download before parallel baseline, discovery, registry, packaging and e2e suites. This command, `test:packaging`, `test:vscode` and `test:e2e` require the [Native Preview archive](#native-preview-archive), a desktop session and `unzip`.
+- `pnpm test` — run smoke/build and prepare the shared fixtures and VS Code download before parallel baseline, discovery, registry, packaging and e2e suites. This command, `test:packaging`, `test:vscode` and `test:e2e` require the [editor prerequisites and pinned Native Preview archive](../../packages/vscode-extension/README.md#native-preview-archive).
 - `pnpm test:smoke` — build all packages, run analyzer and CLI smoke tests, then check package entry points and the performance harness. Use `node --test tests/performance/*.test.mjs` for the harness alone. After changing it, exercise both `pnpm perf template` and `pnpm perf:compare --base HEAD --pairs 2 template`. Two pairs check execution only.
 - `pnpm --filter @ts7-lit-analyzer/analyzer-core test:smoke` and `pnpm --filter @ts7-lit-analyzer/analyzer-cli test:smoke` — build the selected package and its workspace dependencies, then run only its smoke tests with Node 26 `node --test` executing TypeScript directly.
 - `pnpm test:rules` — after `pnpm build` and legacy fixture setup, run the focused `rule.test.ts` cases in the core rule directories. Node runs the tests directly. The core build compiles their shared fixture and test-only rule to `.test-dist/` so tests can import JavaScript without shipping test code in `dist/`. Included in `pnpm test:baseline`.
@@ -25,14 +25,6 @@ Use the workspace scripts rather than invoking package-specific tool binaries di
 
 Run the checks applicable to the changed files and behavior. Before delivering a change, run the standard validation set when applicable: build, typecheck, lint, format check, and tests. Do not claim editor integration from these commands; VS Code behavior requires a real Extension Development Host.
 
-The lint rule mapping and known differences are documented for contributors in `docs/linting.md`; read it only when changing or evaluating the lint configuration itself.
+When updating Oxlint or the upstream Lit baseline, recheck the [rule mapping and known gaps](../../docs/linting.md#oxlint-mapping) against the configuration.
 
-## Native Preview archive
-
-Editor tests and `pnpm perf editor` currently require TypeScriptTeam.native-preview 1.0.2 on macOS arm64. Export `NATIVE_PREVIEW_VSIX` as the absolute path to the archive in the shell running the checks.
-
-1. Reuse an existing valid `NATIVE_PREVIEW_VSIX`.
-2. Otherwise check the VS Code cache at `$HOME/Library/Application Support/Code/CachedExtensionVSIXs/typescriptteam.native-preview-1.0.2-darwin-arm64`. The cached archive has no `.vsix` suffix.
-3. If unavailable, download the [pinned VSIX from Visual Studio Marketplace](https://marketplace.visualstudio.com/_apis/public/gallery/publishers/TypeScriptTeam/vsextensions/native-preview/1.0.2/vspackage?targetPlatform=darwin-arm64) with `curl -fL --compressed` into a temporary directory. Leave the user's VS Code profile unchanged.
-
-Verify the archive with `shasum -a 256 "$NATIVE_PREVIEW_VSIX"` against the [test helper's pinned digest](../../packages/vscode-extension/test/helpers/native-preview.ts). Never bypass the digest or platform checks.
+For editor checks, reuse a valid `NATIVE_PREVIEW_VSIX` or follow the [extension setup](../../packages/vscode-extension/README.md#native-preview-archive). Keep the user's VS Code profile unchanged. Never bypass the digest or platform checks.

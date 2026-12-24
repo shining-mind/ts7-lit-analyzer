@@ -5,7 +5,7 @@
 
 ## Scope
 
-This note records TS7-specific observations for template analysis. Observable analyzer requirements and scenario coverage belong to the [OpenSpec verification record](../../openspec/changes/add-lit-template-property-analysis/verification.md). Component delivery through CLI and VS Code remains follow-up #24/#25.
+This note records TS7-specific observations for template analysis. Observable analyzer requirements and scenario coverage belong to the [OpenSpec verification record](../../openspec/changes/archive/2026-12-13-add-lit-template-property-analysis/verification.md). Component delivery through CLI and VS Code remains follow-up #24/#25.
 
 ## Tagged templates and declaration identity
 
