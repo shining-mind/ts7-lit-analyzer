@@ -58,3 +58,4 @@
 - [x] 8.1 Address review finding 3. Require both metadata folder orders and both fresh single-root sessions, preserving independent CLI results and editor assertions.
 - [x] 8.2 Address review finding 4. Launch the reference using its portable F5 configuration in a clean profile with no SDK override from the test. Verify inherited completion, hover and mapped navigation.
 - [x] 8.3 Address review finding 5. Exercise two real dependency links through the re-export package and verify distinct lexical paths, canonical identity and provenance.
+- [x] 8.4 Verify the final reference editor arguments contain exactly one F5 profile and an isolated extensions directory. Check the installation and host invocations separately.

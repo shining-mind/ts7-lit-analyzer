@@ -18,7 +18,7 @@ import {
 const root = await realpath(await mkdtemp(join(tmpdir(), 'lit-ref-')));
 try {
   const native = await nativePreview();
-  const [, extensions] = await installExtensions(root, native);
+  const [, extensionsDir] = await installExtensions(root, native);
   // Resolve the checked-in launch config against a clean workspace root.
   // Its sources are real, but F5 cannot inherit another run's user settings.
   for (const dir of ['packages', 'tests']) {
@@ -67,13 +67,18 @@ try {
   const reference = await realpath(source);
   assert.equal(developmentPath, extensionRoot);
   assert.equal(reference, join(repository, 'tests/fixtures/reference'));
-  assert.deepEqual(flags, ['--user-data-dir=' + join(root, '.test-dist/f5')]);
+  const editorFlags = [...flags, extensionsDir];
+  assert.deepEqual(editorFlags, [
+    '--user-data-dir=' + join(root, '.test-dist/f5'),
+    '--extensions-dir=' + join(root, 'extensions'),
+  ]);
+
   const shared = process.argv.includes('--shared');
   const workspace = shared
     ? await prepareReferenceWorkspace(join(root, 'shop'))
     : reference;
   await runSourceTests({
-    ...testHost(native.executable, [workspace, ...flags, extensions], false),
+    ...testHost(native.executable, [workspace, ...editorFlags], false),
     extensionDevelopmentPath: developmentPath,
     extensionTestsPath: join(
       import.meta.dirname,
