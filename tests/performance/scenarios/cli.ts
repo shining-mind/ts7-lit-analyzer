@@ -1,13 +1,6 @@
 import assert from 'node:assert/strict';
-import {
-  copyFileSync,
-  mkdirSync,
-  readdirSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import {createRequire} from 'node:module';
-import {basename, dirname, join, resolve} from 'node:path';
+import {copyFileSync, mkdirSync, symlinkSync, writeFileSync} from 'node:fs';
+import {basename, join, resolve} from 'node:path';
 import {
   driverImports,
   instrument,
@@ -19,13 +12,12 @@ import {
   type MemoryReport,
 } from '../hosts.js';
 import {largeProject} from '../large.js';
-import {summarize, type Sample} from '../statistics.js';
+import type {Sample} from '../statistics.js';
 
 const root = resolve(import.meta.dirname, '../../..');
 const fixture = join(root, 'tests/fixtures/reference/apps/playground/inputs');
 const referenceModules = join(root, 'tests/fixtures/reference/node_modules');
-const legacyFixture = join(root, 'tests/fixtures/legacy');
-const file = 'src/incompatible-type-binding.ts';
+export const cliInput = 'src/incompatible-type-binding.ts';
 
 // Two selected-project inputs plus the same number of unrelated roots as
 // the historical helper tree. The dashboard loads the real Material graph.
@@ -34,7 +26,7 @@ export function prepareMaterialScope(cwd: string) {
   for (const name of [
     'package.json',
     'tsconfig.json',
-    file,
+    cliInput,
     'src/counter-element.ts',
   ]) {
     copyFileSync(join(fixture, name), join(cwd, name));
@@ -53,7 +45,9 @@ export function prepareExplicitScope(
   cwd = fixture
 ) {
   const config = join(dir, 'tsconfig.json');
-  const files = [file, 'src/counter-element.ts'].map((name) => join(cwd, name));
+  const files = [cliInput, 'src/counter-element.ts'].map((name) =>
+    join(cwd, name)
+  );
   if (extraImport) {
     if (cwd === fixture) {
       const modules = join(dir, 'node_modules');
@@ -91,22 +85,22 @@ export function prepareExplicitScope(
 const scopes = ['minimal', 'configured', 'material'] as const;
 type Scope = (typeof scopes)[number];
 
-function cliTrial(
+export function cliTrial(
   scope: Scope,
   mode: 'latency',
   options?: {extraImport?: string; cwd?: string}
 ): number;
-function cliTrial(
+export function cliTrial(
   scope: Scope,
   mode: 'counters',
   options?: {extraImport?: string; cwd?: string}
 ): ReturnType<typeof timing>;
-function cliTrial(
+export function cliTrial(
   scope: Scope,
   mode: 'memory',
   options?: {extraImport?: string; cwd?: string}
 ): MemoryReport;
-function cliTrial(
+export function cliTrial(
   scope: Scope,
   mode: 'latency' | 'counters' | 'memory',
   {extraImport, cwd: directory}: {extraImport?: string; cwd?: string} = {}
@@ -122,7 +116,7 @@ function cliTrial(
         'ts7-lit-analyzer'
       ]
     );
-    const args = [bin, '--format', 'list', '--no-color', file];
+    const args = [bin, '--format', 'list', '--no-color', cliInput];
     if (scope === 'minimal') {
       args.push('--project', prepareExplicitScope(dir, extraImport, cwd));
     }
@@ -136,7 +130,7 @@ function cliTrial(
     const {elapsed, result} = launch(args, cwd, env, 1);
     assert.equal(result.stderr, '');
     assert.deepEqual(result.stdout.trimEnd().split(/\r?\n/), [
-      `${file}:6:4–6:9  error  Type '"bad"' is not assignable to 'number'.  (no-incompatible-type-binding)`,
+      `${cliInput}:6:4–6:9  error  Type '"bad"' is not assignable to 'number'.  (no-incompatible-type-binding)`,
       '',
       'Checked 1 file. 1 error.',
     ]);
@@ -145,9 +139,6 @@ function cliTrial(
     return elapsed;
   });
 }
-
-const analyzerImport =
-  "import {LitAnalyzer} from 'lit-analyzer/lib/analyze/lit-analyzer.js'; export {LitAnalyzer};";
 
 export const scopeSources = {
   empty: 'export {};',
@@ -193,143 +184,4 @@ export function cliObservations() {
       },
     ])
   );
-}
-
-function legacyTrial(bin: string, cwd: string) {
-  const {elapsed, result} = launch(
-    [bin, file, '--strict', '--format', 'list', '--noColor'],
-    cwd,
-    process.env,
-    1
-  );
-  assert.equal(result.stderr, '');
-  assert.deepEqual(
-    result.stdout.trim().split(/\s+/).join(' '),
-    [
-      'Analyzing 1 file...',
-      './' + file,
-      `6:3 error Type '"bad"' is not assignable to 'number'`,
-      '✖ 1 problem in 1 file (1 error, 0 warnings)',
-    ].join(' ')
-  );
-  return elapsed;
-}
-
-export function compareCli(runs: number) {
-  const bin = resolve(
-    process.env.LIT_LEGACY_CLI ??
-      join(legacyFixture, 'node_modules/lit-analyzer/cli.js')
-  );
-  const requireLegacy = createRequire(bin);
-  const pkg = requireLegacy('./package.json');
-  assert.equal(pkg.name, 'lit-analyzer');
-  return isolated((dir) => {
-    const helpers = readdirSync(join(legacyFixture, 'src/test'), {
-      recursive: true,
-      encoding: 'utf8',
-    })
-      .filter((name) => name.endsWith('.ts'))
-      .sort();
-    assert.equal(helpers.length, 27, 'Expected the original helper graph');
-    // Keep the config and source paths identical. Vary only helper contents
-    // between the two controls and the full project.
-    function project(name: string, bodies?: (index: number) => string) {
-      const cwd = join(dir, name);
-      mkdirSync(join(cwd, 'src'), {recursive: true});
-      for (const path of [
-        'tsconfig.json',
-        'package.json',
-        file,
-        'src/counter-element.ts',
-      ])
-        copyFileSync(join(legacyFixture, path), join(cwd, path));
-      symlinkSync(
-        join(legacyFixture, 'node_modules'),
-        join(cwd, 'node_modules'),
-        'dir'
-      );
-      if (bodies) {
-        for (const [index, path] of helpers.entries()) {
-          const target = join(cwd, 'src/test', path);
-          mkdirSync(dirname(target), {recursive: true});
-          writeFileSync(target, bodies(index));
-        }
-      }
-      return cwd;
-    }
-    const projects = {
-      Minimal: project('minimal'),
-      Empty: project('empty', () => 'export {};'),
-      OneImport: project('one-import', (i) =>
-        i === 0 ? analyzerImport : 'export {};'
-      ),
-      Full: legacyFixture,
-    };
-    const order: [string, () => number][] = Object.entries(projects).flatMap(
-      ([name, cwd]) => [
-        ['legacy' + name, () => legacyTrial(bin, cwd)] as [
-          string,
-          () => number,
-        ],
-        ['ts7' + name, () => cliTrial('configured', 'latency', {cwd})] as [
-          string,
-          () => number,
-        ],
-      ]
-    );
-    // The original CLI trial selected two explicit files in the full workspace.
-    // The separate Minimal copy uses a glob over a smaller source tree.
-    const original = {cwd: legacyFixture};
-    order.push(['ts7Explicit', () => cliTrial('minimal', 'latency', original)]);
-    const samples = Array.from({length: runs}, (_, i) => {
-      const sample: Sample = Object.fromEntries(
-        order.map(([name]) => [name, []])
-      );
-      for (const [name, run] of i % 2 ? order.toReversed() : order)
-        sample[name].push(run());
-      return sample;
-    });
-    return {
-      selectedFiles: 1,
-      fixture: 'legacy',
-      observations: {
-        legacy: {
-          bin,
-          version: pkg.version,
-          typescript: requireLegacy('typescript').version,
-        },
-        helperCount: helpers.length,
-        unselected: Object.fromEntries(
-          Object.entries({
-            empty: scopeSources.empty,
-            typescript:
-              "import type {Program} from 'typescript'; export type T = Program;",
-            analyzerCore: scopeSources.analyzerCore,
-            legacyAnalyzer: analyzerImport,
-          }).map(([name, extraImport]) => [
-            name,
-            cliTrial('minimal', 'counters', {...original, extraImport}),
-          ])
-        ),
-        ts7Memory: {
-          Explicit: cliTrial('minimal', 'memory', original),
-          Full: cliTrial('configured', 'memory', original),
-        },
-        oneImportMemory: cliTrial('configured', 'memory', {
-          cwd: projects.OneImport,
-        }),
-        ts7: {
-          Explicit: cliTrial('minimal', 'counters', original),
-          ...Object.fromEntries(
-            Object.entries(projects).map(([name, cwd]) => [
-              name,
-              cliTrial('configured', 'counters', {cwd}),
-            ])
-          ),
-        },
-      },
-      summary: summarize(samples),
-      samples,
-    };
-  });
 }

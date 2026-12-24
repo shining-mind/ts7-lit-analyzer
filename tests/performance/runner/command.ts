@@ -4,7 +4,6 @@ import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {registry} from '../registry.js';
 import {environment} from '../trials.js';
-import {compareCli} from '../scenarios/cli.js';
 import {
   outputFormat,
   render,
@@ -140,7 +139,7 @@ async function measure(
   }
 }
 
-function historical(
+async function historical(
   mode: Mode,
   {values, positionals}: ReturnType<typeof options>,
   report: Report
@@ -155,10 +154,10 @@ function historical(
     values.pairs
   ) {
     throw new Error(
-      'Run cli-compare separately with the pinned historical project'
+      'Run legacy-cli-compare separately with the pinned historical project'
     );
   }
-  const name = 'cli-compare';
+  const name = 'legacy-cli-compare';
   report.selection = [
     {
       name,
@@ -171,7 +170,8 @@ function historical(
   report.inputs = {head: describe(endpoint()), fixture: 'legacy'};
   if (values.list) return;
   if (values.prepare || values.build) setup('build');
-  const {samples, summary, observations} = compareCli(5);
+  const {compareLegacyCli} = await import('../legacy-cli-compare.js');
+  const {samples, summary, observations} = compareLegacyCli(5);
   report.results[name] = {
     status: 'measured',
     reason: 'Historical controls passed',
@@ -216,6 +216,10 @@ export async function command(mode: Mode) {
           'Use --head <ref> and --pairs 6, or --capture to save the current product inputs.'
         );
       console.log(registry.map((item) => item.name).join(', '));
+      if (mode === 'single')
+        console.log(
+          'Manual historical study only — pnpm perf legacy-cli-compare'
+        );
       return;
     }
     if (values.capture) {
@@ -231,7 +235,8 @@ export async function command(mode: Mode) {
     }
 
     report.environment = environment();
-    if (positionals.includes('cli-compare')) historical(mode, parsed, report);
+    if (positionals.includes('legacy-cli-compare'))
+      await historical(mode, parsed, report);
     else await measure(mode, report, parsed);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

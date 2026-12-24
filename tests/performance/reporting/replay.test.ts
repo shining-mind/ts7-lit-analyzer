@@ -27,3 +27,26 @@ test('redirected selections and failures produce one JSON document that can be r
   expect(failure.status).toBe(1);
   expect(readReport(failure.stdout).error).toMatch(/Unknown scenario/);
 });
+
+test('the legacy CLI study requires an explicit standalone selection', () => {
+  const name = 'legacy-cli-compare';
+  const manual = invoke('../run.ts', ['--list', name]);
+  expect(manual.status, manual.stderr).toBe(0);
+  expect(readReport(manual.stdout).selection.map((item) => item.name)).toEqual([
+    name,
+  ]);
+  const all = invoke('../run.ts', ['--list', '--all']);
+  expect(all.status, all.stderr).toBe(0);
+  expect(
+    readReport(all.stdout).selection.map((item) => item.name)
+  ).not.toContain(name);
+  for (const [command, options] of [
+    ['../run.ts', ['--all']],
+    ['../run.ts', ['cli']],
+    ['../compare.ts', []],
+  ] as const) {
+    const invalid = invoke(command, ['--list', name, ...options]);
+    expect(invalid.status).toBe(1);
+    expect(readReport(invalid.stdout).error).toMatch(/separately/);
+  }
+});

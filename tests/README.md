@@ -138,7 +138,7 @@ pnpm perf:compare --base main cli-catalog editor-catalog --format markdown
 
 Register a new workload in [the registry](performance/registry.ts). Reuse product actions and assertions from [the shared scenarios](scenarios/) without importing Vitest into the measured process. Keep a primary functional regression test, verify a useful response in each session and collect counters in a separate process. Give scaling controls fixed sizes. Exercise the runner with `pnpm exec vitest run --config tests/vitest.config.ts tests/performance/` after preparing products and the reference.
 
-The CLI comparison against the historical product remains a manual study. Prepare it with `pnpm fixtures:legacy` and run `pnpm perf cli-compare`. Current workloads never prepare this project.
+The CLI comparison against the historical product remains a manual study. Prepare it with `pnpm fixtures:legacy` and run `pnpm perf legacy-cli-compare`. Keep it outside required checks and CI. Current workloads never prepare this project.
 
 ## Cross-package checks and historical evidence
 

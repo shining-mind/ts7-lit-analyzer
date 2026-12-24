@@ -11,6 +11,7 @@ function impact(path: string): Product | 'all' | 'none' {
   if (
     path.startsWith('tests/fixtures/legacy/') ||
     path.startsWith('tests/legacy-') ||
+    path === 'tests/performance/legacy-cli-compare.ts' ||
     /^(?:docs|\.agents|openspec)\//.test(path) ||
     /\.md$/i.test(path)
   )

@@ -36,7 +36,8 @@ test('the registry preserves focused and optional workloads without historical d
       'metadata',
     ])
   );
-  expect(names).not.toContain('cli-compare');
+  expect(names).not.toContain('legacy-cli-compare');
+  expect(affected('tests/performance/legacy-cli-compare.ts')).toEqual([]);
   expect(
     affected('README.md', 'docs/setup.md', 'tests/fixtures/legacy/index.ts')
   ).toEqual([]);
