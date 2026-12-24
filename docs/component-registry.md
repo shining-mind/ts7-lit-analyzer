@@ -4,7 +4,9 @@ The CLI and VS Code use the registry to find the component behind a tag, resolve
 
 ## Role
 
-`cem-analyzer-ts7` discovers public component APIs. The registry in `analyzer-core` indexes those records for one TypeScript project. Template analysis uses the same program and checker as discovery.
+`cem-analyzer-ts7` discovers public component APIs and maintains the internal registry used for lazy collection. Today, `analyzer-core` exposes a read-only `RegistryView` over the resulting records. Its `RegistrySession` coordinates updates for one TypeScript project. Template analysis uses the same program and checker as discovery.
+
+[BD-6](known-deviations.md#bd-6-framework-neutral-registry-queries-live-in-core) proposes making the view and lookup helpers available directly from discovery. The examples below use the current core API.
 
 A component can come from another file or an installed dependency. Including it in discovery makes its API available to the selected templates. The host still decides which files to check.
 

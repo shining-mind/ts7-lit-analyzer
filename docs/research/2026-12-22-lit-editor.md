@@ -52,7 +52,7 @@ The TS7 rule expects a Boolean, `null` or `undefined` for `?soft-disabled`. Lit 
 
 ## Reproduce
 
-Use Node 26 (tested with 26.12.1), pnpm 12.14.0, a macOS arm64 desktop session, the [pinned Native Preview archive](../../.agents/docs/tooling.md#native-preview-archive) and an unpacked copy of [lit-plugin](https://marketplace.visualstudio.com/items?itemName=runem.lit-plugin) 1.4.3. From the repository root, set both paths and run the probe.
+Use Node 26 (tested with 26.12.1), pnpm 12.14.0, a macOS arm64 desktop session, the [pinned Native Preview archive](../../packages/vscode-extension/README.md#native-preview-archive) and an unpacked copy of [lit-plugin](https://marketplace.visualstudio.com/items?itemName=runem.lit-plugin) 1.4.3. From the repository root, set both paths and run the probe.
 
 ```sh
 export NATIVE_PREVIEW_VSIX=/absolute/path/to/native-preview-1.0.2.vsix

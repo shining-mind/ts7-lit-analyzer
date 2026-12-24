@@ -1,6 +1,6 @@
 # TypeScript 7 Lit Analyzer
 
-This is a public, English-language project developing type-aware Lit template diagnostics and editor features with TypeScript 7. The design-stage workspace contains four private packages: the analyzer core (`analyzer-core`), the TypeScript 7 component discovery engine (`cem-analyzer-ts7`), CLI, and VS Code extension. It uses Node 26, pnpm workspaces, strict TypeScript, Oxlint, Prettier, and Node.js tests. The architecture is a proposal; do not present planned functionality as implemented.
+This is a public, English-language project developing type-aware Lit template diagnostics and editor features with TypeScript 7. The workspace uses Node 26, pnpm, strict TypeScript, Oxlint, Prettier and Node.js tests.
 
 ## Rules
 
@@ -12,7 +12,7 @@ This is a public, English-language project developing type-aware Lit template di
 - Use issues for outcomes and progress. Elaborate substantial changes, requirements, scenarios, and implementation tasks in OpenSpec, linking the change and issue. Keep proposed work in `openspec/changes/` and verified behavior in `openspec/specs/`; sync or archive only after implementation and validation.
 - For background OpenSpec implementation, follow Code Factory: plan one change or review one result at a time, use isolated worktrees, and respect the session-configurable `wip_limit` for dispatched but unaccepted changes (default: 3). When that limit is reached, review existing results instead of planning or dispatching another change.
 - Preserve the distinction between actual capabilities, intended parity, and unverified TypeScript 7 or editor API assumptions.
-- Follow established project patterns and package boundaries. Keep the analyzer core, TypeScript 7 semantic provider, CLI, and editor host separate.
+- Follow established project patterns. Keep explanations, design history and trade-offs in `docs/`, reusable instructions and decision criteria in `.agents/docs/`, and package-specific rules in each package's `AGENTS.md`.
 - Source and target types used for assignability must belong to the same TypeScript project and snapshot. Never replace the TypeScript 7 checker with approximate assignability.
 - Keep source code, fixtures, and documentation self-contained. Do not include private information, organization-specific paths, or services.
 - Use strict TypeScript, explicit `.js` extensions for relative imports, and clear names. Document tooling exceptions and keep the Oxlint rule mapping honest about gaps.
@@ -33,8 +33,9 @@ This is a public, English-language project developing type-aware Lit template di
 Read only the documents relevant to the task:
 
 - [Project overview](./README.md) — when you need to understand project goals, current status, scope, or development commands
-- [Monorepo layers and boundaries](./.agents/docs/architecture.md) — before starting a task when deciding where code should live and which package owns each responsibility
-- [Architecture proposal](./docs/architecture.md) — before changing semantic analysis, architecture, milestones, or compatibility assumptions
+- [Architectural principles](./.agents/docs/architecture.md) — before choosing where to make a change or modifying semantic analysis, dependencies, shared contracts or behavior across hosts
+- Before working on a package, read its `AGENTS.md`.
+- [Architecture overview](./docs/architecture.md) and [known deviations](./docs/known-deviations.md) — when you need the rationale for an existing design, the history of a boundary exception or context for revisiting milestones or compatibility assumptions
 - [Source development](./.agents/docs/develop.md) — before editing source, tests or scripts, including JavaScript probes
 - [Adding a Lit rule](./packages/analyzer-core/README.md#adding-a-rule) — before changing rule decisions, precedence, shared semantics or rule tests
 - [Research and legacy parity](./.agents/docs/research.md) — before comparing with legacy behavior, collecting evidence or writing probes

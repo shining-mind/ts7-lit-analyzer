@@ -142,7 +142,7 @@ node docs/research/2026-12-17-declaration-metadata-recovery-probes/run.mjs --gap
 
 The sample is emitted in a temporary directory and removed on exit. The probe reads the published package without loading its runtime modules.
 
-For the consumer experiment, use macOS arm64 with the [pinned Native Preview archive](../../.agents/docs/tooling.md#native-preview-archive) in `NATIVE_PREVIEW_VSIX`. The helper verifies Native Preview 1.0.2 and uses VS Code 1.140.0 in a separate background profile with the workspace TypeScript 7.1.0-beta SDK. After the fixture setup above, run the following from the repository root.
+For the consumer experiment, use macOS arm64 with the [pinned Native Preview archive](../../packages/vscode-extension/README.md#native-preview-archive) in `NATIVE_PREVIEW_VSIX`. The helper verifies Native Preview 1.0.2 and uses VS Code 1.140.0 in a separate background profile with the workspace TypeScript 7.1.0-beta SDK. After the fixture setup above, run the following from the repository root.
 
 ```sh
 pnpm build

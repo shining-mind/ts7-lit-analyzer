@@ -92,7 +92,7 @@ pnpm format:check
 pnpm test:smoke
 ```
 
-The full `pnpm test` suite also requires a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](.agents/docs/tooling.md#native-preview-archive). See [Contributing](CONTRIBUTING.md), [manual editor checks](docs/editor-acceptance.md) and [performance checks](docs/performance.md).
+The full `pnpm test` suite also requires a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](packages/vscode-extension/README.md#native-preview-archive). See [Contributing](CONTRIBUTING.md), [manual editor checks](docs/editor-acceptance.md) and [performance checks](docs/performance.md).
 
 ## Scope and plans
 

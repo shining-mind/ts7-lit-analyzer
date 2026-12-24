@@ -71,7 +71,7 @@ TS7 resolved one import per existing or missing module and two per new component
 
 ### Independent static fields and inherited utility calls
 
-Three serial runs after the [inheritance fix](2026-12-21-editor-invalidation-decisions.md#inherited-attributes-in-compiled-packages) used the smaller [typing fixture](../../tests/performance/editor-typing.mjs) in VS Code 1.140.0 with Native Preview 1.0.2 and separate [core benchmarks](../../.agents/docs/performance.md). Ranges show the lowest and highest results across runs. Each run used five fresh profiles or processes. Deletion measures the last Backspace through completion. Automatic prefixes stop at provider handoff.
+Three serial runs after the [inheritance fix](2026-12-21-editor-invalidation-decisions.md#inherited-attributes-in-compiled-packages) used the smaller [typing fixture](../../tests/performance/editor-typing.mjs) in VS Code 1.140.0 with Native Preview 1.0.2 and separate [core benchmarks](../performance.md#choose-a-scenario). Ranges show the lowest and highest results across runs. Each run used five fresh profiles or processes. Deletion measures the last Backspace through completion. Automatic prefixes stop at provider handoff.
 
 | Operation                          |  Median range |     p95 range |
 | ---------------------------------- | ------------: | ------------: |
@@ -119,7 +119,7 @@ node "$probe" --size 2000 --pairs 1 --edits 6 --trace --output "$results/trace.j
 node "$probe" --size 2000 --pairs 1 --edits 6 --work --output "$results/work.json"
 ```
 
-The last two commands collect work counters separately from timing. For the pinned checks, set [`NATIVE_PREVIEW_VSIX`](../../.agents/docs/tooling.md#native-preview-archive) to the 1.0.2 archive. Run the first command three times for the ranges above.
+The last two commands collect work counters separately from timing. For the pinned checks, set [`NATIVE_PREVIEW_VSIX`](../../packages/vscode-extension/README.md#native-preview-archive) to the 1.0.2 archive. Run the first command three times for the ranges above.
 
 ```sh
 pnpm perf template edit checker eager lazy large large-edit large-member parser editor-typing editor-discovery

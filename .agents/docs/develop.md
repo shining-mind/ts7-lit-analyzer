@@ -37,13 +37,8 @@ Apply these conventions only where property minification, subclassing, or cross-
 - Prefix private properties shared between different library versions with `_$`. Register them in the host's stable-property mechanism where one exists so their minified names remain stable across releases. Use an internal annotation when TypeScript cannot mark them private for type reasons.
 - Prefix private fields with `__` on exported classes intended for subclassing outside their defining package when package-level minification namespacing is required.
 
-## Architecture and correctness
+## Dependencies
 
-- Preserve the package boundaries between the analyzer core, TypeScript 7 semantic provider, CLI, and VS Code extension.
-- Use the real TypeScript 7 checker for assignability. Source and target types must come from the same project and snapshot.
-- Cache only within valid project and snapshot boundaries. Handle invalidation, stale results, and cancellation explicitly.
-- Report unknown or unavailable type information as incomplete analysis, never as a successful check.
-- Keep component discovery independent from missing-import analysis and optional manifest metadata.
 - Declare every direct dependency in the consuming package and respect normal package exports.
 - Do not add a dependency without confirming that the required capability is missing and recording why the dependency is appropriate.
 - Use exact versions for all direct external dependencies; do not use `^`, `~`, tags, or open ranges. The workspace enforces `saveExact`.
@@ -53,6 +48,7 @@ Apply these conventions only where property minification, subclassing, or cross-
 ## Tests and validation
 
 - Add or update meaningful positive and negative tests for changed behavior when the applicable test workflow exists.
+- Check for focused tests and undeclared dependencies during review. The [current lint rules](../../docs/linting.md#known-differences-and-gaps) do not enforce either check.
 - Give each rule example one behavior to check. Use separate `valid` and `invalid` entries in the rule's own `rule.test.ts`. Mark exactly one UTF-16 diagnostic range in each invalid example using [TypeScript FourSlash-style markers](../../packages/analyzer-core/README.md#adding-a-rule). The helper runs both discovery modes.
 - Keep interactions such as rule precedence, session isolation, suppression and multiple diagnostics in [integration tests](../../tests/lit-rules.test.ts). For legacy cases, preserve the original trigger and document intentional differences.
 - Follow existing test conventions. Run TypeScript tests directly with Node 26 type stripping and check them separately with `pnpm typecheck`.

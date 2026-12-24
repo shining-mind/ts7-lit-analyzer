@@ -1,72 +1,136 @@
 # Known boundary deviations
 
-Five responsibilities currently sit outside their proposed package boundaries. They help keep editor checks incremental. Any refactor must keep the same TypeScript program, reuse verified work and preserve the response time of the first editor request.
+These cases describe where the current implementation differs from the intended boundaries within and between packages. The design keeps discovery independently usable and lets core share its TypeScript program with discovery through the embedded API.
 
-The proposed moves below require a coordinated change to the [accepted specifications](../openspec/specs/).
+[Issue #91](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/91) tracks the original five cases, regression coverage and performance checks. BD-6 through BD-11 cover additional proposals for the registry, shared Lit semantics, CLI configuration and outcomes, completion and navigation. The [accepted discovery contract](../openspec/specs/ts7-component-discovery/spec.md#requirement-generic-discovery-operations-after-binding-migration) still guarantees standalone template extraction and assignability. Changing those entry points requires a coordinated OpenSpec proposal.
 
 ## Target boundary
 
-| Package            | Proposed responsibility                                                                                                                                                                  |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cem-analyzer-ts7` | Discover component APIs, registrations, inheritance, framework configuration, documentation and checker-backed member types. Track the inputs and snapshots needed to keep them current. |
-| `analyzer-core`    | Extract and analyze consumer templates, check assignability, provide shared editor features and coordinate analysis tracing.                                                             |
-| `vscode-extension` | Manage the editor connection, document lifetimes, scheduling and presentation.                                                                                                           |
+| Package            | Proposed responsibility                                                                                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `cem-analyzer-ts7` | Discover public component APIs, maintain the registry and expose framework-neutral views, lookups and coverage information.        |
+| `analyzer-core`    | Coordinate project sessions, analyze Lit templates and bindings, provide shared language features and coordinate analysis tracing. |
+| `analyzer-cli`     | Parse command-line inputs, select files, apply overrides, evaluate command failure policy and report results.                      |
+| `vscode-extension` | Manage the editor connection, document lifetimes, scheduling and presentation.                                                     |
 
-The distinction matters for type checks. Retrieving the type of a member belongs to discovery. Deciding whether another type is assignable to it would move out of discovery, even when that decision helps recover component metadata.
+The purpose of a type check determines where it belongs. Discovery can use the checker to establish what a component exposes, including inherited members. Core uses the same checker to decide whether a consumer can write a particular value to a member.
 
 ## BD-1: Consumer template extraction lives in discovery
 
-**Today.** `DiscoverySession.extractTaggedTemplates` resolves tags, records static segments and expression ranges, and caches the result per snapshot. Core uses those records to build markup documents for HTML and SVG and stylesheet documents for CSS and SCSS.
+**Today.** `DiscoverySession.extractTaggedTemplates` resolves tags, records static segments and expression ranges, and caches the result per snapshot. Core uses those records to build markup documents for HTML and SVG and stylesheet documents for CSS and SCSS. The [discovery session](../packages/cem-analyzer-ts7/src/session/session.ts) also registers expression nodes by source range during extraction. Without those registrations, a later lookup can trigger another traversal of the entire file.
 
-**Proposed change.** Move extraction, its public types and its cache into core. Keep the existing checker lease, resolve repeated tags once and register expression nodes during the same traversal.
-
-**Verify** aliases, nested templates, raw and cooked segments, UTF-16 ranges, lookup counts and reuse of parsed documents across snapshots.
+**Proposed change.** Core would own extraction, its public types and its cache. A single traversal under the existing checker lease could resolve repeated tags once and register expression nodes at the same time. Reusing parsed documents across snapshots depends on preserving aliases, nested templates, raw and cooked segments and exact UTF-16 ranges.
 
 ## BD-2: Discovery classifies template edits
 
-**Today.** `observedBindingEdit` uses the previous and current checkers to establish whether a template edit can change the tag's result type. A safe edit can shift source ranges without rebuilding the project index.
+**Today.** `observedBindingEdit` uses the previous and current checkers to establish whether a template edit can change the tag's result type. A safe edit can shift source ranges without rebuilding the project index. The [edit classifier](../packages/cem-analyzer-ts7/src/templates/method-edit.ts) needs access to both snapshots while the old one is still valid.
 
-**Proposed change.** Let core classify the edit. Discovery can consume a verified description of the affected ranges without inspecting tagged templates or call signatures.
+**Proposed change.** Core would classify edits to static text and substitutions. Discovery could relocate records using verified ranges without inspecting tagged templates or call signatures. Nested templates and ambiguous signatures complicate that decision. An unsafe classification could leave the incremental index out of sync with fresh discovery.
 
-**Verify** static text and substitution edits, nested templates, ambiguous signatures and cancellation. Compare results with fresh discovery and check which records kept their identity.
+## BD-3: Discovery exposes general-purpose type queries
 
-## BD-3: Discovery performs assignability checks
+**Today.** [SnapshotSemantics](../packages/cem-analyzer-ts7/src/semantics/snapshot-semantics.ts) combines a checker and snapshot-local references with expression lookup and assignability. The class is internal. The [standalone session](../packages/cem-analyzer-ts7/src/session/session.ts) exposes these operations through opaque references. The embedded API gives core access to the captured checker through [SnapshotAccess](../packages/cem-analyzer-ts7/src/session/project-context.ts).
 
-**Today.** The registry delegates assignability to `DiscoverySession.isAssignable`. Discovery also calls the TypeScript checker to verify that an installed mixin preserves its base.
+Three paths use assignability for different purposes.
 
-**Proposed change.** Keep member type retrieval in discovery. Move both checks to a semantic service that uses the same captured project and snapshot. Supply verified mixin results through an explicit contract.
+| Path                                                                                                      | Current behavior                                                                                        | Intended owner            |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------- |
+| [Registry query](../packages/analyzer-core/src/session.ts)                                                | Delegates a comparison of two references to `DiscoverySession.isAssignable`.                            | Core for consumer queries |
+| [Lit property binding](../packages/analyzer-core/src/template/rules/no-incompatible-type-binding/rule.ts) | The rule already checks the expression against the write type directly with the captured checker.       | Core                      |
+| [Installed mixin recovery](../packages/cem-analyzer-ts7/src/recovery/mixin.ts)                            | Checks whether the declared base satisfies the mixin's constraint as one part of verifying inheritance. | Discovery                 |
 
-**Verify** read, write and signature references, stale or foreign references, cancellation and pending readers. Exercise both accepted and rejected mixins. Relevant declaration changes must invalidate earlier decisions. Ordinary template edits must avoid rereading installed artifacts.
+**Proposed change.** Move consumer expression lookup and general-purpose comparisons into core using the existing embedded context. Discovery retains member type resolution, reference ownership and internal checks needed to recover public API facts. The mixin check must work for standalone callers even when no template is analyzed. This narrows the original BD-3 proposal in [#91](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/91), which also proposed moving that check.
 
 ## BD-4: Discovery owns analyzer-wide tracing
 
-**Today.** The discovery package uses `AsyncLocalStorage` to attribute work across discovery, template analysis and editor callbacks. This gives it responsibility for counters outside component discovery.
+**Today.** Discovery's [tracing module](../packages/cem-analyzer-ts7/src/work.ts) uses `AsyncLocalStorage` to attribute work across discovery, template analysis and editor callbacks. A batch can receive another request from a separate callback. Those reads still count toward the batch that owns the snapshot.
 
-**Proposed change.** Move tracing and callback binding to core or a shared instrumentation package. Give discovery an optional observer that does nothing by default. Keep discovery independent of core.
-
-**Verify** nested, overlapping, failed and cancelled operations. Keep counter names stable, bound the history and avoid wrapping TypeScript program objects or changing their prototypes.
+**Proposed change.** Core or a shared instrumentation package would own tracing and callback binding. Standalone discovery would accept an optional observer. The main challenge is preserving attribution across nested, overlapping and cancelled operations without wrapping TypeScript program objects or changing their prototypes.
 
 ## BD-5: Cold-only template admission lives in the VS Code host
 
 **Today.** Before the first verified template range exists, `possibleTemplate` scans tokens to decide whether a request can wait for startup. This check cannot establish that the tag belongs to Lit or authorize a result. The host imports the TypeScript scanner at runtime even though the extension lists TypeScript as a development dependency. The bundle includes the scanner.
 
-**Proposed change.** Expose a synchronous text-only check from core and remove the host's runtime scanner imports. Keep the five-second startup limit, document identity checks, cancellation and save-only behavior.
+**Proposed change.** [The scanner](../packages/vscode-extension/src/host/feature-startup.ts) only needs the document text and cursor offset. A synchronous helper in core could take those inputs and replace the host's runtime scanner imports. It could recognize unfinished literals and nested substitutions without a server call. The editor would retain the five-second wait limit, document identity checks, cancellation and save-only behavior.
 
-**Verify** nested substitutions, unfinished literals, ordinary TypeScript positions and unrelated tags. Compare first requests after window restore with later requests. Include scanning in startup latency and check that it adds no server calls.
+## BD-6: Framework-neutral registry queries live in core
 
-## Performance invariants for every remediation
+**Today.** Discovery's [registration index](../packages/cem-analyzer-ts7/src/registry/registration-index.ts) tracks project-wide registrations. Its [component registry](../packages/cem-analyzer-ts7/src/registry/component-registry.ts) manages lazy scope, enrichment and record reuse. Core builds a read-only [RegistryView](../packages/analyzer-core/src/registry.ts) over the same records, indexing them by tag name and declaration ID. A standalone documentation generator currently needs core or its own lookup code to resolve an attribute alias to a declared property.
 
-- Use one final program and checker per published snapshot. Keep both operands of every assignability check in that snapshot.
-- Preserve reader leases, ordered publication, bounded retention and rejection of obsolete results.
-- Reuse unchanged imports, registrations, dependency metadata and enriched records. A verified template-only edit should avoid a full traversal, reindexing and unrelated component collection.
-- Compare work counters as well as output and latency. The [editor measurements](research/2026-12-21-performance-report.md#work-per-edit) show why this matters. In the template edit cases, the analyzer checked the changed file's metadata twice and skipped import resolution and dependency JavaScript parsing.
+**Proposed change.** Expose `RegistryView`, `createRegistryView` and the framework-neutral queries from `cem-analyzer-ts7`. These include member, property, attribute, event and slot lookups, declaration and superclass references, and coverage status. Re-export them from core so existing callers can keep their imports.
 
-## Coordinated remediation checklist
+The [registry session](../openspec/specs/component-registry/spec.md#requirement-discovery-backed-registry-session) stays in core. It coordinates the TypeScript context, scope, overlays and disposal. Core also keeps `componentEntry`, which combines verified component records with provisional manifest documentation for language features. The documentation alone cannot establish a binding target.
 
-1. Propose one OpenSpec change covering `ts7-component-discovery`, `component-registry`, `lit-template-analysis`, `editor-host-orchestration`, `vscode-lit-analysis` and `package-testing`. Record the changes to public contracts and the regression cases above.
-2. Add checks for forbidden discovery exports and imports and for TypeScript parsing in the extension host.
-3. Run the [workspace checks](../.agents/docs/tooling.md), including discovery, core and real Extension Development Host tests.
-4. [Compare the two revisions](../.agents/docs/performance.md#compare-two-revisions) on template edits, large projects, editor discovery and first requests. Record server calls, source reads, indexing, resolution and component collection. Keep timings outside version control.
-5. After validation, update the architecture and accepted specifications. Remove resolved entries and retire this document once all five moves are complete.
+A published view must remain usable after the internal registry advances. The two indexes can therefore have separate lifetimes. Moving the view must preserve record identity, snapshot and generation information, and reuse of unchanged lookup positions. Core's [template evidence cache](../packages/analyzer-core/src/template/semantics/evidence.ts) relies on that reuse. The migration needs an OpenSpec change covering the standalone API, compatibility exports and [registry lookup behavior](../openspec/specs/component-registry/spec.md#requirement-component-lookup-by-tag-and-declaration-identity).
 
-The [editor invalidation decisions](research/2026-12-21-editor-invalidation-decisions.md) explain the trade-offs behind the current implementation.
+## BD-7: Rules and language features resolve some facts separately
+
+**Today.** The [rule engine](../packages/analyzer-core/src/template/rule-engine/runner.ts), [completion and hover](../packages/analyzer-core/src/template/markup-features.ts) and [definition](../packages/analyzer-core/src/template/markup-definition.ts) already use `Targets`. Some paths still answer the same question independently.
+
+| Question                         | Current paths                                                                                                                                                                                                                            | Consequence                                                                                                                              |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Is this a known HTML attribute?  | Completion and hover consult [HTML data](../packages/analyzer-core/src/template/html-data.ts). [Target resolution](../packages/analyzer-core/src/template/semantics/targets.ts) also maintains separate name and reflection tables.      | [#112](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/112) records the disagreement for `time[datetime]` and `img[srcset]`. |
+| Which member backs an attribute? | Target resolution, hover and definition each try the original spelling and then a lowercase lookup.                                                                                                                                      | A change to alias precedence can reach one caller and miss the others.                                                                   |
+| Is an event known?               | `Targets.isUnknownEvent` returns the same negative answer for a recognized event and for some cases with insufficient evidence. [The rule](../packages/analyzer-core/src/template/rules/no-unknown-event/rule.ts) consumes that boolean. | Other callers cannot tell which evidence justified the result from that answer alone.                                                    |
+
+**Example.** With strict rules, the same core session can suggest `datetime` on `<time>` and `srcset` on `<img>` and show both on hover, yet report `no-unknown-attribute` and `unknown-template-member` for both bindings. This occurs with eager and lazy discovery.
+
+```ts
+import {html} from 'lit';
+
+declare const value: string;
+html`<time datetime=${value}></time><img srcset=${value} />`;
+html`<time datetim=${value}></time>`;
+```
+
+The typo `datetim` provides a control. It receives the same warning today, but the analyzer neither suggests it nor shows attribute documentation for it. After #112, only the typo should produce the unknown-attribute warning.
+
+**Proposed change.** Keep [registry operations](../packages/analyzer-core/src/semantics.ts) on opaque references separate from [Lit template semantics](../packages/analyzer-core/src/template/semantics/). The [binding context](../packages/analyzer-core/src/template/binding-context.ts) supplies access to the captured checker and expression nodes. Shared Lit semantics would resolve the receiver, namespace, member, attribute mapping, conversion and event evidence on demand. Rules would decide violations. Language features would independently select candidates, display text and navigation targets.
+
+**Migration order.** Start with the HTML vocabulary in #112 and compare diagnostics, coverage, completion and hover on the example above. Then consolidate alias resolution with a component whose attribute and property have different names. Check that definition reaches the same declaration even when the rule is disabled. Finally, separate event evidence from the decision to warn and cover known, absent and incompletely documented events.
+
+Read and write types remain distinct throughout. [#100](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/100) proposes a separate change to hover presentation. Sharing facts alone must preserve the [current accessor behavior](../openspec/specs/lit-template-analysis/spec.md#scenario-asymmetric-accessor-write-type). The same applies to [independent feature eligibility](../openspec/specs/lit-template-analysis/spec.md#requirement-independent-eligibility-of-recovered-html-features) and [bounded reuse](../openspec/specs/lit-template-analysis/spec.md#requirement-bounded-current-analysis-for-feature-queries).
+
+## BD-8: Core interprets command-line spellings of rule levels
+
+**Origin.** [The original CLI implementation](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/88) used a local `level` helper for both project values and command-line arguments. [The shared settings refactor](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/commit/2373dfabddedf7f9634bb04b57dcc5ebad6804aa) moved that helper into core as `ruleLevel`, including its `cli` flag. Sharing project settings lets the [CLI](../packages/analyzer-cli/src/config.ts) and the [server used by VS Code](../packages/analyzer-core/src/server/profile.ts) resolve the same rule profile independently. Only the CLI needs to translate command-line arguments.
+
+**Today.** The [CLI option parser](../packages/analyzer-cli/src/options.ts) passes `true` as a third argument to [`ruleLevel`](../packages/analyzer-core/src/project-settings/index.ts). This tells core to interpret the strings `"false"`, `"true"`, `"0"`, `"1"` and `"2"` as CLI values. The same strings in a project rule setting have different validation rules.
+
+**Proposed change.** Normalize those five spellings in the CLI before calling the shared rule-level validator. Core retains the project vocabulary, aliases and profiles. The [configuration contract](../openspec/specs/cli-diagnostics/spec.md#requirement-explicit-configuration-compatibility) preserves override precedence and invalid-input handling. For example, a CLI level of `"2"` selects error, a numeric project level of `2` also selects error and a project string of `"2"` remains invalid. The migration must account for existing callers of the exported `./project-settings` entry point.
+
+## BD-9: CLI outcome calculation is split across modules
+
+**Today.** The [analysis loop](../packages/analyzer-cli/src/analysis.ts) counts errors and warnings for early termination and records warning budget and coverage failures as display strings. The [check command](../packages/analyzer-cli/src/commands/check.ts) combines those strings with a second check for errors to choose the exit code. The [renderer](../packages/analyzer-cli/src/report.ts) counts warnings again and derives the error total. These paths currently agree in the [CLI tests](../packages/analyzer-cli/test/project.test.ts). A change to one path could make the stopping point, summary and exit code disagree.
+
+**Proposed change.** Accumulate totals once as each file completes. Evaluate the CLI failure policy against those totals and keep the reasons as structured data. Use the same decision for early termination and the final policy status. The renderer can format the reasons and filter visible details while preserving the totals. Execution and output failures still take precedence over a policy failure.
+
+**Regression case.** In the [early termination scenario](../openspec/specs/cli-diagnostics/spec.md#scenario-earlier-consumers-need-later-metadata), file A has one warning, B has two and C registers a component used by A. With `--fail-fast --max-warnings 1`, the CLI checks A and B, counts three warnings and exits `1`. Adding `--quiet` hides the warning details while preserving all three outcomes. This also applies to the report changes proposed in [#106](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/106).
+
+## BD-10: The host recognizes Lit completion prefixes
+
+**Today.** [NameContinuation](../packages/vscode-extension/src/host/name-continuation.ts) watches typing and caret changes so VS Code can retry completion when a user types faster than the first request. It uses core's `isMarkupCompletionName` but also interprets `.`, `?`, `@` and whitespace, recognizes the start of an attribute value and checks which characters extend it. A disagreement with core can suppress a useful retry or schedule one in the wrong context. Core still supplies the candidates and replacement ranges.
+
+**Proposed change.** Share the syntax checks with core's completion logic through synchronous functions over text and offsets. These checks should require no server request and provide only enough information to schedule a retry. VS Code retains caret tracking, timers, cancellation, trigger preferences and the decision to reopen the suggestion list after checking the current result.
+
+**Regression cases.** In a component fixture with an event named `item.change`, type `@item.ch` while the first request is pending. The internal dot must preserve the event context. Accepting the suggestion must keep exactly one `@`. Moving the caret away must prevent a late list. Also [type an unclosed attribute quote](../openspec/specs/vscode-lit-analysis/spec.md#scenario-quotes-are-not-automatically-paired) before another attribute on the next line. Accepting a value must preserve that line and avoid a second trigger. The [rapid typing contract](../openspec/specs/vscode-lit-analysis/spec.md#requirement-current-binding-suggestions-during-rapid-typing) applies even when the previous request finishes late.
+
+## BD-11: The host resolves declaration maps
+
+**Today.** Core supplies canonical definition targets and [verifies mapped locations](../packages/analyzer-core/src/server/locations.ts) against declaration and source syntax. The extension [decodes declaration maps](../packages/vscode-extension/src/host/declaration-map.ts), [selects candidate locations and fallbacks](../packages/vscode-extension/src/host/declaration-navigation.ts) and builds VS Code links. Another editor would have to repeat the mapping and fallback logic to reach the same source declaration.
+
+**Proposed change.** Let core resolve each canonical target to a verified source file and UTF-16 ranges, retaining the original declaration as its fallback. Use host-supplied access to current local files. Keep [allowed roots, live buffers and file freshness checks](../packages/vscode-extension/src/host/navigation-files.ts) in the host, along with final request validation and conversion to `DefinitionLink`. A map can improve navigation only after the declaration is known. It cannot establish a binding or grant access to another file.
+
+**Regression cases.** For an inherited `Base.variant` exposed as `appearance`, F12 on either binding should select the same original identifier and preserve the full field range. If the mapped field is renamed without a rebuild, keep the declaration link even if another class still has a field named `variant`. With several named JSDoc targets, one bad map must leave the other verified links intact. Preserve the [verified local mapping contract](../openspec/specs/vscode-lit-analysis/spec.md#requirement-verified-local-declaration-map-targets) for each target independently.
+
+## Which changes depend on each other
+
+Template extraction, edit classification and expression lookup share source ranges and snapshot lifetimes. Moving them together reduces the risk of indexing a file twice or losing access to the previous checker. Tracing has a separate constraint around asynchronous attribution. The startup scanner can move independently because it only needs text and an offset. Its main risk is delaying the first request after window restore.
+
+BD-7 can use the current registry interface while BD-6 changes where it is exported. Shared resolution works through that interface regardless of which package owns the index. BD-8 and BD-9 can proceed independently of each other and of the registry changes.
+
+BD-5 and BD-10 can share text scanning utilities, but waiting for startup and retrying completion have different triggers. Neither requires BD-11, which starts from an already resolved definition.
+
+A template edit can shift source ranges while leaving every component declaration unchanged. A second traversal or an unnecessary index rebuild could produce the same diagnostics at a higher cost. In the [recorded editor measurements](research/2026-12-21-performance-report.md#work-per-edit), the analyzer checked the changed file's metadata twice and skipped import resolution and dependency JavaScript parsing. Work counters make that difference visible even when the response time barely changes.
+
+The [editor invalidation decisions](research/2026-12-21-editor-invalidation-decisions.md) explain when component records can survive an edit. The [snapshot lifetime](architecture.md#project-and-snapshot-ownership) explains why pending readers can finish while the editor discards obsolete results.

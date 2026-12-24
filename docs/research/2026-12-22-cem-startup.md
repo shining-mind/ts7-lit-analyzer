@@ -25,7 +25,7 @@ the first correct Problems publication. See the [production proposal](../../open
 
 ## Reproduce
 
-Run from the repository root with Node 26 and pnpm 12.14.0. Set `NATIVE_PREVIEW_VSIX` to the [pinned archive](../../.agents/docs/tooling.md#native-preview-archive) for the editor comparisons.
+Run from the repository root with Node 26 and pnpm 12.14.0. Set `NATIVE_PREVIEW_VSIX` to the [pinned archive](../../packages/vscode-extension/README.md#native-preview-archive) for the editor comparisons.
 
 ```sh
 pnpm install --frozen-lockfile
