@@ -3,6 +3,7 @@ import {join, resolve} from 'node:path';
 import {driverImports, isolated, json, launch, timing} from './hosts.js';
 import {verifyConsumerWork, type WorkEvent} from './consumer-work.js';
 import {controls} from './scenarios/controls.js';
+import {summarize} from './statistics.js';
 import type {Scenario} from './types.js';
 
 type Step = {elapsed: number; work: WorkEvent[]};
@@ -15,7 +16,7 @@ type ConsumerReport = {
 };
 
 const counts = [1, 4];
-function trial(count: number, observe: boolean, baseline = false) {
+function trial(count: number, observe: boolean) {
   return isolated((dir) => {
     const report = join(dir, 'report.json');
     launch(
@@ -32,7 +33,6 @@ function trial(count: number, observe: boolean, baseline = false) {
     const result = json<ConsumerReport>(report);
     if (observe) {
       result.client = timing(dir, result.pid, 'socket');
-      if (!baseline) verifyConsumerWork(result, count);
     }
     return result;
   });
@@ -54,12 +54,24 @@ export const editorConsumers: Scenario = {
       observe: () => trial(count, true),
     }))
   ),
+  verify(samples, observations) {
+    for (const count of counts) {
+      verifyConsumerWork(
+        observations[count + '-open'] as ConsumerReport,
+        count
+      );
+    }
+    return summarize(samples);
+  },
 };
 
 if (import.meta.main) {
   for (const count of counts) {
     for (const observe of [false, false, false, true]) {
-      const result = trial(count, observe, process.argv.includes('--baseline'));
+      const result = trial(count, observe);
+      if (observe && !process.argv.includes('--baseline')) {
+        verifyConsumerWork(result, count);
+      }
       console.log(JSON.stringify({count, observe, ...result}));
     }
   }

@@ -14,10 +14,10 @@ export function verifyConsumerWork(
   );
   assert.deepEqual(checks.map((entry) => entry[1]).sort(), files);
   const accepted = events('accepted');
-  assert.equal(accepted.length, 1);
+  assert.equal(accepted.length, 1, count + '-open accepted publications');
   assert.ok(Number.isInteger(accepted[0][2]));
   assert.ok(checks.every((entry) => entry[2] === accepted[0][2]));
-  assert.equal(events('start').length, 1);
+  assert.equal(events('start').length, 1, count + '-open analysis starts');
   assert.ok(events('attempt').length > 0);
   assert.ok(
     !edit.work.some(([, file]) => file === 'control' || file === 'consumer.ts')

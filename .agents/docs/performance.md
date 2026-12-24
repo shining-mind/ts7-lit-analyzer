@@ -125,7 +125,7 @@ Run `pnpm exec vitest run --config tests/vitest.config.ts tests/performance/` af
 
 Use `editor-consumers` to compare one and four consumers through the production extension. Time opening through the last correct Problems event and an equal-length disk edit of the shared declaration. The standalone `consumers.ts --baseline` mode exists only to reproduce older work before the current assertions.
 
-A separate profile instruments the production host. It records starts, synchronization attempts, individual file checks and generations, accepted publications, clears and whole-session client totals. The baseline flag allows extra passes. The candidate must demonstrate one pass per consumer on one generation and zero extra work while alternating warm provider commands. Keep this separate from `tests/performance/editor/batch.ts`, which invokes the public session directly.
+A separate profile instruments the production host. Require one analysis start, one check per consumer on the same generation, one accepted publication and zero extra work during warm provider commands. A single start can make multiple synchronization attempts. Inspect `observations["1-open"].edit.work` and `observations["4-open"].edit.work` on both revisions when a budget fails. A cancelled start before the first check still counts. The standalone baseline flag allows extra passes. Keep this separate from `tests/performance/editor/batch.ts`, which invokes the public session directly.
 
 ### Declaration-backed consumers
 
