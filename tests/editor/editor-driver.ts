@@ -1,5 +1,6 @@
 import {checkHover, checkDefinition, savedProblems} from './provider-checks.js';
 import {problemLine} from './problem-line.js';
+import {waitForWorkspaceWatcher} from './workspace-watcher.js';
 import assert from 'node:assert/strict';
 import {readFile, writeFile, rename, symlink} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
@@ -1330,6 +1331,8 @@ async function verifyCatalog(
   assert.ok(runtime);
   assert.notEqual(runtime, independent);
   const path = rootFile(counterFile);
+  await waitForWorkspaceWatcher(dirname(path));
+  await host.orchestration.idle();
   const uri = vscode.Uri.file(path);
   // The first observation can announce an existing file as newly created.
   // Establish it before measuring changes to a known contributor.

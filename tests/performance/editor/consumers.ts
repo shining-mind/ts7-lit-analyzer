@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {basename} from 'node:path';
 import * as vscode from 'vscode';
+import {waitForWorkspaceWatcher} from '../../editor/workspace-watcher.js';
 import {
   open,
   until,
@@ -49,6 +50,7 @@ type ProbeHost = {
 export async function run() {
   const count = Number(process.env.LIT_SELECTION);
   assert.ok(count === 1 || count === 4);
+  await waitForWorkspaceWatcher();
   const independent = await open('intervals/consumer.ts');
   const extension = vscode.extensions.getExtension<ProbeHost>(
     'ts7-lit-analyzer.ts7-lit-extension'

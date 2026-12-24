@@ -3,6 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {readFile, writeFile, realpath} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import * as vscode from 'vscode';
+import {waitForWorkspaceWatcher} from '../../editor/workspace-watcher.js';
 import type {ExtensionAPI, TypeScriptSDK} from 'typescript/vscode';
 import {
   completionLabel,
@@ -420,6 +421,7 @@ export async function run() {
     await observe('automatic');
 
     // Changing only installed JS must revoke the current attribute mapping.
+    await waitForWorkspaceWatcher();
     const file = join(
       dirname(document.fileName),
       'node_modules',

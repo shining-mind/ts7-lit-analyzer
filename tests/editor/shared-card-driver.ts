@@ -9,6 +9,7 @@ import {
   until,
 } from '../../packages/vscode-extension/e2e/providers.js';
 import {problemLine} from './problem-line.js';
+import {waitForWorkspaceWatcher} from './workspace-watcher.js';
 import type {TestHost} from '../../packages/vscode-extension/test/helpers/host-api.js';
 
 const workspace = process.env.REFERENCE_WORKSPACE;
@@ -146,6 +147,8 @@ export async function run() {
   assert.ok(watches);
   assert.equal(new Set(runtimes).size, 3);
   const file = join(workspace, 'packages/components/src/product-card.ts');
+  await waitForWorkspaceWatcher(dirname(file));
+  await host.orchestration.idle();
   const source = await readFile(file, 'utf8');
   const writeCard = async (text: string) => {
     await vscode.workspace.fs.writeFile(

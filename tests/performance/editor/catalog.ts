@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {realpath, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import type {ExtensionAPI as NativeAPI} from 'typescript/vscode';
 import * as vscode from 'vscode';
+import {waitForWorkspaceWatcher} from '../../editor/workspace-watcher.js';
 import {execute} from '../../../packages/vscode-extension/test/helpers/host-api.js';
 import {
   checkHover,
@@ -223,6 +224,8 @@ export async function run() {
       assert.deepEqual(host.testing.connection().checksSinceCheckpoint(), []);
     }
 
+    await waitForWorkspaceWatcher(dirname(join(folder.fsPath, counterFile)));
+    await host.orchestration.idle();
     const versions = docs.map((doc) => doc.version);
     const update = await waitForProblems(
       docs,
