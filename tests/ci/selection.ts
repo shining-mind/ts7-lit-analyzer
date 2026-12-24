@@ -35,21 +35,22 @@ export function pullRequestSelection(changed: string[]) {
   });
 }
 
-// Relative scheduling weights from the first hosted report. Multi-profile
-// editor controls start several hosts per trial. These are not timing budgets.
+// Relative costs per attempt from hosted PR runs, excluding confirmations.
+// They affect scheduling only. Every scenario runs at least once.
 const weights = new Map<string, number>([
-  ['editor-batch', 16],
   ['editor-consumers', 11],
-  ['editor-navigation', 10],
-  ['editor-catalog', 10],
-  ['editor-typing', 9],
-  ['editor', 9],
+  ['editor-batch', 8],
+  ['editor-navigation', 8],
+  ['editor-catalog', 8],
+  ['editor-typing', 8],
+  ['editor', 7],
+  ['memory-sustained', 6],
   ['editor-discovery', 5],
   ['cli-batch', 5],
-  ['memory', 4],
-  ['memory-sustained', 3],
+  ['memory', 5],
+  ['cli-reference', 3],
   ['metadata', 2],
-  ['cli-reference', 2],
+  ['cli-catalog', 2],
   ['cli-scope', 2],
   ['cli', 2],
   ['large-edit', 2],
