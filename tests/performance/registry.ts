@@ -39,7 +39,8 @@ export const registry: readonly Scenario[] = [
   {
     name: 'cli',
     product: 'cli',
-    workload: 'One selected file under minimal and configured scope',
+    workload:
+      'One selected file with two roots, three roots and a 29-root Material Web project',
     sample: cliSample,
     observe: cliObservations,
   },

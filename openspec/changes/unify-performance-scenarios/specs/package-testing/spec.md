@@ -17,6 +17,13 @@ The workspace SHALL run current workloads through one registry for both `test:pe
 - **AND** named core, parser, scaling and focused editor controls retain their independent work and timing assertions
 - **AND** an absent historical directory has no effect on the selection
 
+#### Scenario: Preserve selective CLI analysis on a broad project
+
+- **WHEN** a contributor runs `cli` without the historical fixture
+- **THEN** the CLI checks the same single bad binding with two explicit roots, a small configured project and a configured project with 27 additional roots including the Material Web barrel
+- **AND** the measured process excludes project generation and reports work separately for each scope
+- **AND** the manual historical study retains the original helper graph and unselected dependency controls
+
 ### Requirement: Comparable revision inputs
 
 A paired run SHALL build the selected products in isolation and execute alternating serial pairs with one frozen current harness and reference input. It SHALL keep instrumented observations out of timed samples.

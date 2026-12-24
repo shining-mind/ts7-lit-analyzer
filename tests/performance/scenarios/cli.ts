@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {createRequire} from 'node:module';
-import {dirname, join, resolve} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
 import {
   instrument,
   isolated,
@@ -17,6 +17,7 @@ import {
   json,
   type MemoryReport,
 } from '../hosts.js';
+import {largeProject} from '../large.js';
 import {summarize, type Sample} from '../statistics.js';
 
 const root = resolve(import.meta.dirname, '../../..');
@@ -26,27 +27,53 @@ const referenceModules = join(root, 'tests/fixtures/reference/node_modules');
 const legacyFixture = join(root, 'tests/fixtures/legacy');
 const file = 'src/incompatible-type-binding.ts';
 
+// Two selected-project inputs plus the same number of unrelated roots as
+// the historical helper tree. The dashboard loads the real Material graph.
+export function prepareMaterialScope(cwd: string) {
+  mkdirSync(join(cwd, 'src'), {recursive: true});
+  for (const name of [
+    'package.json',
+    'tsconfig.json',
+    file,
+    'src/counter-element.ts',
+  ]) {
+    copyFileSync(join(fixture, name), join(cwd, name));
+  }
+  symlinkSync(referenceModules, join(cwd, 'node_modules'), 'dir');
+  const {options} = largeProject(26);
+  for (const module of options.files) {
+    writeFileSync(join(cwd, 'src', basename(module.fileName)), module.text);
+  }
+  return cwd;
+}
+
+const scopes = ['minimal', 'configured', 'material'] as const;
+type Scope = (typeof scopes)[number];
+
 function cliTrial(
-  scope: string,
+  scope: Scope,
   mode: 'latency',
   options?: {extraImport?: string; cwd?: string}
 ): number;
 function cliTrial(
-  scope: string,
+  scope: Scope,
   mode: 'counters',
   options?: {extraImport?: string; cwd?: string}
 ): ReturnType<typeof timing>;
 function cliTrial(
-  scope: string,
+  scope: Scope,
   mode: 'memory',
   options?: {extraImport?: string; cwd?: string}
 ): MemoryReport;
 function cliTrial(
-  scope: string,
+  scope: Scope,
   mode: 'latency' | 'counters' | 'memory',
-  {extraImport, cwd = fixture}: {extraImport?: string; cwd?: string} = {}
+  {extraImport, cwd: directory}: {extraImport?: string; cwd?: string} = {}
 ) {
   return isolated((dir) => {
+    const cwd =
+      directory ??
+      (scope === 'material' ? prepareMaterialScope(join(dir, 'app')) : fixture);
     const pkg = join(root, 'packages/analyzer-cli');
     const bin = resolve(
       pkg,
@@ -151,15 +178,13 @@ export function cliScope(mode: 'counters' | 'latency') {
   );
 }
 
-const scopes = ['minimal', 'configured'] as const;
-
 export function cliSample(index: number) {
   const sample: Sample = {};
   for (const scope of index % 2 ? scopes.toReversed() : scopes) {
     sample[scope] = [cliTrial(scope, 'latency')];
   }
 
-  return {minimal: sample.minimal, configured: sample.configured};
+  return Object.fromEntries(scopes.map((scope) => [scope, sample[scope]]));
 }
 
 export function cliObservations() {
@@ -274,6 +299,10 @@ export function compareCli(runs: number) {
           typescript: requireLegacy('typescript').version,
         },
         helperCount: helpers.length,
+        legacyAnalyzer: cliTrial('minimal', 'counters', {
+          cwd: legacyFixture,
+          extraImport: analyzerImport,
+        }),
         oneImportMemory: cliTrial('configured', 'memory', {
           cwd: projects.OneImport,
         }),

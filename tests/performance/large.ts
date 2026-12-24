@@ -2,9 +2,12 @@ import {resolve} from 'node:path';
 
 export const componentCount = 500;
 
-export function largeProject() {
-  const currentDirectory = resolve('tests/fixtures/reference');
-  const files = Array.from({length: componentCount}, (_, index) => ({
+export function largeProject(count = componentCount) {
+  const currentDirectory = resolve(
+    import.meta.dirname,
+    '../fixtures/reference'
+  );
+  const files = Array.from({length: count}, (_, index) => ({
     fileName: resolve(currentDirectory, 'src/card-' + index + '.ts'),
     text: [
       "import {LitElement, html} from 'lit';",
@@ -22,9 +25,9 @@ export function largeProject() {
     "import '@material/web/all.js';",
     ...files.map((_, index) => "import './card-" + index + ".js';"),
     'export const page = html`<perf-card-' +
-      (componentCount - 1) +
+      (count - 1) +
       " .count=${'bad'}></perf-card-" +
-      (componentCount - 1) +
+      (count - 1) +
       '>`;',
   ].join('\n');
 

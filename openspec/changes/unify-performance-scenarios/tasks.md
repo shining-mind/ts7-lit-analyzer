@@ -13,5 +13,6 @@
 ## 3. Reference flows and verification
 
 - [x] 3.1 Share saved edits and expectations between E2E and performance. Exercise full and selective CLI work and the reference editor including warm typing, discovery, providers, disk updates and memory. Preserve focused controls and reproduce #119 without weakening its budget.
+- [x] 3.1a Restore broad unselected CLI roots independently of the historical project and verify both historical and current controls.
 - [ ] 3.2 Document commands, coverage, metric policy, snapshots, historical studies and agent checks. Update contribution guidance and validate OpenSpec.
 - [ ] 3.3 Verify functional, installed, focused and aggregate workflows and paired comparisons without the optional historical project. Record failures separately from any timing conclusion.
