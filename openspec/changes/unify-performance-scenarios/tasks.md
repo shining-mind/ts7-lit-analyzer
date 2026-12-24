@@ -16,4 +16,4 @@
 - [x] 3.1a Restore broad unselected CLI roots independently of the historical project and verify both historical and current controls.
 - [x] 3.1b Register the existing production and API controls for batch analysis, declaration metadata, shared consumers and mapped navigation. Exercise their fixed sizes and report growth without a profile switch.
 - [x] 3.2 Document commands, coverage, metric policy, snapshots, historical studies and agent checks. Update contribution guidance and validate OpenSpec.
-- [ ] 3.3 Verify functional, installed, focused and aggregate workflows and paired comparisons without the optional historical project. Record failures separately from any timing conclusion.
+- [x] 3.3 Verify functional, installed, focused and aggregate workflows and paired comparisons without the optional historical project. Record failures separately from any timing conclusion.

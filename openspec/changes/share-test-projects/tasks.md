@@ -37,7 +37,7 @@
 - [x] 5.8 Generate the `orchestration` workspace before Mocha starts and pass its location to `.vscode-test.mjs`. Run `pnpm --filter ts7-lit-extension test:vscode` with prepared prerequisites. Verify all four named roots, project references, inferred startup and independent routing in a real host.
 - [x] 5.9 Check `smoke/` against launch settings, scripts and manual instructions. Move any unique check to its owning suite, remove the sample and verify that no entry point still selects it.
 - [x] 5.10 Move extension-only native scenarios to `e2e/` and host setup to `test/helpers/`. Use the shared reference or temporary builder for inputs. Verify native connection, providers, startup, reload and installed VSIX without a built CLI.
-- [ ] 5.11 Move workspace comparisons and measurement drivers to their respective owners. Update imports, direct launch paths, compilation and instructions. Run the consistency suite and affected editor benchmarks separately. Compare the scenario inventory, assertions and work counters with 5.6.
+- [x] 5.11 Move workspace comparisons and measurement drivers to their respective owners. Update imports, direct launch paths, compilation and instructions. Run the consistency suite and affected editor benchmarks separately. Compare the scenario inventory, assertions and work counters with 5.6.
 - [x] 5.12 Remove the remaining extension fixture tree after replacements pass. Verify standalone package E2E and root E2E from a clean checkout, inspect production archives for test files and check active scripts, configurations and guides for stale paths.
 
 ## 6. Removable historical directory
@@ -45,7 +45,7 @@
 - [x] 6.1 Give current tests independent Lit, counter, project-scope and metadata inputs. Remove automatic legacy setup in package scripts, workspace preparation and editor helpers. Verify individual package runs and the exact counter diagnostic.
 - [x] 6.2 Give HTML data generation a direct pinned dependency outside the historical project. Verify generated data and attribution against the existing output.
 - [x] 6.3 Isolate historical launchers, upstream tests, the original CLI input and legacy-only performance variants. Verify their manual commands and record durable evidence and restoration instructions.
-- [ ] 6.4 In a disposable clean checkout omit the entire historical folder before installing. Verify frozen install, build, typecheck, lint, formatting, regeneration, functional suites, installed CLI and VSIX, preview, F5 and current benchmarks including paired comparisons. Compare current test and scenario inventories and confirm no implicit restoration or new skips.
+- [x] 6.4 In a disposable clean checkout omit the entire historical folder before installing. Verify frozen install, build, typecheck, lint, formatting, regeneration, functional suites, installed CLI and VSIX, preview, F5 and current benchmarks including paired comparisons. Compare current test and scenario inventories and confirm no implicit restoration or new skips.
 - [x] 6.5 Recheck strict OpenSpec validation and update the verification record with both current and historical results, remaining gaps and reproduction commands.
 
 ## 7. Reference layout
