@@ -101,17 +101,17 @@ try {
     const dependencyManifest = dependencyName.startsWith('@typescript/')
       ? dependencyRequire.resolve(`${dependencyName}/package.json`)
       : findPackageManifest(dependencyRequire.resolve(dependencyName));
+    // Treat installed dependencies as inputs, not as the active npm project.
     const output = execFileSync(
       'npm',
       [
         'pack',
         '--offline',
         '--ignore-scripts',
-        '--silent',
-        '--pack-destination',
-        archiveDirectory,
+        '--loglevel=error',
+        dirname(dependencyManifest),
       ],
-      {cwd: dirname(dependencyManifest), encoding: 'utf8'}
+      {cwd: archiveDirectory, encoding: 'utf8'}
     );
     archives.push(join(archiveDirectory, output.trim().split('\n').at(-1)!));
   }
@@ -126,7 +126,7 @@ try {
       '--no-fund',
       ...archives,
     ],
-    {cwd: consumerDirectory, stdio: 'pipe'}
+    {cwd: consumerDirectory, encoding: 'utf8'}
   );
 
   const cliManifest = JSON.parse(
