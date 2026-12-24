@@ -1,7 +1,9 @@
 import {createDiscoveryProject} from './helpers/discovery-project.js';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {existsSync} from 'node:fs';
+import {lstat, readFile, realpath} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import {dirname, join} from 'node:path';
 import {afterAll, test} from 'vitest';
 
 import {
@@ -134,10 +136,49 @@ test('Material Web resolves properties, attributes, inherited events, and proven
 });
 
 test('re-exported dependency keeps canonical identity through pnpm symlinks', async () => {
+  const scope = join(fixtureDirectory, 'node_modules/@fixture');
+  const barrel = join(scope, 'reexport');
+  assert.ok((await lstat(barrel)).isSymbolicLink());
+  const direct = join(scope, 'js-only');
+  const nested = join(dirname(await realpath(barrel)), 'js-only');
+  assert.notEqual(direct, nested);
+  assert.ok((await lstat(direct)).isSymbolicLink());
+  assert.ok((await lstat(nested)).isSymbolicLink());
+  const target = await realpath(direct);
+  assert.equal(await realpath(nested), target);
+
+  const consumer = createRequire(consumerFile);
+  const reexport = createRequire(consumer.resolve('@fixture/reexport'));
+  for (const [importer, link] of [
+    [consumer, direct],
+    [reexport, nested],
+  ] as const) {
+    const candidates = importer.resolve.paths('@fixture/js-only');
+    assert.ok(candidates);
+    assert.equal(
+      candidates.map((dir) => join(dir, '@fixture/js-only')).find(existsSync),
+      link
+    );
+    assert.equal(
+      importer.resolve('@fixture/js-only'),
+      join(target, 'index.js')
+    );
+  }
+
   await withSession(async (_session, view) => {
     const record = view.byTagName('fixture-js-only');
     assert.ok(record);
     assert.equal(record.declaration.name, 'JsOnlyElement');
+    const records = view
+      .components()
+      .filter((item) => item.declaration.name === 'JsOnlyElement');
+    assert.equal(records.length, 1);
+    assert.equal(records[0], record);
+    assert.equal(record.declarationEvidence.package?.realPath, target);
+    assert.equal(
+      record.declarationEvidence.fileName,
+      join(target, 'element.js')
+    );
     assert.match(
       record.declarationEvidence.fileName,
       /@fixture\/js-only\/element\.js$/

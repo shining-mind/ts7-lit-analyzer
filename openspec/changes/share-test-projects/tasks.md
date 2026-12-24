@@ -52,3 +52,9 @@
 
 - [x] 7.1 Consolidate authored examples in apps/playground and libraries in packages. Remove the parallel cases tree and keep generated installation layouts in the setup helper.
 - [x] 7.2 Verify frozen setup, independent copies, references, editor scenarios, diagnostics, work counts and navigation. Update manual instructions.
+
+## 8. Review of fixture coverage
+
+- [x] 8.1 Address review finding 3. Require both metadata folder orders and both fresh single-root sessions, preserving independent CLI results and editor assertions.
+- [ ] 8.2 Address review finding 4. Launch the reference using its portable F5 configuration in a clean profile with no SDK override from the test. Verify inherited completion, hover and mapped navigation.
+- [x] 8.3 Address review finding 5. Exercise two real dependency links through the re-export package and verify distinct lexical paths, canonical identity and provenance.

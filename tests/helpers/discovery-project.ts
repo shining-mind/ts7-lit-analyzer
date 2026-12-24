@@ -30,9 +30,10 @@ export function createDiscoveryProject(
     );
   }
 
-  // The barrel and consumer must resolve the same physical JavaScript class.
+  // The barrel and consumer reach one physical class through different links.
   const scope = 'node_modules/@fixture';
   const installed = 'node_modules/.pnpm/local/node_modules/@fixture';
+  const barrel = 'node_modules/.pnpm/reexport/node_modules/@fixture';
   mkdirSync(join(root, scope), {recursive: true});
   write(
     scope + '/declaration-only/index.d.ts',
@@ -128,12 +129,12 @@ customElements.define('fixture-js-only', JsOnlyElement);
     })
   );
   write(
-    scope + '/reexport/index.js',
+    barrel + '/reexport/index.js',
     `export {JsOnlyElement as PublicJsOnlyElement} from '@fixture/js-only';
 `
   );
   write(
-    scope + '/reexport/package.json',
+    barrel + '/reexport/package.json',
     JSON.stringify({
       name: '@fixture/reexport',
       version: '1.0.0',
@@ -145,9 +146,16 @@ customElements.define('fixture-js-only', JsOnlyElement);
     })
   );
 
+  for (const importer of [scope, barrel]) {
+    symlinkSync(
+      join(root, installed, 'js-only'),
+      join(root, importer, 'js-only'),
+      'junction'
+    );
+  }
   symlinkSync(
-    join(root, installed, 'js-only'),
-    join(root, scope, 'js-only'),
+    join(root, barrel, 'reexport'),
+    join(root, scope, 'reexport'),
     'junction'
   );
   const consumer = readFileSync(join(source, 'src/consumer.ts'), 'utf8');

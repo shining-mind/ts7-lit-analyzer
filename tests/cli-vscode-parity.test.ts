@@ -211,9 +211,24 @@ test.each([
     [],
   ],
   [
-    'declaration metadata with separate and documented bases',
+    'declaration metadata with the separate base first',
     'tests/editor/metadata.ts',
     ['--matrix', '--pair'],
+  ],
+  [
+    'declaration metadata with the documented base first',
+    'tests/editor/metadata.ts',
+    ['--matrix', '--pair', '--documented'],
+  ],
+  [
+    'declaration metadata with only the separate base',
+    'tests/editor/metadata.ts',
+    ['--matrix'],
+  ],
+  [
+    'declaration metadata with only the documented base',
+    'tests/editor/metadata.ts',
+    ['--matrix', '--documented'],
   ],
   [
     'declaration maps and navigation',
