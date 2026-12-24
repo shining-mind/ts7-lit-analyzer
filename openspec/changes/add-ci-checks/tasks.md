@@ -5,6 +5,13 @@
 - **1.5** The new JUnit action now counts Vitest unhandled errors separately and flags unexpected projects without discarding ordinary results. The hosted regression cases cover both mixed reports. Execution is pending.
 - **1.4** The new platform selection tests now assert each of the four Native Preview 1.0.2 digests independently. Keep real archive checks in the platform rollout. Execution of the revised assertions is pending.
 
+## Implementation awaiting verification
+
+- **1 and 3** The PR queues, measurement plan, artifact collection, nightly history check and manual calibration are implemented. Verify the workflows on hosted runners, including a fork, lockfile changes and deliberately incomplete reports.
+- **2** Schema 2 adds provider event attribution, paired memory comparisons and the sustained workload. Check the original workloads against the baseline. Use the per-key snapshot counts in `work.deletionKeys` to investigate the intermittent second update. The cause remains open and the budget is unchanged.
+- **4** The base verifier, conditional review and final decision are implemented. Exercise the decision fixtures and verify review history with individually designated maintainers. The first PR against a base without the verifier must report the missing prerequisite.
+- **5** Type checking, lint, formatting and workflow syntax checks passed after the review fixes. Functional runs, memory and provider measurements, calibration and protection settings still require validation. Keep required checks disabled pending rollout approval.
+
 ## 1. Reproduce the functional checks
 
 - [ ] 1.1 Add a read-only pull request workflow with pinned actions, head checkout, isolated standard `ubuntu-24.04` jobs and cancellation per PR. Verify every runner is free for public repositories and that no paid storage expansion or private machine is required. Test opening, reopening, synchronization and base changes without path filters or privileged triggers.
