@@ -128,13 +128,13 @@ export function decide(
   assert.ok(reduced || input.mode === 'full', 'Missing or invalid check scope');
   const required = {
     'Change scope': input.scope,
-    Static: input.static,
+    'Build, types, lint and formatting': input.static,
   };
   const workloads = {
-    Workspace: input.workspace,
-    Editor: input.editor,
+    'Analyzer, CLI and package tests': input.workspace,
+    'VS Code extension and CLI parity': input.editor,
     'Performance plan': input.plan,
-    'Performance measurements': input.performance,
+    Benchmarks: input.performance,
     'Performance assessment': input.assessment,
   };
   const prerequisites = reduced ? required : {...required, ...workloads};
@@ -172,7 +172,7 @@ export function decide(
     ) as {jobs: Job[]};
     // The matrix has one aggregate needs result but individual job names.
     const expected = Object.keys(prerequisites).flatMap((name) =>
-      name === 'Performance measurements'
+      name === 'Benchmarks'
         ? Array.from(
             {length: Number(input.groupCount)},
             (_, index) => name + ' (' + (index + 1) + ')'
@@ -180,7 +180,8 @@ export function decide(
         : [name]
     );
     for (const name of expected) {
-      const current = jobs.filter((job) => job.name === name);
+      // The reusable workflow's caller prefixes the API check names.
+      const current = jobs.filter((job) => job.name === 'PR / ' + name);
       assert.ok(
         current.length === 1 && current[0].conclusion === 'success',
         'Rerun all jobs including ' + name

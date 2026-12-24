@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+import {parse} from 'yaml';
 import {expect, test} from 'vitest';
 import {decide} from './decision.js';
 
@@ -41,18 +43,36 @@ const request = {
   head: {sha: input.head},
   base: {ref: input.branch, sha: input.base},
 };
+const workflow = (file: string) =>
+  parse(
+    readFileSync(
+      new URL('../../.github/workflows/' + file, import.meta.url),
+      'utf8'
+    )
+  ).jobs;
+const caller = workflow('pull-request.yml').checks;
+const checks = workflow('checks.yml');
 const jobs = [
-  'Change scope',
-  'Static',
-  'Workspace',
-  'Editor',
-  'Performance plan',
-  'Performance measurements (1)',
-  'Performance measurements (2)',
-  'Performance measurements (3)',
-  'Performance measurements (4)',
-  'Performance assessment',
-].map((name) => ({name, conclusion: 'success'}));
+  checks.scope.name,
+  checks.static.name,
+  checks.workspace.name,
+  checks.editor.name,
+  checks.plan.name,
+  ...[1, 2, 3, 4].map(
+    (group) => (checks.Benchmarks.name ?? 'Benchmarks') + ' (' + group + ')'
+  ),
+  checks.assessment.name,
+].map((name) => ({name: caller.name + ' / ' + name, conclusion: 'success'}));
+
+test('metadata edits skip the caller without issuing required check names', () => {
+  expect(caller.uses).toBe('./.github/workflows/checks.yml');
+  expect(caller.if).toBe(
+    "github.event.action != 'edited' || github.event.changes.base"
+  );
+  for (const job of Object.values(checks) as {name?: string}[])
+    expect(job.name ?? '').not.toContain('${{');
+});
+
 function read(overrides: Record<string, unknown> = {}) {
   const sources: Record<string, unknown> = {
     'pulls/7': request,
@@ -130,7 +150,9 @@ test.each(['docs', 'openspec'])(
     expect(decide(rerun, 'final', rerunJobs(2))).toContain(
       'intentionally skipped'
     );
-    expect(() => decide(rerun, 'final', rerunJobs(1))).toThrow('Static');
+    expect(() => decide(rerun, 'final', rerunJobs(1))).toThrow(
+      'Build, types, lint and formatting'
+    );
   }
 );
 
@@ -180,11 +202,11 @@ test('a trade-off cannot waive failed prerequisites, uncertainty or stale eviden
     }
   }
   expect(() => decide({...clean, editor: 'failure'}, 'final', read())).toThrow(
-    'Editor did not pass'
+    'VS Code extension and CLI parity did not pass'
   );
   expect(() =>
     decide({...input, workspace: 'skipped'}, 'preflight', read())
-  ).toThrow('Workspace did not pass');
+  ).toThrow('Analyzer, CLI and package tests did not pass');
   for (const verdict of ['', 'inconclusive', 'failed']) {
     expect(() => decide({...input, verdict}, 'final', read())).toThrow();
   }
@@ -242,13 +264,11 @@ test('a full rerun needs fresh measurements and all required jobs in that attemp
       'final',
       read({
         'actions/runs/30/attempts/2/jobs?per_page=100': {
-          jobs: jobs.filter(
-            ({name}) => name !== 'Performance measurements (3)'
-          ),
+          jobs: jobs.filter(({name}) => name !== 'PR / Benchmarks (3)'),
         },
       })
     )
-  ).toThrow('Performance measurements (3)');
+  ).toThrow('Benchmarks (3)');
   expect(() =>
     decide({...rerun, measuredAttempt: '1'}, 'final', read())
   ).toThrow();

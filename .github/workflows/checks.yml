@@ -1,8 +1,7 @@
-name: Pull request checks
+name: Check a pull request revision
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, edited]
+  workflow_call:
 
 permissions:
   contents: read
@@ -13,17 +12,9 @@ env:
   BASE_SHA: ${{ github.event.pull_request.base.sha }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
-# An unrelated description edit must not cancel an active check.
-concurrency:
-  group: checks-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.number }}
-  cancel-in-progress: true
-
 jobs:
-  # Skipped jobs can satisfy required checks. Keep metadata-only events
-  # outside the check names used for revisions and base changes.
   scope:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Change scope
-    if: github.event.action != 'edited' || github.event.changes.base
+    name: Change scope
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -64,7 +55,7 @@ jobs:
           fi
 
   static:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Static
+    name: Build, types, lint and formatting
     needs: scope
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -88,7 +79,7 @@ jobs:
         if: needs.scope.outputs.mode != 'docs'
 
   workspace:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Workspace
+    name: Analyzer, CLI and package tests
     needs: scope
     if: *full
     runs-on: ubuntu-24.04
@@ -111,7 +102,7 @@ jobs:
           queue: Workspace
 
   editor:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Editor
+    name: VS Code extension and CLI parity
     needs: scope
     if: *full
     runs-on: ubuntu-24.04
@@ -133,7 +124,7 @@ jobs:
           queue: Editor
 
   plan:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Performance plan
+    name: Performance plan
     needs: scope
     if: *full
     runs-on: ubuntu-24.04
@@ -155,8 +146,8 @@ jobs:
         id: matrix
         run: pnpm exec tsx tests/ci/performance.ts matrix
 
-  performance:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Performance measurements (${{ matrix.group }})
+  # GitHub appends the matrix group to the job ID for each scheduled run.
+  Benchmarks:
     needs: plan
     if: needs.plan.result == 'success'
     strategy:
@@ -205,8 +196,8 @@ jobs:
           if-no-files-found: error
 
   assessment:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Performance assessment
-    needs: [scope, performance]
+    name: Performance assessment
+    needs: [scope, Benchmarks]
     if: needs.scope.outputs.verifier == 'true' || vars.PERFORMANCE_REVIEW == 'required'
     outputs:
       verdict: ${{ steps.assess.outputs.verdict }}
@@ -238,8 +229,8 @@ jobs:
         run: pnpm exec tsx tests/ci/performance.ts assess "$RUNNER_TEMP/evidence"
 
   preflight:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Review prerequisites
-    needs: [scope, static, workspace, editor, plan, performance, assessment]
+    name: Review prerequisites
+    needs: [scope, static, workspace, editor, plan, Benchmarks, assessment]
     if: vars.PERFORMANCE_REVIEW == 'required' && needs.assessment.outputs.verdict == 'regression'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -255,7 +246,7 @@ jobs:
       EDITOR_RESULT: ${{ needs.editor.result }}
       PLAN: ${{ needs.plan.result }}
       GROUP_COUNT: ${{ needs.assessment.outputs.count }}
-      PERFORMANCE: ${{ needs.performance.result }}
+      PERFORMANCE: ${{ needs.Benchmarks.result }}
       ASSESSMENT: ${{ needs.assessment.result }}
       VERDICT: ${{ needs.assessment.outputs.verdict }}
       COMPARISON: ${{ needs.assessment.outputs.comparison }}
@@ -271,7 +262,7 @@ jobs:
         run: node tests/ci/decision.ts preflight
 
   review:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Performance review
+    name: Performance review
     needs: preflight
     runs-on: ubuntu-24.04
     permissions: {}
@@ -282,19 +273,19 @@ jobs:
       - run: echo 'Review completed. The decision job will verify the recorded approval.'
 
   decision:
-    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Performance decision
+    name: Performance decision
     needs:
       - scope
       - static
       - workspace
       - editor
       - plan
-      - performance
+      - Benchmarks
       - assessment
       - preflight
       - review
     env: *decision-inputs
-    if: always() && vars.PERFORMANCE_REVIEW == 'required' && (github.event.action != 'edited' || github.event.changes.base)
+    if: always() && vars.PERFORMANCE_REVIEW == 'required'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: *decision-permissions
