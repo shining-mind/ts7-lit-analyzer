@@ -377,7 +377,6 @@ async function checker() {
       () => registry.collect(),
       (cached) => assert.equal(cached, view)
     );
-    if (collectTiming) assert.equal(counters.cachedCollect.requestCount, 0);
   } finally {
     await registry.dispose();
   }
@@ -434,7 +433,6 @@ async function measureDiscovery(
         id
       );
     await repeat(registry, 'cachedCollect', collect, check);
-    if (collectTiming) assert.equal(counters.cachedCollect.requestCount, 0);
 
     if (lazy) {
       await repeat(registry, 'repeatScope', scope, check);

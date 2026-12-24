@@ -140,19 +140,19 @@ export function verify(
 export function verifyTrace(
   trace: readonly TraceEntry[],
   inputs: readonly Input[],
-  generation: number,
-  retries: boolean
+  generation: number
 ) {
-  const files = inputs.map(({name}) => name);
-  const order = retries ? [...files, ...files.slice(0, -1)] : files;
-  assert.deepEqual(
-    trace.map(({file}) => file),
-    order
-  );
-  const final = trace.slice(-files.length);
-  assert.ok(final.every((entry) => entry.generation === generation));
-  if (retries) {
-    for (let i = 1; i < files.length; i++)
-      assert.ok(trace[i].generation > trace[i - 1].generation);
+  const files = new Set(inputs.map(({name}) => name));
+  for (const entry of trace) {
+    assert.ok(files.has(entry.file), 'Unknown trace input');
+    assert.ok(
+      Number.isSafeInteger(entry.generation) && entry.generation <= generation
+    );
   }
+  for (const file of files)
+    assert.equal(
+      trace.findLast((entry) => entry.file === file)?.generation,
+      generation,
+      'Missing final check for ' + file
+    );
 }

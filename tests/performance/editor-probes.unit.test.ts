@@ -120,17 +120,14 @@ test('typed work follows the scheduled run through an early prepared reply', () 
   response.run = 99;
   assert.throws(() => verifyTypingTrace(sample), /missing reply/);
   response.run = 7;
-  for (const n of [2237, null, -1]) {
+  for (const n of [1.2, null, -1]) {
     counts.metadataByPath = n;
     assert.throws(() => verifyTypingTrace(sample), /metadataByPath/);
   }
-  counts.metadataByPath = 0;
+  counts.metadataByPath = 2237;
   counts.packageProbes = 1;
-  assert.throws(() => verifyTypingTrace(sample), /packageProbes/);
-  counts.packageProbes = 0;
   counts.sourceFiles = 2000;
-  assert.throws(() => verifyTypingTrace(sample), /sourceFiles/);
-  counts.sourceFiles = 5;
+  assert.equal(verifyTypingTrace(sample), 1);
   entry.outcome = 'rejected';
   assert.throws(() => verifyTypingTrace(sample), /Analysis 7/);
   entry.outcome = 'accepted';

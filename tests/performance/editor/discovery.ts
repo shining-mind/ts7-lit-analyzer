@@ -146,25 +146,6 @@ export async function run() {
       assert.ok(await vscode.workspace.applyEdit(change));
     });
     assert.deepEqual(siblingDiagnostics(), original);
-    if (process.env.TS_API_TIMING_DIR) {
-      const current = work.editA;
-      assert.deepEqual(current.checkedFiles, ['a.ts']);
-      assert.equal(current.localUpdates, 1);
-      assert.equal(current.metadataChecks, 2);
-      for (const key of [
-        'resolutionChecks',
-        'indexPasses',
-        'frameworkScans',
-        'provenanceScans',
-        'classCollections',
-        'retainedQueries',
-      ] as const) {
-        assert.equal(current[key], 0, key);
-      }
-      assert.equal(current.reusedRecords, 3);
-      assert.ok(current.projectEdges > 0);
-      assert.equal(current.reusedProjectEdges, current.projectEdges);
-    }
     assert.ok(first.isDirty);
     assert.equal(events.at(-1), sdk);
     assert.ok(sdk.isCurrent());

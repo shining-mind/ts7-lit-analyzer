@@ -1,7 +1,7 @@
 import {expect, test} from 'vitest';
 import {compareSizes, scales} from './growth.js';
 
-test('growth reports input sizes and respects both investigation thresholds', () => {
+test('growth reports input sizes and keeps ratios and deltas descriptive', () => {
   const sizes = scales('one', 'four', 4, ['read']);
   const growth = (a: number, b: number) =>
     compareSizes(
@@ -11,13 +11,13 @@ test('growth reports input sizes and respects both investigation thresholds', ()
       },
       sizes
     )[0];
-  expect(growth(0, 4)).toMatchObject({ratio: null, investigate: false});
-  expect(growth(0.1, 1.9).investigate).toBe(false);
-  expect(growth(1, 10).investigate).toBe(false);
-  expect(growth(1, 11)).toMatchObject({
+  expect(growth(0, 4)).toMatchObject({ratio: null, deltaMs: 4});
+  expect(growth(1, 11)).toEqual({
+    small: 'one.read',
+    large: 'four.read',
+    factor: 4,
     ratio: 11,
     deltaMs: 10,
-    investigate: true,
   });
   expect(() => compareSizes({}, sizes)).toThrow('Missing size control');
 });

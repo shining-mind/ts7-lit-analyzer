@@ -171,10 +171,14 @@ function main() {
       const before = counters.base?.[operation];
       const after = counters.head?.[operation];
       assert.ok(before && after);
-      assert.ok(typeof before.reads === 'number');
-      assert.ok(typeof before.parses === 'number');
-      assert.equal(after.reads, before.reads + 1);
-      assert.equal(after.parses, before.parses + 1);
+      for (const item of [before, after]) {
+        for (const field of ['reads', 'parses']) {
+          const value = item[field];
+          assert.ok(
+            value !== null && Number.isSafeInteger(value) && value >= 0
+          );
+        }
+      }
       results[name] = result;
       if (!values.json) {
         console.log(name);

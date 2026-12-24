@@ -395,14 +395,35 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
         if (series?.growth?.length)
           lines.push(
             table(
-              ['Scale', 'Side', 'Input', 'Median ratio', 'Δ ms', 'Check'],
+              ['Scale', 'Side', 'Input', 'Median ratio', 'Δ ms'],
               series.growth.map((size) => [
                 size.small + ' → ' + size.large,
                 side,
                 size.factor + '×',
                 size.ratio === null ? '—' : decimal(size.ratio) + '×',
                 change(size.deltaMs),
-                size.investigate ? 'investigate' : '—',
+              ]),
+              markdown
+            )
+          );
+      }
+      if (attempt.workDeltas) {
+        const entries = Object.entries(attempt.workDeltas);
+        const changes = entries.filter(([, row]) => verbose || row.delta !== 0);
+        lines.push(
+          'Work counters · one observation per side · ' +
+            (entries.length - changes.length) +
+            ' unchanged rows omitted.'
+        );
+        if (changes.length)
+          lines.push(
+            table(
+              ['Counter', 'Base', 'Head', 'Δ'],
+              changes.map(([key, row]) => [
+                key,
+                decimal(row.base),
+                decimal(row.head),
+                change(row.delta),
               ]),
               markdown
             )

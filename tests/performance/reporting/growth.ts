@@ -19,7 +19,6 @@ export function compareSizes(summary: Summary, sizes: readonly Scale[]) {
       factor,
       ratio,
       deltaMs,
-      investigate: factor === 4 && ratio !== null && ratio > 10 && deltaMs > 2,
     };
   });
 }

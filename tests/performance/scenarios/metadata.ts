@@ -12,6 +12,7 @@ type Row = {
   hoverMs: number[];
   mixedMs: number[];
   counters: Observations;
+  coldCounters: Observations;
   totals?: Observations;
   clients: number;
   released: number;
@@ -51,12 +52,13 @@ function control(count: number, manifest: boolean) {
       const {
         totals: client,
         counters: work,
+        coldCounters,
         clients,
         released,
         memory,
       } = trial(true);
       assert.ok(client);
-      return {client, work, clients, released, memory};
+      return {client, work, coldCounters, clients, released, memory};
     },
   };
 }

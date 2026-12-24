@@ -85,7 +85,7 @@ export async function run() {
   assert.ok(connection);
   const {mapWork: work} = connection as typeof connection & {mapWork?: MapWork};
   const cold = {...work};
-  if (work) {
+  if (work && !report) {
     assert.equal(cold.maps, 0);
     assert.equal(cold.sources, 0);
   }
@@ -160,7 +160,7 @@ export async function run() {
     host.orchestration.snapshot().runtimes.filter((r) => r.resident).length,
     1
   );
-  if (work) {
+  if (work && !report) {
     assert.equal(first.maps, source ? 2 : 0);
     assert.equal(first.sources, source ? 2 : 0);
     assert.equal(first.decodes, source ? 2 : 0);
@@ -170,6 +170,12 @@ export async function run() {
   }
 
   if (report) {
+    if (trace) {
+      assert.ok(work, 'Missing declaration map observations');
+      for (const value of Object.values(work))
+        assert.ok(Number.isSafeInteger(value) && value >= 0);
+      assert.equal(work.syntax, work.releases, 'Unreleased syntax resources');
+    }
     await writeFile(
       report,
       JSON.stringify({

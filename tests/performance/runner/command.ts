@@ -41,6 +41,7 @@ function options() {
       base: {type: 'string'},
       head: {type: 'string'},
       pairs: {type: 'string'},
+      'single-series': {type: 'boolean'},
       capture: {type: 'boolean'},
       prepare: {type: 'boolean'},
       build: {type: 'boolean'},
@@ -79,6 +80,8 @@ async function measure(
     throw new Error('Use --base with --affected or perf:compare');
   }
 
+  if (values['single-series'] && !comparison)
+    throw new Error('--single-series requires perf:compare');
   const pairs = Number(values.pairs ?? 6);
   if (comparison) checkPairs(pairs);
   const base =
@@ -123,7 +126,8 @@ async function measure(
         find(candidate, name),
         baseline && find(baseline, name),
         pairs,
-        progress
+        progress,
+        values['single-series']
       );
       if (progress) {
         const elapsed = ((performance.now() - start) / 1000).toFixed(1);
@@ -226,7 +230,7 @@ export async function command(mode: Mode) {
       );
       if (mode === 'compare')
         console.log(
-          'Use --head <ref> and --pairs 6, or --capture to save the current product inputs.'
+          'Use --head <ref> and --pairs 6, --single-series to skip confirmation, or --capture to save the current product inputs.'
         );
       const {registry} = await import('../registry.js');
       console.log(registry.map((item) => item.name).join(', '));

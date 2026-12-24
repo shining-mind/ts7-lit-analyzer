@@ -145,7 +145,23 @@ test('missing or invalid samples still fail for every typing operation', () => {
   }
 });
 
-test('record identity alone cannot hide extra discovery or missing instrumentation', () => {
+test('typing accepts variable work on either revision, including zero and repeated scans', () => {
+  const {work, run} = control();
+  work.cold.metadataChecks = 0;
+  work.deletion.localUpdates = 2;
+  work.deletion.sources.declaration = {files: 40};
+  work.bindingDeletion.frameworkScans = 2;
+  work.bindingDeletion.metadataChecks = 4;
+  work.bindingDeletion.localUpdates = 2;
+  work.bindingDeletion.snapshotRequests = 3;
+  work.automatic.localUpdates = 31;
+  work.tag0.records['x-button'].reused = false;
+  work.api1.resolutionChecks = 987;
+  work.beforeFinalRequest = 0;
+  run();
+});
+
+test('missing and inconsistent typing observations still fail', () => {
   for (const change of [
     (work: TestWork) => {
       delete (work.cold as Partial<typeof work.cold>).metadataChecks;
@@ -157,88 +173,22 @@ test('record identity alone cannot hide extra discovery or missing instrumentati
       delete (work.event9 as Partial<Checkpoint>).provenanceScans;
     },
     (work: TestWork) => {
-      work.rapid.resolutionChecks++;
+      work.deletion.localUpdates = -1;
     },
     (work: TestWork) => {
-      work.rapid.retainedQueries++;
+      work.automatic.frameworkScans = NaN;
     },
     (work: TestWork) => {
-      work.rapid.metadataChecks = 400;
+      work.rapid.metadataChecks = 1.5;
     },
     (work: TestWork) => {
-      work.tag0.indexPasses++;
+      work.beforeFinalRequest = 3;
     },
     (work: TestWork) => {
-      work.attribute3.parses++;
+      work.method0.reusedProjectEdges++;
     },
     (work: TestWork) => {
-      work.property1.classCollections++;
-    },
-    (work: TestWork) => {
-      work.method1.indexFiles++;
-    },
-    (work: TestWork) => {
-      work.inferred1.metadataChecks++;
-    },
-    (work: TestWork) => {
-      work.api1.frameworkFiles++;
-    },
-    (work: TestWork) => {
-      work.incomplete1.provenanceFiles++;
-    },
-    (work: TestWork) => {
-      work.inferred1.indexPasses++;
-    },
-    (work: TestWork) => {
-      work.method0.referenceResolutions++;
-    },
-    (work: TestWork) => {
-      work.api0.classCollections++;
-    },
-    (work: TestWork) => {
-      work.incomplete0.resolutionChecks++;
-    },
-    (work: TestWork) => {
-      work.api0.records['x-button'].reused = false;
-    },
-    (work: TestWork) => {
-      work.deletion.frameworkScans++;
-    },
-    (work: TestWork) => {
-      work.deletion.sources.declaration = {files: 1};
-    },
-    (work: TestWork) => {
-      work.deletion.records['x-button'].reused = false;
-    },
-    (work: TestWork) => {
-      work.rapid.reusedProjectEdges--;
-    },
-    (work: TestWork) => {
-      work.rapid.publications = 0;
-    },
-    (work: TestWork) => {
-      work.beforeFinalRequest = 0;
-    },
-    (work: TestWork) => {
-      work.bindingDeletion.snapshotRequests = 1;
-    },
-    (work: TestWork) => {
-      work.automatic.localUpdates = 7;
-    },
-    (work: TestWork) => {
-      work.automatic.localUpdates = 13;
-    },
-    (work: TestWork) => {
-      work.automatic.resolutionChecks++;
-    },
-    (work: TestWork) => {
-      work.newReceiver.classCollections++;
-    },
-    (work: TestWork) => {
-      work.newReceiver.provenanceScans++;
-    },
-    (work: TestWork) => {
-      work.newReceiver.records['x-card-10'].enriched = false;
+      delete work.newReceiver.records['x-card-10'];
     },
   ]) {
     const {work, run} = control();

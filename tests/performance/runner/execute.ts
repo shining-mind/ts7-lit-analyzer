@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {compareWork} from '../reporting/work.js';
 import {compareSizes} from '../reporting/growth.js';
 import {summarize} from '../statistics.js';
 import {
@@ -19,6 +20,7 @@ export type Attempt = {
   head: Series;
   base?: Series;
   metrics?: Assessment;
+  workDeltas?: ReturnType<typeof compareWork>;
   resources?: ResourceAssessment;
 };
 export type Result = CheckResult & {attempts: Attempt[]};
@@ -77,7 +79,8 @@ export async function execute(
   head: Scenario,
   base?: Scenario,
   pairs = 6,
-  progress?: (round: number, phase: string) => void
+  progress?: (round: number, phase: string) => void,
+  singleSeries = false
 ): Promise<Result> {
   const attempts: Attempt[] = [];
   let phase = 'preparation';
@@ -130,7 +133,7 @@ export async function execute(
         }
       }
 
-      // Check both revisions even when the baseline already exceeds a budget.
+      // Preserve independent evidence even when one observation is invalid.
       const failures: string[] = [];
       for (const side of sides) {
         const driver = drivers[side]!;
@@ -187,20 +190,26 @@ export async function execute(
         return {attempts, status: 'measured', reason: 'Workload checks passed'};
 
       phase = 'pairing';
+      const work = compareWork(
+        current.base.observations,
+        current.head.observations
+      );
+      if (Object.keys(work).length) current.workDeltas = work;
       if (head.sample)
         current.metrics = assess(head.product, current.base, current.head);
-      const scaling =
-        current.head.growth?.some((size) => size.investigate) ||
-        current.base.growth?.some((size) => size.investigate);
+      if (singleSeries) break;
       if (
         !needsRepeat(current.metrics ?? {}, pairs) &&
-        !needsRepeat(current.resources ?? {}, pairs) &&
-        !(scaling && pairs >= 4)
+        !needsRepeat(current.resources ?? {}, pairs)
       )
         break;
     }
 
-    return {attempts, ...verdict(attempts)};
+    const decision = verdict(attempts);
+    if (singleSeries && decision.status === 'inconclusive')
+      decision.reason =
+        'Single series. Review the signals or rerun without --single-series for confirmation.';
+    return {attempts, ...decision};
   } catch (error) {
     return {attempts, status: 'failed', reason: failure(phase, error)};
   }

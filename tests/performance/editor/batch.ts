@@ -287,12 +287,7 @@ export async function run() {
         }
 
         if (trace) {
-          verifyTrace(
-            trace,
-            inputs,
-            final.generation,
-            phase === 'initial' && path === 'sequential'
-          );
+          verifyTrace(trace, inputs, final.generation);
           if (verifying) {
             console.log(
               'Template analysis',

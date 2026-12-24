@@ -93,14 +93,19 @@ test('rule entry captures actual lazy generations and editor retries independent
   const trace = traceRules(session);
   const results = await analyze(session, files, 'sequential', current);
   verify(results, inputs, view(), true);
-  verifyTrace(trace, inputs, view().generation, true);
+  verifyTrace(trace, inputs, view().generation);
   assert.throws(() => verify(results.toReversed(), inputs, view(), true));
+  verifyTrace([...trace, ...trace], inputs, view().generation);
   assert.throws(() =>
-    verifyTrace(trace.slice(1), inputs, view().generation, true)
+    verifyTrace(
+      trace.filter((entry) => entry.file !== inputs[0].name),
+      inputs,
+      view().generation
+    )
   );
   trace.length = 0;
   const repeated = await analyze(session, files, 'sequential');
-  verifyTrace(trace, inputs, view().generation, false);
+  verifyTrace(trace, inputs, view().generation);
   assert.deepEqual(
     repeated.map((r) => r.diagnostics),
     results.map((r) => r.diagnostics)

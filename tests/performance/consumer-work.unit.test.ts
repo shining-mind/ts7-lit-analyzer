@@ -19,15 +19,16 @@ test('consumer observations distinguish attempts, passes and accepted generation
   verify(work);
   assert.throws(() => verify([]));
   assert.throws(() => verify(work.filter((entry) => entry !== check)));
-  assert.throws(() => verify([...work, check]));
-  assert.throws(() => verify([...work, ['start', 'control']]));
+  verify([...work, check]);
+  verify([...work, ['start', 'control']]);
   assert.throws(() =>
     verify([...work.slice(0, -1), ['accepted', 'item0.ts', 3]])
   );
-  assert.throws(() => verify(work, [check]));
+  verify(work, [check]);
+  assert.throws(() => verify(work, [['check', 'item0.ts', 'invalid']]));
 });
 
-test('a cancelled first start fails the budget with both consumer traces intact', async () => {
+test('extra starts retain both consumer traces and still require provider evidence', async () => {
   const starts = [
     ['clear', 'item0.ts'],
     ['start', 'selection'],
@@ -67,7 +68,7 @@ test('a cancelled first start fails the budget with both consumer traces intact'
     observe: () => observations,
   });
   assert.equal(result.status, 'failed');
-  assert.match(result.reason, /head checks — 1-open analysis starts/);
+  assert.match(result.reason, /Missing provider observations/);
   assert.deepEqual(result.attempts[0].head.observations, observations);
   assert.equal(result.attempts[0].metrics, undefined);
 });

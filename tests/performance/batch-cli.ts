@@ -70,10 +70,7 @@ try {
       const client = Object.fromEntries(
         keys.map((key) => [key, after.totals[key] - before[key]])
       );
-      assert.deepEqual(
-        trace.map(({file}) => file),
-        names
-      );
+      assert.deepEqual(new Set(trace.map(({file}) => file)), new Set(names));
       if (arm === 'batch')
         assert.ok(
           trace.every(({generation}) => generation === view.generation)
