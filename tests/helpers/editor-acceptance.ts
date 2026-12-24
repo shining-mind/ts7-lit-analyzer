@@ -22,10 +22,6 @@ import {
 } from 'node:path';
 import {parseArgs} from 'node:util';
 
-import {bundleBase} from './declaration-metadata.js';
-import {installInheritedStatics} from './inherited-statics.js';
-import {installBundledMixin} from './bundled-mixin.js';
-
 const reference = resolve(import.meta.dirname, '../fixtures/reference');
 
 async function write(directory: string, file: string, value: string) {
@@ -45,6 +41,11 @@ function compile(root: string, project: string) {
 // Only the generated installed shape lives in node_modules. Keep authored
 // sources and manifests editable and let tsc create the actual maps.
 async function buildExamples() {
+  // These modules read the authored reference examples. Listing workloads
+  // and capturing a product revision need to work before fixture setup.
+  const {bundleBase} = await import('./declaration-metadata.js');
+  const {installInheritedStatics} = await import('./inherited-statics.js');
+  const {installBundledMixin} = await import('./bundled-mixin.js');
   const deps = join(reference, 'node_modules');
   const scope = join(deps, '@demo');
   await rm(scope, {recursive: true, force: true});

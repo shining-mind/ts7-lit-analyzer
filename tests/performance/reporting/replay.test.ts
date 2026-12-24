@@ -1,15 +1,47 @@
 import {spawnSync} from 'node:child_process';
-import {join} from 'node:path';
+import {cpSync, renameSync, symlinkSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 import {expect, test} from 'vitest';
+import {createTestProject} from '../../project-builder.js';
 import {readReport} from './replay.js';
 
 function invoke(script: string, args: string[], input = '') {
   return spawnSync(
     process.execPath,
-    ['--import', 'tsx/esm', join(import.meta.dirname, script), ...args],
+    ['--import', 'tsx/esm', resolve(import.meta.dirname, script), ...args],
     {encoding: 'utf8', input}
   );
 }
+
+test('listing needs no prepared examples and driver import errors remain readable JSON', ({
+  onTestFinished,
+}) => {
+  const {root, write} = createTestProject(onTestFinished);
+  write('package.json', '{"type":"module"}');
+  symlinkSync(resolve('node_modules'), join(root, 'node_modules'), 'dir');
+  for (const name of [
+    'performance',
+    'helpers',
+    'scenarios',
+    'project-builder.ts',
+  ]) {
+    cpSync(resolve('tests', name), join(root, 'tests', name), {
+      recursive: true,
+    });
+  }
+  const program = join(root, 'tests/performance/run.ts');
+  const list = invoke(program, ['--list', 'template']);
+  expect(list.status, list.stderr + list.stdout).toBe(0);
+  expect(readReport(list.stdout).selection.some((item) => item.selected)).toBe(
+    true
+  );
+
+  const registry = join(root, 'tests/performance/registry.ts');
+  renameSync(registry, registry + '.missing');
+  const failed = invoke(program, ['template']);
+  expect(failed.status).toBe(1);
+  expect(readReport(failed.stdout).error).toMatch(/registry/);
+});
 
 test('redirected selections and failures produce one JSON document that can be rendered from stdin', () => {
   const listing = invoke('../run.ts', ['--list', 'template']);

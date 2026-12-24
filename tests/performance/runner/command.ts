@@ -2,7 +2,6 @@ import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {registry} from '../registry.js';
 import {environment} from '../trials.js';
 import {
   outputFormat,
@@ -21,7 +20,6 @@ import {
 } from './inputs.js';
 import {withBuilds} from './revisions.js';
 import {checkPairs} from './schedule.js';
-import {select} from './selection.js';
 
 function setup(...args: string[]) {
   execFileSync('pnpm', args, {stdio: ['ignore', 2, 2]});
@@ -93,6 +91,7 @@ async function measure(
     ...(base && {base: describe(base)}),
     ...(comparison && {pairs}),
   };
+  const {select} = await import('./selection.js');
   report.selection = select({names: positionals, all: values.all, changed});
   const selected = report.selection.filter((item) => item.selected);
   for (const item of report.selection) {
@@ -135,7 +134,7 @@ async function measure(
   } else {
     if (values.prepare || values.build) setup('build');
     report.inputs = {...report.inputs, workload: workload()};
-    await run(registry);
+    await run((await import('../registry.js')).registry);
   }
 }
 
@@ -215,6 +214,7 @@ export async function command(mode: Mode) {
         console.log(
           'Use --head <ref> and --pairs 6, or --capture to save the current product inputs.'
         );
+      const {registry} = await import('../registry.js');
       console.log(registry.map((item) => item.name).join(', '));
       if (mode === 'single')
         console.log(
