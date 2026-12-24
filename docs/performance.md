@@ -1,51 +1,94 @@
 # Performance checks
 
-The local benchmarks measure how long it takes to get a correct result and how much work the analyzer repeats. For a meaningful comparison, use the same fixture, SDK and settings on an idle machine and run one series at a time.
+Use `pnpm test:perf` to measure a correct result on one build. Use `pnpm perf:compare` to compare the same work on two builds. Both commands select from the same [scenario registry](../tests/performance/registry.ts). Vitest checks the measurement code and its decisions separately.
 
 ## Prepare the workspace
 
-From the repository root, install the workspace and benchmark dependencies. Repeat the fixture setup when their dependencies change.
+Use Node 26 and the pinned pnpm version. Run from the repository root on an idle machine, with no other tests or builds in progress. Leave `TS_API_TIMING_DIR` and `LIT_PERF_RESOURCES` unset. The runner sets them for separate observations.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm perf:setup
+pnpm test:perf --list --all
+pnpm test:perf template edit
 ```
+
+The list command previews selection without building products or opening VS Code. Measurements prepare the [reference workspace](../tests/fixtures/reference/README.md) and build the selected products outside the measured intervals. For repeated local work, `pnpm perf:setup` prepares the reference once and `pnpm perf <names...>` rebuilds products while reusing that preparation. No test compilation step is needed.
+
+Editor scenarios require the [pinned Native Preview archive and real VS Code host](../packages/vscode-extension/README.md#native-preview-archive). The [manual checklist](editor-acceptance.md#short-pass) covers visible menus and insertion. Provider timings stop at the verified response.
 
 ## Choose a scenario
 
-Each `pnpm perf` command builds the products before timing starts. The programs in `tests/performance/` run from TypeScript with `tsx`. To repeat an individual run against an existing build use `pnpm exec tsx tests/performance/run.ts template --json`. Node resolves the workload before operation timing starts. Editor launch-to-driver samples include host-side module loading. Use the same driver revision and loader on both sides. With no arguments it runs the nine core and parser scenarios. Select a smaller set for a focused check.
+Both commands run nine focused core and parser scenarios by default. Choose names, `--all` for the whole current suite, or `--affected` to select by changed paths. Add `--list` to inspect the reasons. Shared analysis changes include downstream hosts. A CLI-only change selects CLI scenarios. Documentation-only changes can select none. Unknown impact selects the full suite. Historical comparisons require a separate command.
 
-| Change               | Command                                    | What it measures                                                                    |
-| -------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------- |
-| Template checks      | `pnpm perf template edit`                  | First analysis, repeated queries and edits that clear or restore an error           |
-| Component discovery  | `pnpm perf checker eager lazy`             | Member types, full collection and on-demand lookup                                  |
-| Large projects       | `pnpm perf large large-edit large-member`  | Analysis and updates across 500 generated components and Material Web               |
-| HTML parser          | `pnpm perf parser`                         | How parsing time grows with input size                                              |
-| CLI                  | `pnpm perf cli cli-scope`                  | Process startup, project scope and reporting                                        |
-| Saved catalog change | `pnpm perf cli-catalog`                    | Cold CLI processes on the same consumers before and after a shared property changes |
-| Memory               | `pnpm perf memory`                         | Heap, process memory and cleanup after disposal                                     |
-| VS Code              | `pnpm perf editor`                         | Startup, first diagnostics and warm editor requests                                 |
-| Typing in VS Code    | `pnpm perf editor-typing editor-discovery` | Completion response time and work repeated across open files                        |
+| Scenarios                                     | What one session exercises                                                                                       |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `template`, `edit`                            | Cold and warm analysis, providers and a reversible unsaved edit                                                  |
+| `checker`, `eager`, `lazy`                    | Member types, full collection and on-demand lookup across installed packages                                     |
+| `large`, `large-edit`, `large-member`         | A dashboard importing 500 components and Material Web, registration changes and a field-type update              |
+| `parser`                                      | Adjacent comment expressions at 20, 40 and 80 and false textarea endings at 8, 16 and 32 thousand characters     |
+| `metadata`                                    | One and four consumers of a linked declaration package, with and without a manifest                              |
+| `memory`                                      | Separate heap and resident memory observations across analysis, edits and disposal                               |
+| `cli`, `cli-scope`                            | One selected file, different project sizes and independent third-root imports                                    |
+| `cli-reference`, `cli-catalog`                | Full Catalog, Offers and Playground apps or two selected Catalog consumers, before and after a saved type change |
+| `cli-batch`                                   | One and 16 inputs through the batch API and the built CLI on the 500-component graph                             |
+| `editor`, `editor-typing`, `editor-discovery` | Cold startup, diagnostics, completions, deletion, cancellation and reuse across two open documents               |
+| `editor-catalog`                              | Catalog startup, completion and navigation before and after a closed dependency changes on disk                  |
+| `editor-consumers`, `editor-batch`            | One and four open consumers through the production extension or the public server session in VS Code             |
+| `editor-navigation`                           | First and warm F12 in two dependencies with and without declaration maps                                         |
 
-The [catalog workload](../tests/scenarios/catalog.ts) prepares five independent [offline copies](editor-acceptance.md#reference-workspace). Each sample measures two fresh CLI processes separately. The first must report two errors and the second must report one at a different location. Each run verifies the complete findings, summary, stderr and status. Generation, dependency copies, compilation, file replacement and assertions are outside the measured intervals. The two states exercise different diagnostics, so compare each state with itself across revisions.
+The [full-app check](../tests/scenarios/reference-apps.ts) and [saved Catalog edit](../tests/scenarios/catalog.ts) reuse the CLI E2E expectations. Each runs in a disposable copy. The Catalog editor benchmark uses real disk renames and verifies current diagnostics and provider results. Only the functional race test deliberately holds a request. Compare each app and saved state with its counterpart on the other build.
 
-For editor scenarios, follow the [Native Preview setup](../packages/vscode-extension/README.md#native-preview-archive). The typing benchmark measures the time until suggestions reach the editor. The [manual checklist](editor-acceptance.md#short-pass) covers what appears on screen and what gets inserted.
+The `cli` scenario checks one diagnostic on one selected file under three configurations. The minimal control has two explicit roots. The reference input has a third unselected Lit import. The larger control keeps the selected input and adds 27 roots including a dashboard importing Material Web. Its integration test verifies the configured roots and dependency graph. `sourceFilesFetched` counts transfers, including repeats. It does not count selected files or unique source paths.
+
+The fixed-size controls isolate parsing, registration, consumer fan-out and batch work. They expose each size separately and report growth between the extremes. A 4× input taking more than 10× as long and adding over 2 ms warrants investigation. No scale profile is required.
 
 ## Compare two revisions
 
-For core, discovery and parser scenarios, compare the working tree with its starting revision. Use `HEAD` for uncommitted changes if that commit is your starting point.
-
 ```sh
-pnpm perf:compare --base HEAD template edit
+pnpm perf:compare --base main --affected --list
+pnpm perf:compare --base main cli-catalog editor-catalog
+pnpm perf:compare --base main --head HEAD template edit
 ```
 
-The runner alternates the order of the two builds. Read `pairedMs` and `paired%` for the median difference within pairs. Positive values mean the working tree was slower. Check the warm 95th percentile and work counters before drawing conclusions. A faster run that returned the wrong diagnostic fails the check.
+The default head is the working tree including local edits. `--head HEAD` selects the commit only. For a task starting with existing edits, capture the product state **before editing** and reuse the printed identifier.
 
-For example, a lower median paired with a higher p95 means the typical request got faster while the slowest requests took longer. Repeat a noisy comparison with `--pairs 12` and look for changes in source reads or server calls.
+```sh
+before="$(pnpm perf:compare --capture)"
+pnpm perf:compare --base "$before" --affected
+```
 
-CLI and VS Code scenarios run separately on each revision. Compare the same commands before and after the change. Include both revisions, the commands, results and any skipped scenarios in your review notes. Keep local timings out of version control.
+A capture stores local product inputs under `.test-dist/perf-snapshots/`. Keep the referenced commit available. A capture does not retain historical test code. At comparison time the runner freezes the current measurement drivers, helpers and prepared reference once, then builds each endpoint in a temporary directory. Each build resolves its own workspace packages. A new reference example applies equally to both builds.
+
+Only compare trusted revisions. The runner checks the installed and requested product dependency graphs, including the SDK and build tools. A test-only lockfile difference can be compatible. Missing driver APIs, incompatible dependencies or mismatched samples fail the check. To compare two generations of the runner itself, run each revision's own suite separately and check the inputs and work counts before comparing the two independent series.
+
+## Read and render results
+
+Interactive terminals show tables. When redirected, standard output contains one versioned JSON document. Setup and progress use standard error. Use `--format json`, `--format markdown` or `--format terminal` to override the default. `--json` remains a shorthand. The separate `--capture` command prints the snapshot identifier for shell use, or a JSON object with `--json`.
+
+```sh
+mkdir -p .test-dist
+pnpm perf:compare --base main template > .test-dist/comparison.json
+pnpm perf:report .test-dist/comparison.json --format markdown > .test-dist/comparison.md
+pnpm perf:report --format terminal < .test-dist/comparison.json
+```
+
+Rendering reads the saved report without running fixtures or products. `--verbose` includes the recorded evidence below the tables. Keep measurements out of version control.
+
+- **JSON** uses `schemaVersion: 1`. It records the command, environment, input identities, selection and `results` keyed by scenario. Each result contains a status, reason and attempts. Each attempt contains `head` and optionally `base`, with raw session samples, summary, work observations and applicable growth. Paired metrics include `deltaMs`, `deltaPercent`, `tailMs` and `tailPercent`. Missing tails and undefined percentages display as a dash.
+- **Single measurements** use five fresh sessions for timed operations. The center is the median of session medians. MAD measures the dispersion of those medians. The p95 is the nearest-rank percentile across pooled repeats. Operations with only one value per session omit p95. The memory scenario has observations only.
+- **Paired measurements** alternate launch order for six pairs by default. The median table reports the median of within-pair differences and percentages. These can differ from subtracting the displayed medians. The separate p95 table compares the two pooled percentiles directly. Positive deltas mean slower. Use an even `--pairs` value, for example 12 on a noisy machine.
+- **Work and memory** come from independent instrumented processes. Peak Node RSS includes the driver and its TypeScript loader. Native RSS is sampled and may miss peaks. Editor RSS covers the shared Extension Host. Compare like measurements using the same loader on both sides.
+
+## Interpret the decision
+
+A single successful run is `measured`. Incorrect diagnostics, broken deterministic budgets and execution errors are `failed` and set a nonzero exit status. The report retains completed evidence and explains failures. Deliberate omissions are `skipped`. For example, [#119](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/119) tracks extra resolution checks during semantic edits in `editor-typing`. A failing check precludes a speed verdict.
+
+The [comparison policy](../tests/performance/reporting/classification.ts) looks for a median change of at least 15% or a p95 change of at least 25%. A change must also reach the absolute floor of 5 ms for CLI and startup operations, 1 ms for other editor operations or 0.1 ms for other core operations. Directional median signals need at least 75% agreement. High MAD, opposite median and tail signals or fewer than four pairs limit the evidence.
+
+The runner repeats a suspicious or noisy series once. A sustained slowdown on the same operation yields `regression`. A confirmed improvement with no unresolved slowdown yields `improved`. Differences within tolerance are `stable`. Insufficient, conflicting or observation-only evidence is `inconclusive`. Two pairs are useful for testing the harness. Relative performance decisions are review signals. A maintainer decides whether a trade-off is acceptable.
 
 ## Previous measurements
 
 - [Registry and template studies](research/2026-11-18-analysis-baselines.md) cover eager and lazy collection, memory and template analysis.
-- [VS Code comparison](research/2026-12-21-performance-report.md#public-comparison-with-legacy) compares completion times with lit-plugin.
+- [VS Code comparison](research/2026-12-21-performance-report.md#reproduce-the-comparison) pins the original fixture, probe scripts and checkout.
+- For the original CLI configuration, run `pnpm fixtures:legacy` followed by `pnpm perf cli-compare`. This manual study preserves the original 27 helper files and the one-import control. It is independent of the current selection and may be removed with the historical project.

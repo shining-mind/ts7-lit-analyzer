@@ -69,8 +69,9 @@ For a [manual check](../../docs/editor-acceptance.md), run `pnpm editor:prepare 
 
 Run these checks separately on an idle machine.
 
-- `pnpm perf editor-typing` measures how quickly completions respond to edits.
-- `pnpm perf editor-discovery` checks whether editing one template triggers unnecessary work in another open file.
+- `pnpm test:perf editor-catalog` exercises the reference Catalog, diagnostics after disk changes and current provider responses. See the [performance guide](../../docs/performance.md) for comparisons and reports.
+- `pnpm test:perf editor-typing` measures how quickly completions respond to edits.
+- `pnpm test:perf editor-discovery` checks whether editing one template triggers unnecessary work in another open file.
 
 ## Troubleshooting
 

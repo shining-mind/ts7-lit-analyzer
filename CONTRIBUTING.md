@@ -122,3 +122,5 @@ pnpm test:unit
 ```
 
 Follow the [desktop-independent checks](tests/README.md#check-without-a-desktop) for integration, CLI and offline consumer tests without VS Code. Workspace `pnpm test:integration` and `pnpm test:e2e` both launch VS Code. With the [editor prerequisites](packages/vscode-extension/README.md#native-preview-archive), run `pnpm test` for all functional checks, including the CLI, offline consumer and real Extension Development Host.
+
+For runtime changes, use `pnpm perf:compare --base main --affected --list` to check the proposed coverage. Include the scenarios that exercise the change. If your starting tree has local edits, save the identifier from `pnpm perf:compare --capture` before editing. Follow the [comparison guide](docs/performance.md#compare-two-revisions) to measure that state and report the results. Keep timings out of version control.

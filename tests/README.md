@@ -14,7 +14,7 @@ Desktop checks require the [pinned Native Preview archive and real VS Code host]
 
 ## TypeScript entry points
 
-Use `pnpm test:unit` directly after a frozen install. Only unit projects resolve workspace dependencies to source entries. Product checks retain public package resolution. The editor and performance helpers run from source without a separate test build. Node launchers use `tsx` and the real Extension Development Host loads the TypeScript drivers through its own process. The [in-process Vitest worker](../packages/vscode-extension/test/extension-host.ts) runs integration files directly in the editor. The [driver entry](../packages/vscode-extension/test/helpers/source-driver.ts) scopes `tsx` to E2E and benchmark modules that need relative source resolution. The installed extension, Native Preview and the public package imports keep their native loaders. Fixture builds produce the actual JavaScript, declarations and maps that the analyzer has to inspect.
+Use `pnpm test:unit` directly after a frozen install. Import isolated modules directly. Tests that load another workspace package at runtime belong in integration and use the real build. No project redirects workspace exports to TypeScript sources. The editor and performance helpers run from source without a separate test build. Node launchers use `tsx` and the real Extension Development Host loads the TypeScript drivers through its own process. The [in-process Vitest worker](../packages/vscode-extension/test/extension-host.ts) runs integration files directly in the editor. The [driver entry](../packages/vscode-extension/test/helpers/source-driver.ts) scopes `tsx` to E2E and benchmark modules that need relative source resolution. The installed extension, Native Preview and the public package imports keep their native loaders. Fixture builds produce the actual JavaScript, declarations and maps that the analyzer has to inspect.
 
 ## Run one package
 
@@ -29,7 +29,7 @@ Each package owns its scripts and Vitest projects. Run `pnpm test` from the pack
 
 From the root, workspace suites run the matching package scripts through `pnpm -r --workspace-concurrency=1 --if-present` in dependency order. A package can omit suites it does not support. The [workspace configuration](vitest.config.ts) covers only tests in this directory, including offline installation and CLI and editor agreement. The [shared defaults](vitest-defaults.ts) allow four Vitest workers within a run. The [package preparation step](prepare.ts) skips repeated builds and fixture setup when invoked by a prepared workspace command.
 
-From `packages/analyzer-cli`, use `pnpm test` for the full CLI suite, `pnpm test:unit` for command parsing, `pnpm test:integration` for public exports and filesystem contracts, or `pnpm test:e2e` for executable scenarios. From the repository root, use a pnpm package filter.
+From `packages/analyzer-cli`, use `pnpm test` for the full CLI suite, `pnpm test:unit` for source locations, `pnpm test:integration` for command parsing, public exports and filesystem contracts, or `pnpm test:e2e` for executable scenarios. From the repository root, use a pnpm package filter.
 
 ```sh
 pnpm --filter @ts7-lit-analyzer/analyzer-cli test
@@ -55,15 +55,15 @@ pnpm exec vitest run --config tests/vitest.config.ts --project integration --pro
 
 Pin the same Vitest version at the root and in each package. Use explicit Vitest imports, `node:assert/strict` for existing assertions and `t.onTestFinished` for temporary files and sessions. Vitest expectations can check spy calls directly. Use `vi.spyOn` for spies. Restore a spy explicitly if the original method must be used again during the test.
 
-- Place an isolated `*.unit.test.ts` next to the module it imports. For example, [command.unit.test.ts](../packages/analyzer-cli/src/command.unit.test.ts) exercises its sibling `command.ts`. Check test helpers alongside their implementation. Workspace checks stay under `tests/`.
+- Place an isolated `*.unit.test.ts` next to the module it imports. For example, [source.unit.test.ts](../packages/analyzer-cli/src/source.unit.test.ts) exercises its sibling `source.ts`. Check test helpers alongside their implementation. Workspace checks stay under `tests/`.
 - Use `test/*.test.ts` in a package for integration with real TypeScript sessions or package contracts. Keep [focused Lit rule examples](../packages/analyzer-core/README.md#test-a-rule) in each rule's `rule.test.ts`.
-- Put built command scenarios in `packages/analyzer-cli/e2e/` and CLI integration tests in `packages/analyzer-cli/test/`. Keep command parsing in unit tests. Use `tests/legacy-*.test.ts` only for manual historical comparisons.
+- Put built command scenarios in `packages/analyzer-cli/e2e/` and CLI integration tests in `packages/analyzer-cli/test/`. The [command parser tests](../packages/analyzer-cli/test/command.test.ts) load the built package and its dependencies. Use `tests/legacy-*.test.ts` only for manual historical comparisons.
 - Import local TypeScript test helpers through explicit relative `.js` paths. Vitest and `tsx` resolve these imports to source files. Unit tests can import the adjacent source. Integration and product tests use package exports or actual built files. Vitest launches plain Node for public entry points and the installed consumer. The VSIX and consistency suites exercise the real editor. Desktop-independent editor helper tests live in `packages/vscode-extension/test/helpers/*.unit.test.ts`. Editor integration tests in `packages/vscode-extension/src/test/` use explicit Vitest imports inside VS Code.
 
 Pass a filename, test name or reporter option to the owning package. Use the workspace configuration explicitly for tests under `tests/`. Direct Vitest runs reuse existing builds and fixtures. Rebuild after changing production code.
 
 ```sh
-pnpm --filter @ts7-lit-analyzer/analyzer-core test:unit registry.unit.test.ts
+pnpm --filter @ts7-lit-analyzer/analyzer-core test:unit semantics.unit.test.ts
 pnpm --filter @ts7-lit-analyzer/cem-analyzer-ts7 test:integration snapshot-semantics.test.ts
 pnpm --filter @ts7-lit-analyzer/analyzer-core test:integration no-unknown-slot/
 pnpm --filter @ts7-lit-analyzer/analyzer-cli test --reporter=default --reporter=junit --outputFile.junit=../../.test-dist/cli.xml
@@ -126,6 +126,19 @@ The former extension fixture inventory is preserved as follows:
 - `editor-project`, `editor-driver`, `map-driver` and `verify-navigation` live in [workspace editor tests](editor/); `batch-run`, `batch`, `benchmark`, `consumers`, `declaration-maps`, `discovery-counters`, `discovery`, `performance`, `typing-fixture`, and `typing` live in [performance editor drivers](performance/editor/). The consistency suite selects the saved comparisons independently from package E2E. VSIX installation and reload remain package-owned.
 
 The standalone launcher owns the temporary workspace until its host exits, including setup and launch failure. Check all real host selections, the installed VSIX and affected measurements after changing these drivers; unit checks cannot establish editor behavior.
+
+## Measure a scenario
+
+Choose the same names for `pnpm test:perf` and `pnpm perf:compare`. Use `--all --list` for the inventory or `--affected --list` to preview a selection without launching VS Code. Only the comparison assigns relative performance decisions. See [performance checks](../docs/performance.md) for the controls, snapshots, thresholds and [saved report formats](../docs/performance.md#read-and-render-results).
+
+```sh
+pnpm test:perf cli-reference cli-catalog
+pnpm perf:compare --base main cli-catalog editor-catalog --format markdown
+```
+
+Register a new workload in [the registry](performance/registry.ts). Reuse product actions and assertions from [the shared scenarios](scenarios/) without importing Vitest into the measured process. Keep a primary functional regression test, verify a useful response in each session and collect counters in a separate process. Give scaling controls fixed sizes. Exercise the runner with `pnpm exec vitest run --config tests/vitest.config.ts tests/performance/` after preparing products and the reference.
+
+The CLI comparison against the historical product remains a manual study. Prepare it with `pnpm fixtures:legacy` and run `pnpm perf cli-compare`. Current workloads never prepare this project.
 
 ## Cross-package checks and historical evidence
 
