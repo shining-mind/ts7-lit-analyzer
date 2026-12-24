@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import {existsSync, readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync, readFileSync, symlinkSync} from 'node:fs';
+import {delimiter, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {test, vi} from 'vitest';
+import {test, type TestContext, vi} from 'vitest';
 import {createTestProject} from '../../../../tests/project-builder.js';
 import {
   installedTest,
@@ -54,40 +54,96 @@ test(
   }
 );
 
-test('a detached server cannot outlive an editor that has already exited', async (context) => {
-  const {root, write} = createTestProject(context.onTestFinished);
-  const script = write(
-    'early-exit.mts',
-    `
-    import {spawn} from 'node:child_process';
-    import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
-    import {tmpdir} from 'node:os';
-    import {join} from 'node:path';
-    import {setTimeout as delay} from 'node:timers/promises';
-    const profile = join(tmpdir(), 'nested', 'profile');
-    const marker = join(import.meta.dirname, 'server');
-    if (process.argv[2] === 'server') {
-      process.on('SIGTERM', () => {
-        writeFileSync(marker + '.closing', String(existsSync(profile)));
-        process.exit(0);
-      });
-      writeFileSync(marker, JSON.stringify({pid:process.pid, profile}));
-      setTimeout(() => process.exit(1), 5000);
-    } else {
-      mkdirSync(profile, {recursive: true});
-      spawn(process.execPath, [import.meta.filename, 'server'], {
-        detached: true,
-        stdio: 'ignore',
-      }).unref();
-      while (!existsSync(marker)) await delay(10);
-    }
-  `
-  );
-  await runDesktopDriver(context, {script});
-  const {pid, profile} = JSON.parse(readFileSync(join(root, 'server'), 'utf8'));
+const nestedServer = join(import.meta.dirname, 'nested-server.ts');
+
+function assertStopped(marker: string) {
+  const {pid, profile} = JSON.parse(readFileSync(marker, 'utf8'));
   assert.throws(() => process.kill(pid, 0), {code: 'ESRCH'});
-  assert.equal(readFileSync(join(root, 'server.closing'), 'utf8'), 'true');
+  assert.equal(readFileSync(marker + '.closing', 'utf8'), 'true');
   assert.equal(existsSync(profile), false);
+}
+
+test('a detached server cannot outlive an editor that has already exited', async (context) => {
+  const {root} = createTestProject(context.onTestFinished);
+  await runDesktopDriver(context, {
+    script: nestedServer,
+    args: [root, 'early-exit'],
+  });
+  assertStopped(join(root, 'server'));
+});
+
+test('Vitest cancellation waits for an orphaned server in a nested profile', async (context) => {
+  const {root} = createTestProject(context.onTestFinished);
+  const marker = join(root, 'server');
+  const controller = new AbortController();
+  let finish: Parameters<TestContext['onTestFinished']>[0] | undefined;
+  const controlled: TestContext = {
+    ...context,
+    task: {...context.task, timeout: 40_000},
+    signal: controller.signal,
+    onTestFinished: (hook) => {
+      finish = hook;
+    },
+  };
+  const running = runDesktopDriver(controlled, {
+    script: nestedServer,
+    args: [root, 'orphan'],
+  });
+  try {
+    await waitFor(marker + '.orphaned');
+    await waitFor(marker);
+    const editor = Number(readFileSync(marker + '.orphaned', 'utf8'));
+    assert.throws(() => process.kill(editor, 0), {code: 'ESRCH'});
+    process.kill(JSON.parse(readFileSync(marker, 'utf8')).pid, 0);
+    controller.abort(new Error('Vitest cancelled reload'));
+    assert.ok(finish);
+    await finish(controlled);
+    // Inspect the boundary before awaiting the test body itself.
+    assertStopped(marker);
+    await assert.rejects(running, /Vitest cancelled reload/);
+  } finally {
+    controller.abort();
+    await Promise.allSettled([running]);
+  }
+});
+
+test('a failed directory lookup still stops the editor and a server detached during shutdown', async (context) => {
+  const {root} = createTestProject(context.onTestFinished);
+  const marker = join(root, 'server');
+  const controller = new AbortController();
+  // Only the detached editor can restore the lookup, once it receives SIGTERM.
+  symlinkSync('/usr/bin/false', join(root, 'lsof'));
+  vi.stubEnv('PATH', root + delimiter + process.env.PATH);
+  const running = runDriver(
+    {script: nestedServer, args: [root, 'shutdown']},
+    controller.signal,
+    15000
+  );
+  try {
+    await waitFor(marker + '.ready');
+    const editor = Number(readFileSync(marker + '.ready', 'utf8'));
+    controller.abort(new Error('Cancelled during shutdown'));
+    await assert.rejects(running, /Cancelled during shutdown/);
+    assert.throws(() => process.kill(editor, 0), {code: 'ESRCH'});
+    assertStopped(marker);
+  } finally {
+    controller.abort();
+    await Promise.allSettled([running]);
+    vi.unstubAllEnvs();
+  }
+});
+
+test('desktop timeouts must leave room for cleanup', async (context) => {
+  for (const timeout of [5000, 30_000]) {
+    await assert.rejects(
+      async () =>
+        runDesktopDriver(
+          {...context, task: {...context.task, timeout}},
+          {script: 'must-not-start.ts'}
+        ),
+      /timeout must exceed 30000ms/i
+    );
+  }
 });
 
 for (const reason of ['timeout', 'abort'] as const) {

@@ -1,7 +1,7 @@
 import {execFile, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtemp, realpath, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {tmpdir, userInfo} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
@@ -10,6 +10,7 @@ import type {TestContext} from 'vitest';
 export const desktopTest = {timeout: 240_000};
 // Two installations, two cold SDKs and a separate reload sequence.
 export const installedTest = {timeout: 600_000};
+const cleanupTimeout = 30_000;
 
 type Driver = {
   script: string;
@@ -40,50 +41,92 @@ function signalGroup(group: number, signal: NodeJS.Signals | 0) {
   }
 }
 
-// A detached child may be reparented before the driver exits. Its inherited
-// working directory still identifies this launch. Limit the lookup to the
-// private root and its immediate children, never the developer's checkout.
+const inspection = {timeout: 2000, killSignal: 'SIGKILL'} as const;
+
+// Query the user's working directories instead of traversing a potentially
+// large workspace. An orphan may be anywhere inside the private profile tree.
 async function workingIn(root: string) {
-  // lsof returns 1 for partial matches, including a single live directory.
   const {stdout} = await execute(
     'lsof',
-    ['-nP', '-a', '-d', 'cwd', '-t', '+d', root],
-    {timeout: 5000}
-  ).catch((error: {code: number; stderr: string; stdout: string}) => {
-    if (error.code === 1 && !error.stderr) return error;
-    throw error;
-  });
-  return stdout.trim().split('\n').filter(Boolean).map(Number);
+    ['-nP', '-a', '-u', String(userInfo().uid), '-d', 'cwd', '-F0pn'],
+    inspection
+  );
+  const matches = new Set<number>();
+  let pid: number | undefined;
+  for (const field of stdout.split('\0')) {
+    const value = field.trimStart();
+    if (value.startsWith('p')) {
+      pid = Number(value.slice(1));
+    } else if (
+      pid &&
+      (value === 'n' + root || value.startsWith('n' + root + '/'))
+    ) {
+      matches.add(pid);
+    }
+  }
+  return matches;
+}
+
+async function collectGroups(groups: Set<number>, root: string) {
+  const [directories, snapshot] = await Promise.allSettled([
+    workingIn(root),
+    execute('ps', ['-axo', 'pid=,ppid=,pgid='], inspection),
+  ]);
+  if (snapshot.status === 'rejected') throw snapshot.reason;
+
+  const processes = snapshot.value.stdout
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const owner = processes.find(([child]) => child === process.pid)?.[2];
+  const descendants =
+    directories.status === 'fulfilled' ? directories.value : new Set<number>();
+  let previous: number;
+  do {
+    previous = descendants.size + groups.size;
+    for (const [child, parent, group] of processes) {
+      if (group <= 1 || group === owner) continue;
+      if (
+        groups.has(group) ||
+        descendants.has(parent) ||
+        descendants.has(child)
+      ) {
+        descendants.add(child);
+        // The group can outlive its leader.
+        groups.add(group);
+      }
+    }
+  } while (previous !== descendants.size + groups.size);
+
+  // Still collect and stop known descendants if the directory lookup failed.
+  if (directories.status === 'rejected') throw directories.reason;
+  if (!groups.size && descendants.size) {
+    // A process may have appeared after ps took its snapshot.
+    throw new Error('The desktop process snapshots disagree');
+  }
 }
 
 async function stopDesktop(pid: number, root: string) {
-  const groups = new Set([pid]);
-  try {
-    const descendants = new Set([pid, ...(await workingIn(root))]);
-    if (!signalGroup(pid, 0)) {
-      groups.delete(pid);
-      if (descendants.size === 1) return;
-    }
-    const {stdout} = await execute('ps', ['-axo', 'pid=,ppid=,pgid='], {
-      timeout: 2000,
-    });
-    const processes = stdout
-      .trim()
-      .split('\n')
-      .map((line) => line.trim().split(/\s+/).map(Number));
-    let previous: number;
-    do {
-      previous = descendants.size;
-      for (const [child, parent, group] of processes) {
-        if (group === pid || descendants.has(parent)) descendants.add(child);
+  const groups = new Set<number>();
+  if (signalGroup(pid, 0)) groups.add(pid);
+
+  // A child can detach during shutdown. Require an empty scan after the last
+  // termination and bound all three passes within the test's cleanup reserve.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await collectGroups(groups, root);
+      if (!groups.size) return;
+    } catch (error) {
+      if (attempt === 3) {
+        throw new Error('Cannot verify desktop cleanup in ' + root, {
+          cause: error,
+        });
       }
-    } while (previous !== descendants.size);
-    for (const [child, , group] of processes) {
-      if (child === group && descendants.has(child)) groups.add(group);
+    } finally {
+      await terminate(groups);
     }
-  } finally {
-    await terminate(groups);
   }
+  throw new Error('Desktop processes kept starting in ' + root);
 }
 
 async function terminate(groups: Set<number>) {
@@ -179,11 +222,13 @@ export async function runDriver(
 }
 
 export function runDesktopDriver(context: TestContext, driver: Driver) {
-  const running = runDriver(
-    driver,
-    context.signal,
-    context.task.timeout - 30_000
-  );
+  const timeout = context.task.timeout - cleanupTimeout;
+  if (timeout <= 0) {
+    throw new RangeError(
+      `Desktop test timeout must exceed ${cleanupTimeout}ms to allow cleanup`
+    );
+  }
+  const running = runDriver(driver, context.signal, timeout);
   // Vitest can reject a cancelled test before its async body unwinds. Join it
   // before the test's project cleanup or the suite's archive cleanup runs.
   context.onTestFinished(async () => {

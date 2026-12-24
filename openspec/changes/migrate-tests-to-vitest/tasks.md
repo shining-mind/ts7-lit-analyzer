@@ -39,3 +39,6 @@
 - [x] 7.1 Supersede the full-run scheduling in 4.2 with two pnpm queues after shared preparation. Verify package selection, failure propagation, isolation, overlap and the original functional inventory.
 - [x] 7.2 Address review findings 1 and 2. Bound desktop launchers, preserve the installed SDK and reload budgets, propagate cancellation, and verify process-tree cleanup before profile removal.
 - [x] 7.3 Exercise the final aggregate with both queues and the restored scenarios. Check named selections, packaging, functional results and tooling. Update guidance and verification records.
+- [x] 7.4 Address re-review finding 6. Stop orphaned process groups with nested working directories, contain lookup errors and recheck for surviving descendants before releasing a profile.
+- [x] 7.5 Exercise cancellation through the Vitest context and its finished hook. Reject an enclosing timeout without enough time for cleanup.
+- [ ] 7.6 Give standalone reload the same cleanup guarantees as installed verification. Check a surviving descendant, real reload and cancellation with a live server.
