@@ -9,8 +9,8 @@ type Row = {
   count: number;
   manifest: boolean;
   cold: number;
-  warm: number;
-  mixed: number;
+  hoverMs: number[];
+  mixedMs: number[];
   counters: Observations;
   totals?: Observations;
   clients: number;
@@ -36,6 +36,8 @@ function control(count: number, manifest: boolean) {
       const row = JSON.parse(result.stdout) as Row;
       assert.equal(row.count, count);
       assert.equal(row.manifest, manifest);
+      assert.equal(row.hoverMs.length, 20 * count);
+      assert.equal(row.mixedMs.length, 20 * count);
       return {...row, memory: observe ? resources(dir) : undefined};
     });
   }
@@ -43,7 +45,7 @@ function control(count: number, manifest: boolean) {
     label: count + (manifest ? '-cem' : '-types'),
     sample() {
       const row = trial(false);
-      return {cold: [row.cold], meanHover: [row.warm], meanMixed: [row.mixed]};
+      return {cold: [row.cold], hover: row.hoverMs, mixed: row.mixedMs};
     },
     observe() {
       const {
@@ -62,7 +64,7 @@ function control(count: number, manifest: boolean) {
 export const metadata: Scenario = {
   name: 'metadata',
   sizes: ['types', 'cem'].flatMap((label) =>
-    scales('1-' + label, '4-' + label, 4, ['cold', 'meanHover', 'meanMixed'])
+    scales('1-' + label, '4-' + label, 4, ['cold', 'hover', 'mixed'])
   ),
   product: 'core',
   workload:

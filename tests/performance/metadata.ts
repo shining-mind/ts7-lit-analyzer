@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createRequire} from 'node:module';
@@ -13,6 +13,7 @@ import {
   createTemplateAnalysisSession,
 } from '../../packages/analyzer-core/dist/index.js';
 import {environment} from './trials.js';
+import {metadataProviders} from './metadata-providers.js';
 
 // Observe the TS7 API in this isolated driver, including work invisible to consumer results.
 const requireSDK = createRequire(
@@ -65,6 +66,7 @@ function observe<K extends 'createSnapshot' | 'update'>(
 const resourceIndex = process.argv.indexOf('--resources');
 const trial = process.argv[2] === '--trial';
 const inspect = !trial || resourceIndex !== -1;
+const beforeRecovery = !trial && process.argv.includes('--before-recovery');
 if (inspect) {
   observe(API.prototype, 'createSnapshot');
   observe(Snapshot.prototype, 'update');
@@ -88,11 +90,17 @@ for (const count of [1, 4]) {
     try {
       const app = await fixture(root, {count, manifest});
       const configFileName = join(app, 'tsconfig.json');
-      const files = JSON.parse(
+      const files: string[] = JSON.parse(
         await readFile(configFileName, 'utf8')
       ).files.map((file: string) => join(app, file));
-      const cursor =
-        (await readFile(files[0], 'utf8')).indexOf('appearance=') + 1;
+      assert.equal(files.length, count);
+      const declaration = await realpath(join(root, 'library/dist/base.d.ts'));
+      const check = metadataProviders(
+        await readFile(files[0], 'utf8'),
+        declaration,
+        await readFile(declaration, 'utf8'),
+        manifest
+      );
       const counters = {
         reads: 0,
         bytes: 0,
@@ -135,11 +143,15 @@ for (const count of [1, 4]) {
         }
         const results = await session.analyzeFiles(files);
         const cold = performance.now() - start;
+        assert.deepEqual(
+          results.map((r) => r.fileName).sort(),
+          files.toSorted()
+        );
         assert.equal(new Set(results.map((r) => r.projectId)).size, 1);
         if (inspect) {
           assert.equal(counters.configured, 1);
           assert.ok(counters.consumerBuilds >= 1);
-          const expected = process.argv.includes('--before-recovery') ? 0 : 1;
+          const expected = beforeRecovery ? 0 : 1;
           assert.equal(counters.supplementary, expected);
           assert.equal(leases.size, expected);
           for (const lease of leases) assert.ok(lease.isDisposed());
@@ -156,21 +168,29 @@ for (const count of [1, 4]) {
         const record = view?.byTagName('x-direct');
         assert.ok(record);
         const names = record.declaration.attributes?.map((a) => a.name);
-        const warmStart = performance.now();
-        for (let i = 0; i < 20; i++)
-          for (const file of files) await session.hover(file, cursor);
-        const warm = (performance.now() - warmStart) / (20 * count);
-        const position =
-          (await readFile(files[0], 'utf8')).indexOf(' app>') + 4;
-        const providers = performance.now();
+        if (!beforeRecovery) assert.deepEqual(names, ['appearance']);
+        const hoverMs: number[] = [];
+        const mixedMs: number[] = [];
         for (let i = 0; i < 20; i++) {
           for (const file of files) {
-            await session.hover(file, cursor);
-            await session.complete(file, position);
-            await session.definition(file, cursor);
+            const start = performance.now();
+            const value = await session.hover(file, check.cursor);
+            hoverMs.push(performance.now() - start);
+            if (!beforeRecovery) check.hover(value);
           }
         }
-        const mixed = (performance.now() - providers) / (20 * count);
+        for (let i = 0; i < 20; i++) {
+          for (const file of files) {
+            const start = performance.now();
+            const hover = await session.hover(file, check.cursor);
+            const items = await session.complete(file, check.position);
+            const link = await session.definition(file, check.cursor);
+            mixedMs.push(performance.now() - start);
+            if (!beforeRecovery) check.mixed(hover, items, link);
+          }
+        }
+        const mean = (samples: number[]) =>
+          samples.reduce((sum, item) => sum + item, 0) / samples.length;
         if (inspect) assert.equal(clients.size, 1);
         assert.deepEqual(counters, before);
         const totals = process.env.LIT_PERF_RESOURCES
@@ -183,8 +203,9 @@ for (const count of [1, 4]) {
             count,
             manifest,
             cold,
-            warm,
-            mixed,
+            warm: mean(hoverMs),
+            mixed: mean(mixedMs),
+            ...(trial ? {hoverMs, mixedMs} : {}),
             names,
             counters,
             clients: clients.size,
