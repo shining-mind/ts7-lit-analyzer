@@ -28,6 +28,7 @@ Both commands run nine focused core and parser scenarios by default. Choose name
 | `parser`                                      | Adjacent comment expressions at 20, 40 and 80 and false textarea endings at 8, 16 and 32 thousand characters     |
 | `metadata`                                    | One and four consumers of a linked declaration package, with and without a manifest                              |
 | `memory`                                      | Separate heap and resident memory observations across analysis, edits and disposal                               |
+| `memory-sustained`                            | One session with two templates, four warm-up cycles and 40 measured edit, deletion and recovery cycles           |
 | `cli`, `cli-scope`                            | One selected file, different project sizes and independent third-root imports                                    |
 | `cli-reference`, `cli-catalog`                | Full Catalog, Offers and Playground apps or two selected Catalog consumers, before and after a saved type change |
 | `cli-batch`                                   | One and 16 inputs through the batch API and the built CLI on the 500-component graph                             |
@@ -76,8 +77,8 @@ pnpm perf:report --format terminal < .test-dist/comparison.json
 
 Rendering reads the saved report without running fixtures or products. `--verbose` includes the recorded evidence below the tables. Keep measurements out of version control.
 
-- **JSON** uses `schemaVersion: 1`. It records the command, environment, input identities, selection and `results` keyed by scenario. Each result contains a status, reason and attempts. Each attempt contains `head` and optionally `base`, with raw session samples, summary, work observations and applicable growth. Paired metrics include `deltaMs`, `deltaPercent`, `tailMs` and `tailPercent`. Missing tails and undefined percentages display as a dash.
-- **Single measurements** use five fresh sessions for timed operations. The center is the median of session medians. MAD measures the dispersion of those medians. The p95 is the nearest-rank percentile across pooled repeats. Operations with only one value per session omit p95. The memory scenario has observations only.
+- **JSON** uses `schemaVersion: 2`. Replay also accepts version 1 and marks newer evidence unavailable. Only version 2 is eligible for CI assessment. It records the command, environment, input identities, selection and `results` keyed by scenario. Each result contains a status, reason and attempts. Each attempt contains `head` and optionally `base`, with raw session samples, summary, work observations and applicable growth. Paired metrics include `deltaMs`, `deltaPercent`, `tailMs` and `tailPercent`. Missing tails and undefined percentages display as a dash.
+- **Single measurements** use five fresh sessions for timed operations. The center is the median of session medians. MAD measures the dispersion of those medians. The p95 is the nearest-rank percentile across pooled repeats. Operations with only one value per session omit p95. Each memory workload records one instrumented trial per control without a relative verdict.
 - **Paired measurements** alternate launch order for six pairs by default. The median table reports the median of within-pair differences and percentages. These can differ from subtracting the displayed medians. The separate p95 table compares the two pooled percentiles directly. Positive deltas mean slower. Use an even `--pairs` value, for example 12 on a noisy machine.
 - **Work and memory** come from independent instrumented processes. Peak Node RSS includes the driver and its TypeScript loader. Native RSS is sampled and may miss peaks. Editor RSS covers the shared Extension Host. Compare like measurements using the same loader on both sides.
 
@@ -89,6 +90,14 @@ The [comparison policy](../tests/performance/reporting/classification.ts) looks 
 
 The runner repeats a suspicious or noisy series once. A sustained slowdown on the same operation yields `regression`. A confirmed improvement with no unresolved slowdown yields `improved`. Differences within tolerance are `stable`. Insufficient, conflicting or observation-only evidence is `inconclusive`. Two pairs are useful for testing the harness. Relative performance decisions are review signals. A maintainer decides whether a trade-off is acceptable.
 
+### Memory comparisons
+
+Run `pnpm test:perf memory memory-sustained` for one observation or `pnpm perf:compare --base main memory memory-sustained` for alternating pairs. Each trial starts a fresh process and analysis session. The sustained control fixes a binding, removes the second template, restores the file and verifies the recovered diagnostic on a stable snapshot. It records a checkpoint after warm-up, halfway through the run and after the last cycle. An outstanding native child after disposal fails the workload.
+
+Raw trials in each side's `resources` retain the driver heap, driver RSS and live native RSS in bytes. Checkpoints follow two event loop turns with explicit garbage collection in the instrumented driver. The independent peak observations and shared Extension Host readings remain descriptive. The attempt's `resources` table compares matching checkpoints with paired deltas, medians and MAD. An increase can require review even when latency improves.
+
+The initial calibration policy requires a 15% change and at least 4 MiB of heap or 16 MiB of RSS, with 75% pair agreement. MAD above both the absolute floor and 15% of the median signals noise. Fewer than four pairs cannot establish a change. A signal or noise receives at most one confirmation. Conflicting results stay inconclusive. These floors await same-revision calibration on hosted runners.
+
 ## Pull request measurements
 
 The [checks workflow](../.github/workflows/checks.yml) compares the pull request's base and head commits on a dedicated Ubuntu x64 runner. The [selection](../tests/ci/selection.ts) combines the shared affected preview with `cli-reference`, `cli-catalog`, `cli-batch`, `editor-catalog` and `editor-typing` in registry order. A documentation change still exercises both products. The historical suite stays manual.
@@ -99,13 +108,13 @@ Open **Performance measurements** to see the reproduction command. Download the 
 
 **Performance decision** evaluates the prerequisites, current PR endpoints and any [required review](../CONTRIBUTING.md#performance-review). A confirmed regression is eligible for a review only when the environment already has designated reviewers. Uncertainty always blocks a successful decision.
 
-This assessment remains advisory until hosted calibration and the protected approval path have been verified. Observation-only memory workloads currently yield an inconclusive assessment. The assessment does not establish that candidate code produced truthful samples. Protect the workflows, workloads and policy through maintainer review before relying on them for merges.
+This assessment remains advisory until hosted calibration and the protected approval path have been verified. The assessment does not establish that candidate code produced truthful samples. Protect the workflows, workloads and policy through maintainer review before relying on them for merges.
 
 ## Scheduled runs and calibration
 
 The [default branch workflow](../.github/workflows/performance.yml) checks at 03:17 UTC whether the latest full attempt succeeded on the current revision. A new SHA, failure, cancellation or unverifiable history triggers `pnpm test:perf --all --format json`. A successful schedule that skipped measurements does not count as a full attempt. The history check inspects up to 100 recent workflow runs. The job summary links the qualifying run when it skips measurements.
 
-Use **Run workflow** on the default branch and select **full** to force the same suite. It includes the registry's fixed-size controls and memory observations. Sustained memory coverage is still pending. When a distinct published revision is available, a separate paired comparison checks cumulative drift. A missing or incompatible release baseline gives no drift verdict.
+Use **Run workflow** on the default branch and select **full** to force the same suite. It includes the registry's fixed-size controls and both memory scenarios. When a distinct published revision is available, a separate paired comparison checks cumulative drift. A missing or incompatible release baseline gives no drift verdict.
 
 Select **calibration** to compare the event commit with itself. To reproduce it, replace both occurrences of `HEAD` with that SHA and run `pnpm perf:compare --base HEAD --head HEAD --all --format json` under the same desktop setup. Repeat on fresh runners. Look for false regressions, persistent uncertainty and changes in deterministic work. Inspect the paired medians, p95 and dispersion before enabling required checks. Calibration changes no thresholds and cannot authorize a pull request or satisfy the nightly check.
 

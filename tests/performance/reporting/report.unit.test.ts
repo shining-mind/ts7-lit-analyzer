@@ -135,7 +135,7 @@ test('single reports display samples, counter-only observations and failures wit
 
 test('replay rejects malformed or unsupported evidence', () => {
   expect(() => readReport('not json')).toThrow();
-  expect(() => readReport('{"schemaVersion":2}')).toThrow('schemaVersion');
+  expect(() => readReport('{"schemaVersion":3}')).toThrow('schemaVersion');
   expect(() =>
     readReport(
       '{"schemaVersion":1,"command":[],"results":{"bad":{}},"selection":[]}'

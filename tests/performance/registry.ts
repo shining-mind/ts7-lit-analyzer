@@ -7,6 +7,7 @@ import {prepareReferenceWorkspace} from '../helpers/editor-acceptance.js';
 import {withTemporaryProject} from '../project-builder.js';
 import {checkCatalogUpdate, prepareCatalog} from '../scenarios/catalog.js';
 import {coreMemory, trial} from './trials.js';
+import {controls, sustained, memoryMetrics, warmup, cycles} from './memory.js';
 import {cliObservations, cliSample, cliScope} from './scenarios/cli.js';
 import {editorScenario} from './scenarios/editor.js';
 import type {Scenario} from './types.js';
@@ -45,7 +46,24 @@ export const registry: readonly Scenario[] = [
     name: 'memory',
     product: 'core',
     workload: 'Core heap and RSS, native child lifetime and sampled RSS',
-    observe: coreMemory,
+    resources: {
+      collect: () => coreMemory(controls),
+      metrics: (data) => memoryMetrics(controls, data),
+    },
+  },
+  {
+    name: 'memory-sustained',
+    product: 'core',
+    workload:
+      'One two-template project, ' +
+      warmup +
+      ' warm-up and ' +
+      cycles +
+      ' edit, deletion and recovery cycles',
+    resources: {
+      collect: () => coreMemory(sustained),
+      metrics: (data) => memoryMetrics(sustained, data),
+    },
   },
   {
     name: 'cli',

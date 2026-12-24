@@ -189,7 +189,7 @@ export async function command(mode: Mode) {
     .slice(2)
     .filter((arg) => arg !== '--prepare' && arg !== '--build');
   const report: Report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     command: ['pnpm', script, ...argv],
     selection: [],
     results: {},

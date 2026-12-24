@@ -106,7 +106,10 @@ export function assess(
   return assessment;
 }
 
-export function needsRepeat(assessment: Assessment, pairs: number) {
+export function needsRepeat(
+  assessment: Record<string, Decision>,
+  pairs: number
+) {
   return (
     pairs >= 4 &&
     Object.values(assessment).some((metric) => metric.status !== 'stable')
@@ -114,7 +117,9 @@ export function needsRepeat(assessment: Assessment, pairs: number) {
 }
 
 /** A directional claim needs independent confirmation for the same operation. */
-export function classify(rounds: readonly Assessment[]): Decision {
+export function classify(
+  rounds: readonly Record<string, Decision>[]
+): Decision {
   const first = rounds[0];
   if (!first || !Object.keys(first).length) {
     return {status: 'inconclusive', reason: 'No comparable timing samples'};

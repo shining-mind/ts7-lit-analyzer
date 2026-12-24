@@ -186,6 +186,10 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
     lines.push(prefix + safe(value));
   };
   title('Performance report', 1);
+  if (report.schemaVersion === 1)
+    lines.push(
+      'Schema 1 · provider attribution and paired resource evidence unavailable.'
+    );
   lines.push(safe(report.command.join(' ')));
   const env = report.environment;
   if (env)
@@ -247,6 +251,12 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
   }
   for (const [name, result] of entries) {
     title(name + ' · ' + result.status);
+    if (result.attempts.some((item) => item.head.resources)) {
+      const workload = report.selection.find(
+        (item) => item.name === name
+      )?.workload;
+      if (workload) lines.push(safe(workload));
+    }
     lines.push(safe(result.reason));
     for (const [index, attempt] of result.attempts.entries()) {
       const {head, base} = attempt;
@@ -267,6 +277,78 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
       if (detail.some(Boolean))
         lines.push(safe(detail.filter(Boolean).join(' · ')));
       lines.push(...timing(attempt, markdown));
+      if (attempt.resources) {
+        lines.push(
+          table(
+            [
+              'Resource · MiB',
+              'Pairs',
+              'Base',
+              'MAD',
+              'Head',
+              'MAD',
+              'Paired Δ',
+              'Δ %',
+              'Signal',
+            ],
+            Object.entries(attempt.resources).map(([key, item]) => [
+              key,
+              String(item.pairs),
+              mib(item.base.median),
+              mib(item.base.mad),
+              mib(item.head.median),
+              mib(item.head.mad),
+              change(item.deltaBytes / 1024 / 1024),
+              percent(item.deltaPercent),
+              item.status,
+            ]),
+            markdown
+          )
+        );
+      } else {
+        for (const [side, series] of Object.entries({base, head})) {
+          for (const trial of series?.resources ?? []) {
+            const memoryRows: string[][] = [];
+            for (const [key, observation] of Object.entries(trial)) {
+              if (!record(observation) || !record(observation.samples))
+                continue;
+              for (const [label, point] of Object.entries(
+                observation.samples
+              )) {
+                if (record(point))
+                  memoryRows.push([
+                    key + '.' + label,
+                    side,
+                    mib(point.heapUsed),
+                    mib(point.rss),
+                    mib(point.nativeRss),
+                  ]);
+              }
+              memoryRows.push([
+                key + '.peak',
+                side,
+                '—',
+                mib(observation.hostPeakRssBytes),
+                mib(observation.sampledNativeRssBytes),
+              ]);
+            }
+            if (memoryRows.length)
+              lines.push(
+                table(
+                  [
+                    'Checkpoint · MiB',
+                    'Side',
+                    'Driver heap',
+                    'Driver RSS',
+                    'Native RSS',
+                  ],
+                  memoryRows,
+                  markdown
+                )
+              );
+          }
+        }
+      }
       for (const [side, series] of Object.entries({base, head})) {
         if (series?.growth?.length)
           lines.push(

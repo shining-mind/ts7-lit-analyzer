@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import {registry} from '../performance/registry.js';
 import {
   assess,
-  classify,
   needsRepeat,
   type Assessment,
 } from '../performance/reporting/classification.js';
 import {compareSizes} from '../performance/reporting/growth.js';
 import type {Report} from '../performance/reporting/report.js';
-import type {Result} from '../performance/runner/execute.js';
+import {verdict, type Result} from '../performance/runner/execute.js';
+import {assessResources} from '../performance/reporting/resources.js';
 import {summarize} from '../performance/statistics.js';
 import type {Scenario, Series, Selection} from '../performance/types.js';
 
@@ -50,32 +50,40 @@ export function verifyResult(scenario: Scenario, result: Result) {
     'Invalid attempt count'
   );
   const rounds: Assessment[] = [];
-  for (const {base, head, metrics} of result.attempts) {
+  for (const [
+    index,
+    {base, head, metrics, resources},
+  ] of result.attempts.entries()) {
     assert.ok(base, 'No baseline');
     verifySeries(scenario, base);
     verifySeries(scenario, head);
-    if (!scenario.sample) {
-      assert.equal(result.status, 'inconclusive');
-      assert.equal(result.attempts.length, 1);
-      return 'inconclusive';
-    }
-    const assessment = assess(scenario.product, base, head);
+    const expected = scenario.resources
+      ? assessResources(scenario, base, head, pairs)
+      : undefined;
+    assert.deepEqual(resources, expected, 'Invalid resource classifications');
+    const assessment = scenario.sample
+      ? assess(scenario.product, base, head)
+      : undefined;
     assert.deepEqual(metrics, assessment, 'Invalid metric classifications');
-    if (!rounds.length) {
+    if (index === 0) {
       const growth = [base, head].some((side) =>
         side.growth?.some((size) => size.investigate)
       );
-      const repeat = growth || needsRepeat(assessment, pairs);
+      const repeat =
+        growth ||
+        needsRepeat(assessment ?? {}, pairs) ||
+        needsRepeat(expected ?? {}, pairs);
       assert.equal(
         result.attempts.length,
         repeat ? 2 : 1,
         'Unexpected confirmation count'
       );
     }
-    rounds.push(assessment);
+    if (assessment) rounds.push(assessment);
   }
-  const decision = classify(rounds);
+  const decision = verdict(result.attempts);
   assert.equal(result.status, decision.status, 'Invalid reported decision');
+  if (!rounds.length) return decision.status;
 
   // A slowdown can coexist with an unresolved operation. Approval cannot
   // resolve a missing or inconsistent result on a different operation.
@@ -105,6 +113,7 @@ export function verifyReport(
   base: string,
   head: string
 ) {
+  assert.equal(report.schemaVersion, 2, 'Expected current benchmark evidence');
   assert.equal(report.error, undefined);
   assert.equal(report.environment?.revision, head);
   assert.equal(report.environment?.dirty, false);

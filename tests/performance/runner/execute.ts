@@ -7,10 +7,20 @@ import {
   needsRepeat,
   type Assessment,
 } from '../reporting/classification.js';
-import type {CheckResult, Scenario, Series, Side} from '../types.js';
+import type {CheckResult, Decision, Scenario, Series, Side} from '../types.js';
+import {
+  assessResources,
+  resourceValues,
+  type ResourceAssessment,
+} from '../reporting/resources.js';
 import {checkPairs, order} from './schedule.js';
 
-export type Attempt = {head: Series; base?: Series; metrics?: Assessment};
+export type Attempt = {
+  head: Series;
+  base?: Series;
+  metrics?: Assessment;
+  resources?: ResourceAssessment;
+};
 export type Result = CheckResult & {attempts: Attempt[]};
 function empty(): Series {
   return {samples: [], summary: {}, observations: {}};
@@ -19,6 +29,48 @@ function empty(): Series {
 function failure(phase: string, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   return phase + ' — ' + message;
+}
+
+export function verdict(attempts: Attempt[]): Decision {
+  const timing =
+    attempts[0].metrics && classify(attempts.map((item) => item.metrics!));
+  if (!attempts[0].resources)
+    return (
+      timing ?? {
+        status: 'inconclusive',
+        reason: 'Observations only, no timing verdict',
+      }
+    );
+  const first = Object.keys(attempts[0].resources);
+  for (const item of attempts)
+    assert.deepEqual(
+      Object.keys(item.resources!),
+      first,
+      'Resource scopes changed across attempts'
+    );
+  const memory = first.map(
+    (name) =>
+      classify(attempts.map((item) => ({[name]: item.resources![name]}))).status
+  );
+  if (memory.includes('inconclusive') || timing?.status === 'inconclusive')
+    return {
+      status: 'inconclusive',
+      reason: 'Unresolved resource or timing evidence',
+    };
+  if (memory.includes('regression'))
+    return {
+      status: 'regression',
+      reason: 'Confirmed memory increase at the same checkpoint',
+    };
+  if (timing?.status === 'regression') return timing;
+  if (memory.includes('improved'))
+    return {status: 'improved', reason: 'Confirmed memory reduction'};
+  return (
+    timing ?? {
+      status: 'stable',
+      reason: 'All resource changes within tolerance',
+    }
+  );
 }
 
 export async function execute(
@@ -34,17 +86,24 @@ export async function execute(
       assert.equal(base.name, head.name);
       assert.equal(!!base.sample, !!head.sample, 'Different measurement modes');
       assert.equal(
+        !!base.resources,
+        !!head.resources,
+        'Different resource modes'
+      );
+      assert.equal(
         !!base.observe,
         !!head.observe,
         'Different observation modes'
       );
     }
 
-    assert.ok(head.sample || head.observe, 'Missing workload');
+    assert.ok(
+      head.sample || head.observe || head.resources,
+      'Missing workload'
+    );
     const sides: Side[] = base ? ['base', 'head'] : ['head'];
     const runs = base ? pairs : 5;
     const drivers = {base, head};
-    const assessments: Assessment[] = [];
 
     for (let round = 0; round < 2; round++) {
       const current: Attempt = {head: empty(), ...(base && {base: empty()})};
@@ -96,30 +155,48 @@ export async function execute(
         }
       }
 
+      if (head.resources && !failures.length) {
+        const count = base ? pairs : 1;
+        for (let index = 0; index < count; index++) {
+          for (const side of base ? order(index) : sides) {
+            phase = side + ' resource trial ' + (index + 1);
+            const observations = await drivers[side]!.resources!.collect();
+            (current[side]!.resources ??= []).push(observations);
+          }
+        }
+        phase = 'resource evidence';
+        if (current.base)
+          current.resources = assessResources(
+            head,
+            current.base,
+            current.head,
+            pairs
+          );
+        else resourceValues(head, current.head, 1);
+      }
+
       if (failures.length) {
         return {attempts, status: 'failed', reason: failures.join('\n')};
       }
 
       if (!current.base)
         return {attempts, status: 'measured', reason: 'Workload checks passed'};
-      if (!head.sample)
-        return {
-          attempts,
-          status: 'inconclusive',
-          reason: 'Observations only, no timing verdict',
-        };
 
       phase = 'pairing';
-      current.metrics = assess(head.product, current.base, current.head);
-      assessments.push(current.metrics);
+      if (head.sample)
+        current.metrics = assess(head.product, current.base, current.head);
       const scaling =
         current.head.growth?.some((size) => size.investigate) ||
         current.base.growth?.some((size) => size.investigate);
-      if (!needsRepeat(current.metrics, pairs) && !(scaling && pairs >= 4))
+      if (
+        !needsRepeat(current.metrics ?? {}, pairs) &&
+        !needsRepeat(current.resources ?? {}, pairs) &&
+        !(scaling && pairs >= 4)
+      )
         break;
     }
 
-    return {attempts, ...classify(assessments)};
+    return {attempts, ...verdict(attempts)};
   } catch (error) {
     return {attempts, status: 'failed', reason: failure(phase, error)};
   }

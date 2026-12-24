@@ -4,7 +4,7 @@ import type {Selection} from '../types.js';
 import {formatted} from './formatted.js';
 
 export type Report = {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   command: string[];
   environment?: ReturnType<typeof environment>;
   selection: Selection[];

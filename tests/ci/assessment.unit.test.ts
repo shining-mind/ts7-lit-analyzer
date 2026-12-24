@@ -108,7 +108,7 @@ test('assessment binds the two commit identities and the exact scenario set', as
     },
   ];
   const report: Report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     command: [],
     selection,
     environment: {
@@ -133,6 +133,9 @@ test('assessment binds the two commit identities and the exact scenario set', as
   expect(verifyReport(report, selection, base, head).get(driver.name)).toBe(
     'stable'
   );
+  expect(() =>
+    verifyReport({...report, schemaVersion: 1}, selection, base, head)
+  ).toThrow('current benchmark');
   expect(() => verifyReport(report, selection, head, base)).toThrow();
   expect(() =>
     verifyReport({...report, results: {}}, selection, base, head)
