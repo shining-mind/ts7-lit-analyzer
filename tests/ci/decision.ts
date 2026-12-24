@@ -132,7 +132,7 @@ export function decide(
   };
   const workloads = {
     'Analyzer, CLI and package tests': input.workspace,
-    'VS Code extension and CLI parity': input.editor,
+    'VS Code extension tests': input.editor,
     'Performance plan': input.plan,
     Benchmarks: input.performance,
     'Performance assessment': input.assessment,

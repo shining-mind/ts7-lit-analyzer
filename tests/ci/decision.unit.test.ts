@@ -202,7 +202,7 @@ test('a trade-off cannot waive failed prerequisites, uncertainty or stale eviden
     }
   }
   expect(() => decide({...clean, editor: 'failure'}, 'final', read())).toThrow(
-    'VS Code extension and CLI parity did not pass'
+    'VS Code extension tests did not pass'
   );
   expect(() =>
     decide({...input, workspace: 'skipped'}, 'preflight', read())

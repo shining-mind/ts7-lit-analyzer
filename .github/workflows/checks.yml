@@ -102,7 +102,7 @@ jobs:
           queue: Workspace
 
   editor:
-    name: VS Code extension and CLI parity
+    name: VS Code extension tests
     needs: scope
     if: *full
     runs-on: ubuntu-24.04
@@ -115,7 +115,7 @@ jobs:
           desktop: 'true'
       - run: pnpm build
       - run: pnpm fixtures:setup
-      - name: Real VS Code, installed VSIX and CLI agreement
+      - name: Test VS Code and the installed VSIX, then compare diagnostics with the CLI
         env: *functional-tests
         run: xvfb-run -a pnpm run _test:editor
       - uses: ./.github/actions/test-results
