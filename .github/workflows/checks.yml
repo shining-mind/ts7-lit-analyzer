@@ -8,6 +8,7 @@ permissions:
   contents: read
 
 env:
+  PERFORMANCE_REVIEW: ${{ vars.PERFORMANCE_REVIEW }}
   PR_NUMBER: ${{ github.event.number }}
   BASE_SHA: ${{ github.event.pull_request.base.sha }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -160,7 +161,7 @@ jobs:
     if: needs.plan.result == 'success'
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 6
       matrix:
         group: ${{ fromJSON(needs.plan.outputs.groups) }}
     env:
@@ -232,7 +233,7 @@ jobs:
           pattern: performance-${{ github.run_id }}-${{ github.run_attempt }}-*
           merge-multiple: false
           path: ${{ runner.temp }}/evidence
-      - name: Check coverage, work contracts and paired decisions from the base revision
+      - name: Check coverage, counter differences and paired signals from the base revision
         id: assess
         run: pnpm exec tsx tests/ci/performance.ts assess "$RUNNER_TEMP/evidence"
 

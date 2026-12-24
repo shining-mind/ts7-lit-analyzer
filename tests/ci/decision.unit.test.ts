@@ -220,7 +220,7 @@ test('approval must be unique, attributable and specific to the current comparis
 test('a full rerun needs fresh measurements and all required jobs in that attempt', () => {
   const rerun = {...clean, attempt: '2', measuredAttempt: '2'};
   expect(decide(rerun, 'final', read())).toContain('passed');
-  for (const groupCount of ['', '0', '5']) {
+  for (const groupCount of ['', '0', '7']) {
     expect(() => decide({...rerun, groupCount}, 'final', read())).toThrow(
       'group count'
     );

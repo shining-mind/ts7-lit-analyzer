@@ -14,7 +14,10 @@ function control(ms: number, noisy = false): Scenario {
     sample: (index) => ({open: [ms], warm: [noisy && index % 2 ? 40 : 10]}),
     observe: () => ({reads: 1}),
     verify(samples, work) {
-      assert.equal(work.reads, 1, 'Unexpected reads');
+      assert.ok(
+        typeof work.reads === 'number' && work.reads >= 0,
+        'Invalid reads'
+      );
       return summarize(samples);
     },
   };
@@ -50,6 +53,25 @@ test('a regression in one operation cannot waive uncertainty in another', async 
   expect(verifyResult(scenario, result)).toBe('inconclusive');
 });
 
+test('one reporting series preserves all pairs without confirming a signal', async () => {
+  const driver = control(150);
+  const once = await execute(driver, control(100), pairs, undefined, true);
+  expect(once.attempts).toHaveLength(1);
+  expect(once.attempts[0].head.samples).toHaveLength(pairs);
+  expect(once.attempts[0].metrics?.open.status).toBe('regression');
+  expect(verifyResult(driver, once, true)).toBe('inconclusive');
+  expect(() => verifyResult(driver, once)).toThrow('confirmation count');
+  const confirmed = await execute(driver, control(100));
+  expect(verifyResult(driver, confirmed)).toBe('regression');
+  expect(() => verifyResult(driver, confirmed, true)).toThrow(
+    'confirmation count'
+  );
+  once.attempts[0].workDeltas!.reads.delta = 5;
+  expect(() => verifyResult(driver, once, true)).toThrow(
+    'Invalid work differences'
+  );
+});
+
 test('assessment rejects changed verdicts, unconfirmed regressions and missing evidence', async () => {
   const scenario = control(140);
   const result = await execute(scenario, control(100));
@@ -71,8 +93,8 @@ test.each(['head', 'base'] as const)(
   async (side) => {
     const scenario = control(60);
     const result = await execute(scenario, control(100));
-    result.attempts[0][side]!.observations.reads = 2;
-    expect(() => verifyResult(scenario, result)).toThrow('Unexpected reads');
+    result.attempts[0][side]!.observations.reads = -1;
+    expect(() => verifyResult(scenario, result)).toThrow('Invalid reads');
   }
 );
 

@@ -12,7 +12,11 @@ import {readReport} from '../performance/reporting/replay.js';
 import {changedFiles, endpoint} from '../performance/runner/inputs.js';
 import {pairs, verifyReport} from './assessment.js';
 import type {Selection} from '../performance/types.js';
-import {measurementGroups, pullRequestSelection} from './selection.js';
+import {
+  maxGroups,
+  measurementGroups,
+  pullRequestSelection,
+} from './selection.js';
 
 function required(name: string, pattern: RegExp) {
   const value = process.env[name];
@@ -41,7 +45,8 @@ type Run = {
 export function comparisonPlan(
   run: Run,
   group: number,
-  selection: Selection[]
+  selection: Selection[],
+  singleSeries = true
 ) {
   const selected = selection
     .filter((item) => item.selected)
@@ -61,6 +66,7 @@ export function comparisonPlan(
       run.head,
       '--pairs',
       String(pairs),
+      ...(singleSeries ? ['--single-series'] : []),
       '--format',
       'json',
       ...selected,
@@ -75,7 +81,10 @@ function artifact(plan: Plan) {
 }
 
 export function assessGroups(dir: string, plans: Plan[]) {
-  assert.ok(plans.length > 0 && plans.length <= 4, 'Invalid group count');
+  assert.ok(
+    plans.length > 0 && plans.length <= maxGroups,
+    'Invalid group count'
+  );
   assert.deepEqual(
     readdirSync(dir).sort(),
     plans.map(artifact).sort(),
@@ -95,7 +104,13 @@ export function assessGroups(dir: string, plans: Plan[]) {
     const data = readBounded(join(folder, 'report.json'), 32 * 1024 * 1024);
     const report = readReport(data);
     assert.deepEqual(report.command, plan.command, 'Wrong comparison command');
-    const group = verifyReport(report, plan.selection, plan.base, plan.head);
+    const group = verifyReport(
+      report,
+      plan.selection,
+      plan.base,
+      plan.head,
+      plan.command.includes('--single-series')
+    );
     const {node, typescript, platform, arch, repeats, largeEditRepeats} =
       report.environment!;
     for (const value of [node, typescript, platform, arch]) {
@@ -147,7 +162,13 @@ function main() {
     ].filter((file) => changed.includes(file)),
   };
   const plans = measurementGroups(pullRequestSelection(changed)).map(
-    (selection, index) => comparisonPlan(run, index + 1, selection)
+    (selection, index) =>
+      comparisonPlan(
+        run,
+        index + 1,
+        selection,
+        process.env.PERFORMANCE_REVIEW !== 'required'
+      )
   );
   const summary = required('GITHUB_STEP_SUMMARY', /.+/);
   if (mode === 'matrix') {

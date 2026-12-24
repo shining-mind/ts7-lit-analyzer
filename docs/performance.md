@@ -43,7 +43,7 @@ The `cli` scenario checks one diagnostic on one selected file under three config
 
 The `cli-scope` control keeps the same two explicit files and varies a third module. The compiler checks all three roots, including the unselected import of `Program` from `typescript/async`, the public TS7 API. The historical project uses the TypeScript 5 root export.
 
-The fixed-size controls isolate parsing, registration, consumer fan-out and batch work. They expose each size separately and report growth between the extremes. A 4× input taking more than 10× as long and adding over 2 ms warrants investigation. No scale profile is required.
+The fixed-size controls isolate parsing, registration, consumer fan-out and batch work. They expose each size separately and report growth between the extremes. Compare ratios and differences across revisions when investigating growth. No scale profile is required.
 
 ## Compare two revisions
 
@@ -84,7 +84,9 @@ Rendering reads the saved report without running fixtures or products. `--verbos
 
 ## Interpret the decision
 
-A single successful run is `measured`. Slow samples remain valid on either revision. The runner checks sample counts and requires finite, nonnegative timings. Only paired changes determine speed regressions. Incorrect diagnostics, broken deterministic budgets and execution errors are `failed` and set a nonzero exit status. The report retains completed evidence and explains failures. Once both revisions have produced valid samples, the runner collects and checks their work independently. For example, if both exceed the resolution budget tracked in [#119](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/119), the `editor-typing` report identifies both failures. A failing check precludes a speed verdict. Deliberate omissions are `skipped`.
+A single successful run is `measured`. Correctness errors, invalid or missing observations and execution errors are `failed` and set a nonzero exit status. Check sample counts and require finite, nonnegative timings and integer counters. There are no per-revision performance limits. Deliberate omissions are `skipped`.
+
+Each comparison attempt keeps the raw observations and reports matching counters in `workDeltas` with base, head and signed change. Markdown and terminal tables omit unchanged rows by default. Use `--verbose` to see them. A missing side has no delta. One instrumented run per revision cannot establish a trend. Review changes in calls, transfers and reuse alongside paired timings and memory.
 
 The [comparison policy](../tests/performance/reporting/classification.ts) looks for a median change of at least 15% or a p95 change of at least 25%. To filter noise, the difference between revisions must also reach 5 ms for CLI and startup operations, 1 ms for other editor operations or 0.1 ms for other core operations. Directional median signals need at least 75% agreement. High MAD, opposite median and tail signals or fewer than four pairs limit the evidence.
 
@@ -96,7 +98,7 @@ Use `pnpm test:perf editor editor-catalog editor-typing editor-navigation editor
 
 The `providers` arrays in the observations contain the operation, request ID, provider kind, file name, document version, offset, outcome and both durations. Each verified command must match one successful `work.feature` event during the command. A missing, ambiguous, stale or cancelled request fails the workload. The controlled hold used by the functional race test stays outside these measurements.
 
-For `editor-typing`, inspect `observations.work.deletionKeys` and `bindingDeletionKeys` alongside the corresponding work counters. Each entry records elapsed time and cumulative snapshot requests after a keystroke. Both sequences schedule keystrokes every 25 ms from the start of the burst. The seven-key sequence should finish before the first maximum wait. The 33-key sequence should cross one maximum wait before the final completion request. Each must produce one local update.
+For `editor-typing`, inspect `observations.work.deletionKeys` and `bindingDeletionKeys` alongside the corresponding work counters. Each entry records elapsed time and cumulative snapshot requests after a keystroke. Both sequences schedule keystrokes every 25 ms from the start of the burst. The seven-key sequence should finish before the first maximum wait. The 33-key sequence should cross one maximum wait before the final completion request. Compare how many updates and scans each revision performs. An intermediate snapshot can finish before the next keystroke or be cancelled.
 
 ### Memory comparisons
 
@@ -108,17 +110,17 @@ The initial calibration policy requires a 15% change and at least 4 MiB of heap 
 
 ## Pull request measurements
 
-For [full PR checks](../tests/README.md#pull-request-checks), the [workflow](../.github/workflows/checks.yml) compares the pull request's base and head commits on up to four dedicated Ubuntu x64 runners. The [selection](../tests/ci/selection.ts) combines the shared affected preview with `cli-reference`, `cli-catalog`, `cli-batch`, `editor-catalog` and `editor-typing` in registry order. Documentation and OpenSpec alone skip measurements and receive no performance verdict. The historical suite stays manual.
+For [full PR checks](../tests/README.md#pull-request-checks), the [workflow](../.github/workflows/checks.yml) compares the pull request's base and head commits on up to six dedicated Ubuntu x64 runners. The [selection](../tests/ci/selection.ts) combines the shared affected preview with `cli-reference`, `cli-catalog`, `cli-batch`, `editor-catalog` and `editor-typing` in registry order. Documentation and OpenSpec alone skip measurements and receive no performance verdict. The historical suite stays manual.
 
-**Performance plan** chooses the group count from the relative cost of the selected scenarios. It distributes expensive scenarios first, with at least one mandatory scenario in each group. Each group runs its scenarios serially in registry order. Both revisions, every pair, work checks and a possible confirmation for a scenario stay on one machine. Different groups can run concurrently.
+**Performance plan** chooses the group count from the relative cost of the selected scenarios. It assigns the most expensive remaining scenario to the lightest group. Each group runs its scenarios serially in registry order. Both revisions, all six pairs and the work observations for a scenario stay on one machine. In reporting mode, PRs use `--single-series`. A directional signal remains `inconclusive` without confirmation. To check a signal, rerun the printed command without `--single-series`. Different groups can run concurrently.
 
 Open **Performance measurements (N)** for the group's reproduction command and live progress. The Actions log shows the scenario index within its group, attempt, revision and session, followed by the outcome and elapsed time. Progress goes to stderr so redirected stdout remains a single JSON document. Download the group's artifact for that run attempt to inspect `plan.json` (both SHAs, changed lockfiles and selection reasons), `report.json` (raw evidence) and `report.md` (rendered tables). Replay the JSON with `pnpm perf:report report.json --format markdown`. For new measurements, use the same head checkout, ensure both Git objects exist and run the printed comparison with the [desktop prerequisites](../packages/vscode-extension/README.md#native-preview-archive).
 
-**Performance assessment** checks out the base revision in a fresh job, reconstructs the expected groups, reads every group's evidence for the current attempt as data and replays the shared statistical policy and available work checks. A successful measurement process can still report a confirmed regression or an inconclusive comparison. Inspect the scenario table to distinguish them from execution failures. A missing base verifier, including on the PR introducing the verifier, cannot yield a verified pass. Rerun the whole workflow to obtain fresh evidence.
+**Performance assessment** checks out the base revision in a fresh job, reconstructs the expected groups, reads every group's evidence for the current attempt as data and replays the shared statistical policy and reported work deltas. A successful measurement process can still report a confirmed regression or an inconclusive comparison. Inspect the scenario table to distinguish them from execution failures. A missing base verifier, including on the PR introducing the verifier, cannot yield a verified pass. Rerun the whole workflow to obtain fresh evidence.
 
 When the base verifier is available, assessment starts once all groups succeed. On the first PR introducing the verifier, **Change scope** reports its absence. In reporting mode, inspect the group reports manually. Assessment is skipped and there is no verified verdict. Missing, stale or incompatible groups block the combined result. One comparison ID binds all group plans and reports.
 
-By default, maintainers interpret the reports. Regressions and inconclusive results are informational. Invalid measurements, incorrect results, broken work contracts and infrastructure errors still fail their jobs.
+By default, maintainers interpret the reports. Regressions and inconclusive results are informational. Invalid measurements, incorrect results and infrastructure errors still fail their jobs.
 
 With `PERFORMANCE_REVIEW=required`, the review preflight waits for all required jobs to pass. **Performance decision** evaluates the prerequisites, current PR endpoints and any [required review](../CONTRIBUTING.md#performance-review). A confirmed regression is eligible for a review only when the environment already has designated reviewers. Uncertainty always blocks a successful decision.
 
@@ -130,7 +132,7 @@ The [default branch workflow](../.github/workflows/performance.yml) checks at 03
 
 Use **Run workflow** on the default branch and select **full** to force the same suite. It includes the registry's fixed-size controls and both memory scenarios. When a distinct published revision is available, a separate paired comparison checks cumulative drift. A missing or incompatible release baseline gives no drift verdict.
 
-Select **calibration** to compare the event commit with itself. To reproduce it, replace both occurrences of `HEAD` with that SHA and run `pnpm perf:compare --base HEAD --head HEAD --all --format json` under the same desktop setup. Repeat on fresh runners. Look for false regressions, persistent uncertainty and changes in deterministic work. Inspect the paired medians, p95 and dispersion before enabling required checks. Calibration changes no thresholds and cannot authorize a pull request or satisfy the nightly check.
+Select **calibration** to compare the event commit with itself. To reproduce it, replace both occurrences of `HEAD` with that SHA and run `pnpm perf:compare --base HEAD --head HEAD --all --format json` under the same desktop setup. Repeat on fresh runners. Look for false regressions, persistent uncertainty and changes in work counts. Inspect the paired medians, p95 and dispersion before enabling required checks. Calibration changes no thresholds and cannot authorize a pull request or satisfy the nightly check.
 
 ## Previous measurements
 

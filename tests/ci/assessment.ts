@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {compareWork} from '../performance/reporting/work.js';
 import {registry} from '../performance/registry.js';
 import {
   assess,
@@ -43,7 +44,11 @@ function verifySeries(scenario: Scenario, series: Series) {
 }
 
 /** Replay data using the base revision's work contracts and timing policy. */
-export function verifyResult(scenario: Scenario, result: Result) {
+export function verifyResult(
+  scenario: Scenario,
+  result: Result,
+  singleSeries = false
+) {
   assert.notEqual(result.status, 'failed', 'Workload failed');
   assert.ok(
     result.attempts.length === 1 || result.attempts.length === 2,
@@ -52,11 +57,17 @@ export function verifyResult(scenario: Scenario, result: Result) {
   const rounds: Assessment[] = [];
   for (const [
     index,
-    {base, head, metrics, resources},
+    {base, head, metrics, resources, workDeltas},
   ] of result.attempts.entries()) {
     assert.ok(base, 'No baseline');
     verifySeries(scenario, base);
     verifySeries(scenario, head);
+    const work = compareWork(base.observations, head.observations);
+    assert.deepEqual(
+      workDeltas,
+      Object.keys(work).length ? work : undefined,
+      'Invalid work differences'
+    );
     const expected = scenario.resources
       ? assessResources(scenario, base, head, pairs)
       : undefined;
@@ -66,16 +77,12 @@ export function verifyResult(scenario: Scenario, result: Result) {
       : undefined;
     assert.deepEqual(metrics, assessment, 'Invalid metric classifications');
     if (index === 0) {
-      const growth = [base, head].some((side) =>
-        side.growth?.some((size) => size.investigate)
-      );
       const repeat =
-        growth ||
         needsRepeat(assessment ?? {}, pairs) ||
         needsRepeat(expected ?? {}, pairs);
       assert.equal(
         result.attempts.length,
-        repeat ? 2 : 1,
+        repeat && !singleSeries ? 2 : 1,
         'Unexpected confirmation count'
       );
     }
@@ -111,7 +118,8 @@ export function verifyReport(
   report: Report,
   selection: Selection[],
   base: string,
-  head: string
+  head: string,
+  singleSeries = false
 ) {
   assert.equal(report.schemaVersion, 2, 'Expected current benchmark evidence');
   assert.equal(report.error, undefined);
@@ -147,7 +155,7 @@ export function verifyReport(
     const scenario = registry.find((entry) => entry.name === item.name);
     assert.ok(scenario);
     try {
-      decisions.set(item.name, verifyResult(scenario, result));
+      decisions.set(item.name, verifyResult(scenario, result, singleSeries));
     } catch (error) {
       throw new Error('Invalid comparison for ' + item.name, {cause: error});
     }

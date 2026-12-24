@@ -127,7 +127,7 @@ For runtime changes, use `pnpm perf:compare --base main --affected --list` to ch
 
 ## Performance review
 
-The [PR workflow](.github/workflows/checks.yml) reports paired changes for human review by default. Inspect the [group reports](docs/performance.md#pull-request-measurements) and compare the base and head. Regression and uncertainty are informational. Invalid evidence and broken correctness or work checks still fail their jobs. If the base lacks a verifier, the summary flags the missing verification.
+The [PR workflow](.github/workflows/checks.yml) reports paired changes for human review by default. Inspect the [group reports](docs/performance.md#pull-request-measurements) and compare the base and head. Regression and uncertainty are informational. Invalid evidence and incorrect results still fail their jobs. If the base lacks a verifier, the summary flags the missing verification.
 
 The following rules apply only when the repository variable `PERFORMANCE_REVIEW` is set to `required`. This enables the protected review path and **Performance decision**.
 
@@ -136,7 +136,7 @@ The following rules apply only when the repository variable `PERFORMANCE_REVIEW`
 | [Documentation or OpenSpec alone](tests/README.md#pull-request-checks), Static passed and all expected jobs skipped | Pass without a performance verdict                |
 | All prerequisites passed, stable or improved comparison                                                             | Pass automatically with review skipped            |
 | Confirmed regression and no other problem                                                                           | Require a documented approval for this comparison |
-| Work or correctness failure, uncertain result, incomplete evidence or unavailable protection for a regression       | Fail. Resolve the cause and rerun all jobs        |
+| Incorrect result, uncertain result, incomplete evidence or unavailable protection for a regression                  | Fail. Resolve the cause and rerun all jobs        |
 
 Inspect the [comparison artifact](docs/performance.md#pull-request-measurements), both SHAs and each affected operation in both attempts. To accept a trade-off, open **Review deployments** for `performance-review`. Start the comment with the exact comparison ID from **Performance assessment**, a space and the reason. Optionally add a follow-up URL. For example, replace `<id>` in `<id> The additional checks prevent stale completions. https://example.org/issue/23`. Approve only that environment or reject the change. The decision job checks the [run review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run) and records the reviewer and comment. A missing or ambiguous record fails the decision.
 

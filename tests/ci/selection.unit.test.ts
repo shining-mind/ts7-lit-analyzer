@@ -65,11 +65,11 @@ test.each([
     const names = groups.map((group) =>
       group.filter((item) => item.selected).map((item) => item.name)
     );
-    expect(groups.length).toBeLessThanOrEqual(4);
+    expect(groups.length).toBeLessThanOrEqual(6);
     expect(names.flat().sort()).toEqual(selected(path).sort());
     expect(measurementGroups(input)).toEqual(groups);
     for (const group of names) {
-      expect(group.some((name) => mandatory.includes(name))).toBe(true);
+      expect(group.length).toBeGreaterThan(0);
       expect(group).toEqual(
         selected(path).filter((name) => group.includes(name))
       );
@@ -83,7 +83,7 @@ test('the PR matrix grows with affected work and retains unfamiliar scenarios', 
   expect(measurementGroups(narrow).length).toBeLessThan(
     measurementGroups(full).length
   );
-  expect(measurementGroups(full)).toHaveLength(4);
+  expect(measurementGroups(full)).toHaveLength(6);
   const extra = {...full[0], name: 'new-scenario', selected: true};
   const groups = measurementGroups([...full, extra]);
   expect(

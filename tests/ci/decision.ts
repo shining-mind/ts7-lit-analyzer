@@ -161,7 +161,7 @@ export function decide(
       input.attempt,
       'Run all jobs again for a new comparison'
     );
-    assert.match(input.groupCount, /^[1-4]$/, 'Missing verified group count');
+    assert.match(input.groupCount, /^[1-6]$/, 'Missing verified group count');
     assert.match(input.comparison, /^[a-f0-9]{64}$/);
   }
   const run = 'actions/runs/' + input.run;

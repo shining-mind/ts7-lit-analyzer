@@ -37,26 +37,29 @@ export function pullRequestSelection(changed: string[]) {
 
 // Relative costs per attempt from hosted PR runs, excluding confirmations.
 // They affect scheduling only. Every scenario runs at least once.
+export const maxGroups = 6;
 const weights = new Map<string, number>([
-  ['editor-consumers', 11],
-  ['editor-batch', 8],
-  ['editor-navigation', 8],
-  ['editor-catalog', 8],
-  ['editor-typing', 8],
-  ['editor', 7],
-  ['memory-sustained', 6],
-  ['editor-discovery', 5],
-  ['cli-batch', 5],
-  ['memory', 5],
-  ['cli-reference', 3],
-  ['metadata', 2],
-  ['cli-catalog', 2],
-  ['cli-scope', 2],
-  ['cli', 2],
-  ['large-edit', 2],
-  ['large-member', 2],
+  ['editor-navigation', 20],
+  ['editor-consumers', 19],
+  ['editor-typing', 16],
+  ['editor-batch', 13],
+  ['editor', 12],
+  ['editor-catalog', 12],
+  ['cli-batch', 11],
+  ['memory-sustained', 11],
+  ['memory', 8],
+  ['editor-discovery', 8],
+  ['cli-reference', 6],
+  ['metadata', 5],
+  ['cli-catalog', 4],
+  ['large-member', 3],
+  ['large-edit', 3],
+  ['cli-scope', 3],
+  ['cli', 3],
+  ['edit', 2],
+  ['large', 2],
 ]);
-const groupCapacity = 29;
+const groupCapacity = 28;
 
 /** Partition only the PR selection. Each scenario keeps its own serial trials. */
 export function measurementGroups(selection: Selection[]) {
@@ -67,18 +70,18 @@ export function measurementGroups(selection: Selection[]) {
     weight: weights.get(name) ?? 1,
   }));
   const total = work.reduce((sum, item) => sum + item.weight, 0);
-  const count = Math.min(4, Math.ceil(total / groupCapacity), selected.length);
+  const count = Math.min(
+    maxGroups,
+    Math.ceil(total / groupCapacity),
+    selected.length
+  );
   const groups = Array.from({length: count}, (_, index) => ({
     id: index + 1,
     cost: 0,
   }));
   const owners = new Map<string, number>();
   const largestFirst = work.toSorted((a, b) => b.weight - a.weight);
-  const seeds = largestFirst
-    .filter((item) => required.includes(item.name))
-    .slice(0, count);
-  for (const item of [...seeds, ...largestFirst]) {
-    if (owners.has(item.name)) continue;
+  for (const item of largestFirst) {
     const lightest = groups.reduce((a, b) => (a.cost <= b.cost ? a : b));
     lightest.cost += item.weight;
     owners.set(item.name, lightest.id);
