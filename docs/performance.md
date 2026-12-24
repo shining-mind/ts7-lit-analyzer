@@ -108,13 +108,13 @@ The initial calibration policy requires a 15% change and at least 4 MiB of heap 
 
 ## Pull request measurements
 
-The [checks workflow](../.github/workflows/checks.yml) compares the pull request's base and head commits on a dedicated Ubuntu x64 runner. The [selection](../tests/ci/selection.ts) combines the shared affected preview with `cli-reference`, `cli-catalog`, `cli-batch`, `editor-catalog` and `editor-typing` in registry order. A documentation change still exercises both products. The historical suite stays manual.
+For [full PR checks](../tests/README.md#pull-request-checks), the [workflow](../.github/workflows/checks.yml) compares the pull request's base and head commits on a dedicated Ubuntu x64 runner. The [selection](../tests/ci/selection.ts) combines the shared affected preview with `cli-reference`, `cli-catalog`, `cli-batch`, `editor-catalog` and `editor-typing` in registry order. Documentation and OpenSpec alone skip measurements and receive no performance verdict. The historical suite stays manual.
 
 Open **Performance measurements** to see the reproduction command. Download the artifact for that run attempt to inspect `plan.json` (both SHAs, changed lockfiles and selection reasons), `report.json` (raw evidence) and `report.md` (rendered tables). Replay the JSON with `pnpm perf:report report.json --format markdown`. For new measurements, use the same head checkout, ensure both Git objects exist and run the printed comparison with the [desktop prerequisites](../packages/vscode-extension/README.md#native-preview-archive).
 
 **Performance assessment** checks out the base revision in a fresh job, reads the current attempt's evidence as data and replays the shared statistical policy and available work checks. A successful measurement process can still report a confirmed regression or an inconclusive comparison. Inspect the scenario table to distinguish them from execution failures. A missing base verifier, including on the PR introducing the verifier, cannot yield a verified pass. Rerun the whole workflow to obtain fresh evidence.
 
-**Performance decision** evaluates the prerequisites, current PR endpoints and any [required review](../CONTRIBUTING.md#performance-review). A confirmed regression is eligible for a review only when the environment already has designated reviewers. Uncertainty always blocks a successful decision.
+**Performance assessment** starts when measurements succeed. The review preflight waits for all required jobs to pass. **Performance decision** evaluates the prerequisites, current PR endpoints and any [required review](../CONTRIBUTING.md#performance-review). A confirmed regression is eligible for a review only when the environment already has designated reviewers. Uncertainty always blocks a successful decision.
 
 This assessment remains advisory until hosted calibration and the protected approval path have been verified. The assessment does not establish that candidate code produced truthful samples. Protect the workflows, workloads and policy through maintainer review before relying on them for merges.
 

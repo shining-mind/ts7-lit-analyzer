@@ -28,8 +28,8 @@ export function pullRequestSelection(changed: string[]) {
       ...item,
       selected: true,
       reason: item.selected
-        ? 'Required on every PR and affected. ' + item.reason
-        : 'Required on every PR',
+        ? 'Required for full PR checks and affected. ' + item.reason
+        : 'Required for full PR checks',
     };
   });
 }

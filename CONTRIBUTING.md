@@ -129,14 +129,15 @@ For runtime changes, use `pnpm perf:compare --base main --affected --list` to ch
 
 The [PR workflow](.github/workflows/checks.yml) reports a **Performance decision**. Enforcement is pending hosted validation.
 
-| Evidence                                                                                                      | Decision                                          |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| All prerequisites passed, stable or improved comparison                                                       | Pass automatically with review skipped            |
-| Confirmed regression and no other problem                                                                     | Require a documented approval for this comparison |
-| Work or correctness failure, uncertain result, incomplete evidence or unavailable protection for a regression | Fail. Resolve the cause and rerun all jobs        |
+| Evidence                                                                                                            | Decision                                          |
+| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| [Documentation or OpenSpec alone](tests/README.md#pull-request-checks), Static passed and all expected jobs skipped | Pass without a performance verdict                |
+| All prerequisites passed, stable or improved comparison                                                             | Pass automatically with review skipped            |
+| Confirmed regression and no other problem                                                                           | Require a documented approval for this comparison |
+| Work or correctness failure, uncertain result, incomplete evidence or unavailable protection for a regression       | Fail. Resolve the cause and rerun all jobs        |
 
 Inspect the [comparison artifact](docs/performance.md#pull-request-measurements), both SHAs and each affected operation in both attempts. To accept a trade-off, open **Review deployments** for `performance-review`. Start the comment with the exact comparison ID from **Performance assessment**, a space and the reason. Optionally add a follow-up URL. For example, replace `<id>` in `<id> The additional checks prevent stale completions. https://example.org/issue/23`. Approve only that environment or reject the change. The decision job checks the [run review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run) and records the reviewer and comment. A missing or ambiguous record fails the decision.
 
-The ID covers the PR, base, head, run, attempt, plan and report. Use **Re-run all jobs** for new measurements. A partial rerun, previous approval or outdated PR cannot authorize a new comparison. Refresh the branch after a base change.
+The ID covers the PR, base, head, run, attempt, plan and report. Use **Re-run all jobs** for any rerun, including documentation changes. A partial rerun, previous approval or outdated PR cannot authorize a new comparison. Refresh the branch after a base change.
 
 Before rollout, configure a secret-free `performance-review` environment with individual maintainers as required reviewers and administrator bypass disabled. The verifier checks individual user IDs because it has no organization membership access. Verify bypass settings separately in repository settings. The review job [creates no deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments). Require maintainer review of workflows, CI scripts, benchmarks, fixtures and policy. Validate PR and fork behavior before requiring **Static**, **Workspace** and **Editor**. Require **Performance decision** with up-to-date branches only after [calibration](docs/performance.md#scheduled-runs-and-calibration), a clean real comparison and observed approval and rejection paths. If rollout fails, restore the previous required checks before removing jobs. Keep reports enabled while investigating.

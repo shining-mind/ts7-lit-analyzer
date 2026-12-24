@@ -33,11 +33,14 @@ type Inputs = {
   comparison: string;
   measuredAttempt: string;
   verdict: string;
+  scope: string;
+  mode: string;
   static: string;
   workspace: string;
   editor: string;
   performance: string;
   assessment: string;
+  preflight: string;
   review: string;
 };
 
@@ -119,26 +122,43 @@ export function decide(
     assert.match(value, /^[1-9]\d*$/);
   for (const sha of [input.base, input.head])
     assert.match(sha, /^[a-f0-9]{40}$/);
-  const prerequisites = {
+  const reduced = input.mode === 'docs' || input.mode === 'openspec';
+  assert.ok(reduced || input.mode === 'full', 'Missing or invalid check scope');
+  const required = {
+    'Change scope': input.scope,
     Static: input.static,
+  };
+  const workloads = {
     Workspace: input.workspace,
     Editor: input.editor,
     'Performance measurements': input.performance,
+    'Performance assessment': input.assessment,
   };
+  const prerequisites = reduced ? required : {...required, ...workloads};
   for (const [name, result] of Object.entries(prerequisites))
     assert.equal(result, 'success', name + ' did not pass');
-  if (phase === 'final')
+  if (reduced) {
+    assert.equal(phase, 'final');
+    for (const [name, result] of Object.entries({
+      ...workloads,
+      preflight: input.preflight,
+      review: input.review,
+    }))
+      assert.equal(result, 'skipped', name + ' should have been skipped');
+    for (const value of [
+      input.verdict,
+      input.comparison,
+      input.measuredAttempt,
+    ])
+      assert.equal(value, '', 'Unexpected performance evidence');
+  } else {
     assert.equal(
-      input.assessment,
-      'success',
-      'Required assessment did not pass'
+      input.measuredAttempt,
+      input.attempt,
+      'Run all jobs again for a new comparison'
     );
-  assert.equal(
-    input.measuredAttempt,
-    input.attempt,
-    'Run all jobs again for a new comparison'
-  );
-  assert.match(input.comparison, /^[a-f0-9]{64}$/);
+    assert.match(input.comparison, /^[a-f0-9]{64}$/);
+  }
   const run = 'actions/runs/' + input.run;
   if (input.attempt !== '1') {
     // A partial rerun can inherit successful needs from a different attempt.
@@ -158,7 +178,14 @@ export function decide(
   assert.equal(pr.head.sha, input.head, 'Pull request head changed');
   assert.equal(pr.base.sha, input.base, 'Pull request base changed');
   assert.equal(pr.base.ref, input.branch, 'Pull request target changed');
+  if (reduced)
+    return (
+      'Static checks passed for `' +
+      input.mode +
+      '`. Functional and performance checks were intentionally skipped.'
+    );
   if (input.verdict === 'passed') {
+    assert.equal(input.preflight, 'skipped', 'Unexpected review preflight');
     assert.equal(phase, 'final');
     assert.equal(
       input.review,
@@ -183,6 +210,7 @@ export function decide(
       '` followed by a rationale and optional follow-up URL.'
     );
   }
+  assert.equal(input.preflight, 'success', 'Review preflight did not pass');
   assert.equal(input.review, 'success', 'Review did not complete successfully');
   return approval(
     input.comparison,
@@ -207,11 +235,14 @@ if (import.meta.main) {
         comparison: env.COMPARISON!,
         measuredAttempt: env.MEASURED_ATTEMPT!,
         verdict: env.VERDICT!,
+        scope: env.SCOPE_RESULT!,
+        mode: env.SCOPE_MODE!,
         static: env.STATIC_RESULT!,
         workspace: env.WORKSPACE_RESULT!,
         editor: env.EDITOR_RESULT!,
         performance: env.PERFORMANCE!,
         assessment: env.ASSESSMENT!,
+        preflight: env.PREFLIGHT!,
         review: env.REVIEW!,
       },
       phase

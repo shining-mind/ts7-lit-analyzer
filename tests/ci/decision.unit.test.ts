@@ -11,14 +11,22 @@ const input = {
   base: 'b'.repeat(40),
   comparison: 'c'.repeat(64),
   verdict: 'regression',
+  scope: 'success',
+  mode: 'full',
   static: 'success',
   workspace: 'success',
   editor: 'success',
   assessment: 'success',
   performance: 'success',
+  preflight: 'success',
   review: 'success',
 };
-const clean = {...input, verdict: 'passed', review: 'skipped'};
+const clean = {
+  ...input,
+  verdict: 'passed',
+  preflight: 'skipped',
+  review: 'skipped',
+};
 const target = {id: 42, name: 'performance-review'};
 const record = {
   environments: [target],
@@ -31,9 +39,14 @@ const request = {
   head: {sha: input.head},
   base: {ref: input.branch, sha: input.base},
 };
-const jobs = ['Static', 'Workspace', 'Editor', 'Performance measurements'].map(
-  (name) => ({name, conclusion: 'success'})
-);
+const jobs = [
+  'Change scope',
+  'Static',
+  'Workspace',
+  'Editor',
+  'Performance measurements',
+  'Performance assessment',
+].map((name) => ({name, conclusion: 'success'}));
 function read(overrides: Record<string, unknown> = {}) {
   const sources: Record<string, unknown> = {
     'pulls/7': request,
@@ -55,6 +68,61 @@ function read(overrides: Record<string, unknown> = {}) {
     return sources[path];
   };
 }
+
+test.each(['docs', 'openspec'])(
+  'only authorized %s skips pass with a fresh static result',
+  (mode) => {
+    const reduced = {
+      ...clean,
+      mode,
+      verdict: '',
+      comparison: '',
+      measuredAttempt: '',
+      workspace: 'skipped',
+      editor: 'skipped',
+      performance: 'skipped',
+      assessment: 'skipped',
+    };
+    const onlyRequest = read({'environments/performance-review': null});
+    expect(decide(reduced, 'final', onlyRequest)).toContain(
+      'intentionally skipped'
+    );
+    expect(() => decide(reduced, 'preflight', onlyRequest)).toThrow();
+    for (const change of [
+      {mode: ''},
+      {mode: 'unknown'},
+      {mode: 'full'},
+      {scope: 'skipped'},
+      {static: 'failure'},
+      {workspace: 'cancelled'},
+      {editor: 'failure'},
+      {performance: 'success'},
+      {assessment: 'success'},
+      {preflight: 'success'},
+      {review: 'success'},
+      {verdict: 'passed'},
+      {comparison: input.comparison},
+      {measuredAttempt: '1'},
+      {head: input.base},
+      {base: input.head},
+    ]) {
+      expect(() =>
+        decide({...reduced, ...change}, 'final', onlyRequest)
+      ).toThrow();
+    }
+    const rerun = {...reduced, attempt: '2'};
+    const rerunJobs = (count: number) =>
+      read({
+        'actions/runs/30/attempts/2/jobs?per_page=100': {
+          jobs: jobs.slice(0, count),
+        },
+      });
+    expect(decide(rerun, 'final', rerunJobs(2))).toContain(
+      'intentionally skipped'
+    );
+    expect(() => decide(rerun, 'final', rerunJobs(1))).toThrow('Static');
+  }
+);
 
 test('clean evidence passes without environment access and only with a skipped review', () => {
   expect(
@@ -85,11 +153,13 @@ test('preflight requires protection before review and the final record carries t
 });
 test('a trade-off cannot waive failed prerequisites, uncertainty or stale evidence', () => {
   for (const field of [
+    'scope',
     'static',
     'workspace',
     'editor',
     'performance',
     'assessment',
+    'preflight',
     'review',
   ]) {
     for (const result of ['failure', 'cancelled', 'skipped', '']) {

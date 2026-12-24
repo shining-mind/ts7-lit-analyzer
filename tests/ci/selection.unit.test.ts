@@ -16,7 +16,7 @@ function selected(...paths: string[]) {
     .map((item) => item.name);
 }
 
-test('even a docs-only PR covers both products and the large CLI graph', () => {
+test('full PR checks cover both products and the large CLI graph even with no affected scenarios', () => {
   expect(selected()).toEqual(mandatory);
   expect(selected('README.md', 'tests/fixtures/legacy/index.ts')).toEqual(
     mandatory
