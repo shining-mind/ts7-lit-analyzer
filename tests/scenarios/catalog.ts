@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 
-const repository = resolve(import.meta.dirname, '../../..');
+const repository = resolve(import.meta.dirname, '../..');
 const cli = join(repository, 'packages/analyzer-cli/dist/bin.js');
 export const counterFile = 'apps/catalog/src/counter.ts';
 export const consumers = ['src/selection-preview.ts', 'src/selection-total.ts'];
@@ -18,7 +18,7 @@ export const expectedProblems = {
   ],
 };
 
-export {prepareEditorProject as prepareCatalog} from '../../helpers/editor-acceptance.js';
+export {prepareEditorProject as prepareCatalog} from '../helpers/editor-acceptance.js';
 
 export function counterReplacements(original: string) {
   assert.equal(original.split('count = 0;').length, 2);
@@ -59,4 +59,11 @@ export function checkCatalog(
   const lines = result.stdout.trimEnd().split(/\r?\n/);
   assert.deepEqual(lines, [...problems, '', `Checked 2 files. ${summary}.`]);
   return {elapsed, problems: lines.slice(0, -2)};
+}
+
+export function checkCatalogUpdate(workspace: string) {
+  const initial = checkCatalog(workspace, 'number');
+  replaceCounter(workspace);
+  const updated = checkCatalog(workspace, 'string');
+  return {initial: [initial.elapsed], updated: [updated.elapsed]};
 }

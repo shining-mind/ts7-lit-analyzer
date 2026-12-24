@@ -9,7 +9,7 @@ import {
   counterReplacements,
   expectedProblems,
   replaceCounter,
-} from '../performance/scenarios/catalog.js';
+} from '../scenarios/catalog.js';
 import {
   execute,
   type TestHost,

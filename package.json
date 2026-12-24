@@ -18,12 +18,12 @@
     "fixtures:legacy": "pnpm --dir tests/fixtures/legacy install --frozen-lockfile",
     "perf:setup": "pnpm run fixtures:setup",
     "perf:compare": "tsx tests/performance/compare.ts",
-    "perf": "pnpm build && tsx tests/performance/run.ts",
+    "perf": "tsx tests/performance/run.ts --build",
     "test": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test && vitest run --config tests/vitest.config.ts --project unit --project integration --project packaging && vitest run --config tests/vitest.config.ts --project consistency",
     "test:unit": "pnpm -r --workspace-concurrency=1 --if-present run test:unit && vitest run --config tests/vitest.config.ts --project unit",
     "test:integration": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test:integration && vitest run --config tests/vitest.config.ts --project integration",
     "test:e2e": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test:e2e && vitest run --config tests/vitest.config.ts --project packaging --project consistency --no-file-parallelism",
-    "test:perf": "pnpm run perf:setup && pnpm run perf"
+    "test:perf": "tsx tests/performance/run.ts --prepare"
   },
   "devDependencies": {
     "@fission-ai/openspec": "1.15.0",

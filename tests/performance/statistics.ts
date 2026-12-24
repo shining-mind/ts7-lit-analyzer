@@ -7,7 +7,7 @@ export type Summary = Record<
 >;
 export type Counters = Record<string, Record<string, number | null>>;
 
-function median(values: readonly number[]) {
+export function median(values: readonly number[]) {
   const sorted = values.toSorted((a, b) => a - b);
   const middle = Math.floor(values.length / 2);
   return values.length % 2
@@ -16,6 +16,10 @@ function median(values: readonly number[]) {
 }
 
 export function summarize(samples: readonly Sample[]): Summary {
+  assert.ok(
+    samples.length && Object.keys(samples[0]).length,
+    'Missing measurements'
+  );
   const summary: Summary = {};
   const operations = Object.keys(samples[0]);
   for (const sample of samples)
@@ -27,7 +31,9 @@ export function summarize(samples: readonly Sample[]): Summary {
     assert.ok(
       size > 0 &&
         groups.every(
-          (group) => group.length === size && group.every(Number.isFinite)
+          (group) =>
+            group.length === size &&
+            group.every((time) => Number.isFinite(time) && time >= 0)
         )
     );
     const centers = groups.map(median);

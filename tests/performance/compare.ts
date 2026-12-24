@@ -6,7 +6,9 @@ import {
   type Sample,
   type Counters,
 } from './statistics.js';
-import {environment, scenarios, trial} from './trials.js';
+import {environment, trial} from './trials.js';
+import {select} from './runner/selection.js';
+import {checkPairs, order as pairOrder} from './runner/schedule.js';
 
 type Side = 'base' | 'head';
 type Run = (side: Side, counters: boolean, index: number) => Sample | Counters;
@@ -14,17 +16,11 @@ function isSample(value: Sample | Counters): value is Sample {
   return Object.values(value).every(Array.isArray);
 }
 
-function checkPairs(pairs: number) {
-  if (!Number.isSafeInteger(pairs) || pairs < 2 || pairs % 2 !== 0) {
-    throw new Error('--pairs must be an even integer of at least 2');
-  }
-}
-
 export function compare(scenario: string, pairs: number, run: Run) {
   checkPairs(pairs);
   const samples: Record<Side, Sample[]> = {base: [], head: []};
   for (let index = 0; index < pairs; index++) {
-    const order: Side[] = index % 2 ? ['head', 'base'] : ['base', 'head'];
+    const order = pairOrder(index);
     for (const side of order) {
       const sample = run(side, false, index);
       if (!isSample(sample)) throw new Error('Expected trial samples');
@@ -105,6 +101,9 @@ function main() {
       help: {type: 'boolean'},
     },
   });
+  const scenarios = select({names: []})
+    .filter((item) => item.selected)
+    .map((item) => item.name);
   const selected = positionals.length ? [...new Set(positionals)] : scenarios;
   if (values.help) {
     console.log(

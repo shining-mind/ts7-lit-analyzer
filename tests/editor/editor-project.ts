@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {checkCatalog} from '../performance/scenarios/catalog.js';
+import {checkCatalog} from '../scenarios/catalog.js';
 import {prepareEditorProject} from '../helpers/editor-acceptance.js';
 import {
   configure,

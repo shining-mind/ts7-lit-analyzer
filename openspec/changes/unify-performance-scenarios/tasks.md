@@ -1,7 +1,7 @@
 ## 1. Workloads and reporting
 
-- [ ] 1.1 Inventory existing workloads and register current host and core trials, shared checks and separate observations. Preserve the focused default and explicit historical commands.
-- [ ] 1.2 Implement named, all and affected selections with explained omissions. Cover downstream changes, documentation, unknown paths and historical isolation.
+- [x] 1.1 Inventory existing workloads and register current host and core trials, shared checks and separate observations. Preserve the focused default and explicit historical commands.
+- [x] 1.2 Implement named, all and affected selections with explained omissions. Cover downstream changes, documentation, unknown paths and historical isolation.
 - [ ] 1.3 Implement shared single and paired execution, repeatable classification, terminal and JSON evidence. Test alternating order, tolerance, tails, retries, incomplete evidence, deterministic failures and cleanup.
 
 ## 2. Revision isolation

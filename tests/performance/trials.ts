@@ -3,18 +3,17 @@ import type {Sample, Counters} from './statistics.js';
 import {cpus} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import {
+  instrument,
+  isolated,
+  launch,
+  resources,
+  type MemoryReport,
+} from './hosts.js';
 
-export const scenarios = [
-  'template',
-  'edit',
-  'eager',
-  'checker',
-  'lazy',
-  'large',
-  'large-edit',
-  'large-member',
-  'parser',
-];
+const root = resolve(import.meta.dirname, '../..');
+const preload = new URL('./resources.ts', import.meta.url);
 const trialPath = fileURLToPath(new URL('./trial.ts', import.meta.url));
 const repeats = 20;
 const largeEditRepeats = 4;
@@ -57,7 +56,7 @@ export function trial(
         collectTiming ? 'counters' : String(count),
         String(index),
       ],
-      {encoding: 'utf8'}
+      {encoding: 'utf8', cwd: root}
     )
   );
 }
@@ -86,4 +85,28 @@ export function environment() {
     repeats,
     largeEditRepeats,
   };
+}
+
+export function coreMemory() {
+  const measurements: Record<string, MemoryReport> = {};
+  for (const scenario of ['template', 'edit', 'large', 'large-member']) {
+    measurements[scenario] = isolated((dir) => {
+      launch(
+        [
+          '--import',
+          preload.href,
+          '--import',
+          import.meta.resolve('tsx/esm'),
+          join(import.meta.dirname, 'trial.ts'),
+          scenario,
+          scenario === 'large-member' ? '4' : '20',
+          '0',
+        ],
+        root,
+        instrument(dir)
+      );
+      return resources(dir);
+    });
+  }
+  return measurements;
 }
