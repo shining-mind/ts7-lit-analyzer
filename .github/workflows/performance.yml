@@ -68,7 +68,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/prepare
         with:
@@ -93,7 +92,12 @@ jobs:
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          if ! base=$(git rev-parse --verify --end-of-options "refs/tags/$TAG^{commit}") || [[ "$base" == "$GITHUB_SHA" ]]; then
+          ref="refs/tags/$TAG"
+          if ! git check-ref-format "$ref" || ! git fetch --no-tags --no-recurse-submodules --depth=1 origin "$ref:$ref"; then
+            echo "Could not fetch the published release tag. No drift comparison." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! base=$(git rev-parse --verify --end-of-options "$ref^{commit}") || [[ "$base" == "$GITHUB_SHA" ]]; then
             echo "No distinct published revision is available for comparison." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
