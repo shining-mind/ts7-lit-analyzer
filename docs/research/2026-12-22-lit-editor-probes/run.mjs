@@ -18,7 +18,7 @@ import {
   nativePreview,
   repository,
   testHost,
-} from '../../../packages/vscode-extension/.test-dist/helpers/native-preview.js';
+} from '../../../packages/vscode-extension/test/helpers/native-preview.js';
 
 const {runTests} = createRequire(join(extensionRoot, 'package.json'))(
   '@vscode/test-electron'
@@ -36,7 +36,7 @@ assert.equal(manifest.publisher + '.' + manifest.name, 'runem.lit-plugin');
 const root = await mkdtemp(join(tmpdir(), 'lit-comparison-'));
 const workspace = join(root, 'project');
 const sdk = join(repository, 'node_modules/typescript');
-const fixture = join(repository, 'tests/fixtures/webcomponents/node_modules');
+const fixture = join(repository, 'tests/fixtures/reference/node_modules');
 const driver = join(root, 'driver');
 
 async function prepare() {

@@ -140,3 +140,9 @@ From the same historical checkout, run the [insertion check](https://github.com/
 ```sh
 LIT_TEST_SHOW_WINDOW=1 node packages/vscode-extension/fixtures/native-preview/run.mjs --markup
 ```
+
+### Running the probes after the fixture migration
+
+The [current probe](./2026-12-21-performance-probes/compare.mjs) uses the checked-in reference workspace. A short migration check used `--size 32 --pairs 1 --edits 6`, VS Code 1.140.0 and Native Preview 1.0.2. The typing comparison, import intervals, editor-only control and interval summary ran successfully.
+
+The original counter limits are specific to the study revision. The unchanged probes at [`28dedc6`](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/commit/28dedc6afb9ec99aab8378118e9e84b9dde51411) and the migrated probes both exceeded two limits on this small input. With `--trace`, the first event insertion recorded 32 artifact checks. With `--work`, an existing import visited 206 strategy files. Both limits were zero. Use the pinned revision above to reproduce the original study and the [current performance checks](../performance.md) for revision comparisons.

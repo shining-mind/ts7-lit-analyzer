@@ -13,12 +13,22 @@ import {tmpdir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {editCount, verifyTypingTrace} from './work.mjs';
-import {
-  extensionRoot,
-  testHost,
-} from '../../../packages/vscode-extension/.test-dist/helpers/native-preview.js';
-import {prepareEditorProject} from '../../../tests/fixtures/editor-acceptance.mjs';
-import {summarize} from '../../../tests/.test-dist/statistics.js';
+import {tsImport} from 'tsx/esm/api';
+
+// The published results use the pinned checkout in the report. A current
+// rerun uses the checked-in reference workspace and today's test drivers.
+const {extensionRoot, testHost} = await tsImport(
+  '../../../packages/vscode-extension/test/helpers/native-preview.js',
+  import.meta.url
+);
+const {prepareReferenceWorkspace} = await tsImport(
+  '../../../tests/helpers/editor-acceptance.js',
+  import.meta.url
+);
+const {summarize} = await tsImport(
+  '../../../tests/performance/statistics.js',
+  import.meta.url
+);
 
 const {runTests} = createRequire(join(extensionRoot, 'package.json'))(
   '@vscode/test-electron'
@@ -87,13 +97,14 @@ const data = {
   runs: [],
 };
 try {
-  const workspace = await prepareEditorProject(join(root, 'workspace'), size, {
+  const workspace = await prepareReferenceWorkspace(join(root, 'workspace'), {
+    size,
     material: true,
   });
   // Remove the manual test's debug and SDK overrides for both arms.
   await writeFile(join(workspace, '.vscode/settings.json'), '{}');
   if (intervals) {
-    const search = join(workspace, 'apps/search');
+    const search = join(workspace, 'apps/playground/search');
     const file = join(search, 'src/filters.ts');
     await writeFile(
       file,

@@ -60,7 +60,7 @@ export LIT_LEGACY_EXTENSION=/absolute/path/to/runem.lit-plugin-1.4.3
 pnpm install --frozen-lockfile
 pnpm perf:setup
 pnpm build
-node docs/research/2026-12-22-lit-editor-probes/run.mjs
+node --import tsx/esm docs/research/2026-12-22-lit-editor-probes/run.mjs
 ```
 
 Each profile prints its SDK and provider results as JSON using zero-based VS Code ranges. The driver waits for TS2322 and, in the two Lit profiles, the counter diagnostic. It repeats diagnostics, hover and definition for `.value` after 3.5 seconds. The results were unchanged. It samples completion 700 ms after shortening each name. An empty result records that request only. The probe measures neither typing latency nor popup rendering.

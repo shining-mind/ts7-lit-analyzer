@@ -91,7 +91,7 @@ Two editor behaviors made this distinction visible.
 ## Inherited attributes in compiled packages
 
 A property hover can succeed from a declaration even when every ordinary
-attribute is missing. In the [bundled fixture](../../tests/fixtures/bundled-mixin.mjs),
+attribute is missing. In the [bundled fixture](../../tests/helpers/bundled-mixin.ts),
 adding `_Base.version = 2` invalidated the entire class and hid both the
 component's own `width` and its inherited `appearance`.
 
@@ -102,7 +102,7 @@ that can change metadata. An inherited call needs a verified definition
 along the class chain. Dynamic writes and escaping prototypes remain unsafe.
 
 A local forwarding method masked a second failure across package boundaries.
-The [separate inheritance fixture](../../tests/fixtures/inherited-statics.mjs)
+The [separate inheritance fixture](../../tests/helpers/inherited-statics.ts)
 keeps the original inputs intact and exercises both direct and mixed
 inheritance without a manifest or source maps. Check the actual names,
 Boolean bindings and value choices alongside the property hover.

@@ -6,7 +6,15 @@ This document records a small, reproducible baseline for the host policies in [#
 
 ## Reproduce
 
-Run the archived probes from the repository root after installing workspace dependencies. Both commands adjust paths for the archived directory layout. The host probe uses `pgrep` to check process cleanup.
+Use the [pre-migration checkout](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/tree/28dedc6afb9ec99aab8378118e9e84b9dde51411) for both archived probes. This checkout retains the original projects and commands. The measured revisions are recorded separately below. For routine work use the [current performance checks](../performance.md).
+
+```sh
+git worktree add --detach .worktrees/registry-study 28dedc6afb9ec99aab8378118e9e84b9dde51411
+cd .worktrees/registry-study
+pnpm install --frozen-lockfile
+```
+
+Run the following commands in that checkout. Both commands adjust paths for the archived directory layout. The host probe uses `pgrep` to check process cleanup.
 
 ```sh
 pnpm --dir tests/fixtures/webcomponents install --frozen-lockfile

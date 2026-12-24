@@ -19,7 +19,7 @@ const fixtures = resolve('tests/fixtures');
 const ts = createRequire(import.meta.url)(
   join(fixtures, 'legacy/node_modules/typescript')
 );
-const material = join(fixtures, 'webcomponents/node_modules/@material/web');
+const material = join(fixtures, 'reference/node_modules/@material/web');
 
 const sample = `/** @fires {Event} saved */
 export class Sample extends HTMLElement {

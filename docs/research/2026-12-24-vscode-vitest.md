@@ -46,9 +46,13 @@ The [VS Code runner contract](https://code.visualstudio.com/api/working-with-ext
 - A separate checkout had the extension's `.test-dist` absent before and after each Vitest invocation. The product still used its built `dist/index.js`. The full suite, both subsets and the focused activation test passed. The deliberately failing invocation returned status 1 with the expected assertion. Plain Node failed to import `vscode` in all 13 files.
 - Three consecutive Mocha controls passed. Two exploratory Vitest invocations failed the [startup trace assertion](../../packages/vscode-extension/src/test/orchestration.test.ts#L301), once in the full run and once in the host subset. The reported hover run ID differed from the first logged analysis ID. The same file passed alone, both selections passed on repeat, and reverse path order passed in the final checkout. The cause remains open. Review the sequence of accepted and superseded attempts before changing either the assertion or the launcher. No retry or relaxed assertion is built into the probe.
 
-## Reproduction on the pre-migration tree
+## Verify the migrated suite
 
-The commands below depend on the original Mocha configuration and globals. The experimental adapters are historical evidence. Running them against migrated files would inject duplicate Vitest imports.
+Run `pnpm --filter ts7-lit-extension test:integration` with the [pinned Native Preview archive](../../packages/vscode-extension/README.md#native-preview-archive) after a frozen workspace install. The [current workflow](../../tests/README.md#real-vs-code-runs) exercises the real Extension Development Host.
+
+## Archived experimental procedure
+
+The experiment used a local intermediate state based on `a4fc8c6`. That commit predates the reference setup and the experimental adapters. The later commit `239858b` includes those files and has already removed Mocha. No committed checkout contains both configurations. The commands below document the original procedure. Running them against migrated files would inject duplicate Vitest imports.
 
 Tested on macOS arm64 with Node 26.12.1, pnpm 12.14.0, Vitest 5.1.2, Mocha 12.0.3, VS Code 1.140.0 (embedded Node 24.21.0) and Native Preview 1.0.2. Set [NATIVE_PREVIEW_VSIX](../../packages/vscode-extension/README.md#native-preview-archive) first. Use a fresh checkout for the no-test-build check. Run from the repository root with filesystem watching and desktop access.
 

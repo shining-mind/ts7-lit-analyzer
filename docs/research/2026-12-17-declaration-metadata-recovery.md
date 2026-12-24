@@ -38,7 +38,7 @@ The emitted map typed the alias as `string` and reflection as `boolean`. The obs
 
 ### Published package experiment
 
-The probe scans all 328 JS modules and 328 adjacent declarations, including labs, in the [locked fixture](../../tests/fixtures/webcomponents/package.json). It reads the CEM named by `package.json#customElements`. It counts calls in `__decorate` arrays whose local identifier matches a named import from `lit/decorators.js`, including aliases. A property site must target a prototype and have a literal member name. The counts describe syntactic candidates, before binding resolution, access checks or inheritance.
+The probe scans all 328 JS modules and 328 adjacent declarations, including labs, in the [locked fixture](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/28dedc6afb9ec99aab8378118e9e84b9dde51411/tests/fixtures/webcomponents/package.json). It reads the CEM named by `package.json#customElements`. It counts calls in `__decorate` arrays whose local identifier matches a named import from `lit/decorators.js`, including aliases. A property site must target a prototype and have a literal member name. The counts describe syntactic candidates, before binding resolution, access checks or inheritance.
 
 | Observed form                                                                                       |            Count |
 | --------------------------------------------------------------------------------------------------- | ---------------: |
@@ -135,7 +135,8 @@ The probe gave identical results with the core and discovery sources at [`31619f
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm perf:setup
+pnpm fixtures:reference
+pnpm fixtures:legacy
 pnpm --filter @ts7-lit-analyzer/analyzer-core... build
 node docs/research/2026-12-17-declaration-metadata-recovery-probes/run.mjs --gaps
 ```
@@ -146,7 +147,6 @@ For the consumer experiment, use macOS arm64 with the [pinned Native Preview arc
 
 ```sh
 pnpm build
-pnpm --filter ts7-lit-extension build:test
 # Declaration-only control
 node docs/research/2026-12-17-declaration-metadata-recovery-probes/host.mjs
 # Current implementation with the installed JS and a manifest

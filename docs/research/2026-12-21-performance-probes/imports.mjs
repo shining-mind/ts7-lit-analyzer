@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {readFile, writeFile} from 'node:fs/promises';
+import {readdir, readFile, writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import * as vscode from 'vscode';
 import {activeSDK} from './active-sdk.mjs';
@@ -9,9 +9,10 @@ import {acceptedEdits, editCount} from './work.mjs';
 const mode = process.env.PERF_MODE;
 const now = () => performance.now();
 const total = editCount(process.env.PERF_EDITS, true);
+const optional = [];
 const series = {
   existing: (i) => './catalog/item-' + (5 * i + 5) + '.js',
-  added: (i) => '../optional/' + i + '.js',
+  added: (i) => '../optional/' + optional[i],
   missing: (i) => './not-present-' + i + '.js',
 };
 
@@ -220,7 +221,11 @@ function checkWork(trial) {
     assert.equal(counts.metadataChecks, added ? 3 : 2, message);
     assert.equal(counts.strategyFiles, Number(added), message);
     assert.equal(counts.checkedFiles, 1, message);
-    assert.deepEqual(entry.checked, ['apps/search/src/filters.ts'], message);
+    assert.deepEqual(
+      entry.checked,
+      ['apps/playground/search/src/filters.ts'],
+      message
+    );
     for (const key of [
       'classCollections',
       'dependencyParses',
@@ -234,9 +239,20 @@ function checkWork(trial) {
 }
 
 export async function run() {
+  const folder = vscode.Uri.joinPath(
+    vscode.workspace.workspaceFolders[0].uri,
+    'apps/playground/search/optional'
+  );
+  optional.push(
+    ...(await readdir(folder.fsPath))
+      .filter((name) => name.endsWith('.ts'))
+      .sort()
+      .map((name) => name.slice(0, -3) + '.js')
+  );
+  assert.equal(optional.length, total);
   const uri = vscode.Uri.joinPath(
     vscode.workspace.workspaceFolders[0].uri,
-    'apps/search/src/filters.ts'
+    'apps/playground/search/src/filters.ts'
   );
   const source = await readFile(uri.fsPath, 'utf8');
   const doc = await vscode.workspace.openTextDocument(uri);

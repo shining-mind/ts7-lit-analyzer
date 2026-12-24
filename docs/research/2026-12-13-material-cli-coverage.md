@@ -45,7 +45,7 @@ The rerun used identical consumer cases and valid and invalid fixture files. Lib
 
 ## Probe environment and method
 
-The [web components fixture](../../tests/fixtures/webcomponents/package.json) used Material Web 2.5.0 and Lit 3.3.2. The CLI under test used TypeScript 7.1.0-beta. The [legacy fixture](../../tests/fixtures/legacy/package.json) used lit-analyzer 2.0.3 with TypeScript 5.2.2.
+The [web components fixture](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/28dedc6afb9ec99aab8378118e9e84b9dde51411/tests/fixtures/webcomponents/package.json) used Material Web 2.5.0 and Lit 3.3.2. The CLI under test used TypeScript 7.1.0-beta. The [legacy fixture](../../tests/fixtures/legacy/package.json) used lit-analyzer 2.0.3 with TypeScript 5.2.2.
 
 [run.mjs](./2026-12-13-material-cli-coverage-probes/run.mjs) runs the full comparison in five steps.
 
@@ -108,11 +108,12 @@ The wider 328-file set includes extra modules and test infrastructure with missi
 
 ## Reproduce
 
-Run from the repository root with Node 26 (tested on 26.12.1), pnpm 12.14.0 and Git. Both fixture installations use the repository lockfiles. To reproduce the historical run, use the measured revision with the [probe directory](./2026-12-13-material-cli-coverage-probes/) copied to the same relative path. Running the probes on another revision measures that checkout and replaces the local output.
+Run from the repository root with Node 26 (tested on 26.12.1), pnpm 12.14.0 and Git. The [current probe](./2026-12-13-material-cli-coverage-probes/) uses Material Web from the reference project and TypeScript 5 from the optional historical project. Both installations use pinned lockfiles. To reproduce the historical run, use the measured revision with the [original probe directory](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/tree/28dedc6afb9ec99aab8378118e9e84b9dde51411/docs/research/2026-12-13-material-cli-coverage-probes) copied to the same relative path. In that checkout use `pnpm perf:setup` for the original fixtures. Running the probes on another revision measures that checkout and replaces the local output.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm perf:setup
+pnpm fixtures:reference
+pnpm fixtures:legacy
 pnpm --filter @ts7-lit-analyzer/analyzer-cli... build
 node docs/research/2026-12-13-material-cli-coverage-probes/run.mjs
 ```

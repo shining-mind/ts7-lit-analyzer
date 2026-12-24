@@ -6,11 +6,14 @@ import {
   copyFileSync,
   existsSync,
   globSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {createRequire} from 'node:module';
@@ -23,7 +26,7 @@ import {compare} from './compare.mjs';
 
 const repo = resolve(import.meta.dirname, '../../..');
 const workspace = join(import.meta.dirname, '.test-projects');
-const modules = join(repo, 'tests/fixtures/webcomponents/node_modules');
+const modules = join(repo, 'tests/fixtures/reference/node_modules');
 const material = join(modules, '@material/web');
 const legacy = join(repo, 'tests/fixtures/legacy/node_modules');
 const ts = createRequire(import.meta.url)(join(legacy, 'typescript'));
@@ -121,8 +124,22 @@ function restoreLibrary() {
     const source = existsSync(direct)
       ? direct
       : join(modules, '.pnpm/node_modules', name);
-    if (!existsSync(target))
-      symlinkSync(relative(dirname(target), source), target, 'dir');
+    assert.ok(existsSync(source), 'Missing fixture dependency ' + name);
+    const link = relative(dirname(target), source);
+    const previous = lstatSync(target, {throwIfNoEntry: false});
+    if (previous) {
+      assert.ok(
+        previous.isSymbolicLink(),
+        'Expected a fixture link at ' + target
+      );
+      if (readlinkSync(target) === link) {
+        continue;
+      }
+
+      unlinkSync(target);
+    }
+
+    symlinkSync(link, target, 'dir');
   }
 
   copyFileSync(join(material, 'LICENSE'), 'LICENSE-material-web');

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
-import {summarizeImports} from '../../../tests/.test-dist/summarize-imports.js';
-export {summarizeImports};
+import {tsImport} from 'tsx/esm/api';
+
+export const {summarizeImports} = await tsImport(
+  '../../../tests/performance/summarize-imports.js',
+  import.meta.url
+);
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
