@@ -67,7 +67,21 @@ test('each pair alternates with the same index and separate instrumentation', as
         },
       }
     );
-  const result = await execute(driver('H'), driver('B'), 4);
+  const progress: string[] = [];
+  const result = await execute(driver('H'), driver('B'), 4, (round, phase) => {
+    progress.push(round + ' ' + phase);
+  });
+  expect(progress).toHaveLength(10);
+  expect(progress.slice(0, 4)).toEqual([
+    '1 base session 1/4',
+    '1 head session 1/4',
+    '1 head session 2/4',
+    '1 base session 2/4',
+  ]);
+  expect(progress.slice(-2)).toEqual([
+    '1 base observations',
+    '1 head observations',
+  ]);
   expect(log).toEqual([
     'B0',
     'H0',

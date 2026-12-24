@@ -76,7 +76,8 @@ export function verdict(attempts: Attempt[]): Decision {
 export async function execute(
   head: Scenario,
   base?: Scenario,
-  pairs = 6
+  pairs = 6,
+  progress?: (round: number, phase: string) => void
 ): Promise<Result> {
   const attempts: Attempt[] = [];
   let phase = 'preparation';
@@ -112,6 +113,7 @@ export async function execute(
         for (let index = 0; index < runs; index++) {
           for (const side of base ? order(index) : sides) {
             phase = side + ' session ' + (index + 1);
+            progress?.(round + 1, phase + '/' + runs);
             const sample = await drivers[side]!.sample!(index);
             current[side]!.samples.push(sample);
           }
@@ -136,6 +138,7 @@ export async function execute(
         try {
           phase = side + ' observations';
           if (driver.observe) {
+            progress?.(round + 1, phase);
             series.observations = await driver.observe();
             assert.ok(
               Object.keys(series.observations).length,
@@ -160,6 +163,7 @@ export async function execute(
         for (let index = 0; index < count; index++) {
           for (const side of base ? order(index) : sides) {
             phase = side + ' resource trial ' + (index + 1);
+            progress?.(round + 1, phase + '/' + count);
             const observations = await drivers[side]!.resources!.collect();
             (current[side]!.resources ??= []).push(observations);
           }

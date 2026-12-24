@@ -110,13 +110,27 @@ async function measure(
     candidate: readonly Scenario[],
     baseline?: readonly Scenario[]
   ) {
-    for (const {name} of selected) {
+    for (const [index, {name}] of selected.entries()) {
+      const label = `[${index + 1}/${selected.length}] ${name}`;
+      const progress =
+        process.env.GITHUB_ACTIONS === 'true'
+          ? (round: number, phase: string) =>
+              console.error(`${label} attempt ${round} — ${phase}`)
+          : undefined;
       console.error('Measuring', name);
+      const start = performance.now();
       report.results[name] = await execute(
         find(candidate, name),
         baseline && find(baseline, name),
-        pairs
+        pairs,
+        progress
       );
+      if (progress) {
+        const elapsed = ((performance.now() - start) / 1000).toFixed(1);
+        console.error(
+          `${label} — ${report.results[name].status} (${elapsed}s)`
+        );
+      }
     }
   }
 
