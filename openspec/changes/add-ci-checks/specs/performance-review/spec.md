@@ -20,7 +20,7 @@ Each pull request selected for full checks SHALL check deterministic work contra
 #### Scenario: Account for deliberate omissions
 
 - **WHEN** the current base policy selects documentation or OpenSpec checks alone
-- **THEN** the final decision requires successful scope and Static checks for the current revision and attempt
+- **THEN** scope and Static must succeed and the enforced final decision checks their results for the current revision and attempt
 - **AND** both functional queues, measurements, assessment, preflight and review must be skipped without a performance verdict or approval
 
 #### Scenario: Avoid repeating a successful full run
@@ -83,6 +83,15 @@ Each required scenario comparison SHALL use the exact event base and head commit
 
 The final performance check SHALL become required for merge after repeated same-revision calibration and validation of the reporting and approval paths. It MUST evaluate every prerequisite and permit exceptions only for confirmed timing or resource regressions.
 
+#### Scenario: Report comparisons before enforcement
+
+- **WHEN** CI runs in the default reporting mode
+- **THEN** a human evaluates paired median and p95 changes between the PR base and head along with resource changes
+- **AND** timing and memory classifications including unresolved noise are informational and cannot require approval or trigger a merge decision
+- **AND** the minimum absolute and percentage changes filter noise in deltas only, with no fixed latency limits for individual revisions
+- **AND** incorrect results, invalid samples, failed work contracts and infrastructure failures still fail their jobs
+- **AND** an unavailable base verifier is reported explicitly without a verified verdict
+
 #### Scenario: Establish the decision policy
 
 - **WHEN** a new runner class or comparison policy is introduced
@@ -92,7 +101,7 @@ The final performance check SHALL become required for merge after repeated same-
 
 #### Scenario: Resolve stable and noisy measurements
 
-- **WHEN** required checks complete with valid evidence
+- **WHEN** enforcement is enabled and required checks complete with valid evidence
 - **THEN** stable or improved results pass automatically
 - **AND** noisy evidence receives at most one independent confirmation from the shared runner
 - **AND** persistent uncertainty blocks success with a reason for investigation
@@ -105,7 +114,7 @@ The final performance check SHALL become required for merge after repeated same-
 
 #### Scenario: Review a measured trade-off
 
-- **WHEN** a confirmed regression is the only remaining obstacle
+- **WHEN** enforcement is enabled and a confirmed regression is the only remaining obstacle
 - **THEN** a designated maintainer can inspect the changed metrics and approve or reject that exact comparison
 - **AND** success requires recorded approval, reviewer identity, a rationale and any supplied follow-up link bound to the pull request, both revisions and the measured run
 - **AND** missing, rejected, expired or superseded decisions cannot pass

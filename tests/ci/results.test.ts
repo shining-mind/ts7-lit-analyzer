@@ -35,6 +35,27 @@ test('both Vitest launchers keep annotations and separate JUnit files with one q
   }
 });
 
+test('performance steps redirect only the benchmark stdout inside Xvfb', () => {
+  for (const [file, count] of [
+    ['checks', 1],
+    ['performance', 3],
+  ] as const) {
+    const {jobs} = parse(
+      readFileSync('.github/workflows/' + file + '.yml', 'utf8')
+    );
+    const steps = Object.values<{steps: {shell?: string; run?: string}[]}>(jobs)
+      .flatMap((job) => job.steps)
+      .filter((step) => step.run?.includes('--prepare'));
+    expect(steps).toHaveLength(count);
+    for (const {shell, run} of steps) {
+      // xvfb-run can merge the streams before an outer redirect sees them.
+      expect(shell).toMatch(/^xvfb-run -a bash .*\{0\}$/);
+      expect(run).not.toContain('xvfb-run');
+      expect(run).toMatch(/> "[^"]+\.json"/);
+    }
+  }
+});
+
 function report(...projects: string[]) {
   const suites = projects.map(
     (name) =>

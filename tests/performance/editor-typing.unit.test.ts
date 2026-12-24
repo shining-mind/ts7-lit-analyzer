@@ -117,42 +117,32 @@ function control() {
   return {sample, work, run: () => checkTyping([sample], work, repeats)};
 }
 
-test('typing budgets separate first use, updates, unmodified requests and deletion', () => {
-  const {run} = control();
-  assert.equal(run().firstCompletion.p95Ms, 1);
-  for (const [key, metric] of [
-    ['cold', 'median'],
-    ['firstCompletion', 'median'],
-    ['event', 'p95'],
-    ['tag', 'median'],
-    ['property', 'p95'],
-    ['attribute', 'median'],
-    ['toggle', 'p95'],
-    ['rapid', 'p95'],
-    ['method', 'p95'],
-    ['inferred', 'median'],
-    ['api', 'p95'],
-    ['incomplete', 'median'],
-    ['unchanged', 'median'],
-    ['newReceiver', 'median'],
-    ['automatic', 'p95'],
-    ['bindingKey', 'p95'],
-    ['bindingDeletion', 'median'],
-    ['deletion', 'p95'],
-    ['keypress', 'p95'],
-  ]) {
-    const {sample, run} = control();
-    if (metric === 'p95' && sample[key].length > 1)
-      sample[key].fill(5000, 0, Math.floor(sample[key].length * 0.05) + 1);
-    else sample[key].fill(5000);
-    assert.throws(
-      run,
-      new RegExp(key + ' ' + (sample[key].length === 1 ? 'median' : metric))
-    );
+test('slow valid typing measurements retain their medians and tails', () => {
+  const {sample, run} = control();
+  for (const timings of Object.values(sample)) {
+    timings.fill(5000);
   }
-  const {sample, run: incomplete} = control();
-  sample.property.pop();
-  assert.throws(incomplete, /property sample count/);
+  sample.unchanged.fill(8000, 0, 5);
+  const summary = run();
+  assert.equal(summary.firstCompletion.p95Ms, 5000);
+  assert.equal(summary.tag.medianMs, 5000);
+  assert.equal(summary.unchanged.medianMs, 5000);
+  assert.equal(summary.unchanged.p95Ms, 8000);
+});
+
+test('missing or invalid samples still fail for every typing operation', () => {
+  for (const key of Object.keys(control().sample)) {
+    const {sample, run} = control();
+    sample[key].push(1);
+    assert.throws(run, new RegExp(key + ' sample count'));
+    delete sample[key];
+    assert.throws(run, new RegExp(key + ' missing or invalid times'));
+  }
+  for (const time of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const {sample, run} = control();
+    sample.unchanged[0] = time;
+    assert.throws(run, assert.AssertionError);
+  }
 });
 
 test('record identity alone cannot hide extra discovery or missing instrumentation', () => {

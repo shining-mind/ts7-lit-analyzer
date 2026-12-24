@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.scope.outputs.mode }}
+      verifier: ${{ steps.scope.outputs.verifier }}
     steps:
       - &checkout-base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,6 +49,12 @@ jobs:
       - name: Choose checks using the base policy
         id: scope
         run: |
+          if test -f tests/ci/performance.ts; then
+            echo 'verifier=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'verifier=false' >> "$GITHUB_OUTPUT"
+            echo 'The base lacks a performance verifier. Inspect the group reports manually. No verified verdict is available.' >> "$GITHUB_STEP_SUMMARY"
+          fi
           if test -f tests/ci/scope.ts; then
             node tests/ci/scope.ts
           else
@@ -172,10 +179,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/performance"
           pnpm exec tsx tests/ci/performance.ts plan "$RUNNER_TEMP/performance"
       - name: Compare both revisions on this runner
+        # Redirect only Node stdout inside Xvfb. Keep setup and progress in the job log.
+        shell: xvfb-run -a bash --noprofile --norc -eo pipefail {0}
         run: |
           reports="$RUNNER_TEMP/performance"
           mapfile -t args < "$reports/arguments"
-          xvfb-run -a node --import tsx/esm tests/performance/compare.ts --prepare "${args[@]}" > "$reports/report.json"
+          node --import tsx/esm tests/performance/compare.ts --prepare "${args[@]}" > "$reports/report.json"
       - name: Render available measurements
         if: always()
         run: |
@@ -196,7 +205,8 @@ jobs:
 
   assessment:
     name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Performance assessment
-    needs: performance
+    needs: [scope, performance]
+    if: needs.scope.outputs.verifier == 'true' || vars.PERFORMANCE_REVIEW == 'required'
     outputs:
       verdict: ${{ steps.assess.outputs.verdict }}
       comparison: ${{ steps.assess.outputs.comparison }}
@@ -229,7 +239,7 @@ jobs:
   preflight:
     name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Metadata · ' || '' }}Review prerequisites
     needs: [scope, static, workspace, editor, plan, performance, assessment]
-    if: needs.assessment.outputs.verdict == 'regression'
+    if: vars.PERFORMANCE_REVIEW == 'required' && needs.assessment.outputs.verdict == 'regression'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: &decision-permissions
@@ -283,7 +293,7 @@ jobs:
       - preflight
       - review
     env: *decision-inputs
-    if: always() && (github.event.action != 'edited' || github.event.changes.base)
+    if: always() && vars.PERFORMANCE_REVIEW == 'required' && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: *decision-permissions

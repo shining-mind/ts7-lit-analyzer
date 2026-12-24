@@ -74,12 +74,14 @@ jobs:
           head: ${{ github.sha }}
           desktop: 'true'
       - name: Measure every current scenario
+        shell: xvfb-run -a bash --noprofile --norc -eo pipefail {0}
         if: inputs.mode != 'calibration'
-        run: xvfb-run -a node --import tsx/esm tests/performance/run.ts --prepare --all --format json > "$RUNNER_TEMP/report.json"
+        run: node --import tsx/esm tests/performance/run.ts --prepare --all --format json > "$RUNNER_TEMP/report.json"
       - name: Measure paired noise on identical revisions
+        shell: xvfb-run -a bash --noprofile --norc -eo pipefail {0}
         if: inputs.mode == 'calibration'
         run: |
-          xvfb-run -a node --import tsx/esm tests/performance/compare.ts --prepare --base "$GITHUB_SHA" --head "$GITHUB_SHA" \
+          node --import tsx/esm tests/performance/compare.ts --prepare --base "$GITHUB_SHA" --head "$GITHUB_SHA" \
             --all --format json > "$RUNNER_TEMP/report.json"
       - name: Render results
         if: always()
@@ -88,6 +90,7 @@ jobs:
           node --import tsx/esm tests/performance/reporting/replay.ts "$RUNNER_TEMP/report.json" --format markdown > "$RUNNER_TEMP/report.md"
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Compare with the last published revision when available
+        shell: xvfb-run -a bash --noprofile --norc -eo pipefail {0}
         if: needs.plan.outputs.tag != ''
         env:
           TAG: ${{ needs.plan.outputs.tag }}
@@ -102,7 +105,7 @@ jobs:
             exit 0
           fi
           echo "Published baseline $base" >> "$GITHUB_STEP_SUMMARY"
-          if xvfb-run -a node --import tsx/esm tests/performance/compare.ts --prepare --base "$base" --head "$GITHUB_SHA" \
+          if node --import tsx/esm tests/performance/compare.ts --prepare --base "$base" --head "$GITHUB_SHA" \
             --all --format json > "$RUNNER_TEMP/drift.json"; then
             node --import tsx/esm tests/performance/reporting/replay.ts "$RUNNER_TEMP/drift.json" --format markdown >> "$GITHUB_STEP_SUMMARY"
           else

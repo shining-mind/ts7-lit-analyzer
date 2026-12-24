@@ -31,7 +31,7 @@ Run the base revision's classifier in isolation. Compare the complete trees of t
 | OpenSpec Markdown or change metadata (`.openspec.yaml`), optionally with documentation     | Formatting and strict OpenSpec validation | Skip                               |
 | Anything else, including fixtures, tools, CI, executable files, symlinks and unknown paths | All static checks                         | Run                                |
 
-Allow only regular, non-executable files. Recognize project guides at the root, package guides, `tests/README.md`, `docs/` and `.agents/docs/`. Treat OpenSpec configuration and executable research files as full changes. Publish the chosen scope and reason. Keep the final decision for every checked revision.
+Allow only regular, non-executable files. Recognize project guides at the root, package guides, `tests/README.md`, `docs/` and `.agents/docs/`. Treat OpenSpec configuration and executable research files as full changes. Publish the chosen scope and reason. During enforcement, keep the final decision for every checked revision.
 
 ### Keep failures independent
 
@@ -81,9 +81,17 @@ The [runner](../../../tests/performance/runner/execute.ts) currently returns an 
 
 Version the report extension and preserve replay of existing JSON. Keep raw samples in Actions artifacts. Render the job summary from the same data with `pnpm perf:report <file> --format markdown`. Attach selection, environment, attempt identity and exact local commands. Retain partial evidence on failure. The [exit status](../../../tests/performance/reporting/report.ts) alone cannot distinguish regressions from stable measurements.
 
+### Report changes before enforcement
+
+Run the shared local and hosted typing checks without machine-specific latency limits. Preserve sample counts, correctness, provider verification and deterministic work contracts. Single runs report observations. Compare paired changes in milliseconds and percent, using the existing delta floors and confirmation rules to filter noise. A high baseline alone cannot fail a comparison.
+
+By default, maintainers interpret the reports. Do not request protected approval or issue an automated merge decision. When the base lacks a verifier, identify the unverified comparison and retain measurements for human inspection. Otherwise verify evidence even in reporting mode. Invalid evidence fails verification. Inconclusive valid evidence remains visible without failing the reporting job. Set the repository variable `PERFORMANCE_REVIEW` to `required` to enable enforcement only after calibration and approval of the repository settings.
+
 ### Bind decisions to the evidence
 
-Start isolated assessment as soon as all measurement groups succeed, independently of Static, Workspace and Editor. Use a verifier from the trusted base revision. Only a confirmed regression with successful scope, static, functional, measurement and assessment jobs can reach the protection preflight and then the review environment. It reads bounded, schema-checked data from this run only. It never imports candidate code or executes artifacts. Verify expected coverage, both SHAs, attempt and artifact identity before requesting review. A new report format must have a compatible reader on the base branch before a candidate can rely on it.
+When the verifier is available or enforcement is enabled, start isolated assessment as soon as all measurement groups succeed, independently of Static, Workspace and Editor. Use a verifier from the trusted base revision. Only a confirmed regression with successful scope, static, functional, measurement and assessment jobs can reach the protection preflight and then the review environment. It reads bounded, schema-checked data from this run only. It never imports candidate code or executes artifacts. Verify expected coverage, both SHAs, attempt and artifact identity before requesting review. A new report format must have a compatible reader on the base branch before a candidate can rely on it.
+
+The following outcomes apply after enforcement is enabled.
 
 | Evidence                                                                                                                      | Outcome                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |

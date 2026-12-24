@@ -212,13 +212,6 @@ function main() {
       '',
     ].join('\n')
   );
-  if (verdict === 'inconclusive') {
-    process.exitCode = 1;
-    console.error(
-      'Incomplete or uncertain evidence. Inspect the report before rerunning.'
-    );
-    return;
-  }
   appendFileSync(
     required('GITHUB_OUTPUT', /.+/),
     [

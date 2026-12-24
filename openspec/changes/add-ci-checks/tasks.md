@@ -34,6 +34,8 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [x] 2.4 Add repeated paired resource observations and [resource classification](../../../tests/performance/reporting/resources.ts) independent of latency. Add fixtures for noise, incompatible samples, memory-only comparisons and regressions with faster timings.
 - [x] 2.5 Write schema 2 reports, retain schema 1 replay and render the evidence in Markdown and terminal output. Update the [performance guide](../../../docs/performance.md) and report fixtures.
 
+- [x] 2.12 Remove fixed per-revision typing latency limits from all runs. Cover slow valid samples, invalid or missing timings and unchanged work checks. Keep delta noise filters and document the distinction.
+
 ### Investigation and verification
 
 - [ ] 2.6 Capture the workload inventory and baseline reports outside version control. Verify default and affected selections, the original observation-only memory result and the zero-resolution contract restored in [#121](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/121).
@@ -74,9 +76,11 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [x] 4.4 Document the decision table, reviewer procedure, required checks, workflow protection, reruns and rollback in [contributor guidance](../../../CONTRIBUTING.md#performance-review).
 - [x] 4.9 Verify all group plans and reports together with the trusted base policy. Bind one decision to the complete set and add fixtures for missing, repeated, stale and incompatible groups.
 
+- [x] 4.11 Default to human interpretation of reported changes. Keep protected review and the final decision disabled before enforcement. Document the activation condition and verify the workflow graph.
+
 ### Verification
 
-- [ ] 4.5 Verify that a missing base verifier blocks assessment and the final decision on the first PR. With the verifier available, check early assessment and rejection of unsupported, malformed, incomplete, duplicate, stale and mismatched evidence, including zero exit status with a regression or uncertainty. Confirm candidate code and executable artifacts never run in assessment.
+- [ ] 4.5 Verify that a missing base verifier is visible without a verified verdict on the first PR and blocks a required decision under enforcement. With the verifier available, check early assessment and rejection of unsupported, malformed, incomplete, duplicate, stale and mismatched evidence, including zero exit status with a regression or uncertainty. Confirm candidate code and executable artifacts never run in assessment.
 - [ ] 4.6 Verify no preflight or approval request while a prerequisite is pending or failed. Test approval with rationale and optional link, rejection, empty rationale, missing protection, wrong environment, inaccessible history and stale comparison IDs.
 - [ ] 4.7 Test clean and improved results, both reduced scopes, missing scope, unexpected evidence, invalid skips, failed or cancelled jobs, uncertainty, expired approval, changed endpoints and full or partial reruns. Verify a work violation on either side cannot be approved.
 - [ ] 4.8 Walk through the documented examples against decision fixtures. Confirm the review path requires no secrets or deployment.
