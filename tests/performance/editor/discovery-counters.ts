@@ -40,7 +40,10 @@ export type DiscoveryCheckpoint = {
   retainedQueries: number;
   projectEdges: number;
 };
-export type DiscoveryConnection = {discoveryCheckpoint(): DiscoveryCheckpoint};
+export type DiscoveryConnection = {
+  discoveryCheckpoint(): DiscoveryCheckpoint;
+  checksSinceCheckpoint(): string[];
+};
 type Totals = {
   requestCount: number;
   bytesSent: number;
@@ -243,6 +246,7 @@ export function observeDiscovery({
       published = view;
       this.host.connection.pendingSnapshotCount = () => work.snapshotRequests;
       this.host.connection.discoveryCheckpoint = checkpoint;
+      this.host.connection.checksSinceCheckpoint = () => [...work.checkedFiles];
     }
     return accepted;
   };
@@ -273,9 +277,11 @@ export function observeDiscovery({
     const records: Record<string, {reused: boolean; enriched: boolean}> = {};
     const current: DiscoveryRecord[] = [];
     const tags =
-      process.env.LIT_PERF_TYPING === '1'
-        ? ['x-button', 'x-card-10']
-        : ['x-button', 'x-input', 'x-table'];
+      process.env.LIT_PERF_CATALOG === '1'
+        ? ['x-counter']
+        : process.env.LIT_PERF_TYPING === '1'
+          ? ['x-button', 'x-card-10']
+          : ['x-button', 'x-input', 'x-table'];
     for (const tag of tags) {
       const record = published.byTagName(tag);
       assert.ok(record, 'Missing registration for ' + tag);

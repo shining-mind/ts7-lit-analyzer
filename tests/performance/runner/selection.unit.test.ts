@@ -45,6 +45,7 @@ test('direct product and shared changes reach their downstream workloads', () =>
   const editor = affected('packages/vscode-extension/src/host/scheduler.ts');
   expect(editor).toContain('editor-typing');
   expect(editor).toContain('editor-discovery');
+  expect(editor).toContain('editor-catalog');
   expect(editor).not.toContain('cli-catalog');
 });
 

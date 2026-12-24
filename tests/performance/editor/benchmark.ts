@@ -1,3 +1,4 @@
+import {prepareCatalog} from '../../scenarios/catalog.js';
 import {typingFixture} from './typing-fixture.js';
 import {discoveryFixture} from '../../../packages/vscode-extension/test/helpers/discovery-fixture.js';
 import {
@@ -29,6 +30,49 @@ ensureLitFixture();
 const root = await mkdtemp(join(tmpdir(), 'lit-benchmark-'));
 try {
   const workspace = join(root, 'workspace');
+  const fixture = process.argv[4];
+  const catalog = fixture === 'catalog';
+  const typing = fixture === 'typing';
+  const discovery = fixture === 'discovery';
+  if (catalog) {
+    await prepareCatalog(workspace);
+  } else {
+    await prepareControl(workspace, typing, discovery);
+  }
+  const flags = await installExtensions(root, native);
+  const sdk = join(catalog ? workspace : repository, 'node_modules/typescript');
+  await configure(join(root, 'profile'), sdk);
+  const sourceDriver = typing || discovery || catalog;
+  const launch = sourceDriver ? runSourceTests : runTests;
+  await launch({
+    ...testHost(native.executable, [workspace, ...flags]),
+    extensionDevelopmentPath:
+      sourceDriver && process.env.TS_API_TIMING_DIR
+        ? await instrumentedExtension(root)
+        : extensionRoot,
+    extensionTestsPath: join(
+      import.meta.dirname,
+      sourceDriver ? fixture + '.ts' : 'performance.ts'
+    ),
+    extensionTestsEnv: {
+      LIT_PERF_CATALOG: catalog ? '1' : '',
+      LIT_PERF_TYPING: typing ? '1' : '',
+      LIT_PERF_SDK: sdk,
+      LIT_PERF_REPORT: process.argv[2],
+      LIT_PERF_REPEATS: process.argv[3],
+      TS_API_TIMING_DIR: process.env.TS_API_TIMING_DIR ?? '',
+      LIT_PERF_LAUNCH: String(performance.timeOrigin + performance.now()),
+    },
+  });
+} finally {
+  await rm(root, {recursive: true, force: true, maxRetries: 3});
+}
+
+async function prepareControl(
+  workspace: string,
+  typing: boolean,
+  discovery: boolean
+) {
   const reference = join(repository, 'tests/fixtures/reference');
   const inputs = join(reference, 'apps/playground/inputs');
   await mkdir(join(workspace, 'node_modules'), {recursive: true});
@@ -37,8 +81,6 @@ try {
     join(workspace, 'node_modules/lit'),
     'dir'
   );
-  const typing = process.argv[4] === 'typing';
-  const discovery = process.argv[4] === 'discovery';
   const files = typing
     ? await typingFixture(workspace)
     : discovery
@@ -57,31 +99,6 @@ try {
       files,
     })
   );
-  const flags = await installExtensions(root, native);
-  const sdk = join(repository, 'node_modules/typescript');
-  await configure(join(root, 'profile'), sdk);
-  const launch = typing || discovery ? runSourceTests : runTests;
-  await launch({
-    ...testHost(native.executable, [workspace, ...flags]),
-    extensionDevelopmentPath:
-      (discovery || typing) && process.env.TS_API_TIMING_DIR
-        ? await instrumentedExtension(root)
-        : extensionRoot,
-    extensionTestsPath: join(
-      import.meta.dirname,
-      typing ? 'typing.ts' : discovery ? 'discovery.ts' : 'performance.ts'
-    ),
-    extensionTestsEnv: {
-      LIT_PERF_TYPING: typing ? '1' : '',
-      LIT_PERF_SDK: sdk,
-      LIT_PERF_REPORT: process.argv[2],
-      LIT_PERF_REPEATS: process.argv[3],
-      TS_API_TIMING_DIR: process.env.TS_API_TIMING_DIR ?? '',
-      LIT_PERF_LAUNCH: String(performance.timeOrigin + performance.now()),
-    },
-  });
-} finally {
-  await rm(root, {recursive: true, force: true, maxRetries: 3});
 }
 
 async function counterFixture(workspace: string, inputs: string) {

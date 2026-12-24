@@ -19,7 +19,7 @@ const root = resolve(import.meta.dirname, '../../..');
 
 export function editorScenario(
   name: string,
-  fixture: 'counter' | 'typing' | 'discovery',
+  fixture: 'counter' | 'typing' | 'discovery' | 'catalog',
   workload: string,
   repeats: number
 ): Scenario {
@@ -58,7 +58,7 @@ export function editorScenario(
       const {client, memory, vscode, nativePreview, sdk, work} = run(true);
       return {
         fixture,
-        openFiles: fixture === 'discovery' ? 2 : 1,
+        openFiles: fixture === 'discovery' || fixture === 'catalog' ? 2 : 1,
         debounceMs: 100,
         vscode,
         nativePreview,

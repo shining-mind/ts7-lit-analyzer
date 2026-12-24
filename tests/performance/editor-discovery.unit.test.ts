@@ -102,7 +102,11 @@ test('discovery counts actual recollection separately from identity and rejected
   transfer('/lib.dom.d.ts', 120);
   transfer('/lib.es5.d.ts', 50);
   transfer('/lib.dom.d.ts');
+  const pending = host.host.connection.checksSinceCheckpoint();
+  assert.deepEqual(pending, ['a.ts']);
+  pending.length = 0;
   const first = host.host.connection.discoveryCheckpoint();
+  assert.deepEqual(host.host.connection.checksSinceCheckpoint(), []);
   assert.deepEqual(first.sources.library, {
     files: 3,
     bytes: 290,

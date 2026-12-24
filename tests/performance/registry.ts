@@ -1,3 +1,5 @@
+import {checkReferenceApps} from '../scenarios/reference-apps.js';
+import {prepareReferenceWorkspace} from '../helpers/editor-acceptance.js';
 import {withTemporaryProject} from '../project-builder.js';
 import {checkCatalogUpdate, prepareCatalog} from '../scenarios/catalog.js';
 import {coreMemory, trial} from './trials.js';
@@ -49,6 +51,17 @@ export const registry: readonly Scenario[] = [
     observe: () => cliScope('counters'),
   },
   {
+    name: 'cli-reference',
+    product: 'cli',
+    workload:
+      'Check full Catalog, Offers and Playground apps before and after a shared card change',
+    sample: () =>
+      withTemporaryProject(async ({root}) => {
+        await prepareReferenceWorkspace(root);
+        return checkReferenceApps(root);
+      }),
+  },
+  {
     name: 'cli-catalog',
     product: 'cli',
     workload: 'Two saved Catalog consumers before and after a type change',
@@ -63,6 +76,12 @@ export const registry: readonly Scenario[] = [
     'counter',
     'Launch, Problems, providers and fresh literal diagnostics',
     20
+  ),
+  editorScenario(
+    'editor-catalog',
+    'catalog',
+    'Catalog opening, current completions and a closed dependency replaced on disk',
+    10
   ),
   editorScenario(
     'editor-typing',

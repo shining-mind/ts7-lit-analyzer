@@ -1,3 +1,4 @@
+import {checkHover, checkDefinition, savedProblems} from './provider-checks.js';
 import {problemLine} from './problem-line.js';
 import assert from 'node:assert/strict';
 import {readFile, writeFile, rename, symlink} from 'node:fs/promises';
@@ -52,23 +53,7 @@ async function checkLink(
     doc.uri,
     at(doc, snippet, name)
   );
-  assert.equal(links.length, 1, name);
-  const [link] = links;
-  const path = join(vscode.workspace.workspaceFolders![0].uri.fsPath, file);
-  assert.equal(link.targetUri.fsPath, path);
-  const source =
-    vscode.workspace.textDocuments
-      .find((file) => file.fileName === path)
-      ?.getText() ?? (await readFile(path, 'utf8'));
-  const lines = source.split(/\r?\n/);
-  assert.ok(link.targetSelectionRange);
-  const {start, end} = link.targetSelectionRange;
-  assert.ok(lines[start.line].includes(target), lines[start.line]);
-  assert.equal(
-    lines[start.line].slice(start.character, end.character),
-    expected
-  );
-  return start;
+  return checkDefinition(links, name, file, target, expected);
 }
 
 function line(doc: vscode.TextDocument) {
@@ -91,20 +76,12 @@ async function hover(
   name: string,
   ...matches: RegExp[]
 ) {
-  const values = (
-    await execute(
-      'vscode.executeHoverProvider',
-      doc.uri,
-      at(doc, snippet, name)
-    )
-  )
-    .flatMap((item) => item.contents)
-    .map((item) => (typeof item === 'string' ? item : item.value))
-    .filter(Boolean);
-  const hits = values.filter((text) =>
-    matches.every((pattern) => pattern.test(text))
+  const hovers = await execute(
+    'vscode.executeHoverProvider',
+    doc.uri,
+    at(doc, snippet, name)
   );
-  assert.equal(hits.length, 1, JSON.stringify({name, values}));
+  checkHover(hovers, name, ...matches);
 }
 
 async function choices(
@@ -1340,10 +1317,7 @@ async function verifyCatalog(
 ) {
   const documents = [first, second];
   const versions = documents.map((doc) => doc.version);
-  const problems = () =>
-    documents.flatMap((doc) =>
-      findings(doc).map((item) => problemLine(doc, item))
-    );
+  const problems = () => savedProblems(documents);
   const initial = problems();
   assert.deepEqual(initial, expectedProblems.number);
   await hover(first, '.count=', 'count', /count: number/);
