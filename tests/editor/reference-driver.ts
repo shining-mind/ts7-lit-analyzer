@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import type {ExtensionAPI, TypeScriptSDK} from 'typescript/vscode';
 import * as vscode from 'vscode';
 
 async function until<T>(
@@ -20,6 +21,31 @@ async function until<T>(
 export async function run() {
   const workspace = process.env.REFERENCE_WORKSPACE;
   assert.ok(workspace);
+  // Let opening the consumer activate the extensions just as it does on F5.
+  await verifyReference(workspace);
+  const native = vscode.extensions.getExtension<ExtensionAPI>(
+    'TypeScriptTeam.native-preview'
+  );
+  assert.ok(native?.isActive);
+  assert.equal(native.packageJSON.version, '1.0.2');
+  let current: TypeScriptSDK | undefined;
+  const subscription = native.exports.onLanguageServerInitialized((sdk) => {
+    current = sdk;
+  });
+  try {
+    const sdk = await until('active reference SDK', () => current);
+    assert.ok(sdk.isCurrent() && sdk.packageJsonPath);
+    assert.equal(sdk.version, '7.1.0-beta');
+    assert.equal(
+      await realpath(sdk.packageJsonPath),
+      await realpath(join(workspace, 'node_modules/typescript/package.json'))
+    );
+  } finally {
+    subscription.dispose();
+  }
+}
+
+async function verifyReference(workspace: string) {
   const source = vscode.Uri.file(
     join(workspace, 'apps/references/src/main.ts')
   );
@@ -104,7 +130,6 @@ export async function run() {
     path: string,
     name: string
   ) {
-    assert.ok(workspace);
     const expected = await realpath(join(workspace, 'packages/ui/src', path));
     await until('mapped declaration for ' + name, async () => {
       const definitions = await commands.executeCommand<

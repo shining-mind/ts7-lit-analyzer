@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, rm, readFile, realpath} from 'node:fs/promises';
+import {execFile} from 'node:child_process';
+import {mkdtemp, rm, readFile, realpath, symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {promisify} from 'node:util';
 import {prepareReferenceWorkspace} from '../helpers/editor-acceptance.js';
 import {
-  configure,
   extensionRoot,
   installExtensions,
   nativePreview,
@@ -16,9 +17,20 @@ import {
 const root = await realpath(await mkdtemp(join(tmpdir(), 'lit-ref-')));
 try {
   const native = await nativePreview();
-  const flags = await installExtensions(root, native);
+  const [, extensions] = await installExtensions(root, native);
+  // Resolve the checked-in launch config against a clean workspace root.
+  // Its sources are real, but F5 cannot inherit another run's user settings.
+  for (const dir of ['packages', 'tests']) {
+    await symlink(join(repository, dir), join(root, dir), 'dir');
+  }
   const launch: {
-    configurations: {name: string; type: string; args: string[]}[];
+    configurations: {
+      name: string;
+      type: string;
+      request: string;
+      preLaunchTask: string;
+      args: string[];
+    }[];
   } = JSON.parse(
     await readFile(join(repository, '.vscode/launch.json'), 'utf8')
   );
@@ -27,22 +39,41 @@ try {
   );
   assert.ok(config);
   assert.equal(config.type, 'extensionHost');
-  const [extension, source] = config.args.map((arg) =>
-    arg.replace('${workspaceFolder}', repository)
+  assert.equal(config.request, 'launch');
+  const tasks: {
+    tasks: {label: string; type: string; command: string; args: string[]}[];
+  } = JSON.parse(
+    await readFile(join(repository, '.vscode/tasks.json'), 'utf8')
   );
-  assert.equal(extension, '--extensionDevelopmentPath=' + extensionRoot);
-  assert.equal(source, join(repository, 'tests/fixtures/reference'));
+  const task = tasks.tasks.find((item) => item.label === config.preLaunchTask);
+  assert.ok(task);
+  assert.equal(task.type, 'process');
+  assert.equal(task.command, 'node');
+  assert.deepEqual(task.args, ['tests/editor/prepare-reference-profile.ts']);
+  await promisify(execFile)(task.command, task.args, {
+    cwd: root,
+    timeout: 10000,
+  });
+
+  const [extension, source, ...flags] = config.args.map((arg) =>
+    arg.replace('${workspaceFolder}', root)
+  );
+  const prefix = '--extensionDevelopmentPath=';
+  assert.ok(extension.startsWith(prefix));
+  // Open the physical checkout, as the developer would. A symlinked workspace
+  // root would also change how TypeScript resolves the project reference.
+  const developmentPath = await realpath(extension.slice(prefix.length));
+  const reference = await realpath(source);
+  assert.equal(developmentPath, extensionRoot);
+  assert.equal(reference, join(repository, 'tests/fixtures/reference'));
+  assert.deepEqual(flags, ['--user-data-dir=' + join(root, '.test-dist/f5')]);
   const shared = process.argv.includes('--shared');
   const workspace = shared
     ? await prepareReferenceWorkspace(join(root, 'shop'))
-    : source;
-  await configure(
-    join(root, 'profile'),
-    join(workspace, 'node_modules/typescript')
-  );
+    : reference;
   await runSourceTests({
-    ...testHost(native.executable, [workspace, ...flags], false),
-    extensionDevelopmentPath: extensionRoot,
+    ...testHost(native.executable, [workspace, ...flags, extensions], false),
+    extensionDevelopmentPath: developmentPath,
     extensionTestsPath: join(
       import.meta.dirname,
       shared ? 'shared-card-driver.ts' : 'reference-driver.ts'

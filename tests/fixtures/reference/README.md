@@ -11,7 +11,11 @@ pnpm dev
 
 Open the printed local URL. Catalog selects a card; Offers selects a card and opens a Material dialog. Playground toggles a boolean presence binding. The library build emits the UI package's JavaScript, declarations and declaration maps. The solution includes an independent project-reference consumer in `apps/references`.
 
-To inspect the same sources directly, open this folder in VS Code after setup and enable the TypeScript Native Preview extension. Select the workspace TypeScript SDK using the Native Preview SDK selector. Alternatively build the repository, open its root, and run **Reference workspace** with F5. The launch opens this folder in an Extension Development Host. Open [the reference consumer](apps/references/src/main.ts). Complete `action-` and hover over `action-label`. Go to Definition should open the inherited `label` field in [ActionBase](packages/ui/src/abstract/action-base/action-base.ts). On the imported `Action` alias it should open [ShopAction](packages/ui/src/components/shop-action/shop-action.ts). A real host is required to validate these editor operations.
+To inspect the sources directly, open this folder after setup, enable TypeScript Native Preview and select the workspace TypeScript SDK.
+
+To debug the analyzer, install Native Preview, run `pnpm build` and `pnpm fixtures:reference` from the repository root, and launch **Reference workspace** with F5. The [pre-launch task](../../../.vscode/tasks.json) prepares a dedicated Extension Development Host profile in `.test-dist/f5`. It reads the relative SDK path from [workspace settings](.vscode/settings.json) so Native Preview can use the local SDK on the first launch. Each launch regenerates the development profile's settings. Your usual VS Code profile stays unchanged.
+
+Open [the reference consumer](apps/references/src/main.ts). Complete `action-` and hover over `action-label`. Go to Definition should open the inherited `label` field in [ActionBase](packages/ui/src/abstract/action-base/action-base.ts). On the imported `Action` alias it should open [ShopAction](packages/ui/src/components/shop-action/shop-action.ts). A real host is required to validate these editor operations.
 
 ## UI package
 
