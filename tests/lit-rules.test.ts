@@ -1,7 +1,7 @@
-import {extra} from '../packages/analyzer-core/.test-dist/extra/rule.js';
+import {extra} from '../packages/analyzer-core/test/extra/rule.js';
 import {contextFor} from '../packages/analyzer-core/dist/project-context.js';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import {vi, test} from 'vitest';
 import {join} from 'node:path';
 import {
   createTemplateAnalysisSession,
@@ -18,7 +18,7 @@ import {
   imports,
   markup,
   project,
-} from '../packages/analyzer-core/.test-dist/rule-fixture.js';
+} from '../packages/analyzer-core/test/rule-fixture.js';
 
 const mismatch = 'no-incompatible-type-binding';
 const invalid = 'no-invalid-directive-binding';
@@ -810,15 +810,12 @@ test('disabled import checks never request module paths and side-effect paths ar
 
   const view = await registry.collect();
   await contextFor(registry).read(view, async ({program}) => {
-    const lookup = t.mock.method(
-      program,
-      'getResolvedModuleFromModuleSpecifier'
-    );
+    const lookup = vi.spyOn(program, 'getResolvedModuleFromModuleSpecifier');
 
     assert.deepEqual((await analyze()).ids, []);
-    assert.equal(lookup.mock.callCount(), 0);
+    assert.equal(lookup.mock.calls.length, 0);
     assert.deepEqual((await analyze({strict: true})).ids, []);
-    assert.ok(lookup.mock.callCount() > 0);
+    assert.ok(lookup.mock.calls.length > 0);
   });
 });
 

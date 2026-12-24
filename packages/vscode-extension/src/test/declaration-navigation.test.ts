@@ -1,3 +1,4 @@
+import {afterEach, beforeEach, suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import {mkdtemp, realpath, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -10,13 +11,13 @@ import {candidate, view} from './server-project.js';
 
 suite('Navigation delivery', () => {
   let dir: string;
-  setup(async () => {
+  beforeEach(async () => {
     dir = await realpath(
       await mkdtemp(join(tmpdir(), 'declaration-navigation-'))
     );
     await writeFile(join(dir, 'package.json'), '{}');
   });
-  teardown(async () => rm(dir, {recursive: true, force: true}));
+  afterEach(async () => rm(dir, {recursive: true, force: true}));
 
   async function fixture() {
     const file = join(dir, 'a.d.ts');

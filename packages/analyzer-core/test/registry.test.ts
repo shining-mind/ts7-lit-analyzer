@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 import {
   withAnalyzerWork,
   type AnalyzerWork,
@@ -22,7 +22,7 @@ import {
   superclassReference,
   type DiscoveryResult,
   type WebComponentRecord,
-} from '../dist/index.js';
+} from '@ts7-lit-analyzer/analyzer-core';
 
 const project = {id: 'registry-test', currentDirectory: '/virtual'};
 

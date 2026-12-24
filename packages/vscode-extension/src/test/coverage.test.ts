@@ -1,3 +1,4 @@
+import {suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import type {AnalysisIssue} from '@ts7-lit-analyzer/analyzer-core';
 import type {LogOutputChannel} from 'vscode';

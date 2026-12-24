@@ -35,4 +35,4 @@ Preserve [standalone extraction, expression queries and assignability](../../ope
 
 ## Required checks
 
-From the workspace root, follow the [tooling guide](../../.agents/docs/tooling.md). For discovery changes run `pnpm build` and `pnpm test:discovery`. Compare eager and lazy results, then compare incremental updates with fresh discovery. For snapshot changes run `node --test packages/cem-analyzer-ts7/test/snapshot-semantics.test.ts`. Check shared contracts with `pnpm test:registry`. Use [paired measurements](../../.agents/docs/performance.md#compare-two-revisions) for runtime changes.
+From the workspace root, follow the [tooling guide](../../.agents/docs/tooling.md). For discovery changes run `pnpm --filter @ts7-lit-analyzer/cem-analyzer-ts7 test`. Compare eager and lazy results, then compare incremental updates with fresh discovery. For snapshot changes run `pnpm --filter @ts7-lit-analyzer/cem-analyzer-ts7 test:integration snapshot-semantics.test.ts`. Check shared contracts with `pnpm test:integration`. Use [paired measurements](../../.agents/docs/performance.md#compare-two-revisions) for runtime changes.

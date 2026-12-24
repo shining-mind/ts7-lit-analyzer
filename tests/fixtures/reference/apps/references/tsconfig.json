@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {"composite": true, "noEmit": true},
+  "files": ["src/main.ts"],
+  "references": [{"path": "../../packages/ui"}]
+}

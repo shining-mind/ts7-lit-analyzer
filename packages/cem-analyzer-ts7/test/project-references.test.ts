@@ -1,8 +1,8 @@
+import {createTestProject} from '../../../tests/project-builder.js';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import type {ClassField} from 'custom-elements-manifest';
 import dedent from 'ts-dedent';
@@ -260,8 +260,8 @@ test('restores referenced source after successive overlays and scope refreshes',
   }
 });
 
-test('restores disk-backed referenced source after overlay removal', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'ts7-lit-references-'));
+test('restores disk-backed referenced source after overlay removal', async (t) => {
+  const {root} = createTestProject(t.onTestFinished);
   for (const file of options().files ?? []) {
     const fileName = file.fileName.replace('/virtual', root);
     await mkdir(dirname(fileName), {recursive: true});
@@ -312,7 +312,6 @@ test('restores disk-backed referenced source after overlay removal', async () =>
     assert.equal(countText(await run()), 'number');
   } finally {
     await session.dispose();
-    await rm(root, {recursive: true, force: true});
   }
 });
 

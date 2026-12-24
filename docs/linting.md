@@ -24,10 +24,14 @@ Prettier preserves a blank line between logical steps. Oxlint leaves that spacin
 | Constructors     | Enforce `consistent-generic-constructors`.                                                                               |
 | Other errors     | Enable `no-array-constructor`, `ban-ts-comment`, `no-namespace`, `no-unnecessary-type-constraint` and `no-var-requires`. |
 | Disabled rules   | `no-prototype-builtins`, `ban-types`, `explicit-module-boundary-types`, `no-empty-function` and `no-non-null-assertion`. |
-| Globals          | Enable browser and ES2020 globals. Add Node globals for `tests/**/*.mjs` and `packages/**/*.ts`.                         |
+| Globals          | Enable browser and ES2020 globals. Add Node globals for `tests/**/*.mjs`, `tests/**/*.ts` and `packages/**/*.ts`.        |
 
 ## Known differences and gaps
 
 - Focused tests and undeclared dependencies can pass lint because `no-only-tests/no-only-tests` and `import/no-extraneous-dependencies` are absent.
 - Oxlint maintains its own correctness rules. Their coverage and behavior can differ from ESLint and TypeScript ESLint. JavaScript and TypeScript share the same local rules except for explicit overrides.
 - Type-aware Oxlint rules and `oxlint-tsgolint` remain disabled.
+
+### Reference fixture exceptions
+
+Catalog A/B and Search results use bare tagged templates to preserve exact diagnostic coordinates. Oxlint allows unused expressions only in those three files. The thumbnail completion example keeps a constant branch for its nested template. The declaration mixin reproduces the TypeScript constructor signature with `any[]`. Each exception is scoped to the corresponding file in the [configuration](../.oxlintrc.json). Prettier leaves the position-sensitive editor examples in the [Playground](../tests/fixtures/reference/apps/playground/) and the supporting packages listed in [.prettierignore](../.prettierignore) unchanged.

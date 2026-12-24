@@ -1,0 +1,13 @@
+{
+  "name": "@demo/badges",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "customElements": "./custom-elements.json",
+  "exports": {
+    ".": {
+      "types": "./dist/badge.d.ts",
+      "default": "./dist/badge.js"
+    }
+  }
+}

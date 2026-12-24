@@ -1,0 +1,17 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Reference workspace",
+      "type": "extensionHost",
+      "request": "launch",
+      "preLaunchTask": "Prepare reference profile",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/packages/vscode-extension",
+        "${workspaceFolder}/tests/fixtures/reference",
+        "--user-data-dir=${workspaceFolder}/.test-dist/f5"
+      ],
+      "outFiles": ["${workspaceFolder}/packages/vscode-extension/dist/**/*.js"]
+    }
+  ]
+}

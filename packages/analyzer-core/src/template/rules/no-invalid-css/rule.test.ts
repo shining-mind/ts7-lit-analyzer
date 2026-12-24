@@ -1,4 +1,4 @@
-import {testRule} from '../../../../.test-dist/rule-fixture.js';
+import {testRule} from '../../../../test/rule-fixture.js';
 
 const css = "import {css} from 'lit';\n";
 testRule('no-invalid-css', {

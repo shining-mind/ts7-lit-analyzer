@@ -1,16 +1,8 @@
+import {createTestProject} from '../../../tests/project-builder.js';
 import assert from 'node:assert/strict';
-import {test, type TestContext} from 'node:test';
-import {
-  mkdir,
-  mkdtemp,
-  writeFile,
-  rm,
-  realpath,
-  rename,
-  symlink,
-} from 'node:fs/promises';
+import {vi, test, type TestContext} from 'vitest';
+import {mkdir, writeFile, rm, rename, symlink} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {
   observedResolutions,
   updateResolutions,
@@ -127,7 +119,7 @@ async function setup(
     return {context, session};
   }
   const {context, session} = await open([a]);
-  t.after(async () => {
+  t.onTestFinished(async () => {
     await context.dispose();
     await api.close();
   });
@@ -219,10 +211,7 @@ test('import coverage follows the supplied consumer graph independently of the p
   await refresh([a, b]);
   for (const collectTiming of [true, false]) {
     const supplied = await acquire([a]);
-    const resolve = t.mock.method(
-      supplied.project.program,
-      'getResolvedModule'
-    );
+    const resolve = vi.spyOn(supplied.project.program, 'getResolvedModule');
     await context.refresh(async () => ({...supplied, collectTiming}));
     const retained = await session.collect();
     assert.deepEqual(retained.observedImporters, [a, shared, b]);
@@ -234,18 +223,18 @@ test('import coverage follows the supplied consumer graph independently of the p
     );
     assert.deepEqual(
       resolve.mock.calls
-        .filter(({arguments: [file]}) => file === b)
-        .map(({arguments: [, specifier]}) => specifier)
+        .filter(([file]) => file === b)
+        .map(([, specifier]) => specifier)
         .sort(),
       ['./missing.js', './other.js']
     );
-    const calls = resolve.mock.callCount();
+    const calls = resolve.mock.calls.length;
     const enriched = await session.enrich([
       byTag(retained, collectTiming ? 'x-input' : 'x-table').declarationEvidence
         .id,
     ]);
     assert.equal(enriched.observedImporters, retained.observedImporters);
-    assert.equal(resolve.mock.callCount(), calls);
+    assert.equal(resolve.mock.calls.length, calls);
   }
 
   files.set('/src/missing.ts', 'export {};');
@@ -262,8 +251,8 @@ test('import coverage follows the supplied consumer graph independently of the p
 });
 
 test('verified project edges, indexed facts and enrichment survive scope and template edits', async (t) => {
-  const index = t.mock.method(RegistrationIndex.prototype, 'refresh');
-  const collect = t.mock.method(ComponentCollector.prototype, 'collectClass');
+  const index = vi.spyOn(RegistrationIndex.prototype, 'refresh');
+  const collect = vi.spyOn(ComponentCollector.prototype, 'collectClass');
   const {session, refresh, files, compare} = await setup(t);
   const initial = await session.collect();
   const enriched = await session.enrich(
@@ -293,8 +282,8 @@ test('verified project edges, indexed facts and enrichment survive scope and tem
       (m) => m.dependencies
     ))
       assert.ok(edges.includes(edge));
-    assert.equal(index.mock.callCount(), 1);
-    assert.equal(collect.mock.callCount(), 3);
+    assert.equal(index.mock.calls.length, 1);
+    assert.equal(collect.mock.calls.length, 3);
   }
   await compare([a, b]);
 });
@@ -430,13 +419,13 @@ test('only retained member origins resolve lazily across repeated supplied succe
   assert.equal(read.text, other.text);
   files.set(base, files.get(base)!.replace('1', "'new'"));
   for (const scope of [[a], [a, b]]) {
-    const resolver = t.mock.method(
+    const resolver = vi.spyOn(
       Object.getPrototypeOf(state(session).memberTypes),
       'resolveReference'
     );
     const next = await refresh(scope);
     assert.equal(byTag(next, 'x-input'), input);
-    assert.equal(resolver.mock.callCount(), 0);
+    assert.equal(resolver.mock.calls.length, 0);
     for (const reference of [
       other.reference,
       expression,
@@ -453,8 +442,8 @@ test('only retained member origins resolve lazily across repeated supplied succe
       session
     ).semantics.handles.resolveOperationHandle(signature, 'signature');
     assert.equal((await resolved.getParameters())[0].name, 'value');
-    assert.equal(resolver.mock.callCount(), 3);
-    resolver.mock.restore();
+    assert.equal(resolver.mock.calls.length, 3);
+    resolver.mockRestore();
   }
 });
 
@@ -511,7 +500,7 @@ test('admission and discovery share membership only within the same supplied pro
   const previous = await suppliedSourceNames(old);
   const next = await acquire([a, b]);
   const {program} = next.project;
-  const calls = t.mock.method(program, 'getSourceFileNames');
+  const calls = vi.spyOn(program, 'getSourceFileNames');
   const current = await suppliedSourceNames(program);
   assert.ok(Object.isFrozen(current));
   assert.notEqual(current, previous);
@@ -521,7 +510,7 @@ test('admission and discovery share membership only within the same supplied pro
     await suppliedSourceNames(context.supplied!.project.program),
     current
   );
-  assert.equal(calls.mock.callCount(), 1);
+  assert.equal(calls.mock.calls.length, 1);
 });
 
 test('method template edits preserve dependency identities and relocate local evidence', async (t) => {
@@ -541,16 +530,16 @@ test('method template edits preserve dependency identities and relocate local ev
   const original = await compare();
   const old = JSON.stringify(original.components);
   const dependency = byTag(original, 'x-input');
-  const index = t.mock.method(RegistrationIndex.prototype, 'refresh');
+  const index = vi.spyOn(RegistrationIndex.prototype, 'refresh');
   for (const text of [
     source.replace('@ready', '@re'),
     source.replace('<x-input', '<x-in'),
     source,
   ]) {
     files.set(a, text);
-    const calls = index.mock.callCount();
+    const calls = index.mock.calls.length;
     const result = await refresh();
-    assert.equal(index.mock.callCount(), calls);
+    assert.equal(index.mock.calls.length, calls);
     assert.equal(byTag(result, 'x-input'), dependency);
     assert.equal(JSON.stringify(original.components), old);
     await compare();
@@ -563,9 +552,9 @@ test('method template edits preserve dependency identities and relocate local ev
     source.replace('</x-input>`', '</x-input>'),
   ]) {
     files.set(a, changed);
-    const calls = index.mock.callCount();
+    const calls = index.mock.calls.length;
     await refresh();
-    assert.ok(index.mock.callCount() > calls);
+    assert.ok(index.mock.calls.length > calls);
     await compare();
   }
 });
@@ -614,10 +603,9 @@ test('cancelled library preparation drains the leased base before acquisition', 
   const read = old.getSourceFile.bind(old);
   let outstanding = 0;
   let acquired = false;
-  const calls = t.mock.method(
-    old,
-    'getSourceFile',
-    async (file: Parameters<typeof read>[0]) => {
+  const calls = vi
+    .spyOn(old, 'getSourceFile')
+    .mockImplementation(async (file: Parameters<typeof read>[0]) => {
       outstanding++;
       try {
         controller.abort();
@@ -625,8 +613,7 @@ test('cancelled library preparation drains the leased base before acquisition', 
       } finally {
         outstanding--;
       }
-    }
-  );
+    });
   await assert.rejects(
     context.refresh(
       async () => {
@@ -637,8 +624,8 @@ test('cancelled library preparation drains the leased base before acquisition', 
     ),
     {name: 'AbortError'}
   );
-  assert.ok(calls.mock.callCount() > 0);
-  calls.mock.restore();
+  assert.ok(calls.mock.calls.length > 0);
+  calls.mockRestore();
   assert.equal(outstanding, 0);
   assert.equal(acquired, false);
   assert.equal(await session.collect(), published);
@@ -687,9 +674,9 @@ for (const entry of ['index.d.ts', 'lib.dom.d.ts'])
           (await old.getSourceFileMetadata(path))?.isDefaultLibrary,
           true
         );
-        const calls = t.mock.method(old, 'getSourceFile');
+        const calls = vi.spyOn(old, 'getSourceFile');
         await context.refresh(async (previous) => {
-          assert.ok(calls.mock.calls.some((c) => c.arguments[0] === path));
+          assert.ok(calls.mock.calls.some((c) => c[0] === path));
           const snapshot = await previous.update({
             fileSystem: createFileSystemLayer([...files]),
             openProjects: [config],
@@ -763,8 +750,8 @@ test('an observed template change moves only the edited evidence and does no dep
   assert.ok(demo.documentationEvidence?.length);
   assert.ok(demo.eventDispatches?.length);
   let previousText = source;
-  const index = t.mock.method(RegistrationIndex.prototype, 'refresh');
-  const collect = t.mock.method(ComponentCollector.prototype, 'collectClass');
+  const index = vi.spyOn(RegistrationIndex.prototype, 'refresh');
+  const collect = vi.spyOn(ComponentCollector.prototype, 'collectClass');
   for (const text of [
     source.replace('@ready', '@r'),
     source.replace('@ready', '@position-updated'),
@@ -780,16 +767,13 @@ test('an observed template change moves only the edited evidence and does no dep
     const previous = state(session);
     files.set(a, text);
     const candidate = await acquire([a]);
-    const resolve = t.mock.method(
-      candidate.project.program,
-      'getResolvedModule'
-    );
-    const metadata = t.mock.method(
+    const resolve = vi.spyOn(candidate.project.program, 'getResolvedModule');
+    const metadata = vi.spyOn(
       candidate.project.program,
       'getSourceFileMetadata'
     );
-    const reads = t.mock.method(candidate.project.program, 'getSourceFile');
-    const before = [index.mock.callCount(), collect.mock.callCount()];
+    const reads = vi.spyOn(candidate.project.program, 'getSourceFile');
+    const before = [index.mock.calls.length, collect.mock.calls.length];
     const change = {
       fileName: a,
       previousText,
@@ -819,12 +803,12 @@ test('an observed template change moves only the edited evidence and does no dep
     assert.equal(state(session).recovery, initial.recovery);
     assert.notEqual(state(session).semantics, previous.semantics);
     assert.deepEqual(
-      [index.mock.callCount(), collect.mock.callCount()],
+      [index.mock.calls.length, collect.mock.calls.length],
       before
     );
-    assert.equal(resolve.mock.callCount(), 0);
-    assert.equal(metadata.mock.callCount(), 1);
-    assert.ok(reads.mock.calls.every((c) => c.arguments[0] === a));
+    assert.equal(resolve.mock.calls.length, 0);
+    assert.equal(metadata.mock.calls.length, 1);
+    assert.ok(reads.mock.calls.every((c) => c[0] === a));
     assert.equal(byTag(result, 'x-input'), dependency);
     assert.notEqual(byTag(result, 'x-demo'), byTag(current, 'x-demo'));
     assert.equal(JSON.stringify(original.components), originalRecords);
@@ -857,12 +841,9 @@ for (const growScope of [false, true]) {
     const text = original.replace('x-button', 'x-table');
     files.set(a, text);
     const successor = await acquire(scope);
-    const check = t.mock.method(
-      successor.project.checker,
-      'getExportsOfModule'
-    );
-    const read = t.mock.method(successor.project.program, 'getSourceFile');
-    const collect = t.mock.method(ComponentCollector.prototype, 'collectClass');
+    const check = vi.spyOn(successor.project.checker, 'getExportsOfModule');
+    const read = vi.spyOn(successor.project.program, 'getSourceFile');
+    const collect = vi.spyOn(ComponentCollector.prototype, 'collectClass');
     await context.refresh(
       async () => ({
         ...successor,
@@ -881,11 +862,11 @@ for (const growScope of [false, true]) {
     const result = await session.enrich([
       byTag(first, 'x-table').declarationEvidence.id,
     ]);
-    assert.equal(collect.mock.callCount(), 1);
-    assert.equal(check.mock.callCount(), 0);
+    assert.equal(collect.mock.calls.length, 1);
+    assert.equal(check.mock.calls.length, 0);
     assert.ok(
       !read.mock.calls.some((call) =>
-        [base, register, b].includes(call.arguments[0] as string)
+        [base, register, b].includes(call[0] as string)
       )
     );
     assert.equal(byTag(first, 'x-input'), byTag(result, 'x-input'));
@@ -1191,16 +1172,16 @@ test('an input failure drains the other native reads before releasing the candid
   files.set(a, text);
   const acquired = await acquire([a]);
   const {program} = acquired.project;
-  const release = t.mock.method(acquired.snapshot, 'dispose');
+  const release = vi.spyOn(acquired.snapshot, 'dispose');
   const get = program.getSourceFile.bind(program);
   const pending = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
-  t.mock.method(program, 'getSourceFile', async (file: string) => {
+  vi.spyOn(program, 'getSourceFile').mockImplementation(async (file) => {
     started.resolve();
     await pending.promise;
     return get(file);
   });
-  t.mock.method(program, 'getSourceFileMetadata', async () => {
+  vi.spyOn(program, 'getSourceFileMetadata').mockImplementation(async () => {
     throw new Error('test metadata error');
   });
   const result = context.refresh(
@@ -1221,13 +1202,13 @@ test('an input failure drains the other native reads before releasing the candid
   try {
     await Promise.race([started.promise, failed]);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(release.mock.callCount(), 0);
+    assert.equal(release.mock.calls.length, 0);
     assert.equal(await session.collect(), previous);
   } finally {
     pending.resolve();
   }
   await failed;
-  assert.equal(release.mock.callCount(), 1);
+  assert.equal(release.mock.calls.length, 1);
   assert.equal(await session.collect(), previous);
 });
 
@@ -1238,8 +1219,7 @@ for (const specifier of ['@test/self/choice.js', '#choice']) {
       ' even behind a nested manifest',
     async (t) => {
       const {api, context} = await setup(t);
-      const root = await mkdtemp(join(tmpdir(), 'self-resolution-'));
-      t.after(() => rm(root, {recursive: true, force: true}));
+      const {root} = createTestProject(t.onTestFinished);
       const importer = join(root, 'src', 'app.ts');
       const manifest = join(root, 'package.json');
       const nested = join(root, 'dist', 'package.json');
@@ -1309,11 +1289,9 @@ for (const specifier of ['@test/self/choice.js', '#choice']) {
           throw new Error('lag');
         },
       };
-      const leased = t.mock.method(
-        supplied.project.program,
-        'getResolvedModule',
-        async () => left
-      );
+      const leased = vi
+        .spyOn(supplied.project.program, 'getResolvedModule')
+        .mockImplementation(async () => left);
       await change('right');
       const right = await resolveChoice();
       assert.ok(right?.resolvedFileName.endsWith('/dist/right.d.ts'));
@@ -1330,7 +1308,7 @@ for (const specifier of ['@test/self/choice.js', '#choice']) {
       );
       assert.ok(previous.paths.includes(manifest));
       assert.ok(previous.paths.includes(join(root, 'src', 'package.json')));
-      leased.mock.mockImplementation(async () => right);
+      leased.mockImplementation(async () => right);
       await verifyResolutions(
         api,
         compiler,
@@ -1338,15 +1316,14 @@ for (const specifier of ['@test/self/choice.js', '#choice']) {
         {graph: next},
         {graph: before}
       );
-      assert.equal(leased.mock.callCount(), 2);
+      assert.equal(leased.mock.calls.length, 2);
     }
   );
 }
 
 test('manifest removal and nearer installation veto a stale native lookup and drain failed reads', async (t) => {
   const {api, session, context} = await setup(t);
-  const root = await mkdtemp(join(tmpdir(), 'resolution-'));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const importer = join(root, 'src', 'app.ts');
   const packageDir = join(root, 'node_modules', '@test', 'router');
   const manifest = join(packageDir, 'package.json');
@@ -1386,7 +1363,9 @@ test('manifest removal and nearer installation veto a stale native lookup and dr
     ModuleKind.ESNext
   );
   assert.ok(match);
-  const known = t.mock.method(program, 'getResolvedModule', async () => match);
+  const known = vi
+    .spyOn(program, 'getResolvedModule')
+    .mockImplementation(async () => match);
   const supply = (file: string) => ({
     ...current,
     resolutionChanges: new Set([file]),
@@ -1431,15 +1410,17 @@ test('manifest removal and nearer installation veto a stale native lookup and dr
     ),
     /lag/
   );
-  known.mock.mockImplementation(async () => {
+  known.mockImplementation(async () => {
     throw new Error('failed lookup');
   });
   const resolver = await api.createModuleResolver({});
-  const dispose = t.mock.method(resolver, 'dispose');
+  const dispose = vi.spyOn(resolver, 'dispose');
   const started = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
-  t.mock.method(api, 'createModuleResolver', async () => resolver);
-  t.mock.method(resolver, 'resolveModuleName', async () => {
+  vi.spyOn(api, 'createModuleResolver').mockImplementation(
+    async () => resolver
+  );
+  vi.spyOn(resolver, 'resolveModuleName').mockImplementation(async () => {
     started.resolve();
     await resume.promise;
     return {};
@@ -1457,12 +1438,12 @@ test('manifest removal and nearer installation veto a stale native lookup and dr
   try {
     await Promise.race([started.promise, failed]);
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(dispose.mock.callCount(), 0);
+    assert.equal(dispose.mock.calls.length, 0);
   } finally {
     resume.resolve();
   }
   await failed;
-  assert.equal(dispose.mock.callCount(), 1);
+  assert.equal(dispose.mock.calls.length, 1);
   assert.equal(await session.collect(), previous);
 });
 
@@ -1490,7 +1471,7 @@ test('observed program patches ordinary component edits, including a global tag 
   const oldRecords = JSON.stringify(original.components);
   const dependency = byTag(original, 'x-input');
   const initial = state(session);
-  const index = t.mock.method(RegistrationIndex.prototype, 'refresh');
+  const index = vi.spyOn(RegistrationIndex.prototype, 'refresh');
   let previousText = source;
   for (const [label, text] of [
     ['body', source.replace('if (this', 'if (!!this')],
@@ -1507,10 +1488,10 @@ test('observed program patches ordinary component edits, including a global tag 
     files.set(a, text);
     const candidate = await acquire([a]);
     const program = candidate.project.program;
-    const metadata = t.mock.method(program, 'getSourceFileMetadata');
-    const resolve = t.mock.method(program, 'getResolvedModule');
-    const read = t.mock.method(program, 'getSourceFile');
-    const scans = index.mock.callCount();
+    const metadata = vi.spyOn(program, 'getSourceFileMetadata');
+    const resolve = vi.spyOn(program, 'getResolvedModule');
+    const read = vi.spyOn(program, 'getSourceFile');
+    const scans = index.mock.calls.length;
     await context.refresh(
       async () => ({
         ...candidate,
@@ -1526,19 +1507,17 @@ test('observed program patches ordinary component edits, including a global tag 
       {observedEdit: true}
     );
     const result = await session.collect();
-    assert.equal(resolve.mock.callCount(), 0, label);
+    assert.equal(resolve.mock.calls.length, 0, label);
     assert.deepEqual(
-      metadata.mock.calls.map((call) => call.arguments[0]),
+      metadata.mock.calls.map((call) => call[0]),
       [a],
       label
     );
     assert.ok(
-      read.mock.calls.every((call) =>
-        [a, b].includes(call.arguments[0] as string)
-      ),
+      read.mock.calls.every((call) => [a, b].includes(call[0] as string)),
       label + ' re-read unrelated files'
     );
-    assert.equal(index.mock.callCount(), scans, label);
+    assert.equal(index.mock.calls.length, scans, label);
     assert.equal(state(session).graph, initial.graph, label);
     assert.equal(state(session).indexGraph, initial.indexGraph, label);
     assert.equal(state(session).recovery, initial.recovery, label);
@@ -1563,7 +1542,7 @@ test('observed program changes only the requested import edges and their reachab
   const initial = await compare();
   const retained = byTag(initial, 'x-input');
   const recovery = state(session).recovery;
-  const refresh = t.mock.method(RegistrationIndex.prototype, 'refresh');
+  const refresh = vi.spyOn(RegistrationIndex.prototype, 'refresh');
   let previousText = original;
   for (const [text, expected] of [
     [original + "export {Table as Alias} from './shared.js';", []],
@@ -1575,15 +1554,12 @@ test('observed program changes only the requested import edges and their reachab
     const current = await session.collect();
     files.set(a, text);
     const candidate = await acquire([a]);
-    const resolve = t.mock.method(
-      candidate.project.program,
-      'getResolvedModule'
-    );
-    const metadata = t.mock.method(
+    const resolve = vi.spyOn(candidate.project.program, 'getResolvedModule');
+    const metadata = vi.spyOn(
       candidate.project.program,
       'getSourceFileMetadata'
     );
-    const scans = refresh.mock.callCount();
+    const scans = refresh.mock.calls.length;
     await context.refresh(
       async () => ({
         ...candidate,
@@ -1600,16 +1576,16 @@ test('observed program changes only the requested import edges and their reachab
     );
     const result = await session.collect();
     assert.deepEqual(
-      resolve.mock.calls.map((call) => call.arguments.slice(0, 2)),
+      resolve.mock.calls.map((call) => call.slice(0, 2)),
       expected.map((edge) => [a, edge]),
       text
     );
     assert.ok(
       metadata.mock.calls.every((call) =>
-        [a, extra].includes(call.arguments[0] as string)
+        [a, extra].includes(call[0] as string)
       )
     );
-    assert.equal(refresh.mock.callCount(), scans, text);
+    assert.equal(refresh.mock.calls.length, scans, text);
     assert.equal(state(session).recovery, recovery);
     assert.equal(byTag(result, 'x-input'), retained);
     assert.equal(
@@ -1628,7 +1604,6 @@ test('observed program changes only the requested import edges and their reachab
 type Fixture = Awaited<ReturnType<typeof setup>>;
 
 async function observe(
-  t: TestContext,
   fx: Fixture,
   fileName: string,
   text: string,
@@ -1640,9 +1615,9 @@ async function observe(
   files.set(fileName, text);
   const candidate = await acquire([a]);
   const {program} = candidate.project;
-  const read = t.mock.method(program, 'getSourceFile');
-  const resolved = t.mock.method(program, 'getResolvedModule');
-  const metadata = t.mock.method(program, 'getSourceFileMetadata');
+  const read = vi.spyOn(program, 'getSourceFile');
+  const resolved = vi.spyOn(program, 'getResolvedModule');
+  const metadata = vi.spyOn(program, 'getSourceFileMetadata');
   await context.refresh(
     async () => ({
       ...candidate,
@@ -1655,9 +1630,9 @@ async function observe(
   );
   return {
     result: await session.collect(),
-    reads: read.mock.calls.map((call) => call.arguments[0]),
-    resolved: resolved.mock.calls.map((call) => call.arguments),
-    metadata: metadata.mock.calls.map((call) => call.arguments[0]),
+    reads: read.mock.calls.map((call) => call[0]),
+    resolved: resolved.mock.calls,
+    metadata: metadata.mock.calls.map((call) => call[0]),
   };
 }
 
@@ -1671,10 +1646,7 @@ for (const move of [
       move,
     async (t) => {
       const closed = move === 'after closure';
-      const root = await realpath(
-        await mkdtemp(join(tmpdir(), 'program-overlays-'))
-      );
-      t.after(() => rm(root, {recursive: true, force: true}));
+      const {root} = createTestProject(t.onTestFinished);
       const pkg = join(root, 'pkg');
       const other = join(root, 'other');
       const link = join(root, 'link');
@@ -1741,10 +1713,7 @@ for (const move of [
 }
 
 test('observed program compares unrelated script overlays with the committed revision', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'committed-overlays-'))
-  );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const fx = await setup(t);
   await fx.compare();
   const {artifacts} = state(fx.session).recovery;
@@ -1758,7 +1727,6 @@ test('observed program compares unrelated script overlays with the committed rev
     const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
     await withAnalyzerWork(work, () =>
       observe(
-        t,
         fx,
         a,
         changed,
@@ -1787,7 +1755,6 @@ test('observed program can edit contributors outside the consumer scope', async 
   await fx.compare();
   const original = state(fx.session);
   const {result, metadata, resolved} = await observe(
-    t,
     fx,
     shared,
     body.replace('++', '--')
@@ -1800,12 +1767,7 @@ test('observed program can edit contributors outside the consumer scope', async 
     original.graph.modules.map((m) => m.fileName)
   );
   await fx.compare();
-  const edit = await observe(
-    t,
-    fx,
-    shared,
-    body.replace('count=1', "count='x'")
-  );
+  const edit = await observe(fx, shared, body.replace('count=1', "count='x'"));
   assert.deepEqual(edit.metadata, [shared]);
   assert.deepEqual(edit.resolved, []);
   await fx.compare();
@@ -1823,12 +1785,12 @@ test('observed program tracks ambient resolution when membership changes', async
   const fx = await setup(t, files);
   const first = await fx.compare();
   assert.ok(first.issues.some((issue) => issue.moduleSpecifier === 'optional'));
-  const added = await observe(t, fx, a, plain + "import './optional.js';");
+  const added = await observe(fx, a, plain + "import './optional.js';");
   assert.ok(
     !added.result.issues.some((issue) => issue.moduleSpecifier === 'optional')
   );
   await fx.compare();
-  const removed = await observe(t, fx, a, plain);
+  const removed = await observe(fx, a, plain);
   assert.deepEqual(removed.result.issues, first.issues);
   await fx.compare();
 });
@@ -1863,7 +1825,7 @@ test('observed program resolves NodeNext imports according to current usage', as
     [right, 'esm.d.mts'],
     [left, 'req.d.cts'],
   ]) {
-    await observe(t, fx, a, text);
+    await observe(fx, a, text);
     assert.equal(target(), root + expected);
     await fx.compare();
   }
@@ -1878,7 +1840,6 @@ test('observed program preserves package evidence when adding a local declaratio
   const recovery = state(fx.session).recovery;
   const item = byTag(initial, 'x-input');
   const {result} = await observe(
-    t,
     fx,
     a,
     consumer + "import type {Local} from './local.js';"
@@ -1912,7 +1873,7 @@ test('observed program preserves canonical registration order through import reo
     ["import './shared.js'; import './b.js';", 'C'],
     [first, 'B'],
   ]) {
-    const {result} = await observe(t, fx, a, text);
+    const {result} = await observe(fx, a, text);
     assert.equal(byTag(result, 'x-same').declaration.name, expected);
     await fx.compare();
   }
@@ -1974,7 +1935,6 @@ for (const [prefix, reference] of [
       const old = await fx.session.getMemberType(id, 'value');
       assert.equal(old?.text, 'number');
       const {result} = await observe(
-        t,
         fx,
         a,
         api.replace('count=1', "count='x'")
@@ -2004,7 +1964,7 @@ test('observed program rechecks global and module augmentations without stale me
     "export {}; declare module './b.js' { interface Client { custom: string; } }",
     'export {};',
   ]) {
-    await observe(t, fx, a, text);
+    await observe(fx, a, text);
     await fx.compare();
   }
 });
@@ -2038,19 +1998,21 @@ test('observed program bounds routing and class work as unrelated consumers grow
     ] as const) {
       const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
       const prior = state(fx.session).project.program;
-      const before = t.mock.method(prior, 'getSourceFile');
-      const beforeMetadata = t.mock.method(prior, 'getSourceFileMetadata');
+      const before = vi.spyOn(prior, 'getSourceFile').mockClear();
+      const beforeMetadata = vi
+        .spyOn(prior, 'getSourceFileMetadata')
+        .mockClear();
       const {result, resolved, reads, metadata} = await withAnalyzerWork(
         work,
-        () => observe(t, fx, a, text)
+        () => observe(fx, a, text)
       );
       assert.equal(
         work.counts.sourceLookups,
-        before.mock.callCount() + reads.length
+        before.mock.calls.length + reads.length
       );
       assert.equal(
         work.counts.metadataChecks,
-        beforeMetadata.mock.callCount() + metadata.length
+        beforeMetadata.mock.calls.length + metadata.length
       );
       assert.equal(work.counts.resolutionChecks, resolved.length);
       assert.equal(resolved.length, checks);
@@ -2103,7 +2065,7 @@ test('observed program removes compiled metadata from a different owner', async 
     byTag(result, tag).declaration.attributes?.map((item) => item.name) ?? [];
   assert.ok(!names(await fx.compare(), 'x-child').includes('data-f'));
   for (const text of [decorated, prefix, decorated]) {
-    await observe(t, fx, a, text);
+    await observe(fx, a, text);
     const result = await fx.compare();
     for (const tag of ['x-host', 'x-child'])
       assert.equal(names(result, tag).includes('data-f'), text === decorated);
@@ -2184,7 +2146,7 @@ test('observed program separates implicit DOM consumers from unrelated users of 
     ]) {
       const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
       const {result, reads} = await withAnalyzerWork(work, () =>
-        observe(t, fx, a, text)
+        observe(fx, a, text)
       );
       assert.ok(work.counts.strategyFiles! <= 2, JSON.stringify(work.counts));
       assert.ok(work.counts.exports! <= 2, JSON.stringify(work.counts));
@@ -2228,7 +2190,7 @@ test('observed program retains class identity checks for computed tag map depend
   const first = await fx.compare();
   assert.ok(byTag(first, 'x-client'));
   for (const text of [api.replace('base=HTMLElement', 'base=Object'), api]) {
-    await observe(t, fx, a, text);
+    await observe(fx, a, text);
     await fx.compare();
   }
 });
@@ -2276,7 +2238,7 @@ test('observed program isolates the registration of an edited class in a shared 
     ] as const) {
       const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
       const {reads, result} = await withAnalyzerWork(work, () =>
-        observe(t, fx, file, text)
+        observe(fx, file, text)
       );
       assert.ok(work.counts.strategyFiles! <= 3, JSON.stringify(work.counts));
       assert.ok(
@@ -2309,7 +2271,6 @@ test('observed program follows a registration redirected between untouched owner
   const initial = JSON.stringify(first.components);
   for (const name of ['Input', 'Table']) {
     const {result} = await observe(
-      t,
       fx,
       link,
       'export {' + name + " as Chosen} from './shared.js';"
@@ -2349,7 +2310,7 @@ test('observed program reorders independent registrations of the same declaratio
     ["import './register.js'; import './b.js';", 'x-right'],
     [first, 'x-left'],
   ]) {
-    const {result} = await observe(t, fx, a, text);
+    const {result} = await observe(fx, a, text);
     assert.ok(byTag(result, tag));
     assert.ok(byTag(original, 'x-left'));
     await fx.compare();
@@ -2368,7 +2329,7 @@ test('observed program rebinds retained member references after a consumer alias
     'count'
   );
   assert.equal(previous?.text, 'number');
-  const {result} = await observe(t, fx, a, original.replace('First', 'Second'));
+  const {result} = await observe(fx, a, original.replace('First', 'Second'));
   assert.ok(
     entry.consumerProvenance?.some((item) => item.exportName === 'First')
   );
@@ -2380,7 +2341,6 @@ test('observed program rebinds retained member references after a consumer alias
   assert.equal(await fx.session.getTypeText(previous.reference), 'number');
   await fx.compare();
   await observe(
-    t,
     fx,
     shared,
     files.get(shared)!.replace('count = 1', "count = 'new'")
@@ -2408,7 +2368,6 @@ test('observed program follows a mapped type exported into the global scope', as
   const previous = await fx.session.getMemberType(id, 'value');
   assert.equal(previous?.text, 'number');
   const {metadata, resolved} = await observe(
-    t,
     fx,
     a,
     api.replace('count=1', "count='x'")
@@ -2439,9 +2398,9 @@ test('observed program uses a registry declared by a different script', async (t
   const fx = await setup(t, files);
   const first = await fx.compare();
   assert.equal(byTag(first, 'x-card').registrations[0].scope, 'custom');
-  await observe(t, fx, a, card.replace('count=1', 'count=2'));
+  await observe(fx, a, card.replace('count=1', 'count=2'));
   await fx.compare();
-  await observe(t, fx, register, writer.replace('x-card', 'x-new'));
+  await observe(fx, register, writer.replace('x-card', 'x-new'));
   assert.ok(byTag(await fx.compare(), 'x-new'));
 });
 
@@ -2461,7 +2420,7 @@ test('observed program can invalidate a superclass selected through a static pro
   const fx = await setup(t, files);
   assert.ok(byTag(await fx.compare(), 'x-client'));
   for (const text of [api.replace('base=HTMLElement', 'base=Object'), api]) {
-    await observe(t, fx, a, text);
+    await observe(fx, a, text);
     await fx.compare();
   }
 });
@@ -2476,7 +2435,7 @@ test('observed program relocates the intermediate evidence for an imported regis
   const first = await fx.compare();
   const position = byTag(first, 'x-card').registrations[0].range.start;
   for (const text of [start.replace('{ }', '{   }'), start + ' // end']) {
-    const {result} = await observe(t, fx, register, text);
+    const {result} = await observe(fx, register, text);
     assert.equal(
       byTag(result, 'x-card').registrations[0].range.start,
       text.indexOf('customElements')
@@ -2499,7 +2458,7 @@ test('observed program cannot carry JSDoc across a changed documented assignment
   files.set(a, source);
   const fx = await setup(t, files);
   await fx.compare();
-  await observe(t, fx, a, source.replace('this.left', 'this.right'));
+  await observe(fx, a, source.replace('this.left', 'this.right'));
   await fx.compare();
 });
 
@@ -2528,7 +2487,6 @@ test('observed program checks the effects of an input reachable only through a r
   const previous = await fx.session.getMemberType(id, 'value');
   assert.equal(previous?.text, 'number');
   await observe(
-    t,
     fx,
     path,
     'type SharedCount=string; interface HTMLElement { extra:number; }'
@@ -2561,7 +2519,6 @@ test('observed program follows a transitive mapped type published into a global 
   const previous = await fx.session.getMemberType(id, 'value');
   assert.equal(previous?.text, 'number');
   const {metadata, resolved} = await observe(
-    t,
     fx,
     a,
     api.replace('count=1', "count='x'")
@@ -2587,7 +2544,7 @@ test('observed program keeps an undocumented local assignment within the method'
   await fx.compare();
   const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
   await withAnalyzerWork(work, () =>
-    observe(t, fx, a, source.replace('this.left', 'this.right'))
+    observe(fx, a, source.replace('this.left', 'this.right'))
   );
   assert.equal(work.counts.strategyFiles, 0, JSON.stringify(work.counts));
   await fx.compare();
@@ -2606,7 +2563,6 @@ test('observed program relabels a registration without rechecking an unrelated g
   const fx = await setup(t, files);
   const before = await fx.compare();
   const {result, reads} = await observe(
-    t,
     fx,
     register,
     source.replace('x-card', 'x-next')
@@ -2675,7 +2631,7 @@ test('observed program distinguishes explicit resolution modes of inline import 
     state(fx.session).graph.modules[0].dependencies[0].resolvedFileName;
   assert.equal(target(), root + 'esm.d.mts');
   for (const mode of ['require', 'import']) {
-    await observe(t, fx, a, usage(mode));
+    await observe(fx, a, usage(mode));
     assert.equal(
       target(),
       root + (mode === 'require' ? 'req.d.cts' : 'esm.d.mts')
@@ -2707,7 +2663,7 @@ test('observed program retains NodeNext static resolution mode for a local imple
   await fx.compare();
   const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
   const {resolved} = await withAnalyzerWork(work, () =>
-    observe(t, fx, a, source.replace('= 1', '= 2'))
+    observe(fx, a, source.replace('= 1', '= 2'))
   );
   assert.deepEqual(resolved, []);
   assert.equal(work.counts.strategyFiles, 0, JSON.stringify(work.counts));
@@ -2739,9 +2695,7 @@ test('observed program refreshes an existing export when only the active package
   // current habit of reporting a package ID for both of these paths.
   const fx = await setup(t, files, (program) => {
     const resolve = program.getResolvedModule.bind(program);
-    t.mock.method(
-      program,
-      'getResolvedModule',
+    vi.spyOn(program, 'getResolvedModule').mockImplementation(
       async (...args: Parameters<typeof resolve>) => {
         const result = await resolve(...args);
         if (!result || args[0] !== a || !args[1].startsWith('.')) return result;
@@ -2754,7 +2708,7 @@ test('observed program refreshes an existing export when only the active package
   const first = await fx.compare();
   const card = byTag(first, 'x-control');
   assert.equal(card.consumerProvenance?.[0].package?.version, '1.0.0');
-  await observe(t, fx, a, "import './node_modules/controls/dist/index.js';");
+  await observe(fx, a, "import './node_modules/controls/dist/index.js';");
   assert.equal(state(fx.session).graph.modules[1].packageVersion, undefined);
   await fx.compare();
 });
@@ -2770,8 +2724,8 @@ test('observed program preserves package observations across a binding-only impo
     root + 'index.d.ts',
     'export declare class Control extends HTMLElement {}'
   );
-  t.mock.method(SessionConfiguration.prototype, 'fileExists', (file: string) =>
-    files.has(file)
+  vi.spyOn(SessionConfiguration.prototype, 'fileExists').mockImplementation(
+    (file: string) => files.has(file)
   );
   files.set(a, "import 'controls';");
   const fx = await setup(t, files);
@@ -2780,7 +2734,7 @@ test('observed program preserves package observations across a binding-only impo
   assert.ok(
     state(fx.session).graph.modules[0].dependencies[0].resolutionInputs?.length
   );
-  const {result} = await observe(t, fx, a, "import {Control} from 'controls';");
+  const {result} = await observe(fx, a, "import {Control} from 'controls';");
   assert.ok(recovery === state(fx.session).recovery);
   assert.equal(byTag(old, 'x-input'), byTag(result, 'x-input'));
   await fx.compare();
@@ -2799,11 +2753,11 @@ test('observed program resolves only one new specifier in a large importer', asy
     const text = source + "\nimport 'one-more';";
     files.set(a, text);
     const candidate = await fx.acquire([a]);
-    const modes = t.mock.method(
+    const modes = vi.spyOn(
       candidate.project.program,
       'getModeForUsageLocation'
     );
-    const resolutions = t.mock.method(
+    const resolutions = vi.spyOn(
       candidate.project.program,
       'getResolvedModule'
     );
@@ -2822,8 +2776,8 @@ test('observed program resolves only one new specifier in a large importer', asy
       {observedEdit: true}
     );
     await fx.session.collect();
-    assert.equal(resolutions.mock.callCount(), 1);
-    assert.ok(modes.mock.callCount() <= 1, String(modes.mock.callCount()));
+    assert.equal(resolutions.mock.calls.length, 1);
+    assert.ok(modes.mock.calls.length <= 1, String(modes.mock.calls.length));
     await fx.compare();
   }
 });
@@ -2843,7 +2797,7 @@ test('observed program counts only current resolution fallbacks when reusing an 
     'export function f(): void { const q = 2; }',
     "import './shared.js'; export function f(): void { const q = 2; }",
   ]) {
-    const {result} = await observe(t, fx, b, text);
+    const {result} = await observe(fx, b, text);
     assert.equal(result.moduleResolutionFallbackCount, 0);
     assert.deepEqual(result.issues, first.issues);
   }
@@ -2898,17 +2852,13 @@ test('observed program verifies a package route to the same physical workspace f
   const fx = await setup(t, files, (program) => {
     const external = files.get(a) === declared;
     const isExternal = program.isSourceFileFromExternalLibrary.bind(program);
-    t.mock.method(
-      program,
-      'isSourceFileFromExternalLibrary',
+    vi.spyOn(program, 'isSourceFileFromExternalLibrary').mockImplementation(
       async (file: Parameters<typeof isExternal>[0]) =>
         [widget, leaf].includes(file.fileName) ? external : isExternal(file)
     );
     const metadata = program.getSourceFileMetadata.bind(program);
     const resolve = program.getResolvedModule.bind(program);
-    t.mock.method(
-      program,
-      'getResolvedModule',
+    vi.spyOn(program, 'getResolvedModule').mockImplementation(
       async (...args: Parameters<typeof resolve>) => {
         const result = await resolve(...args);
         return result && args[1] === 'widget'
@@ -2920,9 +2870,7 @@ test('observed program verifies a package route to the same physical workspace f
           : result;
       }
     );
-    t.mock.method(
-      program,
-      'getSourceFileMetadata',
+    vi.spyOn(program, 'getSourceFileMetadata').mockImplementation(
       async (...args: Parameters<typeof metadata>) => {
         const result = await metadata(...args);
         return result && [widget, leaf].includes(String(args[0]))
@@ -2933,7 +2881,7 @@ test('observed program verifies a package route to the same physical workspace f
   });
   assert.equal(fx.session.isProjectSourceFile(widget), true);
   for (const text of [declared, local]) {
-    const {metadata} = await observe(t, fx, a, text);
+    const {metadata} = await observe(fx, a, text);
     assert.equal(fx.session.isProjectSourceFile(widget), text === local);
     assert.equal(fx.session.isProjectSourceFile(leaf), text === local);
     assert.deepEqual(new Set(metadata), new Set([a, widget, leaf]));
@@ -2992,7 +2940,6 @@ test('observed program distinguishes a declaration lookup from an empty global a
   const previous = await fx.session.getMemberType(id, 'value');
   assert.equal(previous?.text, 'number');
   const {result, reads} = await observe(
-    t,
     fx,
     a,
     api.replace('count=1', "count='x'")
@@ -3031,7 +2978,7 @@ test('observed program follows a mapped type through a declaration and global si
   const id = byTag(first, 'x-client').declarationEvidence.id;
   const previous = await fx.session.getMemberType(id, 'value');
   assert.equal(previous?.text, 'number');
-  await observe(t, fx, a, api.replace('count=1', "count='x'"));
+  await observe(fx, a, api.replace('count=1', "count='x'"));
   await assert.rejects(fx.session.getTypeText(previous.reference));
   await fx.compare();
   assert.equal((await fx.session.getMemberType(id, 'value'))?.text, 'string');
@@ -3081,7 +3028,7 @@ test('observed program shifts existing declarations without re-enrichment on sid
   ] as const) {
     const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
     const {result, resolved} = await withAnalyzerWork(work, () =>
-      observe(t, fx, a, prefix + source)
+      observe(fx, a, prefix + source)
     );
     assert.equal(resolved.length, resolutions);
     const card = byTag(result, 'x-card');
@@ -3140,7 +3087,7 @@ test('observed program treats new side effects and local bindings as possible se
     ["import './optional.js';\n", 'Location'],
     ['', 'Location'],
   ]) {
-    await observe(t, fx, a, prefix + source);
+    await observe(fx, a, prefix + source);
     await fx.compare();
     assert.equal((await fx.session.getMemberType(id, 'count'))?.text, expected);
     assert.equal(
@@ -3175,7 +3122,7 @@ test('observed program compares mixed member order after equal-length Unicode ed
   const original = JSON.stringify(first.components);
   for (const text of [body.replace('a'.repeat(20), '字'.repeat(20)), body]) {
     assert.equal(text.length, body.length);
-    await observe(t, fx, a, text);
+    await observe(fx, a, text);
     await fx.compare();
   }
   assert.equal(JSON.stringify(first.components), original);
@@ -3223,7 +3170,7 @@ for (const placement of ['last private method', 'inherited method']) {
         [a, body.replace('void 0;', 'void 1234;'), 0],
       ] as const) {
         const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
-        await withAnalyzerWork(work, () => observe(t, fx, file, text));
+        await withAnalyzerWork(work, () => observe(fx, file, text));
         assert.equal(
           work.counts.memberOrderChecks,
           checks,
@@ -3262,7 +3209,7 @@ test('observed program checks mixed order when bare imports exchange encoded wid
   await fx.compare();
   for (const text of [swapped, body]) {
     const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
-    await withAnalyzerWork(work, () => observe(t, fx, a, text));
+    await withAnalyzerWork(work, () => observe(fx, a, text));
     await fx.compare();
     assert.equal(work.counts.memberOrderChecks, 1, JSON.stringify(work.counts));
     assert.equal(work.counts.classCollections, 0);
@@ -3293,7 +3240,7 @@ test('observed program retains mixed order through a private edit after the inhe
     parent,
   ]) {
     const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
-    await withAnalyzerWork(work, () => observe(t, fx, base, text));
+    await withAnalyzerWork(work, () => observe(fx, base, text));
     await fx.compare();
     assert.equal(work.counts.memberOrderChecks, 0, JSON.stringify(work.counts));
   }
@@ -3329,9 +3276,7 @@ test('observed program keeps current inherited order across a method shift and i
     [body, 0],
   ] as const) {
     const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
-    const {result} = await withAnalyzerWork(work, () =>
-      observe(t, fx, a, text)
-    );
+    const {result} = await withAnalyzerWork(work, () => observe(fx, a, text));
     const card = byTag(result, 'x-card');
     await withAnalyzerWork(work, () =>
       fx.session.enrich([card.declarationEvidence.id])
@@ -3365,7 +3310,7 @@ for (const form of ['export * as Types', 'export type * as Types']) {
     const id = byTag(first, 'x-client').declarationEvidence.id;
     const previous = await fx.session.getMemberType(id, 'value');
     assert.equal(previous?.text, 'number');
-    await observe(t, fx, a, api.replace('count=1', "count='x'"));
+    await observe(fx, a, api.replace('count=1', "count='x'"));
     await assert.rejects(fx.session.getTypeText(previous.reference));
     await fx.compare();
     assert.equal((await fx.session.getMemberType(id, 'value'))?.text, 'string');
@@ -3411,7 +3356,7 @@ for (const expression of [
       const id = byTag(first, 'x-client').declarationEvidence.id;
       const previous = await fx.session.getMemberType(id, 'value');
       assert.equal(previous?.text, 'number');
-      await observe(t, fx, a, api.replace('count=1', "count='x'"));
+      await observe(fx, a, api.replace('count=1', "count='x'"));
       await assert.rejects(fx.session.getTypeText(previous.reference));
       await fx.compare();
       assert.equal(
@@ -3443,7 +3388,7 @@ for (const tag of ['@tagname x-card', '@ignore']) {
       const has = (result: DiscoveryResult) =>
         result.components.some((item) => item.declaration.tagName === 'x-card');
       for (const text of [after, before]) {
-        const {result} = await observe(t, fx, a, text);
+        const {result} = await observe(fx, a, text);
         await fx.compare();
         if (tag !== '@ignore')
           assert.equal(has(result), text === before ? has(first) : !has(first));
@@ -3485,7 +3430,7 @@ for (const observed of [true, false])
       assert.ok(before);
       for (const text of [reversed, firstImports]) {
         const previous = await fx.session.getMemberType(id, 'value');
-        if (observed) await observe(t, fx, a, text);
+        if (observed) await observe(fx, a, text);
         else {
           fx.files.set(a, text);
           await fx.refresh();
@@ -3553,7 +3498,6 @@ for (const source of ['directive', 'umd'] as const)
         const previous = await fx.session.getMemberType(id, 'value');
         assert.equal(previous?.text, 'number');
         const {metadata, resolved} = await observe(
-          t,
           fx,
           a,
           api.replace('count=1', "count='x'")
@@ -3587,7 +3531,6 @@ test('observed program rebinds a generic global registration affected through a 
   assert.equal(byTag(await fx.compare(), 'x-chosen').declaration.name, 'One');
   for (const name of ['Two', 'One']) {
     const {result} = await observe(
-      t,
       fx,
       a,
       source.replace('owner!: One', 'owner!: ' + name)
@@ -3608,7 +3551,7 @@ test('observed program keeps the unchanged semantic owner of an external registr
   const id = initial.declarationEvidence.id;
   const previous = await fx.session.getMemberType(id, 'count');
   assert.equal(previous?.text, 'number');
-  const {result} = await observe(t, fx, register, source.replace('n=1', 'n=2'));
+  const {result} = await observe(fx, register, source.replace('n=1', 'n=2'));
   assert.equal(await fx.session.getTypeText(previous.reference), 'number');
   assert.equal(byTag(result, 'x-input'), initial);
   await fx.compare();
@@ -3634,12 +3577,12 @@ test('observed program checks unrelated tabs without a graph pass on a stable ed
   const graph = prior.indexGraph ?? prior.graph;
   assert.ok(graph.modules.length > extra.length);
   const first = graph.modules[0];
-  const scans = t.mock.fn(() => first);
+  const scans = vi.fn(() => first);
   const entry = (prior as typeof prior & {index: RegistrationIndex}).index.get(
     byTag(await fx.session.collect(), 'x-extra-72').declarationEvidence.id
   )!;
   const sites = entry.registrations;
-  const reads = t.mock.fn(() => sites);
+  const reads = vi.fn(() => sites);
   Object.defineProperty(entry, 'registrations', {
     configurable: true,
     get: reads,
@@ -3657,13 +3600,13 @@ test('observed program checks unrelated tabs without a graph pass on a stable ed
       documentEdit: {fileName: a, baseSnapshotId, previousText, text},
       assertCurrent() {},
       async validate(_result, requiresSource) {
-        scans.mock.resetCalls();
+        scans.mockClear();
         assert.ok(requiresSource(shared));
         assert.ok(requiresSource(extra.at(-1)!));
         assert.equal(requiresSource('/other/app.ts'), false);
         assert.equal(requiresSource('/other/config.ts'), false);
-        assert.equal(scans.mock.callCount(), 0);
-        assert.equal(reads.mock.callCount(), 0);
+        assert.equal(scans.mock.calls.length, 0);
+        assert.equal(reads.mock.calls.length, 0);
         validated = true;
       },
     }),
@@ -3706,7 +3649,7 @@ test('observed program projects each changed signature through a wide barrel usi
   assert.equal(dependencies.length, leaves.length);
   const first = dependencies[0];
   const target = first.resolvedFileName;
-  const reads = t.mock.fn(() => target);
+  const reads = vi.fn(() => target);
   Object.defineProperty(first, 'resolvedFileName', {
     configurable: true,
     get: reads,
@@ -3714,7 +3657,7 @@ test('observed program projects each changed signature through a wide barrel usi
   const users = signatureUsers(graph, inputsByFile);
   assert.ok(users.records.has(a));
   assert.ok(!users.records.has(b));
-  assert.ok(reads.mock.callCount() <= 2, String(reads.mock.callCount()));
+  assert.ok(reads.mock.calls.length <= 2, String(reads.mock.calls.length));
 });
 
 for (const mode of ['observed', 'unobserved'] as const)
@@ -3786,7 +3729,7 @@ for (const mode of ['observed', 'unobserved'] as const)
         ] as const) {
           const previous = await fx.session.getMemberType(id, 'value');
           assert.ok(previous && previous.text !== expected);
-          if (mode === 'observed') await observe(t, fx, target, text);
+          if (mode === 'observed') await observe(fx, target, text);
           else {
             files.set(target, text);
             await fx.refresh();
@@ -3862,7 +3805,7 @@ test('unobserved program rechecks a redirected package under a global reference 
     assert.equal((await fx.session.getMemberType(id, 'value'))?.text, expected);
     const source = files.get(a)!;
     const work: AnalyzerWork = {counts: {}, decisions: [], paths: []};
-    await withAnalyzerWork(work, () => observe(t, fx, a, source + '\n'));
+    await withAnalyzerWork(work, () => observe(fx, a, source + '\n'));
     assert.equal(work.counts.referenceResolutions ?? 0, 0);
     assert.equal(work.counts.referenceFiles ?? 0, 0);
     await fx.compare();
@@ -3874,8 +3817,7 @@ for (const sideEffect of [false, true])
     (sideEffect ? 'a side-effect-only' : 'a typed') +
       ' global reference vetoes a stale program after a package redirect outside the graph',
     async (t) => {
-      const root = await mkdtemp(join(tmpdir(), 'lit-ambient-'));
-      t.after(() => rm(root, {recursive: true, force: true}));
+      const {root} = createTestProject(t.onTestFinished);
       const pkg = join(root, 'node_modules', 'defs');
       const dist = join(pkg, 'dist');
       const importer = join(root, 'aliases.d.ts');
@@ -3954,7 +3896,7 @@ for (const sideEffect of [false, true])
 
       const work: AnalyzerWork = {counts: {}, paths: [], decisions: []};
       const source = files.get(a)!;
-      await withAnalyzerWork(work, () => observe(t, fx, a, source + '\n'));
+      await withAnalyzerWork(work, () => observe(fx, a, source + '\n'));
       assert.equal(work.counts.referenceResolutions ?? 0, 0);
       assert.equal(work.counts.referenceFiles ?? 0, 0);
       const prior = await fx.session.collect();
@@ -4022,7 +3964,7 @@ for (const reference of [
         card.replace('owner!: HTMLElement', 'owner!: {count:number}'),
         card,
       ]) {
-        await observe(t, fx, a, source);
+        await observe(fx, a, source);
         await fx.compare();
       }
       assert.equal(byTag(old, 'x-client'), component);
@@ -4056,7 +3998,7 @@ test('unresolved relative lookup directories follow individual importers without
   );
   const initial = first.lookupDirectories;
   async function check(name: string, text: string, expected: string[]) {
-    await observe(t, fx, name, text);
+    await observe(fx, name, text);
     const current = await fx.compare();
     assert.deepEqual(current.lookupDirectories, expected);
     assert.deepEqual(initial, ['/future']);
@@ -4104,7 +4046,7 @@ test('a relative lookup through a reference-only declaration keeps its directory
   assert.deepEqual(current.lookupDirectories, ['/src', '/types']);
   const source = files.get(a)!;
   for (const text of [source + "\nimport './aliases.js';", source]) {
-    await observe(t, fx, a, text);
+    await observe(fx, a, text);
     const next = await fx.compare();
     assert.deepEqual(
       new Set(next.lookupDirectories),
@@ -4150,8 +4092,7 @@ for (const [scenario, syntax, specifier, created] of [
   ['dynamic ESM import', 'dynamic', '../future.js', 'future.ts'],
 ] as const) {
   test('a new source vetoes a stale lookup for a ' + scenario, async (t) => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), 'new-lookup-')));
-    t.after(() => rm(root, {recursive: true, force: true}));
+    const {root} = createTestProject(t.onTestFinished);
     const target = join(root, created);
     await mkdir(dirname(target), {recursive: true});
     await mkdir(join(root, 'src'));
@@ -4327,15 +4268,14 @@ test('discovery rejects an uncommitted lookup directory change and can retry the
   );
   assert.equal(await fx.session.collect(), original);
   files.set(a, before);
-  const {result} = await observe(t, fx, a, after);
+  const {result} = await observe(fx, a, after);
   assert.deepEqual(result.lookupDirectories, ['/new']);
   assert.deepEqual(original.lookupDirectories, ['/old']);
   await fx.compare();
 });
 
 test('one additional package probes only its new paths regardless of importer size', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'package-search-')));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   await mkdir(join(root, 'node_modules'));
   function graph(count: number, directory: string) {
     const names = Array.from(
@@ -4447,11 +4387,10 @@ for (const noResolve of [true, false]) {
       await fx.compare();
       const candidate = await fx.acquire([a]);
       // Exercise a case-sensitive server independently of the test host.
-      t.mock.method(
+      vi.spyOn(
         candidate.project.program,
-        'getCanonicalFileName',
-        (name: string) => name
-      );
+        'getCanonicalFileName'
+      ).mockImplementation((name: string) => name);
       let visited = false;
       await fx.context.refresh(async () => ({
         ...candidate,
@@ -4467,8 +4406,7 @@ for (const noResolve of [true, false]) {
 }
 
 test('an unrelated declaration in another case does not veto a synchronized type reference', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'type-case-')));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const target = join(root, 'future.d.ts');
   const files = inputs();
   files.set(config, JSON.stringify({...JSON.parse(settings()), files: [a]}));
@@ -4481,11 +4419,10 @@ test('an unrelated declaration in another case does not veto a synchronized type
   const fx = await setup(t, files);
   await fx.compare();
   const candidate = await fx.acquire([a]);
-  t.mock.method(
+  vi.spyOn(
     candidate.project.program,
-    'getCanonicalFileName',
-    (name: string) => name
-  );
+    'getCanonicalFileName'
+  ).mockImplementation((name: string) => name);
   await writeFile(target, 'type Extra = number;');
   await fx.context.refresh(async () => ({
     ...candidate,
@@ -4514,15 +4451,14 @@ test('moving an alias between graphs never probes an unaffected reference packag
   await fx.compare();
   for (const text of [source + "\nimport './aliases.js';", source]) {
     const work: AnalyzerWork = {counts: {}, paths: [], decisions: []};
-    await withAnalyzerWork(work, () => observe(t, fx, a, text));
+    await withAnalyzerWork(work, () => observe(fx, a, text));
     assert.equal(work.counts.packageProbes, 0);
     await fx.compare();
   }
 });
 
 test('one installed package search lives exactly as long as its directory has an importer', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'active-search-')));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const pkg = join(root, 'node_modules', 'lib');
   await mkdir(join(root, 'node_modules'));
   function graph(...entries: string[]) {

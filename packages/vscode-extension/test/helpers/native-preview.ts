@@ -2,17 +2,38 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {dirname, join, resolve} from 'node:path';
 import {
   downloadAndUnzipVSCode,
   resolveCliPathFromVSCodeExecutablePath,
+  runTests,
+  type TestOptions,
 } from '@vscode/test-electron';
+
+export {runTests};
+
+/** Load the selected TypeScript driver in the editor process with scoped resolution. */
+export function runSourceTests(options: TestOptions) {
+  return runTests({
+    ...options,
+    extensionTestsPath: join(import.meta.dirname, 'source-driver.ts'),
+    extensionTestsEnv: {
+      ...options.extensionTestsEnv,
+      LIT_TEST_DRIVER: options.extensionTestsPath,
+    },
+  });
+}
 
 export const version = '1.140.0';
 export const extensionRoot = resolve(import.meta.dirname, '../..');
 export const repository = resolve(extensionRoot, '../..');
+
+/** A managed run keeps all profiles until the owner stops the last host. */
+export async function releaseDesktopRoot(root: string) {
+  if (dirname(root) === process.env.LIT_DESKTOP_ROOT) return;
+  await rm(root, {force: true, recursive: true, maxRetries: 3});
+}
 
 export async function nativePreview(archive = process.env.NATIVE_PREVIEW_VSIX) {
   assert.ok(
@@ -91,36 +112,11 @@ export async function configure(profile: string, sdk?: string) {
   return settings;
 }
 
-export function ensureLitFixture(name: 'legacy' | 'webcomponents' = 'legacy') {
-  const fixture = join(repository, 'tests/fixtures', name);
+export function ensureLitFixture() {
+  const fixture = join(repository, 'tests/fixtures/reference');
   if (!existsSync(join(fixture, 'node_modules/lit/package.json'))) {
-    execFileSync('pnpm', ['--dir', fixture, 'install', '--frozen-lockfile'], {
-      cwd: repository,
-      stdio: 'inherit',
-    });
-  }
-}
-
-if (import.meta.main) {
-  const native = await nativePreview();
-  ensureLitFixture();
-  if (process.argv[2] !== '--mocha') ensureLitFixture('webcomponents');
-  if (process.argv[2] === '--mocha') {
-    const dir = await mkdtemp(join(tmpdir(), 'lit-mocha-'));
-    try {
-      await installExtensions(dir, native);
-      await configure(join(dir, 'profile'));
-      execFileSync('vscode-test', [], {
-        cwd: extensionRoot,
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          LIT_TEST_PROFILE: dir,
-          LIT_TEST_VSCODE: native.executable,
-        },
-      });
-    } finally {
-      await rm(dir, {recursive: true, force: true, maxRetries: 3});
-    }
+    throw new Error(
+      'Prepare the reference workspace with pnpm fixtures:reference'
+    );
   }
 }

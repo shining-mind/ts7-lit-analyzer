@@ -7,10 +7,10 @@
 From the repository root, [build the workspace](../../README.md#build-from-source) and install the counter fixture's dependencies.
 
 ```sh
-pnpm --dir tests/fixtures/legacy install --frozen-lockfile
+pnpm fixtures:reference
 ```
 
-Run this example as an ES module from `packages/analyzer-core`. The [fixture](../../tests/fixtures/legacy/src/incompatible-type-binding.ts) passes a number to `.count` in the first template and a string in the second.
+Run this example as an ES module from `packages/analyzer-core`. The [fixture](../../tests/fixtures/reference/apps/playground/inputs/src/incompatible-type-binding.ts) passes a number to `.count` in the first template and a string in the second.
 
 ```ts
 import {resolve} from 'node:path';
@@ -21,7 +21,9 @@ import {
 
 const registry = await createRegistrySession({
   mode: 'consumer',
-  currentDirectory: resolve('../../tests/fixtures/legacy'),
+  currentDirectory: resolve(
+    '../../tests/fixtures/reference/apps/playground/inputs'
+  ),
   configFileName: 'tsconfig.json',
   eagerness: 'lazy',
 });
@@ -94,7 +96,7 @@ For checks that compete for a single diagnostic, use `syntax`, `directive` or `a
 Write one case per entry. The test helper runs each case in a fresh project with only that rule enabled, once in eager mode and once in lazy mode.
 
 ```ts
-import {markup, testRule} from '../../../../.test-dist/rule-fixture.js';
+import {markup, testRule} from '../../../../test/rule-fixture.js';
 
 testRule('no-expressionless-property-binding', {
   valid: [markup('<input .value=${"ok"}>')],
@@ -109,4 +111,4 @@ testRule('no-expressionless-property-binding', {
 
 In each invalid case, use TypeScript FourSlash-style markers `[|...|]` around the exact range of one expected diagnostic. Here the range covers `value` and excludes the dot. Valid cases have no markers and must produce no diagnostics.
 
-From the repository root, run `pnpm build` and `pnpm test:rules` after preparing the fixture above. Put precedence, suppression and multiple findings in the [integration tests](../../tests/lit-rules.test.ts) and run them with `pnpm test:baseline`.
+From the repository root, run `pnpm --filter @ts7-lit-analyzer/analyzer-core test:integration src/template/rules/` to prepare the fixture and run all rule examples. Put precedence, suppression and multiple findings in the [integration tests](../../tests/lit-rules.test.ts) and run them with `pnpm test:integration`.

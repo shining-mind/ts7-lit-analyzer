@@ -1,0 +1,13 @@
+{
+  "name": "@demo/headless",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "customElements": "./custom-elements.json",
+  "exports": {
+    "./components/popover.js": {
+      "types": "./dist/base.d.ts",
+      "default": "./dist/base.js"
+    }
+  }
+}

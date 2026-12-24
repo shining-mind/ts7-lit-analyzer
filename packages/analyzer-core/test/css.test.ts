@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 import {
   AnalysisCapability,
   capabilityStatus,
@@ -48,7 +48,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         {fileName: other, text: peer},
       ],
     });
-    t.after(() => registry.dispose());
+    t.onTestFinished(() => registry.dispose());
     const options = {
       htmlTemplateTags: ['view'],
       cssTemplateTags: ['sheet'],
@@ -227,7 +227,7 @@ test('ambiguous variables have no target unless a direct receiver disambiguates 
       {fileName: other, text: peer.replace('--shared-ink', '--card-ink')},
     ],
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const session = createTemplateAnalysisSession(registry, {
     cssTemplateTags: ['sheet'],
   });

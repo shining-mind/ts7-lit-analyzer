@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import dedent from 'ts-dedent';
 import type {CustomElementField} from 'custom-elements-manifest';

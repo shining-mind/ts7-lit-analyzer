@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 
 import {
   createDiscoverySession,
@@ -73,7 +73,7 @@ function component(result: DiscoveryResult, fileName: string) {
 for (const reverse of [false, true]) {
   const order = reverse ? [changed, retained] : [retained, changed];
 
-  test(`same-type references after an eager edit, first root ${order[0]}`, async (t) => {
+  test(`same-type references after an eager edit, first root ${order[0]}`, async () => {
     const session = await createDiscoverySession({
       ...options,
       rootFiles: [...order, consumer],
@@ -110,12 +110,12 @@ for (const reverse of [false, true]) {
       ]);
       assert.equal(component(next, retained), record);
       const {collector, semantics} = snapshotState(session);
-      const collect = t.mock.method(collector, 'collectClassSemantics');
+      const collect = vi.spyOn(collector, 'collectClassSemantics');
       await assert.rejects(
         session.getTypeText(run.signature),
         /different project or snapshot/
       );
-      assert.equal(collect.mock.callCount(), 0);
+      assert.equal(collect.mock.calls.length, 0);
 
       const [countText, readText, writeText, signature] = await Promise.all([
         session.getTypeText(count.type),
@@ -128,7 +128,7 @@ for (const reverse of [false, true]) {
         ['number', 'number', 'string']
       );
       assert.equal((await signature.getParameters())[0].name, 'value');
-      assert.equal(collect.mock.callCount(), 1);
+      assert.equal(collect.mock.calls.length, 1);
       await assert.rejects(
         session.getTypeText(expression),
         /different project or snapshot/
@@ -202,7 +202,7 @@ for (const reverse of [false, true]) {
   });
 }
 
-test('scope expansion shares one lazy instance lookup across read, write and signature queries', async (t) => {
+test('scope expansion shares one lazy instance lookup across read, write and signature queries', async () => {
   const session = await createDiscoverySession({...options, eagerness: 'lazy'});
   try {
     const indexed = await session.collectScope([retained]);
@@ -230,18 +230,18 @@ test('scope expansion shares one lazy instance lookup across read, write and sig
     assert.notEqual(next.snapshotId, indexed.snapshotId);
     assert.equal(component(next, retained), record);
     const current = snapshotState(session);
-    const lookup = t.mock.method(
+    const lookup = vi.spyOn(
       current.semantics.checker,
       'getSymbolOfDeclaration'
     );
-    const collect = t.mock.method(current.collector, 'collectClassSemantics');
+    const collect = vi.spyOn(current.collector, 'collectClassSemantics');
     const [readText, writeText, resolved] = await Promise.all([
       session.getTypeText(read),
       session.getTypeText(write.reference),
       current.semantics.handles.resolveOperationHandle(signature, 'signature'),
     ]);
-    assert.equal(lookup.mock.callCount(), 1);
-    assert.equal(collect.mock.callCount(), 0);
+    assert.equal(lookup.mock.calls.length, 1);
+    assert.equal(collect.mock.calls.length, 0);
     assert.equal(readText, 'number');
     assert.equal(writeText, 'string');
     assert.equal((await resolved.getParameters())[0].name, 'value');
@@ -283,7 +283,7 @@ test('a late lazy query cannot register a stale reference after invalidation', a
 });
 
 for (const retentionBound of [0, 1]) {
-  test(`comparison survives eviction with retentionBound ${retentionBound}`, async (t) => {
+  test(`comparison survives eviction with retentionBound ${retentionBound}`, async () => {
     const session = await createDiscoverySession({...options, retentionBound});
     const release = Promise.withResolvers<void>();
     try {
@@ -297,7 +297,7 @@ for (const retentionBound of [0, 1]) {
       const value = await session.getTypeAtRange(consumer, range);
       assert.ok(count.writeType && value);
       const {semantics, snapshot} = snapshotState(session);
-      const dispose = t.mock.method(snapshot, 'dispose');
+      const dispose = vi.spyOn(snapshot, 'dispose');
       const compare = semantics.isAssignable.bind(semantics);
       const ready = Promise.withResolvers<void>();
       semantics.isAssignable = async (source, target) => {
@@ -318,7 +318,7 @@ for (const retentionBound of [0, 1]) {
         ]);
       }
 
-      const earlyDisposals = dispose.mock.callCount();
+      const earlyDisposals = dispose.mock.calls.length;
       await assert.rejects(
         session.getTypeText(value),
         /different project or snapshot/
@@ -332,7 +332,7 @@ for (const retentionBound of [0, 1]) {
       release.resolve();
       assert.equal(await pending, true);
       assert.equal(earlyDisposals, 0);
-      assert.equal(dispose.mock.callCount(), 1);
+      assert.equal(dispose.mock.calls.length, 1);
       await assert.rejects(
         session.getTypeText(value),
         /different project or snapshot/
@@ -351,7 +351,7 @@ for (const retentionBound of [0, 1]) {
   });
 }
 
-test('shutdown waits for both readers of an evicted lazy snapshot, including cancellation', async (t) => {
+test('shutdown waits for both readers of an evicted lazy snapshot, including cancellation', async () => {
   const session = await createDiscoverySession({...options, eagerness: 'lazy'});
   const first = Promise.withResolvers<void>();
   const last = Promise.withResolvers<void>();
@@ -360,7 +360,7 @@ test('shutdown waits for both readers of an evicted lazy snapshot, including can
     const [template] = await session.extractTaggedTemplates(consumer);
     const range = template.expressions[0].range;
     const {snapshot, semantics} = snapshotState(session);
-    const dispose = t.mock.method(snapshot, 'dispose');
+    const dispose = vi.spyOn(snapshot, 'dispose');
     const lookup = semantics.getTypeAtRange.bind(semantics);
     const gates = [first, last];
     semantics.getTypeAtRange = async (...args) => {
@@ -379,13 +379,13 @@ test('shutdown waits for both readers of an evicted lazy snapshot, including can
     await assert.rejects(session.getTypeAtRange(consumer, range), /disposed/);
     first.resolve();
     assert.ok(await pending);
-    assert.equal(dispose.mock.callCount(), 0);
+    assert.equal(dispose.mock.calls.length, 0);
 
     controller.abort(new Error('cancelled lookup'));
     last.resolve();
     await assert.rejects(cancelled, /cancelled lookup/);
     await closing;
-    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(dispose.mock.calls.length, 1);
   } finally {
     first.resolve();
     last.resolve();
@@ -393,14 +393,14 @@ test('shutdown waits for both readers of an evicted lazy snapshot, including can
   }
 });
 
-test('shutdown waits for eager collection during an overlay update', async (t) => {
+test('shutdown waits for eager collection during an overlay update', async () => {
   const session = await createDiscoverySession(options);
   const ready = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   try {
     const {snapshots} = session as unknown as {snapshots: SnapshotFactory};
     const build = snapshots.build.bind(snapshots);
-    const previous = t.mock.method(snapshotState(session).snapshot, 'dispose');
+    const previous = vi.spyOn(snapshotState(session).snapshot, 'dispose');
     let released = 0;
     snapshots.build = async (input) => {
       const next = await build(input);
@@ -424,7 +424,7 @@ test('shutdown waits for eager collection during an overlay update', async (t) =
     release.resolve();
     const [result] = await Promise.all([edit, closing]);
     assert.ok(component(result, changed));
-    assert.equal(previous.mock.callCount(), 1);
+    assert.equal(previous.mock.calls.length, 1);
     assert.equal(released, 1);
   } finally {
     release.resolve();

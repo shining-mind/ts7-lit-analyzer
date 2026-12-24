@@ -8,15 +8,15 @@ Obtain the darwin-arm64 VSIX of [TypeScriptTeam.native-preview](https://marketpl
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --dir tests/fixtures/legacy install --frozen-lockfile
+pnpm fixtures:reference
 pnpm --filter ts7-lit-extension probe:native-preview
 ```
 
-The [launcher](../../packages/vscode-extension/fixtures/native-preview/run.mjs) verifies the archive before installation, uses the pinned VS Code 1.140.0 test download and creates temporary extension, profile and fixture directories. Its user settings enable `js/ts.experimental.useTsgo` and point `js/ts.tsdk.path` at the repository's TypeScript package directory. The regular user profile is untouched. The test driver runs independently of the product extension.
+The [launcher](../../packages/vscode-extension/e2e/run.ts) verifies the archive before installation, uses the pinned VS Code 1.140.0 test download and creates temporary extension, profile and fixture directories. Its user settings enable `js/ts.experimental.useTsgo` and point `js/ts.tsdk.path` at the repository's TypeScript package directory. The regular user profile is untouched. The test driver runs independently of the product extension.
 
 ## Observations
 
-In a separate profile with no SDK override, the extension selected its bundled TypeScript 7.0.2 and the connection manager reported the required 7.1.0-beta minimum. The [probe](../../packages/vscode-extension/fixtures/native-preview/probe.mjs) observed TypeScript 7.1.0-beta through `onLanguageServerInitialized`, checked the actual package path and client version, and connected via `initializeAPIConnection` and async `API.fromLSPConnection`. For each check it acquired a canonical snapshot and the configured default project for `app.ts`. It waited for both sources to match the editor before checking the assignment.
+In a separate profile with no SDK override, the extension selected its bundled TypeScript 7.0.2 and the connection manager reported the required 7.1.0-beta minimum. The [probe](../../packages/vscode-extension/e2e/probe.ts) observed TypeScript 7.1.0-beta through `onLanguageServerInitialized`, checked the actual package path and client version, and connected via `initializeAPIConnection` and async `API.fromLSPConnection`. For each check it acquired a canonical snapshot and the configured default project for `app.ts`. It waited for both sources to match the editor before checking the assignment.
 
 | Step                                        | Type of `counter.count` in unchanged consumer | Can assign `'bad'`? |
 | ------------------------------------------- | --------------------------------------------- | ------------------- |
@@ -45,7 +45,7 @@ The probe calls the router and registry directly.
 
 Updated 14 December 2026.
 
-From the same checkout and shell with `NATIVE_PREVIEW_VSIX` set as above, run `pnpm --filter ts7-lit-extension test:providers`. The [provider driver](../../packages/vscode-extension/fixtures/native-preview/providers.mjs) launches the product from its development directory. The [fixture](../../packages/vscode-extension/fixtures/native-preview/provider-fixture.mjs) creates the configured project. The driver checks the expected diagnostic directly.
+From the same checkout and shell with `NATIVE_PREVIEW_VSIX` set as above, run `pnpm --filter ts7-lit-extension test:providers`. The [provider driver](../../packages/vscode-extension/e2e/providers.ts) launches the product from its development directory. The [fixture](../../packages/vscode-extension/test/helpers/provider-fixture.ts) creates the configured project. The driver checks the expected diagnostic directly.
 
 Verified on the PR 2 branch based on `6f21ce5` with VS Code 1.140.0, Native Preview 1.0.2 and TypeScript 7.1.0-beta. The selected SDK package path and version matched before and after restart.
 
@@ -62,7 +62,7 @@ The [race scenarios](../../packages/vscode-extension/src/test/provider-races.ts)
 - An explicit VS Code cancellation token cancels a hover after the checker has computed the answer. A separate command receives a delayed response after a component change. Neither returns the old property.
 - The driver closes the extension's API connection with a project and hover pending, then verifies a new project key and correct results without another SDK initialization. It repeats the scenario with an actual server restart. Both pending hover responses are inspected.
 
-After moving the comparison to [root tests](../../tests/cli-vscode-parity.test.ts), `pnpm build && pnpm test:parity` verified the same file, UTF-16 range, severity, rule and message with the CLI binary and a real Problems report. The integration test owns the temporary project and runs the CLI after the development host exits. `pnpm test:e2e` includes this run alongside the orchestration tests and compatibility probe.
+The current [cross-host tests](../../tests/cli-vscode-parity.test.ts) run in `pnpm test:e2e`. At the time of this study, `pnpm build && pnpm test:parity` verified the same file, UTF-16 range, severity, rule and message with the CLI binary and a real Problems report. The integration test owns the temporary project and runs the CLI after the development host exits. `pnpm test:e2e` includes this run alongside the orchestration tests and compatibility probe.
 
 ## Installed VSIX verification
 
@@ -80,7 +80,7 @@ The [independent driver](../../packages/vscode-extension/test/packaging/installe
 
 ## Canonical response bases
 
-The [snapshot probe](../../packages/vscode-extension/fixtures/native-preview/canonical.mjs) on VS Code 1.140.0, Native Preview 1.0.2 and SDK 7.1.0-beta compared independent reads with `getCurrentLanguageServerSnapshot(undefined, liveBase)` on the same connection. Run `pnpm --filter ts7-lit-extension probe:native-preview` with the pinned archive. The test only reads the client's fetched-source count and releases each lease.
+The [snapshot probe](../../packages/vscode-extension/e2e/canonical.ts) on VS Code 1.140.0, Native Preview 1.0.2 and SDK 7.1.0-beta compared independent reads with `getCurrentLanguageServerSnapshot(undefined, liveBase)` on the same connection. Run `pnpm --filter ts7-lit-extension probe:native-preview` with the pinned archive. The test only reads the client's fetched-source count and releases each lease.
 
 The importer, its unopened dependency, project membership and resolved target agreed across a no-op, a buffer edit, an unopened dependency update and a removed import. The independent reads fetched two source files before removal and one after. With the earlier lease alive, the no-op fetched none, each change fetched one and removal fetched only the importer. Disposing the base left the successor readable. These are source transfers, independent of the number of batched RPCs.
 

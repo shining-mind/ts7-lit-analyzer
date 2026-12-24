@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import {createRegistrySession, type RegistrySession} from '../dist/index.js';
 

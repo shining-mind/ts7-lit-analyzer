@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import dedent from 'ts-dedent';
 import type {Checker, Program} from 'typescript/async';
@@ -9,6 +9,8 @@ import {createFileSystemWithLib} from 'typescript/fs';
 
 import {collectFrameworkMetadata} from '../dist/strategies/index.js';
 import {litFrameworkStrategy} from '../dist/strategies/lit.js';
+
+import {spyOnSymbolLookup} from './semantic-test-program.js';
 
 interface TestProject {
   program: Program;
@@ -73,7 +75,7 @@ async function withProject(
   }
 }
 
-test('supplementary Lit class verification looks up each decorator and receiver once', async (t) => {
+test('supplementary Lit class verification looks up each decorator and receiver once', async () => {
   const text = [
     "import {LitElement} from 'lit';",
     "import {customElement as define} from 'lit/decorators.js';",
@@ -88,14 +90,10 @@ test('supplementary Lit class verification looks up each decorator and receiver 
     async ({checker, program, sourceFile}) => {
       const calls: number[] = [];
       const read = checker.getSymbolAtLocation.bind(checker);
-      t.mock.method(
-        checker,
-        'getSymbolAtLocation',
-        (node: import('typescript/ast').Node) => {
-          calls.push(node.getStart());
-          return read(node);
-        }
-      );
+      spyOnSymbolLookup(checker).mockImplementation((node) => {
+        calls.push(node.getStart());
+        return read(node);
+      });
       const fragments = await litFrameworkStrategy.collect({
         checker,
         program,
@@ -563,7 +561,7 @@ test('bounds unknown option writes by member and recovers only proven facts', as
   }
 });
 
-test('shared installed bases resolve each extends expression once', async (t) => {
+test('shared installed bases resolve each extends expression once', async () => {
   const text = [
     "import {LitElement} from 'lit';",
     'class Root extends LitElement {}',
@@ -580,18 +578,14 @@ test('shared installed bases resolve each extends expression once', async (t) =>
       );
       const visits: number[] = [];
       const read = checker.getSymbolAtLocation.bind(checker);
-      t.mock.method(
-        checker,
-        'getSymbolAtLocation',
-        (node: import('typescript/ast').Node) => {
-          if (
-            node.getSourceFile() === sourceFile &&
-            starts.includes(node.getStart())
-          )
-            visits.push(node.getStart());
-          return read(node);
-        }
-      );
+      spyOnSymbolLookup(checker).mockImplementation((node) => {
+        if (
+          node.getSourceFile() === sourceFile &&
+          starts.includes(node.getStart())
+        )
+          visits.push(node.getStart());
+        return read(node);
+      });
       const facts = await litFrameworkStrategy.collect({
         checker,
         program,

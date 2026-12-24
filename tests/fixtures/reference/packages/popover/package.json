@@ -1,0 +1,13 @@
+{
+  "name": "@demo/popover",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "customElements": "./custom-elements.json",
+  "exports": {
+    ".": {
+      "types": "./dist/popover.d.ts",
+      "default": "./dist/popover.js"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import type {DiscoveryResult} from '../dist/contracts.js';
 import type {InitialProgramCache} from '../dist/session/initial-program.js';

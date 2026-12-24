@@ -8,28 +8,40 @@ From the repository root, [build the VSIX](../packages/vscode-extension/README.m
 
 ```sh
 pnpm perf:setup
-pnpm editor:prepare ../lit-editor-standard
+pnpm editor:prepare ../lit-editor-standard --size 250 --catalog-errors
 ```
 
-The generator compiles the demo libraries and checks the apps offline. Keep the generated folder in place because its settings include an absolute SDK path.
+Setup builds the libraries. The second command copies the installed workspace offline. Keep the copied folder in place because its settings include an absolute SDK path.
 
 1. In a temporary desktop VS Code profile, enable TypeScript Native Preview, install the candidate VSIX and disable competing Lit providers. Record the VSIX revision or checksum, OS and extension versions.
-2. Open the **generated root**. Pin `apps/catalog/src/a.ts` and `b.ts` side by side. These are **A** and **B** in the checklist.
-3. [Verify the running SDK](../packages/vscode-extension/MARKETPLACE.md#enable-template-checks). If needed, select the generated `node_modules/typescript` SDK and restart the TypeScript server. Record the active version.
+2. Open the **copied root**. Pin `apps/catalog/src/selection-preview.ts` and `selection-total.ts` side by side. These are **A** and **B** in the checklist.
+3. [Verify the running SDK](../packages/vscode-extension/MARKETPLACE.md#enable-template-checks). If needed, select the copied `node_modules/typescript` SDK and restart the TypeScript server. Record the active version.
 4. Open **View → Output → TypeScript 7 Lit Analyzer** and look for `server.ready`. If it is missing, [check the connection](../packages/vscode-extension/README.md#troubleshooting) before continuing.
 
-Keep the generated workspace settings for the short pass. They enable `onType`, automatic suggestions and debug logging, and disable Auto Save, format on save and word suggestions.
+Keep the copied workspace settings for the short pass. They enable `onType`, automatic suggestions and debug logging, and disable Auto Save, format on save and word suggestions.
+
+### Reference workspace
+
+After `pnpm fixtures:reference`, open [the checked-in workspace](../tests/fixtures/reference/README.md) directly and select its SDK in Native Preview. For an Extension Development Host, build the extension and launch **Reference workspace** with F5 from the repository root. The [launch task](../.vscode/tasks.json) prepares an isolated profile using the workspace's relative SDK path. Verify that Native Preview uses the local SDK in either case.
+
+Inspect the compiled action in `packages/ui` and its project-reference consumer in `apps/references`. For a local preview run `pnpm --dir tests/fixtures/reference dev`. Select a card in each app and open and close the Offers dialog.
+
+For edits use `pnpm editor:prepare ../lit-demo`. The offline copy has the same source and pinned dependencies by default. Use `--size` from 0 to 10,000 only to expand the unrelated Search graph. Add `--material` to exercise a large Material import graph in Search. Use `--catalog-errors` for the two initial errors in the checklist below. The Rules, Search, Buttons and Actions projects live under `apps/playground`.
+
+For the shared change, replace `GenericCard<Product>` with `GenericCard<string>` in `packages/components/src/product-card.ts` in a fresh copy. Both Catalog and Offers should flag their item bindings. Playground must stay independent. The following Catalog-only change uses a different copy.
+
+To reproduce the Catalog-only change, start from S1 below. Keep A and B unchanged, then replace `count = 0;` in `apps/catalog/src/counter.ts` with `count = '';` and save. B should clear and A should flag only the number on line 5. Hover shows `string` and F12 reaches the updated field. Restore the original field before continuing.
 
 ### Files and expected starting results
 
 With default rules, expect one `no-incompatible-type-binding` error per open file in this table. The underline covers the property name.
 
-| App       | File under `apps/<app>/src/` | Property  | Invalid value |
-| --------- | ---------------------------- | --------- | ------------- |
-| `catalog` | `a.ts`                       | `count`   | `'bad'`       |
-| `catalog` | `b.ts`                       | `count`   | `'two'`       |
-| `search`  | `filters.ts`                 | `trigger` | `"invalid"`   |
-| `search`  | `results.ts`                 | `side`    | `"left"`      |
+| App                 | File in each app’s `src/` | Property  | Invalid value |
+| ------------------- | ------------------------- | --------- | ------------- |
+| `catalog`           | `selection-preview.ts`    | `count`   | `'bad'`       |
+| `catalog`           | `selection-total.ts`      | `count`   | `'two'`       |
+| `playground/search` | `filters.ts`              | `trigger` | `"invalid"`   |
+| `playground/search` | `results.ts`              | `side`    | `"left"`      |
 
 In Search, the Custom Elements Manifest supplies `badge-label` without its converter. Expect `attribute-conversion-unavailable` in Output separately from the two errors.
 
@@ -123,11 +135,11 @@ html`<section>${html`<x-popover .trigger=${'nested'}></x-popover>`}</section>`;
 - [ ] **Search.** In `filters.ts` use the empty `<x-popover |>`. Invoke completion after the space, then try each modifier separately, undoing the edit between requests. Expect ordinary `trigger`, `placement`, `arrow` and `modeless`. The toggle list should include `?arrow` and `?modeless` and exclude `?trigger`. Try `@po` → `@position-updated` and `.si` → `.side`. The component's `.open` and inherited `.internal` should be available as properties.
 - [ ] In the empty popover type only `?` after whitespace. Wait for the list without pressing a shortcut. Accept `arrow` and check that the source has exactly one `?`. Undo and type `?mod` quickly. Accept `modeless` and check `?modeless`. With automatic triggers disabled, check that only a manual request opens the list. Restore the setting.
 - [ ] In the first popover, invoke completion after a new space. Expect no duplicate `trigger` or `arrow`. In `trigger=""` request values and accept `manual`, keeping the quotes. Expect `manual` and `click` as choices. Repeat for `placement=""` with `top` and `bottom`. Undo each change.
-- [ ] F12 on `x-popover` should select `Popover` in `packages/ui/src/popover.ts`. F12 on `?arrow` and `placement` should select `arrow` and `side` in `packages/headless/src/base.ts`. Check the same `side` target from Results. On `@hide` and the child slot value `heading` expect the corresponding names in the base class's JSDoc.
+- [ ] F12 on `x-popover` should select `Popover` in `packages/popover/src/popover.ts`. F12 on `?arrow` and `placement` should select `arrow` and `side` in `packages/headless/src/base.ts`. Check the same `side` target from Results. On `@hide` and the child slot value `heading` expect the corresponding names in the base class's JSDoc.
 
 ### T11 · Installed JavaScript and manifest evidence
 
-Use Search and a separate editor for disk writes. Edit only the generated workspace’s dependencies, keeping their tabs closed in VS Code. Wait for each refresh and check the next completion on the empty element.
+Use Search and a separate editor for disk writes. Edit only the copied workspace’s dependencies, keeping their tabs closed in VS Code. Wait for each refresh and check the next completion on the empty element.
 
 - [ ] **JavaScript wins a conflict.** The installed `node_modules/@demo/headless/custom-elements.json` lists `stale-side` and `internal`. Neither should appear as an ordinary attribute. In `node_modules/@demo/headless/dist/base.js` change only the decorator's `placement` string to `panel-side`. Keep the declaration, source and manifest unchanged. Expect `panel-side` instead of `placement`. The old name should lose its component hover and link. Insert `panel-side="top"` on the empty popover. Verify hover and F12 to `side`. The `.side` property still works. Undo the insertion, restore the JS and verify the reverse change.
 - [ ] **Independent CEM evidence.** On the empty `<x-badge |>` expect `badge-label`. Hover distinguishes the backing `label` property's string type from unknown conversion. F12 selects `label` in `node_modules/@demo/badges/dist/badge.d.ts`. Change only `badge-label` to `badge-caption` in `node_modules/@demo/badges/custom-elements.json`. Expect the new suggestion in place of `badge-label`. Use the new spelling in Filters and check that F12 reaches the same field and that conversion remains unverified. Restore both files and check the starting coverage gap.
@@ -145,32 +157,32 @@ Use Search and a separate editor for disk writes. Edit only the generated worksp
 
 ### T14 · Compare workspace sizes
 
-Run `pnpm editor:prepare ../lit-editor-small --size 0` to create a second workspace. The standard workspace adds 250 files under `apps/search/src/catalog/`.
+Run `pnpm editor:prepare ../lit-editor-small --size 0 --catalog-errors` to create a second workspace. The standard workspace adds 250 files under `apps/playground/search/src/catalog/`.
 
-- [ ] Run Search alone in each generated root, one window at a time. Verify the SDK in each. Use the same VSIX, settings, tab order and key repeat. Wait for both initial errors, then repeat T1's complete edit, its reversal, sustained deletion and T10's `.si` completion. Repeat the same sequence after warming each project.
+- [ ] Run Search alone in each copied root, one window at a time. Verify the SDK in each. Use the same VSIX, settings, tab order and key repeat. Wait for both initial errors, then repeat T1's complete edit, its reversal, sustained deletion and T10's `.si` completion. Repeat the same sequence after warming each project.
 - [ ] **Work check.** Compare equivalent accepted edits at sizes 0 and 250. Record the consumers checked, source and metadata queries, import checks, registration scans and dependency processing. Adding unrelated items should not cause a scan of all those items per neutral edit. Record the reason for any wider work. Compare initial opening separately. Repeat with `normal` logging to assess typing and suggestion responsiveness.
 
 ### T15 · Imports and inferred methods
 
-For the Material case, run `pnpm editor:prepare ../lit-editor-material --size 2000 --material`. This adds Material Web, a generated import tree and the `renderBadge` method.
+For the Material case, run `pnpm editor:prepare ../lit-editor-material --catalog-errors --size 2000 --material`. This adds Material Web, a generated import tree and the `renderBadge` method.
 
-- [ ] **Search.** Pin Filters and Results. In Filters insert `import './results.js';` above the first line. Then add `import '../optional/0.js';` on its own line. The first file is already a project member. The second brings in a new component. In a template start typing `<x-option-`. Expect `x-option-0`, then remove the partial tag. Add `import './missing.js';` and check for an unresolved import in Output. The popover suggestions should remain available. Remove all three imports. Verify the optional tag is gone, the import gap clears and the original diagnostic ranges return.
-- [ ] **Repeated additions.** Paste complete lines for `../optional/0.js` through `../optional/5.js` with about half a second between pastes. Remove them, then repeat about one second apart. Also try adding the next import while the previous revision is running. Expect one new tag per reachable component. Check the last accepted revision and look for missed keys, a stale list or an increasing backlog. An earlier check can be cancelled or combined with a later one. Use the [scripted comparison](research/2026-12-21-performance-report.md) for precise intervals.
+- [ ] **Search.** Pin Filters and Results. In Filters insert `import './results.js';` above the first line. Then add `import '../optional/price-filter.js';` on its own line. The first file is already a project member. The second brings in a new component. In a template start typing `<x-price-`. Expect `x-price-filter`, then remove the partial tag. Add `import './missing.js';` and check for an unresolved import in Output. The popover suggestions should remain available. Remove all three imports. Verify the optional tag is gone, the import gap clears and the original diagnostic ranges return.
+- [ ] **Repeated additions.** Add imports from `../optional/` for `price-filter.js`, `brand-filter.js`, `category-filter.js`, `rating-filter.js`, `availability-filter.js` and `delivery-filter.js` with about half a second between pastes. Remove them, then repeat about one second apart. Also try adding the next import while the previous revision is running. Expect one new tag per reachable component. Check the last accepted revision and look for missed keys, a stale list or an increasing backlog. An earlier check can be cancelled or combined with a later one. Use the [scripted comparison](research/2026-12-21-performance-report.md) for precise intervals.
 - [ ] **Material workspace.** In `renderBadge`, change `value !== this.opened` to `value === this.opened` and back. At `@po|` on the empty popover request `position-updated` after each edit. In `close(): void`, change `if (this.opened)` to `if (!!this.opened)` and back, then check completion at `.ch|ecked` on `md-checkbox`. A method whose type depends on its body may have more consumers to check. Compare `metadataChecks`, `resolutionChecks`, `strategyFiles` and `checkedFiles` with T1.
 
 ### T16 · A package open through two paths
 
-- [ ] **Search.** Use a fresh generated root on macOS or Linux. Verify that `node_modules/@demo/linked-headless` is absent, then run `ln -s headless node_modules/@demo/linked-headless` once from that root. Open both `node_modules/@demo/headless/dist/base.js` and `node_modules/@demo/linked-headless/dist/base.js` as pinned tabs. If the editor collapses the two paths into one tab, record that limitation.
+- [ ] **Search.** Use a fresh copied root on macOS or Linux. Verify that `node_modules/@demo/linked-headless` is absent, then run `ln -s headless node_modules/@demo/linked-headless` once from that root. Open both `node_modules/@demo/headless/dist/base.js` and `node_modules/@demo/linked-headless/dist/base.js` as pinned tabs. If the editor collapses the two paths into one tab, record that limitation.
 - [ ] In only the linked tab, change `placement` to `linked-side` without saving. The conflicting texts should prevent a JS-confirmed alias from either tab. Close the clean original tab. Expect `linked-side` on the empty popover before saving. Save the linked tab, restore `placement`, save and close it. Confirm the original completion and repeat the method edit from T1. Check for any repeated verification of an already closed tab. After closing the test window, remove only the link you created if keeping the workspace.
 
 ### T17 · A button inherited through a compiled mixin
 
-- [ ] Open `apps/buttons/src/button.ts`. After the space in the empty `<x-button |>` expect `appearance`, `rounding` and `disabled`. Neither `plain` nor `context` is a confirmed attribute. Check that `?disabled` is available. The dependency has declarations, a barrel, a compiled mixin and a decorator helper. It has no source map or manifest.
+- [ ] Open `apps/playground/buttons/src/button.ts`. After the space in the empty `<x-button |>` expect `appearance`, `rounding` and `disabled`. Neither `plain` nor `context` is a confirmed attribute. Check that `?disabled` is available. The dependency has declarations, a barrel, a compiled mixin and a decorator helper. It has no source map or manifest.
 - [ ] Invoke value completion inside `appearance="|"`. Expect 14 literals, including `outline` and `extra-subtle`. Accept `outline` and check for exactly one pair of quotes. Hover the attribute and the property in `.appearance=`. Both show `Appearance | undefined` and the literal union. Check line breaks between literals. F12 should select the field in `node_modules/@demo/buttons/dist/base/base.d.ts`.
 
 ### T18 · Partial values, slots and event details
 
-- [ ] In Search, open `apps/search/src/filters.ts`. On the first popover remove `"click"` and insert a line break and `placement="top"` before `?arrow`. Put the caret after the existing `trigger=`. Invoke completion manually and try automatic completion by retyping `=`. Choose `click`. Expect `trigger="click"` followed by the same newline and the intact placement.
+- [ ] In Search, open `apps/playground/search/src/filters.ts`. On the first popover remove `"click"` and insert a line break and `placement="top"` before `?arrow`. Put the caret after the existing `trigger=`. Invoke completion manually and try automatic completion by retyping `=`. Choose `click`. Expect `trigger="click"` followed by the same newline and the intact placement.
 - [ ] Repeat between matching quotes. Temporarily set `editor.autoClosingQuotes` to `never` in the disposable profile. Type a lone `"` and then `c`. Check automatic suggestions at both steps. Move the caret away and back and use Ctrl+Space. Accept `click` and expect exactly one closing double quote. Repeat with a single quote and expect `trigger='click'`. Undo the edits and restore the setting.
 - [ ] Check the opposite case. Type `trigger="cl` on one line and `placement='top'"` on the next line. The final double quote closes one multiline value. With the caret after `cl`, a suggestion must not split that value or overwrite the next line.
 - [ ] Delete the value of the direct child's `slot="heading"` and request values between the quotes. Expect `heading`. Repeat with `<slot slot="|"></slot>` in place of the span and then after an interpolation. Wrapping that child in a `div` must not offer the grandparent's named slots.
@@ -186,19 +198,19 @@ customElements.define('x-image', DemoImage);
 
 ### T19 · Inherited project rules
 
-- [ ] Open `apps/rules/src/a.ts` and `b.ts`, leaving one Search consumer open. Each Rules file should have `no-unknown-tag-name` as an error on `x-absent` and `no-unknown-property` as a warning on `excess` in `.excess`. Expect no diagnostic on `@mystery`. Check `strict: true` in the Rules project's `analysis.accepted`. Change `Check` to `Edit` and hover `button`. Expect zero configuration lookups on the observed edit and query.
-- [ ] In `apps/rules/tsconfig.json` add `"compilerOptions": {"plugins": []}` alongside `extends` and save. Both Rules files should lose these findings. Undo and save to restore them. In `node_modules/@demo/rules/package.json` swap the targets of `./first` and `./last`. Save, confirm both files switch to ordinary levels, then restore and save. Search results should stay unchanged throughout.
+- [ ] Open `apps/playground/rules/src/apply-button.ts` and `reset-button.ts`, leaving one Search consumer open. Each Rules file should have `no-unknown-tag-name` as an error on `x-absent` and `no-unknown-property` as a warning on `excess` in `.excess`. Expect no diagnostic on `@mystery`. Check `strict: true` in the Rules project's `analysis.accepted`. In `apply-button.ts` change `Apply` to `Edit` and hover `button`. Expect zero configuration lookups on the observed edit and query.
+- [ ] In `apps/playground/rules/tsconfig.json` add `"compilerOptions": {"plugins": []}` alongside `extends` and save. Both Rules files should lose these findings. Undo and save to restore them. In `node_modules/@demo/rules/package.json` swap the targets of `./first` and `./last`. Save, confirm both files switch to ordinary levels, then restore and save. Search results should stay unchanged throughout.
 - [ ] In `node_modules/@demo/rules/checks.json` replace `[2]` with `"2"` and save. Expect default levels, one `[INFO] configuration.invalid` entry and working hover. An unrelated template edit must not repeat the warning. Restore `[2]`, save and verify that both files recover.
 
 ### T20 · Window restore
 
 - [ ] In one editor group pin Catalog A, Rules A and Search Filters, in that order. Leave Filters active, save or discard any edits and run **Developer: Reload Window**. Leave the editor alone until the diagnostic on `trigger` next to `"invalid"` appears. In Output check that the active document reached an accepted revision without a keystroke. Restoring a clean tab without a loaded text model should not route it.
-- [ ] Reload again. As early as possible invoke F12 on `x-popover`. Expect `packages/ui/src/popover.ts` on the first request received by the extension. Repeat from the original three tabs for event completion at `@|hide=`. Expect `position-updated`. Record the time from reload and whether another action was necessary. If a first reply is empty, compare `startupMs` with the five-second wait limit and check for a cancelled request or a version change. Keep the log through the first `analysis.accepted` so a slow start can be distinguished from a project that never ran. The [automated reload check](../packages/vscode-extension/fixtures/native-preview/reload-driver.mjs) issues both requests together as soon as the extension activates.
+- [ ] Reload again. As early as possible invoke F12 on `x-popover`. Expect `packages/popover/src/popover.ts` on the first request received by the extension. Repeat from the original three tabs for event completion at `@|hide=`. Expect `position-updated`. Record the time from reload and whether another action was necessary. If a first reply is empty, compare `startupMs` with the five-second wait limit and check for a cancelled request or a version change. Keep the log through the first `analysis.accepted` so a slow start can be distinguished from a project that never ran. The [automated reload check](../packages/vscode-extension/e2e/reload-driver.ts) issues both requests together as soon as the extension activates.
 - [ ] Activate each previously idle tab and check its own diagnostics. Split the editor, keep Filters visible and open Results beside it. Check both after a reload. Close one side of a duplicated tab and confirm that the remaining copy still works.
 
 ### T21 · An image with readonly fields
 
-- [ ] Open `apps/buttons/src/thumbnail.ts`. On the empty `<x-thumbnail |>`, expect `width`, `height`, `loading`, `src` and inherited `appearance`. The unconfigured `internal` field should be absent. At `<x-thumbnail .|>`, expect writable `src` and no readonly `width`.
+- [ ] Open `apps/playground/buttons/src/thumbnail.ts`. On the empty `<x-thumbnail |>`, expect `width`, `height`, `loading`, `src` and inherited `appearance`. The unconfigured `internal` field should be absent. At `<x-thumbnail .|>`, expect writable `src` and no readonly `width`.
 - [ ] In the nested template, hover `width="400"`. Look for `number | undefined`. F12 should select `width` in `node_modules/@demo/buttons/dist/thumbnail.d.ts`. Replace the entire binding with `wi`. Accept `width` and check that only `wi` changed. The following `loading` binding should stay intact and disappear from the available names. Delete and type `width` one character at a time. Check completion on the empty line and after each prefix. Type `.width=${400}` explicitly and check the hover and F12 on the name. Undo the edits.
 - [ ] Keep `thumbnail.ts` open. In the disposable copy of `node_modules/@demo/buttons/dist/base/base.js`, add `_Base.release = 2;` and `_Base.labels = ["new"];` after `_Base = Base;`. Save. Check that the component still offers its own `width` and the inherited `appearance`. Neither `release` nor `labels` should become an attribute. Verify the hover and F12 on `width`, then undo the additions and save.
 - [ ] To check an intentional change, add `Thumbnail.properties = {width: {attribute: "image-width", type: Number}};` immediately before `Thumbnail = apply(` in `node_modules/@demo/buttons/dist/thumbnail.js`. Save. On the empty tag expect `image-width` in place of `width`. The inherited `appearance` should stay available. Undo this change and save.
@@ -206,10 +218,10 @@ customElements.define('x-image', DemoImage);
 
 ### T22 · Inherited statics across packages
 
-- [ ] Open `apps/actions/src/action.ts`. On `<x-action |>`, expect one entry each for `busy`, `disabled`, `kind`, `quiet`, `shape`, `size`, `value`, `variant` and `width`. The three Boolean flags should also appear after `?`. The class fields `defaults`, `styles` and `buildTheme` should stay out of the list. On `<x-action sha|>`, accept `shape` and check that it replaces exactly `sha`. Undo the edit.
+- [ ] Open `apps/playground/actions/src/action.ts`. On `<x-action |>`, expect one entry each for `busy`, `disabled`, `kind`, `quiet`, `shape`, `size`, `value`, `variant` and `width`. The three Boolean flags should also appear after `?`. The class fields `defaults`, `styles` and `buildTheme` should stay out of the list. On `<x-action sha|>`, accept `shape` and check that it replaces exactly `sha`. Undo the edit.
 - [ ] Invoke value completion between the empty quotes. Expect 14 distinct values for `variant`, eight for `shape` and five for `size`. Hover `variant="outline"` and `.variant=`. Both should expand the same 14 literals. F12 should select `variant` in `node_modules/@demo/actions/dist/base/base.d.ts`.
 - [ ] Keep the file open. On `<x-simple-action |>`, expect the shared fields `variant`, `shape`, `size` and `width` along with its own `label`. The direct subclass and the subclass using a mixin both call a static function inherited from another package.
-- [ ] Open `apps/actions/src/maps.ts`. Both `x-mapped-action` and `x-mapped-simple` disable `variant` through their own property maps. Both keep `shape`, `size` and `width`. Expect `caption` only on the first and `label` only on the second. The unrelated `x-unrelated-action` has a lookalike static object that should supply neither attribute. Return to `action.ts` and confirm that both original tags still offer `variant`.
+- [ ] Open `apps/playground/actions/src/maps.ts`. Both `x-mapped-action` and `x-mapped-simple` disable `variant` through their own property maps. Both keep `shape`, `size` and `width`. Expect `caption` only on the first and `label` only on the second. The unrelated `x-unrelated-action` has a lookalike static object that should supply neither attribute. Return to `action.ts` and confirm that both original tags still offer `variant`.
 
 ### T23 · Inline SVG and Lit fragments
 

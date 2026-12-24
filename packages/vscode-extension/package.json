@@ -168,19 +168,20 @@
   },
   "main": "./dist/index.js",
   "scripts": {
-    "build": "rolldown -c && tsc -p tsconfig.build.json && pnpm run build:packaging",
-    "build:test": "tsc -p tsconfig.json --noEmit false --outDir .test-dist",
+    "build": "rolldown -c && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json --noEmit",
-    "test:vscode": "pnpm run build:test && node .test-dist/helpers/native-preview.js --mocha",
-    "build:packaging": "tsc -p test/tsconfig.json",
+    "test": "node ../../tests/prepare.ts --reference && tsx test/helpers/desktop-driver.ts test/integration.ts && vitest run --no-file-parallelism",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "node ../../tests/prepare.ts && tsx test/helpers/desktop-driver.ts test/integration.ts",
+    "test:e2e": "node ../../tests/prepare.ts --reference && vitest run --project vsix --project e2e --no-file-parallelism",
     "package:vsix": "vsce package --no-dependencies --readme-path MARKETPLACE.md --baseImagesUrl https://raw.githubusercontent.com/ts7-lit-analyzer/ts7-lit-analyzer/main/packages/vscode-extension --out dist",
     "test:providers": "pnpm --filter ts7-lit-extension... build && pnpm run test:providers:built",
-    "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run build:test && pnpm run build:packaging && pnpm run test:probe",
-    "test:vsix": "node --test .test-dist/packaging/vsix.test.js",
-    "test:installed": "node .test-dist/packaging/installed.js",
+    "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run test:probe",
+    "test:vsix": "vitest run --project vsix",
+    "test:installed": "tsx test/helpers/desktop-driver.ts test/packaging/installed.ts",
     "test:native": "pnpm run test:probe && pnpm run test:providers:built",
-    "test:providers:built": "pnpm run build:test && node fixtures/native-preview/run.mjs --providers",
-    "test:probe": "node fixtures/native-preview/run.mjs"
+    "test:providers:built": "tsx test/helpers/desktop-driver.ts e2e/run.ts --providers",
+    "test:probe": "tsx test/helpers/desktop-driver.ts e2e/run.ts"
   },
   "exports": {
     ".": {
@@ -189,16 +190,15 @@
     }
   },
   "devDependencies": {
-    "@types/mocha": "10.0.10",
     "@types/node": "26.6.5",
     "@types/semver": "7.7.1",
     "@types/vscode": "1.140.0",
-    "@vscode/test-cli": "0.0.15",
     "@vscode/test-electron": "3.1.0",
     "@vscode/vsce": "4.0.0",
-    "mocha": "12.0.3",
     "rolldown": "1.2.15",
-    "typescript": "7.1.0-beta"
+    "tsx": "4.23.15",
+    "typescript": "7.1.0-beta",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "@jridgewell/sourcemap-codec": "1.6.0",

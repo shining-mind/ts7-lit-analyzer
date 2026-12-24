@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test, {type TestContext} from 'node:test';
+import {vi, test, type TestContext} from 'vitest';
 import {
   AnalysisCapability,
   capabilityStatus,
@@ -80,7 +80,7 @@ async function fixture(t: TestContext, eagerness: 'lazy' | 'eager' = 'lazy') {
     compilerOptions: {strict: true},
   });
 
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   return registry;
 }
 
@@ -120,7 +120,7 @@ for (const mode of ['lazy', 'eager'] as const) {
         registry,
         tags
       );
-      const extract = t.mock.method(registry, 'extractTaggedTemplates');
+      const extract = vi.spyOn(registry, 'extractTaggedTemplates');
       assert.deepEqual(await session.analyzeFiles([]), []);
       assert.equal(registry.current(), undefined);
       const selected = [b, a, b, config];
@@ -134,7 +134,7 @@ for (const mode of ['lazy', 'eager'] as const) {
       assert.equal(results[0], results[2]);
       assert.ok(Object.isFrozen(results) && results.every(Object.isFrozen));
       assert.deepEqual(
-        extract.mock.calls.map(({arguments: [file]}) => file),
+        extract.mock.calls.map(([file]) => file),
         [b, a, config]
       );
       assert.equal(results[0].diagnostics.length, 0);
@@ -161,14 +161,14 @@ for (const mode of ['lazy', 'eager'] as const) {
     async (t) => {
       const registry = await fixture(t, mode);
       const session = createTemplateAnalysisSession(registry, tags);
-      const extract = t.mock.method(registry, 'extractTaggedTemplates');
+      const extract = vi.spyOn(registry, 'extractTaggedTemplates');
       for (const invalid of [dependency, '/app/missing.ts']) {
         await assert.rejects(
           session.analyzeFiles([a, invalid]),
           /dependency|project source/i
         );
         assert.equal(registry.current(), undefined);
-        assert.equal(extract.mock.callCount(), 0);
+        assert.equal(extract.mock.calls.length, 0);
       }
 
       const [first] = await session.analyzeFiles([a]);
@@ -180,7 +180,7 @@ for (const mode of ['lazy', 'eager'] as const) {
       );
       assert.equal(registry.current(), view);
       assert.equal(session.current(), first);
-      assert.equal(extract.mock.callCount(), 1);
+      assert.equal(extract.mock.calls.length, 1);
       const [imported] = await session.analyzeFiles([declaration]);
       assert.equal(
         imported.diagnostics[0].source,
@@ -239,7 +239,7 @@ test('listeners and apparent decorator text leave the enclosing class lazy', asy
 
 test('disabled configuration checks leave declaration metadata lazy', async (t) => {
   const registry = (await fixture(t)) as LazyRegistrySession;
-  const enrich = t.mock.method(registry, 'enrich');
+  const enrich = vi.spyOn(registry, 'enrich');
   const session = createTemplateAnalysisSession(registry, {
     ...tags,
     rules: {
@@ -251,12 +251,12 @@ test('disabled configuration checks leave declaration metadata lazy', async (t) 
 
   const [declarations] = await session.analyzeFiles([config, names[5]]);
   assert.deepEqual(declarations.diagnostics, []);
-  assert.equal(enrich.mock.callCount(), 0);
+  assert.equal(enrich.mock.calls.length, 0);
 });
 
 test('all groups contribute requirements before checking starts', async (t) => {
   const registry = (await fixture(t)) as LazyRegistrySession;
-  const enrich = t.mock.method(registry, 'enrich');
+  const enrich = vi.spyOn(registry, 'enrich');
   const files = [a, b, c, d, e, config];
   const extract = registry.extractTaggedTemplates.bind(registry);
   let preparing = 0;
@@ -265,9 +265,7 @@ test('all groups contribute requirements before checking starts', async (t) => {
   let peakChecking = 0;
   const order: string[] = [];
   const completed = Promise.withResolvers<void>();
-  t.mock.method(
-    registry,
-    'extractTaggedTemplates',
+  vi.spyOn(registry, 'extractTaggedTemplates').mockImplementation(
     async (...args: Parameters<typeof extract>) => {
       peakPreparation = Math.max(peakPreparation, ++preparing);
       const records = await extract(...args);
@@ -278,7 +276,7 @@ test('all groups contribute requirements before checking starts', async (t) => {
 
   const session = observed(registry, async ({fileName, view}) => {
     assert.equal(preparing, 0);
-    assert.equal(enrich.mock.callCount(), 1);
+    assert.equal(enrich.mock.calls.length, 1);
     assert.equal(view, registry.current());
     for (const tag of ['a', 'b']) {
       assert.equal(
@@ -321,7 +319,7 @@ test('all groups contribute requirements before checking starts', async (t) => {
     files
   );
   const view = registry.current()!;
-  const requested = enrich.mock.calls[0].arguments[0];
+  const requested = enrich.mock.calls[0][0];
   assert.deepEqual(
     requested.toSorted(),
     ['x-a', 'x-b', 'x-config']
@@ -334,7 +332,7 @@ test('all groups contribute requirements before checking starts', async (t) => {
   assert.equal(results[3].issues[0].code, 'binding-type-unavailable');
   const repeated = await session.analyzeFiles(files);
   assert.deepEqual(repeated.map(output), results.map(output));
-  assert.equal(enrich.mock.callCount(), 1);
+  assert.equal(enrich.mock.calls.length, 1);
 
   const other = (await fixture(t)) as LazyRegistrySession;
   await other.collectScope(files);
@@ -408,7 +406,7 @@ test('four consumers check four distinct lazy components once and own their edit
 test('already cancelled calls dispatch no work, including empty selections', async (t) => {
   const registry = (await fixture(t)) as LazyRegistrySession;
   const session = createTemplateAnalysisSession(registry, tags);
-  const scope = t.mock.method(registry, 'collectScope');
+  const scope = vi.spyOn(registry, 'collectScope');
   const signal = AbortSignal.abort();
   for (const files of [[], [a, b]]) {
     await assert.rejects(session.analyzeFiles(files, {signal}), {
@@ -416,7 +414,7 @@ test('already cancelled calls dispatch no work, including empty selections', asy
     });
   }
 
-  assert.equal(scope.mock.callCount(), 0);
+  assert.equal(scope.mock.calls.length, 0);
   assert.equal(session.current(), undefined);
 });
 
@@ -449,15 +447,10 @@ for (const stage of ['prepare', 'check']) {
         stage === 'check' ? block(fileName) : undefined
       );
       const previous = await session.analyzeFile(names[5]);
-      const publish = t.mock.method(
-        TemplateDocumentsCache.prototype,
-        'publish'
-      );
+      const publish = vi.spyOn(TemplateDocumentsCache.prototype, 'publish');
       const extract = registry.extractTaggedTemplates.bind(registry);
       if (stage === 'prepare') {
-        t.mock.method(
-          registry,
-          'extractTaggedTemplates',
+        vi.spyOn(registry, 'extractTaggedTemplates').mockImplementation(
           async (...args: Parameters<typeof extract>) => {
             const records = await extract(...args);
             await block(args[0]);
@@ -490,7 +483,7 @@ for (const stage of ['prepare', 'check']) {
 
         await new Promise<void>((resolve) => setImmediate(resolve));
         assert.equal(session.current(), previous);
-        assert.equal(publish.mock.callCount(), 0);
+        assert.equal(publish.mock.calls.length, 0);
       } finally {
         paused = false;
         resume.resolve();
@@ -500,10 +493,10 @@ for (const stage of ['prepare', 'check']) {
       assert.ok(visited.includes(a));
       assert.equal(visited.includes(e), false);
       assert.equal(session.current(), previous);
-      assert.equal(publish.mock.callCount(), 0);
+      assert.equal(publish.mock.calls.length, 0);
       const [retried] = await session.analyzeFiles(names);
       assert.equal(retried.diagnostics.length, cause === 'replace' ? 0 : 1);
-      assert.equal(publish.mock.callCount(), 1);
+      assert.equal(publish.mock.calls.length, 1);
     });
   }
 }
@@ -528,8 +521,8 @@ test('prepared names can join before and during rules without publishing the bat
   );
   const previous = await session.analyzeFile(b);
   let prepared: ReturnType<typeof registry.current>;
-  const enrich = t.mock.method(registry, 'enrich');
-  const publish = t.mock.method(TemplateDocumentsCache.prototype, 'publish');
+  const enrich = vi.spyOn(registry, 'enrich');
+  const publish = vi.spyOn(TemplateDocumentsCache.prototype, 'publish');
   const controller = new AbortController();
   const first = Promise.withResolvers<typeof expected>();
   const late = Promise.withResolvers<typeof expected>();
@@ -578,8 +571,8 @@ test('prepared names can join before and during rules without publishing the bat
     assert.equal(queryWork.counts.preparedNames, 0);
     assert.equal(session.current(), previous);
     assert.equal(registry.current(), prepared);
-    assert.equal(enrich.mock.callCount(), 0);
-    assert.equal(publish.mock.callCount(), 0);
+    assert.equal(enrich.mock.calls.length, 0);
+    assert.equal(publish.mock.calls.length, 0);
     controller.abort();
     accepts({...request, deliver: (items) => ignored.push(items)});
   } finally {
@@ -590,9 +583,9 @@ test('prepared names can join before and during rules without publishing the bat
   assert.ok(closed);
   assert.deepEqual(ignored, []);
   assert.equal(session.current(), previous);
-  assert.equal(publish.mock.callCount(), 0);
+  assert.equal(publish.mock.calls.length, 0);
   assert.deepEqual(await session.complete(a, offset), expected);
-  assert.equal(publish.mock.callCount(), 1);
+  assert.equal(publish.mock.calls.length, 1);
 });
 
 for (const failure of ['subscribe', 'unsubscribe']) {
@@ -609,9 +602,7 @@ for (const failure of ['subscribe', 'unsubscribe']) {
       const failed = Promise.withResolvers<void>();
       const memberType = registry.memberType.bind(registry);
       let hold = false;
-      t.mock.method(
-        registry,
-        'memberType',
+      vi.spyOn(registry, 'memberType').mockImplementation(
         async (...args: Parameters<typeof memberType>) => {
           if (hold) {
             hold = false;
@@ -623,10 +614,7 @@ for (const failure of ['subscribe', 'unsubscribe']) {
       );
       let delivered = false;
       let done = false;
-      const publish = t.mock.method(
-        TemplateDocumentsCache.prototype,
-        'publish'
-      );
+      const publish = vi.spyOn(TemplateDocumentsCache.prototype, 'publish');
       const pending = session.analyzeFiles([a], undefined, (accept) => {
         const request = () => {
           hold = true;
@@ -667,7 +655,7 @@ for (const failure of ['subscribe', 'unsubscribe']) {
         await checked;
       }
       assert.ok(!delivered);
-      assert.equal(publish.mock.callCount(), 0);
+      assert.equal(publish.mock.calls.length, 0);
       assert.equal(session.current(), previous);
     }
   );
@@ -694,16 +682,13 @@ test('a concurrent same-snapshot mutation during enrichment cannot be adopted', 
   const registry = (await fixture(t)) as LazyRegistrySession;
   const session = createTemplateAnalysisSession(registry, tags);
   const enrich = registry.enrich.bind(registry);
-  t.mock.method(
-    registry,
-    'enrich',
+  vi.spyOn(registry, 'enrich').mockImplementationOnce(
     async (...args: Parameters<typeof enrich>) => {
       await enrich([
         registry.current()!.byTagName('x-unused')!.declarationEvidence.id,
       ]);
       return enrich(...args);
-    },
-    {times: 1}
+    }
   );
 
   await assert.rejects(session.analyzeFiles([a, b]), /superseded/);
@@ -757,22 +742,22 @@ test('alternating position queries retain bounded current analyses without movin
     files,
     rootFiles: names,
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const session = createTemplateAnalysisSession(registry, tags);
-  const extract = t.mock.method(registry, 'extractTaggedTemplates');
+  const extract = vi.spyOn(registry, 'extractTaggedTemplates');
   const results = await session.analyzeFiles([...names, names[0]]);
-  extract.mock.resetCalls();
+  extract.mockClear();
   for (const name of [names[0], names[17], names[0], names[17]]) {
     await session.hoverProperty(name, 14);
     await session.completeProperties(name, 14);
     await session.definitionProperty(name, 14);
   }
-  assert.equal(extract.mock.callCount(), 0);
+  assert.equal(extract.mock.calls.length, 0);
   assert.equal(session.current(), results.at(-1));
   const evicted = results[1];
   assert.ok((await session.projectEdits(evicted, evicted.documents[0], [])).ok);
   await session.hoverProperty(names[1], 14);
-  assert.equal(extract.mock.callCount(), 1);
+  assert.equal(extract.mock.calls.length, 1);
   await registry.dispose();
   assert.equal(session.current(), undefined);
 });
@@ -786,13 +771,13 @@ test('a newly demanded receiver expands the batch before rules and checks each c
   await registry.collectScope([a, b, e]);
   await session.analyzeFiles([a, b]);
   checked.length = 0;
-  const enrich = t.mock.method(registry, 'enrich');
+  const enrich = vi.spyOn(registry, 'enrich');
   const results = await session.analyzeFiles([e], undefined, undefined, [
     a,
     e,
     b,
   ]);
-  assert.equal(enrich.mock.callCount(), 1);
+  assert.equal(enrich.mock.calls.length, 1);
   assert.deepEqual(
     results.map((result) => result.fileName),
     [a, e, b]
@@ -804,7 +789,7 @@ test('a newly demanded receiver expands the batch before rules and checks each c
   );
   checked.length = 0;
   const next = await session.analyzeFiles([e], undefined, undefined, [a, e, b]);
-  assert.equal(enrich.mock.callCount(), 1);
+  assert.equal(enrich.mock.calls.length, 1);
   assert.deepEqual(
     next.map((result) => result.fileName),
     [e]
@@ -833,10 +818,12 @@ test('prepared bindings on a verified receiver drain before unrelated enrichment
   let generation: ReturnType<typeof registry.current>;
   let during: ReturnType<typeof session.current>;
   const old = registry.enrich.bind(registry);
-  t.mock.method(registry, 'enrich', (...args: Parameters<typeof old>) => {
-    events.push('enrichment');
-    return old(...args);
-  });
+  vi.spyOn(registry, 'enrich').mockImplementation(
+    (...args: Parameters<typeof old>) => {
+      events.push('enrichment');
+      return old(...args);
+    }
+  );
   const result = await session.analyzeFiles([a, e], {}, (accept) => {
     base = registry.current();
     const signal = new AbortController().signal;

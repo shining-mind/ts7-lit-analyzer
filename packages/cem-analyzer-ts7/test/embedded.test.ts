@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {setImmediate} from 'node:timers/promises';
 import {API, type CreateSnapshotParams} from 'typescript/async';
 
@@ -62,15 +62,15 @@ for (const consumer of [false, true]) {
     const input = options(consumer);
     test(`embedded and self-managed discovery agree for ${input.mode}, lazy=${lazy}`, async (t) => {
       const client = new API({cwd: '/virtual', runExternalCode: false});
-      const close = t.mock.method(client, 'close');
+      const close = vi.spyOn(client, 'close');
       const context = new ProjectContext(client, 0);
-      t.after(() => context.dispose());
+      t.onTestFinished(() => context.dispose());
       const settings = {
         ...input,
         eagerness: lazy ? ('lazy' as const) : ('eager' as const),
       };
       const standalone = await createDiscoverySession(settings);
-      t.after(() => standalone.dispose());
+      t.onTestFinished(() => standalone.dispose());
       const embedded = await createEmbeddedDiscovery(settings, context);
 
       if (lazy) {
@@ -117,7 +117,7 @@ for (const consumer of [false, true]) {
         (member) => member.memberName === 'run'
       )!.signature!;
       const state = (embedded as unknown as {state: DiscoverySnapshot}).state;
-      const dispose = t.mock.method(state.snapshot, 'dispose');
+      const dispose = vi.spyOn(state.snapshot, 'dispose');
       const original = await standalone.collect();
       const foreign = lazy
         ? (
@@ -171,35 +171,40 @@ for (const consumer of [false, true]) {
       );
       await Promise.all([embedded.dispose(), embedded.dispose()]);
       await assert.rejects(embedded.collect(), /disposed/);
-      assert.equal(dispose.mock.callCount(), 0);
-      assert.equal(close.mock.callCount(), 0);
+      assert.equal(dispose.mock.calls.length, 0);
+      assert.equal(close.mock.calls.length, 0);
       await context.read(result, async (access) => {
         assert.ok(await access.program.getSourceFile(root));
       });
       await Promise.all([context.dispose(), context.dispose()]);
-      assert.equal(dispose.mock.callCount(), 1);
-      assert.equal(close.mock.callCount(), 1);
+      assert.equal(dispose.mock.calls.length, 1);
+      assert.equal(close.mock.calls.length, 1);
     });
   }
 }
 
-test('failed embedded initialization leaves client cleanup to the owner', async (t) => {
+test('failed embedded initialization leaves client cleanup to the owner', async () => {
   const client = new API({cwd: '/virtual', runExternalCode: false});
-  const close = t.mock.method(client, 'close');
+  const close = vi.spyOn(client, 'close');
   const context = new ProjectContext(client);
   try {
-    t.mock.method(client, 'createSnapshot', async () => {
+    const snapshots: {
+      createSnapshot(
+        params: CreateSnapshotParams
+      ): Promise<import('typescript/async').Snapshot>;
+    } = client;
+    vi.spyOn(snapshots, 'createSnapshot').mockImplementation(async () => {
       throw new Error('injected initialization failure');
     });
     await assert.rejects(
       createEmbeddedDiscovery(options(), context),
       /injected initialization failure/
     );
-    assert.equal(close.mock.callCount(), 0);
+    assert.equal(close.mock.calls.length, 0);
   } finally {
     await context.dispose();
   }
-  assert.equal(close.mock.callCount(), 1);
+  assert.equal(close.mock.calls.length, 1);
 });
 
 test('failed replacement releases the candidate and preserves the published snapshot', async (t) => {
@@ -207,7 +212,7 @@ test('failed replacement releases the candidate and preserves the published snap
     new API({cwd: '/virtual', runExternalCode: false}),
     0
   );
-  t.after(() => context.dispose());
+  t.onTestFinished(() => context.dispose());
   const engine = await createEmbeddedDiscovery(options(), context);
   const initial = await engine.collect();
   const {snapshots} = engine as unknown as {snapshots: SnapshotFactory};
@@ -245,16 +250,19 @@ test('failed replacement releases the candidate and preserves the published snap
 });
 
 for (const stage of ['eager program', 'lazy configuration'] as const) {
-  test(`owner shutdown drains the pending ${stage} before closing TS7`, async (t) => {
+  test(`owner shutdown drains the pending ${stage} before closing TS7`, async () => {
     const client = new API({cwd: '/virtual', runExternalCode: false});
     const context = new ProjectContext(client, 0);
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const events: string[] = [];
     const create = client.createSnapshot.bind(client);
-    t.mock.method(
-      client,
-      'createSnapshot',
+    const snapshots: {
+      createSnapshot(
+        params: CreateSnapshotParams
+      ): Promise<import('typescript/async').Snapshot>;
+    } = client;
+    vi.spyOn(snapshots, 'createSnapshot').mockImplementation(
       async (params: CreateSnapshotParams) => {
         entered.resolve();
         await release.promise;
@@ -272,10 +280,7 @@ for (const stage of ['eager program', 'lazy configuration'] as const) {
       events.push('closed');
       await close();
     };
-    const commit = t.mock.method(
-      context as unknown as {commit(): void},
-      'commit'
-    );
+    const commit = vi.spyOn(context as unknown as {commit(): void}, 'commit');
     const lazy = stage === 'lazy configuration';
     const opening = createEmbeddedDiscovery(
       {
@@ -296,7 +301,7 @@ for (const stage of ['eager program', 'lazy configuration'] as const) {
       assert.deepEqual(events, []);
       release.resolve();
       await Promise.all([assert.rejects(opening, /disposed/i), closing]);
-      assert.equal(commit.mock.callCount(), 0);
+      assert.equal(commit.mock.calls.length, 0);
       assert.deepEqual(events, ['released', 'closed']);
     } finally {
       release.resolve();

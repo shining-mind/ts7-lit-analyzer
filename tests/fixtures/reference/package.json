@@ -1,0 +1,19 @@
+{
+  "name": "reference-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b packages/ui",
+    "typecheck": "tsc -b",
+    "dev": "vite --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@material/web": "2.5.0",
+    "lit": "3.3.2",
+    "lit-element": "4.2.0"
+  },
+  "devDependencies": {
+    "typescript": "7.1.0-beta",
+    "vite": "8.0.0"
+  }
+}

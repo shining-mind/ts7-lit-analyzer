@@ -11,7 +11,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {basename, dirname, join, resolve} from 'node:path';
+import {basename, dirname, join} from 'node:path';
+import {runInstalledCheck} from './installed-entry.js';
 import {
   assertBlockMap,
   bundledBindings,
@@ -24,6 +25,7 @@ import {
   extensionRoot,
   installExtensions,
   nativePreview,
+  releaseDesktopRoot,
   repository,
   testHost,
 } from '../helpers/native-preview.js';
@@ -49,11 +51,12 @@ async function copyPackage(source: string, target: string) {
 }
 
 async function fixture(root: string) {
-  const legacy = join(repository, 'tests/fixtures/legacy');
+  const reference = join(repository, 'tests/fixtures/reference');
+  const inputs = join(reference, 'apps/playground/inputs');
   const workspace = join(root, 'workspace');
   await mkdir(join(workspace, 'src'), {recursive: true});
   for (const name of ['counter-element.ts', 'incompatible-type-binding.ts']) {
-    await copyFile(join(legacy, 'src', name), join(workspace, 'src', name));
+    await copyFile(join(inputs, 'src', name), join(workspace, 'src', name));
   }
   await writeFile(
     join(workspace, 'src/style-card.ts'),
@@ -87,11 +90,11 @@ async function fixture(root: string) {
     for (const id of Object.keys(manifest.dependencies ?? {}))
       await copyDependency(siblings, id);
   }
-  await copyDependency(join(legacy, 'node_modules'), 'lit');
+  await copyDependency(join(reference, 'node_modules'), 'lit');
   const build = join(root, 'build');
   const fixtureModule = join(
     repository,
-    'tests/fixtures/declaration-metadata.mjs'
+    'tests/helpers/declaration-metadata.ts'
   );
   const {fixture: buildFixture, base, bundleBase} = await import(fixtureModule);
   const baseSource = documentedBase(base);
@@ -109,7 +112,7 @@ async function fixture(root: string) {
 
   const helper = await bundleBase(join(target, 'dist/base.js'));
   const {installBundledMixin, buttonExample, thumbnailExample} = await import(
-    join(repository, 'tests/fixtures/bundled-mixin.mjs')
+    join(repository, 'tests/helpers/bundled-mixin.ts')
   );
   await installBundledMixin(join(workspace, 'node_modules'), helper);
   await writeFile(join(workspace, 'src/thumbnail.ts'), thumbnailExample);
@@ -118,7 +121,7 @@ async function fixture(root: string) {
     buttonExample + '\nhtml`<x-not-installed></x-not-installed>`;\n'
   );
   const {installInheritedStatics, actionExample, mapsExample} = await import(
-    join(repository, 'tests/fixtures/inherited-statics.mjs')
+    join(repository, 'tests/helpers/inherited-statics.ts')
   );
   await installInheritedStatics(join(workspace, 'node_modules'), helper);
   await writeFile(join(workspace, 'src/action.ts'), actionExample);
@@ -149,10 +152,10 @@ async function fixture(root: string) {
   return workspace;
 }
 
-export async function verifyInstalled(archive: string) {
+async function verifyInstalled(archive: string, signal: AbortSignal) {
+  signal.throwIfAborted();
   const native = await nativePreview();
   ensureLitFixture();
-  ensureLitFixture('webcomponents');
   const root = await mkdtemp(join(tmpdir(), 'lit-installed-'));
   const original = process.cwd();
   try {
@@ -175,19 +178,24 @@ export async function verifyInstalled(archive: string) {
       join(driver, 'package.json'),
       JSON.stringify({
         name: 'installed-vsix-driver',
+        type: 'module',
         publisher: 'ts7-lit-analyzer',
         version: '0.0.0',
         engines: {vscode: '^1.140.0'},
       })
     );
-    const tests = join(driver, 'installed.mjs');
-    await copyFile(join(import.meta.dirname, 'installed-driver.js'), tests);
+    const tests = join(driver, 'installed.ts');
     await copyFile(
-      join(extensionRoot, 'fixtures/native-preview/verify-actions.mjs'),
-      join(driver, 'verify-actions.mjs')
+      join(extensionRoot, 'test/packaging/installed-driver.ts'),
+      tests
+    );
+    await copyFile(
+      join(extensionRoot, 'test/helpers/verify-actions.ts'),
+      join(driver, 'verify-actions.ts')
     );
     const product = join(root, 'product.vsix');
     await copyFile(archive, product);
+    signal.throwIfAborted();
     const flags = await installExtensions(root, native, product);
     await configure(join(root, 'profile'), sdk);
     await assertContained(workspace);
@@ -199,6 +207,7 @@ export async function verifyInstalled(archive: string) {
       if (disconnected) {
         await configure(initial);
       }
+      signal.throwIfAborted();
       await runTests({
         ...testHost(native.executable, [
           workspace,
@@ -219,21 +228,12 @@ export async function verifyInstalled(archive: string) {
         },
       });
     }
-    const {verifyReload} = await import(
-      join(extensionRoot, 'fixtures/native-preview/reload.mjs')
-    );
-    await verifyReload(root, native.executable);
+    const {verifyReload} = await import('../../e2e/reload.js');
+    await verifyReload(root, native.executable, signal);
   } finally {
     process.chdir(original);
-    await rm(root, {recursive: true, force: true, maxRetries: 3});
+    await releaseDesktopRoot(root);
   }
 }
 
-if (import.meta.main) {
-  const {name, version} = JSON.parse(
-    await readFile(join(extensionRoot, 'package.json'), 'utf8')
-  );
-  const archive =
-    process.argv[2] ?? join(extensionRoot, 'dist', `${name}-${version}.vsix`);
-  await verifyInstalled(resolve(archive));
-}
+if (import.meta.main) await runInstalledCheck(verifyInstalled);

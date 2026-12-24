@@ -1,7 +1,9 @@
+import {suite, test} from 'vitest';
 import {createRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
 import assert from 'node:assert/strict';
 import type {LogOutputChannel} from 'vscode';
 import * as vscode from 'vscode';
+import {restoreFile} from './restore-file.js';
 
 import {EditorAnalysisCoordinator} from '../host/coordinator.js';
 import {ExtensionLogger} from '../host/logging.js';
@@ -26,15 +28,6 @@ async function waitFor(
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-}
-
-async function restoreFile(uri: vscode.Uri, original: string): Promise<void> {
-  await vscode.workspace.fs.writeFile(uri, Buffer.from(original));
-  const document = await vscode.workspace.openTextDocument(uri);
-  await waitFor(
-    () => document.getText() === original && !document.isDirty,
-    `restore ${uri.toString(true)}`
-  );
 }
 
 suite('Diagnostic logging', () => {

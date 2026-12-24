@@ -1,0 +1,16 @@
+{
+  "name": "@shop/components",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "lit": "3.3.2",
+    "@shop/models": "workspace:*",
+    "@shop/mixins": "workspace:*",
+    "@shop/directives": "workspace:*",
+    "@shop/ui": "workspace:*"
+  }
+}

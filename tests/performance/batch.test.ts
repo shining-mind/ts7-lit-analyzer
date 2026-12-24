@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import {basename, join} from 'node:path';
+import {vi, test} from 'vitest';
+import {createTestProject} from '../project-builder.js';
+import {
+  API,
+  createFileSystemLayer,
+} from '../../packages/analyzer-core/test/server-sdk.js';
+import {connectToServer} from '../../packages/analyzer-core/dist/server/connection.js';
+import {selectFiles} from '../../packages/analyzer-cli/dist/selection.js';
+import {
+  analyze,
+  consumers,
+  prepareWorkspace,
+  sizes,
+  traceRules,
+  verify,
+  verifyTrace,
+} from './batch-fixture.js';
+import {largeProject} from './large.js';
+
+test('large CLI selection excludes the dashboard and spans shared and distinct tags', async (t) => {
+  const {root: parent} = createTestProject(t.onTestFinished);
+  const cwd = join(parent, 'project');
+  prepareWorkspace(cwd, 'cli');
+  const registry = {validateProjectSourceFile: async () => true};
+  for (const size of sizes.cli) {
+    const inputs = consumers('cli').slice(0, size);
+    const names = inputs.map(({name}) => name);
+    const selected = await selectFiles(cwd, names.toReversed(), registry);
+    assert.deepEqual(
+      selected.map((file) => basename(file)),
+      names
+    );
+    for (const [i, {text}] of inputs.entries()) {
+      assert.ok(text.includes('<perf-card-0 '));
+      assert.ok(text.includes('<perf-card-' + (i + 1) + ' '));
+    }
+  }
+});
+
+test('rule entry captures actual lazy generations and editor retries independent of RPC', async (t) => {
+  const inputs = consumers('editor');
+  const files = inputs.map(({name}) => '/virtual/' + name);
+  // The server compares its program configuration with the saved profile.
+  const {write} = createTestProject(t.onTestFinished);
+  const text = JSON.stringify({files});
+  const config = write('tsconfig.json', text);
+  const fileSystem = createFileSystemLayer([
+    [config, text],
+    ...inputs.map(({text}, i) => [files[i], text] as const),
+    ...largeProject()
+      .options.files.slice(0, inputs.length)
+      .map(
+        ({fileName, text}) => ['/virtual/' + basename(fileName), text] as const
+      ),
+    [
+      '/virtual/node_modules/lit/index.d.ts',
+      "export class LitElement extends HTMLElement {} export {html} from 'lit-html';",
+    ],
+    [
+      '/virtual/node_modules/lit-html/package.json',
+      '{"name":"lit-html","version":"3.0.0","types":"index.d.ts"}',
+    ],
+    [
+      '/virtual/node_modules/lit-html/index.d.ts',
+      'export declare function html(strings: TemplateStringsArray,...values:unknown[]): unknown;',
+    ],
+  ]);
+  const api = new API({cwd: '/', runExternalCode: false});
+  vi.spyOn(api, 'getCurrentLanguageServerSnapshot').mockImplementation(() =>
+    api.createSnapshot({
+      fileSystem,
+      openProjects: [config],
+      openFiles: files,
+      ensurePrograms: true,
+    })
+  );
+  vi.spyOn(API, 'fromLSPConnection').mockImplementation(async () => api);
+  const connection = await connectToServer('test-pipe');
+  t.onTestFinished(() => connection.dispose());
+  const association = await connection.defaultProject(files[0]);
+  assert.ok(association);
+  const {templates: session, current} = await connection.openProject(
+    association,
+    files
+  );
+  const view = () => {
+    const value = current();
+    assert.ok(value);
+    return value;
+  };
+  const trace = traceRules(session);
+  const results = await analyze(session, files, 'sequential', current);
+  verify(results, inputs, view(), true);
+  verifyTrace(trace, inputs, view().generation, true);
+  assert.throws(() => verify(results.toReversed(), inputs, view(), true));
+  assert.throws(() =>
+    verifyTrace(trace.slice(1), inputs, view().generation, true)
+  );
+  trace.length = 0;
+  const repeated = await analyze(session, files, 'sequential');
+  verifyTrace(trace, inputs, view().generation, false);
+  assert.deepEqual(
+    repeated.map((r) => r.diagnostics),
+    results.map((r) => r.diagnostics)
+  );
+  const changed = structuredClone(inputs);
+  changed[0].text = changed[0].text.replace('bad', 'new');
+  assert.throws(() => verify(results, changed, view(), true));
+});

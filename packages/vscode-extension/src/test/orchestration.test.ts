@@ -1,5 +1,7 @@
+import {suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
+import {restoreFile} from './restore-file.js';
 
 import {
   DocumentTracker,
@@ -41,15 +43,6 @@ async function closeEditor(): Promise<void> {
   if (tabs.length > 0) {
     await vscode.window.tabGroups.close(tabs);
   }
-}
-
-async function restoreFile(uri: vscode.Uri, original: string): Promise<void> {
-  await vscode.workspace.fs.writeFile(uri, Buffer.from(original));
-  const document = await vscode.workspace.openTextDocument(uri);
-  await waitFor(
-    () => document.getText() === original && !document.isDirty,
-    `restore ${uri.toString(true)}`
-  );
 }
 
 function visibleTabs(uri: vscode.Uri): vscode.Tab[] {
@@ -298,10 +291,15 @@ suite('Editor document tracking and routing', () => {
       assert.equal(report.outcome, 'skipped');
       assert.equal(report.kind, 'hover');
       assert.ok(report.run);
-      assert.equal(
-        report.run,
-        entries.find((e) => e.event === 'work.analysis')?.fields.id
+      // A disk notification may cancel an earlier attempt before publication.
+      const accepted = entries.filter(
+        (e) => e.event === 'work.analysis' && e.fields.outcome === 'accepted'
       );
+      assert.equal(accepted.length, 1);
+      const analysis = accepted[0].fields;
+      assert.equal(report.run, analysis.id);
+      assert.equal(report.project, analysis.project);
+      assert.equal(report.revision, analysis.revision);
       assert.ok(typeof report.startupMs === 'number' && report.startupMs > 0);
       assert.ok(
         typeof report.responseMs === 'number' &&

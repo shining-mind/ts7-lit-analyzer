@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 
-import type {PathKey} from 'typescript/ast';
+import type {PathKey, RootedFilePath} from 'typescript/ast';
 import type {ProjectSnapshot} from '../dist/graph/module-graph.js';
 import type {SnapshotFactory} from '../dist/session/snapshot-factory.js';
 import {createDiscoverySession} from '../dist/session/index.js';
@@ -10,7 +10,10 @@ import {ComponentCollector} from '../dist/semantics/collector.js';
 import {collectFrameworkMetadata} from '../dist/strategies/index.js';
 import {mapInBatches} from '../dist/batches.js';
 import {createSnapshotServices} from '../dist/semantics/index.js';
-import {withSemanticTestProgram} from './semantic-test-program.js';
+import {
+  spyOnSymbolLookup,
+  withSemanticTestProgram,
+} from './semantic-test-program.js';
 
 test('queries overlap within a group and preserve input order across groups', async () => {
   const started: number[] = [];
@@ -141,7 +144,7 @@ test('batched members preserve parameter flags, issues and shared checker types'
   );
 });
 
-test('registration lookups can finish out of order and retry a failed lookup', async (t) => {
+test('registration lookups can finish out of order and retry a failed lookup', async () => {
   const name = '/virtual/index.ts';
   const text = `export class First extends HTMLElement {}
     export class Second extends HTMLElement {}
@@ -155,19 +158,15 @@ test('registration lookups can finish out of order and retry a failed lookup', a
     const getSymbol = checker.getSymbolAtLocation.bind(checker);
     const finished: string[] = [];
     let fail = true;
-    t.mock.method(
-      checker,
-      'getSymbolAtLocation',
-      async (node: import('typescript/ast').Node) => {
-        const identifier = node.getText();
-        if (identifier === 'First')
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        finished.push(identifier);
-        if (identifier === 'Second' && fail)
-          throw new Error('registration failure');
-        return getSymbol(node);
-      }
-    );
+    spyOnSymbolLookup(checker).mockImplementation(async (node) => {
+      const identifier = node.getText();
+      if (identifier === 'First')
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      finished.push(identifier);
+      if (identifier === 'Second' && fail)
+        throw new Error('registration failure');
+      return getSymbol(node);
+    });
     const collect = () =>
       collectFrameworkMetadata(
         {checker, program, sourceFiles: [sourceFile]},
@@ -210,17 +209,17 @@ test('one class collection per declaration retains ordered aliases in both modes
       },
     ],
   };
-  const collect = t.mock.method(ComponentCollector.prototype, 'collectClass');
+  const collect = vi.spyOn(ComponentCollector.prototype, 'collectClass');
   const eager = await createDiscoverySession(options);
-  t.after(() => eager.dispose());
+  t.onTestFinished(() => eager.dispose());
   const lazy = await createDiscoverySession({...options, eagerness: 'lazy'});
-  t.after(() => lazy.dispose());
+  t.onTestFinished(() => lazy.dispose());
   const result = await eager.collect();
-  assert.equal(collect.mock.callCount(), 2);
+  assert.equal(collect.mock.calls.length, 2);
   const scope = await lazy.collectScope([fileName]);
   const ids = scope.components.map((c) => c.declarationEvidence.id);
   const enriched = await lazy.enrich([...ids, ...ids]);
-  assert.equal(collect.mock.callCount(), 4);
+  assert.equal(collect.mock.calls.length, 4);
   for (const {components} of [result, enriched]) {
     assert.deepEqual(
       components.map((c) =>
@@ -257,16 +256,16 @@ test('registration-only refresh matches a fresh index, including shifted ranges 
         {fileName: '/virtual/elements.ts', text: declarations},
       ],
     });
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
     return session;
   };
   const session = await open(calls);
   const initial = await session.collectScope([fileName]);
   const original = structuredClone(initial.components);
-  const refresh = t.mock.method(RegistrationIndex.prototype, 'refresh');
+  const refresh = vi.spyOn(RegistrationIndex.prototype, 'refresh');
   const renamed = calls.replace('x-a', 'x-longer-name').replace('x-b', 'x-new');
   const updated = await session.update([{fileName, text: renamed}]);
-  assert.equal(refresh.mock.callCount(), 0);
+  assert.equal(refresh.mock.calls.length, 0);
   assert.deepEqual(initial.components, original);
   assert.deepEqual(
     updated.components.map((c) => c.declaration.tagName),
@@ -278,7 +277,7 @@ test('registration-only refresh matches a fresh index, including shifted ranges 
   assert.deepEqual(comparable(updated), comparable(fresh));
   const changed = renamed.replace("'x-new', Second", "'x-new', First");
   const fallback = await session.update([{fileName, text: changed}]);
-  assert.equal(refresh.mock.callCount(), 2);
+  assert.equal(refresh.mock.calls.length, 2);
   assert.deepEqual(
     comparable(fallback),
     comparable(await (await open(changed)).collectScope([fileName]))
@@ -300,18 +299,15 @@ test('lazy queries cache successful origins separately and retry after failure',
     files: [{fileName: name, text}],
     collectTiming: true,
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
   const scope = await session.collectScope([name]);
   const id = scope.components[0].declarationEvidence.id;
   await session.enrich([id]);
   const state = (
     session as unknown as {state: ReturnType<typeof createSnapshotServices>}
   ).state;
-  const lookup = t.mock.method(
-    state.semantics.checker,
-    'getTypeOfSymbolAtLocation'
-  );
-  lookup.mock.mockImplementationOnce(async () => {
+  const lookup = vi.spyOn(state.semantics.checker, 'getTypeOfSymbolAtLocation');
+  lookup.mockImplementationOnce(async () => {
     throw new Error('injected lookup failure');
   });
   await assert.rejects(
@@ -323,7 +319,7 @@ test('lazy queries cache successful origins separately and retry after failure',
     session.getMemberType(id, 'value'),
     session.getMemberWriteType(id, 'value'),
   ]);
-  assert.equal(lookup.mock.callCount(), 3);
+  assert.equal(lookup.mock.calls.length, 3);
   assert.ok(read && second && write);
   assert.equal(read.reference, second.reference);
   assert.notEqual(read.reference, write.reference);
@@ -347,37 +343,44 @@ test('source membership drains a bounded group and reports its first input failu
     rootFiles: [fileName],
     files: [{fileName, text: 'export const x = 1;'}],
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
   const {snapshots, state} = session as unknown as {
     snapshots: SnapshotFactory;
     state: ProjectSnapshot;
   };
   const {program} = state.project;
+  const metadata = await program.getSourceFileMetadata(fileName);
+  assert.ok(metadata);
   const inputs = Array.from({length: 600}, (_, i) => `/virtual/file-${i}.ts`);
   const started: string[] = [];
   const finished: string[] = [];
   const first = new Error('first input');
   let failing = true;
-  t.mock.method(program, 'getSourceFileNames', async () => [
-    '/virtual/node_modules/pkg/index.ts',
-    ...inputs,
-  ]);
-  t.mock.method(program, 'getSourceFileMetadata', async (file: string) => {
-    started.push(file);
-    try {
-      if (file === inputs[1] && failing) throw new Error('earliest rejection');
-      if (file === inputs[0] || file === inputs[2]) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
+  vi.spyOn(program, 'getSourceFileNames').mockImplementation(
+    async () =>
+      ['/virtual/node_modules/pkg/index.ts', ...inputs] as RootedFilePath[]
+  );
+  vi.spyOn(program, 'getSourceFileMetadata').mockImplementation(
+    async (file) => {
+      assert.ok(typeof file === 'string');
+      started.push(file);
+      try {
+        if (file === inputs[1] && failing)
+          throw new Error('earliest rejection');
+        if (file === inputs[0] || file === inputs[2]) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        if (file === inputs[0] && failing) throw first;
+        return {
+          ...metadata,
+          isDefaultLibrary: file === inputs[3],
+          isFromExternalLibrary: file === inputs[4],
+        };
+      } finally {
+        finished.push(file);
       }
-      if (file === inputs[0] && failing) throw first;
-      return {
-        isDefaultLibrary: file === inputs[3],
-        isFromExternalLibrary: file === inputs[4],
-      };
-    } finally {
-      finished.push(file);
     }
-  });
+  );
 
   await assert.rejects(
     snapshots.sourceFiles(state),
@@ -395,7 +398,7 @@ test('source membership drains a bounded group and reports its first input failu
   );
 });
 
-test('default-library checks share one lookup per path, evict failures and respect merged declarations', async (t) => {
+test('default-library checks share one lookup per path, evict failures and respect merged declarations', async () => {
   const file = '/virtual/index.ts';
   const augmentation = '/virtual/augment.d.ts';
   const fields = Array.from({length: 70}, (_, i) => `field${i} = 0;`);
@@ -414,9 +417,7 @@ test('default-library checks share one lookup per path, evict failures and respe
     const mergedPath = (await program.getSourceFile(augmentation))!.path;
     const lookup = program.getSourceFileMetadataByPath.bind(program);
     const calls = new Map<PathKey, number>();
-    t.mock.method(
-      program,
-      'getSourceFileMetadataByPath',
+    vi.spyOn(program, 'getSourceFileMetadataByPath').mockImplementation(
       async (key: PathKey) => {
         const count = (calls.get(key) ?? 0) + 1;
         calls.set(key, count);
@@ -446,7 +447,7 @@ test('default-library checks share one lookup per path, evict failures and respe
   });
 });
 
-test('a failed shared source read can retry and each member resolves its own declaration', async (t) => {
+test('a failed shared source read can retry and each member resolves its own declaration', async () => {
   const file = '/virtual/index.ts';
   const augmentation = '/virtual/members.d.ts';
   const files = {
@@ -463,15 +464,17 @@ test('a failed shared source read can retry and each member resolves its own dec
     const read = program.getSourceFileByPath.bind(program);
     let failing = true;
     let attempts = 0;
-    t.mock.method(program, 'getSourceFileByPath', async (path: PathKey) => {
-      if (path === augmentation && failing) {
-        attempts++;
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        throw new Error('injected shared source failure');
-      }
+    vi.spyOn(program, 'getSourceFileByPath').mockImplementation(
+      async (path: PathKey) => {
+        if (path === augmentation && failing) {
+          attempts++;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          throw new Error('injected shared source failure');
+        }
 
-      return read(path);
-    });
+        return read(path);
+      }
+    );
 
     await assert.rejects(
       collector.collectSourceFile(file),

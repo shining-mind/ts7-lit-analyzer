@@ -1,3 +1,4 @@
+import {suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import {setImmediate as tick} from 'node:timers/promises';
 import type {ServerConnection} from '@ts7-lit-analyzer/analyzer-core/server';

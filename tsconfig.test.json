@@ -4,8 +4,8 @@
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
-    "types": ["node"]
+    "types": ["node", "vscode"]
   },
-  "include": ["tests/**/*.test.ts"],
+  "include": ["tests/**/*.ts", "packages/*/vitest.config.ts"],
   "exclude": ["tests/fixtures"]
 }

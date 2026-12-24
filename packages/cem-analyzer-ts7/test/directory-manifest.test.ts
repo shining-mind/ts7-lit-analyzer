@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {
   createDiscoverySession,
   type DiscoveryResult,
@@ -85,7 +85,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
           eagerness,
         };
         const session = await createDiscoverySession(config);
-        t.after(() => session.dispose());
+        t.onTestFinished(() => session.dispose());
         const initial = await read(session, eagerness);
         const stable = initial.components.find(
           (c) => c.declaration.tagName === 'x-separate'
@@ -153,7 +153,7 @@ test('NodeNext ESM does not gain a CommonJS directory fallback', async (t) => {
     rootFiles: [fileName],
     files: [...options.files, {fileName, text: "import './lib';"}],
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
   for (const result of [
     await session.collect(),
     await session.update([manifest('other')]),
@@ -195,7 +195,7 @@ for (const eagerness of ['eager', 'lazy'] as const)
         eagerness,
         files,
       });
-      t.after(() => session.dispose());
+      t.onTestFinished(() => session.dispose());
       const first = await read(session, eagerness);
       assert.deepEqual(tags(first), ['x-index']);
       for (const name of ['other', 'third']) {
@@ -247,7 +247,7 @@ for (const eagerness of ['eager', 'lazy'] as const)
         eagerness,
         files,
       });
-      t.after(() => session.dispose());
+      t.onTestFinished(() => session.dispose());
       const initial = await read(session, eagerness);
       const before = structuredClone(summary(initial));
       assert.deepEqual(tags(initial), ['x-shared']);
@@ -258,7 +258,7 @@ for (const eagerness of ['eager', 'lazy'] as const)
         eagerness,
         files: [...files, manifest('other')],
       });
-      t.after(() => fresh.dispose());
+      t.onTestFinished(() => fresh.dispose());
       const expected = await read(fresh, eagerness);
       assert.ok(
         expected.components[0]?.consumerProvenance?.some((p) =>
@@ -272,29 +272,27 @@ for (const eagerness of ['eager', 'lazy'] as const)
 
 test('cancelled redirect cannot poison inherited documentation on the next edit', async (t) => {
   const session = await createDiscoverySession(options);
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
   const first = await session.collect();
   const controller = new AbortController();
   const {BaseDocumentationCache} =
     await import('../dist/discovery/base-documentation-cache.js');
   const readBase = BaseDocumentationCache.prototype.collectBaseDocumentation;
-  const hook = t.mock.method(
-    BaseDocumentationCache.prototype,
-    'collectBaseDocumentation',
-    async function (
+  const hook = vi
+    .spyOn(BaseDocumentationCache.prototype, 'collectBaseDocumentation')
+    .mockImplementation(async function (
       this: InstanceType<typeof BaseDocumentationCache>,
       ...args: Parameters<typeof readBase>
     ) {
       const links = await readBase.apply(this, args);
       if (args[1].endsWith('#Child')) controller.abort();
       return links;
-    }
-  );
+    });
   await assert.rejects(
     session.update([manifest('other')], {signal: controller.signal}),
     {name: 'AbortError'}
   );
-  hook.mock.restore();
+  hook.mockRestore();
   assert.equal(await session.collect(), first);
   const index = options.files.find((f) => f.fileName.endsWith('/index.js'))!;
   const result = await session.update([

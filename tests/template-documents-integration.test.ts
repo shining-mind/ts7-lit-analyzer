@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test, type TestContext} from 'node:test';
+import {vi, test, type TestContext} from 'vitest';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {BindingContext} from '../packages/analyzer-core/dist/template/binding-context.js';
@@ -14,7 +14,7 @@ import {
 } from '../packages/analyzer-core/dist/index.js';
 
 const currentDirectory = fileURLToPath(
-  new URL('fixtures/legacy/', import.meta.url)
+  new URL('fixtures/reference/apps/playground/inputs/', import.meta.url)
 );
 const fileName = join(currentDirectory, 'src/documents.ts');
 const other = join(currentDirectory, 'src/other.ts');
@@ -49,7 +49,7 @@ async function fixture(
     ],
     compilerOptions: {strict: true, skipLibCheck: true},
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   return {registry, session: createTemplateAnalysisSession(registry, options)};
 }
 
@@ -341,9 +341,7 @@ test('a late static name proof cannot replace the successor document', async (t)
   const started = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const original = BindingContext.prototype.expressionNode;
-  t.mock.method(
-    BindingContext.prototype,
-    'expressionNode',
+  vi.spyOn(BindingContext.prototype, 'expressionNode').mockImplementationOnce(
     async function (
       this: BindingContext,
       range: Parameters<typeof original>[0]
@@ -352,8 +350,7 @@ test('a late static name proof cannot replace the successor document', async (t)
       started.resolve();
       await resume.promise;
       return node;
-    },
-    {times: 1}
+    }
   );
   const pending = session.analyzeFile(fileName);
   await started.promise;
@@ -599,17 +596,12 @@ test('a replaced snapshot cannot publish pending edit projections', async (t) =>
   const resume = Promise.withResolvers<void>();
   await contextFor(registry).read(registry.current()!, async ({program}) => {
     const original = program.getSourceFile.bind(program);
-    t.mock.method(
-      program,
-      'getSourceFile',
-      async (path: string) => {
-        const file = await original(path);
-        started.resolve();
-        await resume.promise;
-        return file;
-      },
-      {times: 1}
-    );
+    vi.spyOn(program, 'getSourceFile').mockImplementationOnce(async (path) => {
+      const file = await original(path);
+      started.resolve();
+      await resume.promise;
+      return file;
+    });
   });
   const pending = session.projectEdits(a, a.cssDocuments[0], [
     edit(0, 5, 'background'),

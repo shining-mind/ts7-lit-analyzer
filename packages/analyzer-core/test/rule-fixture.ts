@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test, {type TestContext} from 'node:test';
+import {test, type TestContext} from 'vitest';
 import {join} from 'node:path';
 import {
   createRegistrySession,
@@ -11,7 +11,7 @@ import {builtins} from '../dist/template/rules/builtins.js';
 
 export const currentDirectory = join(
   import.meta.dirname,
-  '../../../tests/fixtures/legacy'
+  '../../../tests/fixtures/reference/apps/playground/inputs'
 );
 export const fileName = join(currentDirectory, 'src/rules.ts');
 export const imports =
@@ -42,7 +42,7 @@ export async function project(
     compilerOptions: {strict: true, skipLibCheck: true, ...compilerOptions},
   });
 
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const analyze = async (options: TemplateAnalysisOptions = {}) => {
     const result = await createTemplateAnalysisSession(
       registry,

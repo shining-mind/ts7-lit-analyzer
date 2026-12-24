@@ -1,36 +1,9 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
-import type {TaggedTemplateRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
-import {
-  createExpressionMarkers,
-  createRegistrySession,
-  parseLitTemplate,
-} from '../dist/index.js';
+import {createExpressionMarkers, parseLitTemplate} from '../dist/index.js';
 
-async function extractTemplates(templateSource: string): Promise<{
-  records: TaggedTemplateRecord[];
-  source: string;
-}> {
-  const fileName = '/virtual/index.ts';
-  const source = [
-    'declare const html: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;',
-    templateSource,
-  ].join('\n');
-  const session = await createRegistrySession({
-    mode: 'standalone',
-    currentDirectory: '/virtual',
-    rootFiles: [fileName],
-    files: [{fileName, text: source}],
-  });
-
-  try {
-    return {records: await session.extractTaggedTemplates(fileName), source};
-  } finally {
-    await session.dispose();
-  }
-}
-
+import {extractTemplates} from './template-source.js';
 test('uses collision-resistant deterministic expression markers', async () => {
   const {records} = await extractTemplates(
     [

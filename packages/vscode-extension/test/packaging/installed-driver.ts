@@ -707,9 +707,8 @@ async function verify() {
     assert.equal(document.getText(range), 'co');
     await verifyExpressions(workspace);
     await verifyMetadata(workspace);
-    const {verifyActions} = await import(
-      join(import.meta.dirname, 'verify-actions.mjs')
-    );
+    const {verifyActions}: typeof import('../helpers/verify-actions.js') =
+      await import(join(import.meta.dirname, 'verify-actions.ts'));
     await verifyActions(vscode.Uri.joinPath(workspace, 'src'), until);
     await verifyThumbnail(workspace);
     await verifyButton(workspace);

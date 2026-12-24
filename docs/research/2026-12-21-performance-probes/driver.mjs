@@ -65,7 +65,7 @@ async function verified(doc, offset, expected, prefix, trigger) {
 export async function run() {
   const uri = vscode.Uri.joinPath(
     vscode.workspace.workspaceFolders[0].uri,
-    'apps/search/src/filters.ts'
+    'apps/playground/search/src/filters.ts'
   );
   const source = await readFile(uri.fsPath, 'utf8');
   const extension = vscode.extensions.getExtension(

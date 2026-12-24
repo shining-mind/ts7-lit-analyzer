@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "dist/badge.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Badge",
+          "tagName": "x-badge",
+          "members": [
+            {
+              "kind": "field",
+              "name": "label"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "badge-label",
+              "fieldName": "label"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

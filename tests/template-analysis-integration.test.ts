@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {setImmediate} from 'node:timers/promises';
 import {contextFor} from '../packages/analyzer-core/dist/project-context.js';
 import {BindingContext} from '../packages/analyzer-core/dist/template/binding-context.js';
@@ -17,8 +17,8 @@ import {
   type RegistrySession,
 } from '../packages/analyzer-core/dist/index.js';
 
-const legacyDirectory = fileURLToPath(
-  new URL('fixtures/legacy/', import.meta.url)
+const fixtureDirectory = fileURLToPath(
+  new URL('fixtures/reference/apps/playground/inputs/', import.meta.url)
 );
 
 const compilerOptions = {
@@ -75,16 +75,16 @@ export declare const html: typeof coreHtml;
   ];
 }
 
-test('legacy counter fixture produces an exact property diagnostic', async () => {
+test('reference counter fixture produces an exact property diagnostic', async () => {
   const consumerFile = join(
-    legacyDirectory,
+    fixtureDirectory,
     'src/incompatible-type-binding.ts'
   );
-  const counterFile = join(legacyDirectory, 'src/counter-element.ts');
+  const counterFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = await readFile(consumerFile, 'utf8');
   const registry = await createRegistrySession({
     mode: 'standalone',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [consumerFile, counterFile],
     compilerOptions,
   });
@@ -485,7 +485,7 @@ customElements.define('counter-element', CounterElement);
   }
 });
 
-test('superseded checker work rejects without publishing a current result', async (t) => {
+test('superseded checker work rejects without publishing a current result', async () => {
   const fileName = '/virtual/index.ts';
   const componentFile = '/virtual/counter.ts';
   const source = `
@@ -513,9 +513,7 @@ customElements.define('counter-element', CounterElement);
   try {
     const initial = await initialSession.analyzeFile(fileName);
     const describe = BindingContext.prototype.describe;
-    t.mock.method(
-      BindingContext.prototype,
-      'describe',
+    vi.spyOn(BindingContext.prototype, 'describe').mockImplementation(
       async function (
         this: BindingContext,
         ...args: Parameters<typeof describe>
@@ -737,7 +735,7 @@ customElements.define('counter-element', CounterElement);
   }
 });
 
-test('position features reuse the current analysis instead of re-extracting', async (t) => {
+test('position features reuse the current analysis instead of re-extracting', async () => {
   const fileName = '/virtual/index.ts';
   const componentFile = '/virtual/counter.ts';
   const source = `
@@ -768,19 +766,19 @@ customElements.define('counter-element', CounterElement);
   });
 
   try {
-    const extract = t.mock.method(registry, 'extractTaggedTemplates');
-    const lookup = t.mock.method(BindingContext.prototype, 'expression');
+    const extract = vi.spyOn(registry, 'extractTaggedTemplates');
+    const lookup = vi.spyOn(BindingContext.prototype, 'expression');
     const session = createTemplateAnalysisSession(registry);
     await session.analyzeFile(fileName);
-    assert.equal(extract.mock.callCount(), 1);
-    assert.equal(lookup.mock.callCount(), 1);
+    assert.equal(extract.mock.calls.length, 1);
+    assert.equal(lookup.mock.calls.length, 1);
 
     const position = source.indexOf('.count') + 2;
     await session.hoverProperty(fileName, position);
     await session.definitionProperty(fileName, position);
     await session.completeProperties(fileName, position);
-    assert.equal(extract.mock.callCount(), 1);
-    assert.equal(lookup.mock.callCount(), 1);
+    assert.equal(extract.mock.calls.length, 1);
+    assert.equal(lookup.mock.calls.length, 1);
   } finally {
     await registry.dispose();
   }
@@ -870,8 +868,11 @@ test('facade rejects non-project paths before lazy scope collection', async () =
 });
 
 test('property checks use setter types and reject unavailable member semantics', async () => {
-  const fileName = join(legacyDirectory, 'src/review-accessors.ts');
-  const componentFile = join(legacyDirectory, 'src/review-accessor-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-accessors.ts');
+  const componentFile = join(
+    fixtureDirectory,
+    'src/review-accessor-element.ts'
+  );
   const source = [
     "import {html} from 'lit';",
     "import './review-accessor-element.js';",
@@ -893,7 +894,7 @@ test('property checks use setter types and reject unavailable member semantics',
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [
         {fileName, text: source},
@@ -940,8 +941,8 @@ test('property checks use setter types and reject unavailable member semantics',
 });
 
 test('canonical live and removal work while opaque directive wrappers stay incomplete', async () => {
-  const fileName = join(legacyDirectory, 'src/review-lit-values.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-lit-values.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html, noChange, nothing} from 'lit';",
     "import {live} from 'lit/directives/live.js';",
@@ -959,7 +960,7 @@ test('canonical live and removal work while opaque directive wrappers stay incom
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -980,8 +981,8 @@ test('canonical live and removal work while opaque directive wrappers stay incom
 });
 
 test('expression handles stay snapshot-bound when member types have successors', async () => {
-  const fileName = join(legacyDirectory, 'src/review-handle-boundary.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-handle-boundary.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html} from 'lit';",
     "import './counter-element.js';",
@@ -995,7 +996,7 @@ test('expression handles stay snapshot-bound when member types have successors',
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       retentionBound: 0,
@@ -1038,8 +1039,8 @@ test('expression handles stay snapshot-bound when member types have successors',
 });
 
 test('position features reject cancellation and snapshot changes during enrichment', async () => {
-  const fileName = join(legacyDirectory, 'src/review-feature-race.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-feature-race.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html} from 'lit';",
     "import './counter-element.js';",
@@ -1048,7 +1049,7 @@ test('position features reject cancellation and snapshot changes during enrichme
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [fileName, componentFile],
     files: [{fileName, text: source}],
     compilerOptions,
@@ -1104,9 +1105,9 @@ test('position features reject cancellation and snapshot changes during enrichme
 });
 
 test('consumer analysis accepts a local imported source outside root files', async () => {
-  const fileName = join(legacyDirectory, 'src/review-imported-source.ts');
-  const entryFile = join(legacyDirectory, 'src/review-import-entry.ts');
-  const configFile = join(legacyDirectory, 'tsconfig.review-import.json');
+  const fileName = join(fixtureDirectory, 'src/review-imported-source.ts');
+  const entryFile = join(fixtureDirectory, 'src/review-import-entry.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.review-import.json');
   const source = [
     "import {html} from 'lit';",
     "import './counter-element.js';",
@@ -1114,7 +1115,7 @@ test('consumer analysis accepts a local imported source outside root files', asy
   ].join('\n');
   const registry = await createRegistrySession({
     mode: 'consumer',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     configFileName: configFile,
     files: [
       {
@@ -1142,8 +1143,8 @@ test('consumer analysis accepts a local imported source outside root files', asy
 });
 
 test('static markup uncertainty suppresses dependent semantic verdicts', async () => {
-  const fileName = join(legacyDirectory, 'src/review-static-markup.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-static-markup.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html as staticHtml, unsafeStatic} from 'lit/static-html.js';",
     "import './counter-element.js';",
@@ -1155,7 +1156,7 @@ test('static markup uncertainty suppresses dependent semantic verdicts', async (
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1199,8 +1200,8 @@ test('static markup uncertainty suppresses dependent semantic verdicts', async (
 });
 
 test('completion isolates elements and lazy features enrich mixed properties', async () => {
-  const fileName = join(legacyDirectory, 'src/review-completion-target.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-completion-target.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const header = "import {html} from 'lit';\nimport './counter-element.js';\n";
   const duplicate =
     header +
@@ -1208,7 +1209,7 @@ test('completion isolates elements and lazy features enrich mixed properties', a
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [fileName, componentFile],
     files: [{fileName, text: duplicate}],
     compilerOptions,
@@ -1266,8 +1267,11 @@ test('completion isolates elements and lazy features enrich mixed properties', a
 });
 
 test('generic and readonly write targets are explicitly unavailable', async () => {
-  const fileName = join(legacyDirectory, 'src/review-generic-writes.ts');
-  const componentFile = join(legacyDirectory, 'src/review-generic-elements.ts');
+  const fileName = join(fixtureDirectory, 'src/review-generic-writes.ts');
+  const componentFile = join(
+    fixtureDirectory,
+    'src/review-generic-elements.ts'
+  );
   const componentSource = [
     'class Base<T> extends HTMLElement {',
     '  get item(): T { throw new Error(); }',
@@ -1302,7 +1306,7 @@ test('generic and readonly write targets are explicitly unavailable', async () =
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [
         {fileName, text: source},
@@ -1359,8 +1363,8 @@ test('generic and readonly write targets are explicitly unavailable', async () =
 });
 
 test('generic Lit values and erroneous event members are incomplete', async () => {
-  const fileName = join(legacyDirectory, 'src/review-generic-lit-values.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-generic-lit-values.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html, nothing} from 'lit';",
     "import {type DirectiveResult} from 'lit/directive.js';",
@@ -1383,7 +1387,7 @@ test('generic Lit values and erroneous event members are incomplete', async () =
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1412,11 +1416,11 @@ test('generic Lit values and erroneous event members are incomplete', async () =
 });
 
 test('project admission follows the TypeScript program before lazy scope expansion', async () => {
-  const currentDirectory = join(legacyDirectory, 'app');
+  const currentDirectory = join(fixtureDirectory, 'app');
   const configFile = join(currentDirectory, 'tsconfig.json');
   const entryFile = join(currentDirectory, 'entry.ts');
   const localFile = join(currentDirectory, 'import.ts');
-  const siblingFile = join(legacyDirectory, 'common/helper.ts');
+  const siblingFile = join(fixtureDirectory, 'common/helper.ts');
   const excludedFile = join(currentDirectory, 'excluded.ts');
   const missingFile = join(currentDirectory, 'nonexistent.ts');
   const dependencyFile = join(
@@ -1485,13 +1489,13 @@ test('project admission follows the TypeScript program before lazy scope expansi
 });
 
 test('completion and static features respect HTML lexical context', async () => {
-  const fileName = join(legacyDirectory, 'src/review-lexical-features.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-lexical-features.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const header = "import {html} from 'lit';\nimport './counter-element.js';\n";
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [fileName, componentFile],
     files: [{fileName, text: header}],
     compilerOptions,
@@ -1537,8 +1541,8 @@ test('completion and static features respect HTML lexical context', async () => 
 });
 
 test('shared constraints are classified independently per recursion path', async () => {
-  const fileName = join(legacyDirectory, 'src/review-shared-constraints.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-shared-constraints.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html} from 'lit';",
     "import {type DirectiveResult} from 'lit/directive.js';",
@@ -1565,7 +1569,7 @@ test('shared constraints are classified independently per recursion path', async
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1594,17 +1598,17 @@ test('shared constraints are classified independently per recursion path', async
 });
 
 test('first lazy analysis validates and publishes one project snapshot', async () => {
-  const configFile = join(legacyDirectory, 'tsconfig.two-roots.json');
-  const rootA = join(legacyDirectory, 'src/root-a.ts');
-  const rootB = join(legacyDirectory, 'src/root-b.ts');
-  const localFile = join(legacyDirectory, 'src/local.ts');
-  const missingFile = join(legacyDirectory, 'src/missing.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.two-roots.json');
+  const rootA = join(fixtureDirectory, 'src/root-a.ts');
+  const rootB = join(fixtureDirectory, 'src/root-b.ts');
+  const localFile = join(fixtureDirectory, 'src/local.ts');
+  const missingFile = join(fixtureDirectory, 'src/missing.ts');
   const template =
     "import {html} from 'lit';\nhtml`<button @click=${42}></button>`;";
   const registry = await createRegistrySession({
     mode: 'consumer',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     configFileName: configFile,
     files: [
       {
@@ -1641,7 +1645,7 @@ test('first lazy analysis validates and publishes one project snapshot', async (
     const emptyRegistry = await createRegistrySession({
       mode: 'consumer',
       eagerness: 'lazy',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       configFileName: configFile,
       files: [
         {
@@ -1670,8 +1674,8 @@ test('first lazy analysis validates and publishes one project snapshot', async (
 });
 
 test('completion handles comments, raw text, declarations, casing, and static uncertainty', async () => {
-  const fileName = join(legacyDirectory, 'src/review-html-contexts.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-html-contexts.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const cases = [
     ['comment arrow', '<!-- a > b <counter-element .| > -->', false, []],
     [
@@ -1725,7 +1729,7 @@ test('completion handles comments, raw text, declarations, casing, and static un
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1750,8 +1754,8 @@ test('completion handles comments, raw text, declarations, casing, and static un
 });
 
 test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
-  const fileName = join(legacyDirectory, 'src/review-raw-end.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-raw-end.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const cases: [string, string, string[]][] = [
     ...['textarea', 'title', 'style', 'script'].flatMap(
       (tag): [string, string, string[]][] => [
@@ -1846,7 +1850,7 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1887,9 +1891,9 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
 });
 
 test('cold membership uses the complete program and one initial snapshot', async () => {
-  const configFile = join(legacyDirectory, 'tsconfig.cold.json');
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
-  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.cold.json');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
+  const localFile = join(fixtureDirectory, 'src/probe-local.ts');
   const template =
     "import {html} from 'lit';\nhtml`<button @click=${42}></button>`;";
 
@@ -1900,7 +1904,7 @@ test('cold membership uses the complete program and one initial snapshot', async
     const registry = await createRegistrySession({
       mode: 'consumer',
       eagerness: 'lazy',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       configFileName: configFile,
       files: [
         {
@@ -1947,8 +1951,8 @@ test('cold membership uses the complete program and one initial snapshot', async
 });
 
 test('cold lazy extraction follows overlay updates and removal', async () => {
-  const configFile = join(legacyDirectory, 'tsconfig.cold.json');
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.cold.json');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
   const initial = [
     'declare const html: (strings: TemplateStringsArray) => unknown;',
     'html`<p>old</p>`;',
@@ -1959,7 +1963,7 @@ test('cold lazy extraction follows overlay updates and removal', async () => {
     for (const action of ['update', 'remove'] as const) {
       const options: DiscoveryOptions & {eagerness: 'lazy'} = {
         eagerness: 'lazy',
-        currentDirectory: legacyDirectory,
+        currentDirectory: fixtureDirectory,
         ...(mode === 'standalone'
           ? {mode: 'standalone' as const, rootFiles: [rootFile]}
           : {mode: 'consumer' as const, configFileName: configFile}),
@@ -1998,8 +2002,8 @@ test('cold lazy extraction follows overlay updates and removal', async () => {
 });
 
 test('cold lazy membership follows import edits', async () => {
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
-  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
+  const localFile = join(fixtureDirectory, 'src/probe-local.ts');
   const localSource = [
     "import {html} from 'lit';",
     'html`<button @click=${42}></button>`;',
@@ -2010,7 +2014,7 @@ test('cold lazy membership follows import edits', async () => {
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness: 'lazy',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [rootFile],
       files: [
         {
@@ -2056,14 +2060,14 @@ test('cold lazy membership follows import edits', async () => {
 });
 
 test('concurrent cold registry extraction remains usable', async () => {
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
   const initial =
     'declare const html: (strings: TemplateStringsArray) => unknown;\n' +
     'html`<p>old</p>`;';
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [rootFile],
     files: [{fileName: rootFile, text: initial}],
   });
@@ -2090,12 +2094,12 @@ test('concurrent cold registry extraction remains usable', async () => {
 });
 
 test('cold admission and template analysis see an import added by a pending edit', async () => {
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
-  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
+  const localFile = join(fixtureDirectory, 'src/probe-local.ts');
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [rootFile],
     files: [
       {fileName: rootFile, text: 'export {};'},
@@ -2282,7 +2286,7 @@ function activeSnapshot(registry: RegistrySession) {
   ).engine.state.snapshot;
 }
 
-test('a failed boolean operand waits for the pending checker request during shutdown', async (t) => {
+test('a failed boolean operand waits for the pending checker request during shutdown', async () => {
   const {fileName, options} = bindingFixture('<input ?disabled=${1}>');
   const registry = await createRegistrySession(options);
   const session = createTemplateAnalysisSession(registry);
@@ -2291,7 +2295,7 @@ test('a failed boolean operand waits for the pending checker request during shut
   let finished = false;
   try {
     const view = await registry.collect();
-    const dispose = t.mock.method(activeSnapshot(registry), 'dispose');
+    const dispose = vi.spyOn(activeSnapshot(registry), 'dispose');
     await contextFor(registry).read(view, async ({checker}) => {
       const display = checker.typeToString.bind(checker);
       let first = true;
@@ -2316,12 +2320,12 @@ test('a failed boolean operand waits for the pending checker request during shut
     const closing = registry.dispose();
     await assert.rejects(registry.collect(), /disposed/);
     await setImmediate();
-    assert.equal(dispose.mock.callCount(), 0);
+    assert.equal(dispose.mock.calls.length, 0);
     release.resolve();
     await failed;
     assert.ok(finished);
     await closing;
-    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(dispose.mock.calls.length, 1);
     assert.equal(session.current(), undefined);
   } finally {
     release.resolve();
@@ -2330,7 +2334,7 @@ test('a failed boolean operand waits for the pending checker request during shut
 });
 
 for (const retentionBound of [0, 1]) {
-  test(`template check holds the evicted snapshot at bound ${retentionBound}`, async (t) => {
+  test(`template check holds the evicted snapshot at bound ${retentionBound}`, async () => {
     const {fileName, text, options} = bindingFixture(
       '<x-example .active=${1}></x-example>'
     );
@@ -2341,7 +2345,7 @@ for (const retentionBound of [0, 1]) {
     try {
       const initial = await session.analyzeFile(fileName);
       assert.equal(initial.diagnostics.length, 1);
-      const dispose = t.mock.method(activeSnapshot(registry), 'dispose');
+      const dispose = vi.spyOn(activeSnapshot(registry), 'dispose');
       await contextFor(registry).read(
         registry.current()!,
         async ({checker}) => {
@@ -2363,10 +2367,10 @@ for (const retentionBound of [0, 1]) {
           {fileName, text: text.replace('false', String(index))},
         ]);
       }
-      assert.equal(dispose.mock.callCount(), 0);
+      assert.equal(dispose.mock.calls.length, 0);
       release.resolve();
       await assert.rejects(pending, /superseded/);
-      assert.equal(dispose.mock.callCount(), 1);
+      assert.equal(dispose.mock.calls.length, 1);
       assert.equal(session.current(), initial);
       const corrected = await session.analyzeFile(fileName);
       assert.deepEqual(corrected.diagnostics, []);
@@ -2470,7 +2474,7 @@ for (const race of ['none', 'before adoption', 'before publication'] as const) {
 }
 
 for (const empty of [false, true]) {
-  test(`completion checks the enriched generation for ${empty ? 'empty' : 'nonempty'} results`, async (t) => {
+  test(`completion checks the enriched generation for ${empty ? 'empty' : 'nonempty'} results`, async () => {
     const {fileName, text, options} = bindingFixture(
       '<x-example . ></x-example>',
       empty ? 'readonly active=false;' : 'active=false;'
@@ -2481,7 +2485,7 @@ for (const empty of [false, true]) {
     });
     const session = createTemplateAnalysisSession(registry);
     try {
-      const extract = t.mock.method(registry, 'extractTaggedTemplates');
+      const extract = vi.spyOn(registry, 'extractTaggedTemplates');
       const original = await session.analyzeFile(fileName);
       const generation = original.generation;
       const position = text.indexOf(' .') + 2;
@@ -2507,16 +2511,16 @@ for (const empty of [false, true]) {
       assert.ok(registry.current()!.generation > generation);
       assert.equal(session.current(), original);
       assert.equal(original.generation, generation);
-      assert.equal(extract.mock.callCount(), 1);
+      assert.equal(extract.mock.calls.length, 1);
       await session.hoverProperty(fileName, position);
-      assert.equal(extract.mock.callCount(), 2);
+      assert.equal(extract.mock.calls.length, 2);
     } finally {
       await registry.dispose();
     }
   });
 }
 
-test('static HTML shares one full expression lookup across lazy enrichment', async (t) => {
+test('static HTML shares one full expression lookup across lazy enrichment', async () => {
   const {fileName, text, options} = bindingFixture(
     '<x-example .active=${getNumber()}></x-example>'
   );
@@ -2530,10 +2534,10 @@ test('static HTML shares one full expression lookup across lazy enrichment', asy
     files: [{fileName, text: source}, ...litPackageFiles()],
   });
   try {
-    const lookup = t.mock.method(BindingContext.prototype, 'expression');
+    const lookup = vi.spyOn(BindingContext.prototype, 'expression');
     const enrich = registry.enrich.bind(registry);
     registry.enrich = async (...args) => {
-      assert.equal(lookup.mock.callCount(), 1);
+      assert.equal(lookup.mock.calls.length, 1);
       const before = activeSnapshot(registry);
       const refreshed = await enrich(...args);
       assert.equal(activeSnapshot(registry), before);
@@ -2542,8 +2546,8 @@ test('static HTML shares one full expression lookup across lazy enrichment', asy
     const result =
       await createTemplateAnalysisSession(registry).analyzeFile(fileName);
     assert.equal(result.diagnostics[0]?.sourceTypeText, 'number');
-    assert.equal(lookup.mock.callCount(), 2);
-    assert.equal(lookup.mock.calls[0].result, lookup.mock.calls[1].result);
+    assert.equal(lookup.mock.calls.length, 2);
+    assert.equal(lookup.mock.results[0].value, lookup.mock.results[1].value);
   } finally {
     await registry.dispose();
   }
@@ -2570,15 +2574,15 @@ test('static HTML shares lookups within a batch file and isolates equal source o
     files: [...options.files, ...files],
   });
 
-  t.after(() => registry.dispose());
-  const lookup = t.mock.method(BindingContext.prototype, 'expression');
+  t.onTestFinished(() => registry.dispose());
+  const lookup = vi.spyOn(BindingContext.prototype, 'expression');
   const session = createTemplateAnalysisSession(registry);
   const [first, second] = await session.analyzeFiles(
     files.map(({fileName}) => fileName)
   );
   assert.equal(first.diagnostics[0].source, 'no-incompatible-type-binding');
   assert.equal(second.diagnostics.length, 0);
-  const promises = lookup.mock.calls.map(({result}) => result);
+  const promises = lookup.mock.results.map(({value}) => value);
   assert.equal(promises.length, 4);
   assert.equal(new Set(promises).size, 2);
   for (const promise of new Set(promises)) {
@@ -2700,7 +2704,7 @@ test('a JS dependency added during expansion provides the final checker setter',
 });
 
 test('boolean bindings resolve Lit aliases before checking sources and targets', async () => {
-  const fileName = join(legacyDirectory, 'src/boolean-alias.ts');
+  const fileName = join(fixtureDirectory, 'src/boolean-alias.ts');
   const text = [
     "import {html,LitElement} from 'lit';",
     'export class Toggle extends LitElement {',
@@ -2717,7 +2721,7 @@ test('boolean bindings resolve Lit aliases before checking sources and targets',
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName],
       files: [{fileName, text}],
       compilerOptions,
@@ -2741,8 +2745,8 @@ test('boolean bindings resolve Lit aliases before checking sources and targets',
 
 for (const eagerness of ['eager', 'lazy'] as const) {
   test(`${eagerness} checks Lit and JS-only literal unions independently of conversion options`, async (t) => {
-    const fileName = join(legacyDirectory, 'src/union-consumer.ts');
-    const jsPackage = join(legacyDirectory, 'node_modules/js-only');
+    const fileName = join(fixtureDirectory, 'src/union-consumer.ts');
+    const jsPackage = join(fixtureDirectory, 'node_modules/js-only');
     const source = [
       "import {html} from 'lit';",
       "import './union-component.js';",
@@ -2752,14 +2756,14 @@ for (const eagerness of ['eager', 'lazy'] as const) {
     ].join('\n');
     const registry = await createRegistrySession({
       mode: 'standalone',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       eagerness,
       rootFiles: [fileName],
       compilerOptions,
       files: [
         {fileName, text: source},
         {
-          fileName: join(legacyDirectory, 'src/union-component.ts'),
+          fileName: join(fixtureDirectory, 'src/union-component.ts'),
           text: `
           import {LitElement} from 'lit';
           export class Config extends LitElement {
@@ -2785,7 +2789,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         },
       ],
     });
-    t.after(() => registry.dispose());
+    t.onTestFinished(() => registry.dispose());
     const session = createTemplateAnalysisSession(registry);
     const result = await session.analyzeFile(fileName);
     assert.deepEqual(result.issues, []);
@@ -2847,7 +2851,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
 
 test('cold batch enrichment fetches a shared declaration source only once', async (t) => {
   const files = Array.from({length: 5}, (_, i) => ({
-    fileName: join(legacyDirectory, 'src/batch-' + i + '.ts'),
+    fileName: join(fixtureDirectory, 'src/batch-' + i + '.ts'),
     text: [
       "import {html, LitElement} from 'lit';",
       `export class Card${i} extends LitElement { count = 0; }`,
@@ -2858,35 +2862,35 @@ test('cold batch enrichment fetches a shared declaration source only once', asyn
   const rootFiles = files.map(({fileName}) => fileName);
   // A merged member must be resolved to decide which declaration wins.
   const augmentation = {
-    fileName: join(legacyDirectory, 'src/batch-augmentation.ts'),
+    fileName: join(fixtureDirectory, 'src/batch-augmentation.ts'),
     text: 'export {}; declare global {interface HTMLElement { click(): void; focus(options?: FocusOptions): void; }}',
   };
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [...rootFiles, augmentation.fileName],
     files: [...files, augmentation],
     compilerOptions,
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const api = Reflect.get(contextFor(registry), 'client');
   const wire = Reflect.get(api, 'client') as {
     apiRequestBinary(method: string, params: {file: string}): Promise<unknown>;
   };
   // Count actual TS7 source requests, not calls satisfied from its local cache.
-  const requests = t.mock.method(wire, 'apiRequestBinary');
-  const enrich = t.mock.method(registry, 'enrich');
+  const requests = vi.spyOn(wire, 'apiRequestBinary');
+  const enrich = vi.spyOn(registry, 'enrich');
   const results =
     await createTemplateAnalysisSession(registry).analyzeFiles(rootFiles);
-  assert.equal(enrich.mock.callCount(), 1);
-  assert.equal(enrich.mock.calls[0].arguments[0].length, files.length);
+  assert.equal(enrich.mock.calls.length, 1);
+  assert.equal(enrich.mock.calls[0][0].length, files.length);
   for (const result of results) {
     assert.equal(result.generation, registry.current()!.generation);
     assert.equal(result.diagnostics[0].source, 'no-incompatible-type-binding');
   }
   const transfers = requests.mock.calls.filter(
-    ({arguments: [method, params]}) =>
+    ([method, params]) =>
       method === 'getSourceFile' && /lib\.dom\.d\.ts$/i.test(params.file)
   );
   assert.equal(transfers.length, 1);

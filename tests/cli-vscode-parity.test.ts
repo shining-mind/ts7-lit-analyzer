@@ -3,29 +3,30 @@ import {
   createRegistrySession,
   createTemplateAnalysisSession,
 } from '../packages/analyzer-core/dist/index.js';
-import {execFileSync, spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {execFile} from 'node:child_process';
+import {readFile, realpath} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
-import test from 'node:test';
+import {test} from 'vitest';
 import {fileURLToPath} from 'node:url';
+import {createTestProject} from './project-builder.js';
+import {
+  desktopTest,
+  runDesktopDriver,
+} from '../packages/vscode-extension/test/helpers/desktop-driver.js';
 
 const repository = resolve(import.meta.dirname, '..');
 
-test('CLI and VS Code agree on SVG, registrations and a referenced count binding', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'lit-parity-'));
-  t.after(() => rm(root, {recursive: true, force: true}));
+const bindingParity =
+  'CLI and VS Code agree on SVG, registrations and a referenced count binding';
+test(bindingParity, desktopTest, async (t) => {
+  const {root} = createTestProject(t.onTestFinished);
   const workspace = join(root, 'project');
 
-  execFileSync(
-    'pnpm',
-    ['--filter', 'ts7-lit-extension', 'run', 'test:providers:built', workspace],
-    {
-      cwd: repository,
-      env: {...process.env, LIT_PARITY_ROOT: root},
-      stdio: 'inherit',
-    }
-  );
+  await runDesktopDriver(t, {
+    script: 'packages/vscode-extension/e2e/run.ts',
+    args: ['--providers', workspace],
+    env: {LIT_PARITY_ROOT: root},
+  });
 
   assert.equal(
     await readFile(join(root, 'sibling.ts'), 'utf8'),
@@ -42,17 +43,27 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
   const style = JSON.parse(
     await readFile(join(workspace, 'style-finding.json'), 'utf8')
   );
-  const css = spawnSync(
-    process.execPath,
-    [
-      resolve(cli, manifest.bin['ts7-lit-analyzer']),
-      '--format',
-      'list',
-      '--no-color',
-      'styles.ts',
-    ],
-    {cwd: workspace, encoding: 'utf8'}
-  );
+  const bin = resolve(cli, manifest.bin['ts7-lit-analyzer']);
+  function cliReport(cwd: string, file: string) {
+    return new Promise<{status: number; stdout: string; stderr: string}>(
+      (resolve, reject) => {
+        execFile(
+          process.execPath,
+          [bin, '--format', 'list', '--no-color', file],
+          {cwd, signal: t.signal, timeout: 30000, killSignal: 'SIGKILL'},
+          (error, stdout, stderr) => {
+            const status = error ? error.code : 0;
+            if (typeof status !== 'number') {
+              reject(error);
+              return;
+            }
+            resolve({status, stdout, stderr});
+          }
+        );
+      }
+    );
+  }
+  const css = await cliReport(workspace, 'styles.ts');
   assert.equal(css.status, 0, css.stderr);
   const location = (pair: number[]) => pair.map((part) => part + 1).join(':');
   assert.ok(
@@ -103,17 +114,7 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
     [workspace, 'levels.ts', levels],
     [join(workspace, 'alpha'), 'vector.ts', vector],
   ] as const) {
-    const output = spawnSync(
-      process.execPath,
-      [
-        resolve(cli, manifest.bin['ts7-lit-analyzer']),
-        '--format',
-        'list',
-        '--no-color',
-        file,
-      ],
-      {cwd: folder, encoding: 'utf8'}
-    );
+    const output = await cliReport(folder, file);
     assert.equal(output.status, 1, output.stderr);
     assert.deepEqual(output.stdout.trimEnd().split(/\r?\n/), [
       ...expected.map(
@@ -146,18 +147,7 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
       await realpath(fileURLToPath(report.uri)),
       await realpath(join(workspace, file))
     );
-    const result = spawnSync(
-      process.execPath,
-      [
-        resolve(cli, manifest.bin['ts7-lit-analyzer']),
-        '--format',
-        'list',
-        '--no-color',
-        file,
-      ],
-      {cwd: workspace, encoding: 'utf8', timeout: 30000}
-    );
-    if (result.error) throw result.error;
+    const result = await cliReport(workspace, file);
     assert.equal(result.status, 1, result.stderr);
     assert.equal(result.stderr, '');
 
@@ -171,3 +161,60 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
     ]);
   }
 });
+
+// These editor fixtures also run the built CLI and compare its output with VS Code.
+const reference = 'tests/editor/reference-host.ts';
+test(
+  'Reference launch target supports inherited attributes and mapped source navigation',
+  desktopTest,
+  (context) => runDesktopDriver(context, {script: reference})
+);
+
+test.skip(
+  'FIXME #99: VS Code completes the inherited alias from constant decorator options',
+  desktopTest,
+  (context) =>
+    runDesktopDriver(context, {script: reference, args: ['--constant-options']})
+);
+
+for (const [name, script, args] of [
+  [
+    'Playground examples, shared card diagnostics and independent Playground',
+    reference,
+    ['--shared'],
+  ],
+  [
+    'editor project diagnostics and work counts',
+    'tests/editor/editor-project.ts',
+    [],
+  ],
+  [
+    'declaration metadata with the separate base first',
+    'tests/editor/metadata.ts',
+    ['--matrix', '--pair'],
+  ],
+  [
+    'declaration metadata with the documented base first',
+    'tests/editor/metadata.ts',
+    ['--matrix', '--pair', '--documented'],
+  ],
+  [
+    'declaration metadata with only the separate base',
+    'tests/editor/metadata.ts',
+    ['--matrix'],
+  ],
+  [
+    'declaration metadata with only the documented base',
+    'tests/editor/metadata.ts',
+    ['--matrix', '--documented'],
+  ],
+  [
+    'declaration maps and navigation',
+    'tests/performance/editor/declaration-maps.ts',
+    ['--mapped'],
+  ],
+] as const) {
+  test('CLI and VS Code agree on ' + name, desktopTest, (context) =>
+    runDesktopDriver(context, {script, args})
+  );
+}

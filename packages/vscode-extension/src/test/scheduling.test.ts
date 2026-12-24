@@ -1,3 +1,4 @@
+import {beforeEach, suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import {Uri} from 'vscode';
 import {ServerSynchronizationError} from '@ts7-lit-analyzer/analyzer-core/server';
@@ -353,7 +354,7 @@ async function observedTabs(
 }
 
 suite('Editor scheduling with a controlled clock', () => {
-  setup(() => {
+  beforeEach(() => {
     clock = new TestClock();
   });
 
@@ -1795,7 +1796,7 @@ suite('Editor scheduling with a controlled clock', () => {
 });
 
 suite('Selective editor invalidation', () => {
-  setup(() => {
+  beforeEach(() => {
     clock = new TestClock();
   });
 
@@ -3046,7 +3047,7 @@ suite('Selective editor invalidation', () => {
 });
 
 suite('Work summaries for scheduled editor actions', () => {
-  setup(() => {
+  beforeEach(() => {
     clock = new TestClock();
   });
 

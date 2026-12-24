@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {resolve, relative} from 'node:path';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {API, ModuleKind} from 'typescript/async';
 
 import {createSnapshotServices} from '../dist/semantics/index.js';
@@ -69,7 +69,7 @@ test('range and position queries reuse references within one snapshot without a 
   );
 });
 
-test('registered expression nodes need no repeat source lookup in the same snapshot', async (t) => {
+test('registered expression nodes need no repeat source lookup in the same snapshot', async () => {
   const text = 'const value = 1;';
   await withSemanticTestProgram(
     {[fileName]: text},
@@ -81,16 +81,16 @@ test('registered expression nodes need no repeat source lookup in the same snaps
       assert.ok(node);
       const fresh = new SnapshotSemantics({program, project, snapshotId});
       fresh.registerNodeAtRange(fileName, range, node);
-      const source = t.mock.method(program, 'getSourceFile');
+      const source = vi.spyOn(program, 'getSourceFile');
       assert.equal(await fresh.expressionNode(fileName, range), node);
       assert.equal(await semantics.expressionNode(fileName, range), node);
       assert.equal(
         await semantics.expressionNode(fileName, {start: 1, end: 3}),
         undefined
       );
-      assert.equal(source.mock.callCount(), 0);
+      assert.equal(source.mock.calls.length, 0);
       assert.equal(await fresh.expressionNode('/missing.ts', range), undefined);
-      assert.equal(source.mock.callCount(), 1);
+      assert.equal(source.mock.calls.length, 1);
     }
   );
 });

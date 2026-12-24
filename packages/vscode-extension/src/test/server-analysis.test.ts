@@ -1,3 +1,4 @@
+import {afterEach, beforeEach, suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import {workspace, languages, WorkspaceEdit, Uri, Range} from 'vscode';
 import {
@@ -921,10 +922,10 @@ suite('Contributor validation', () => {
 
 suite('External contributor lifecycle', () => {
   let root: string;
-  setup(async () => {
+  beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'lit-inputs-')));
   });
-  teardown(async () => {
+  afterEach(async () => {
     await rm(root, {recursive: true, force: true});
   });
 

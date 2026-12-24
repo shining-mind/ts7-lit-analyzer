@@ -38,7 +38,7 @@ The emitted map typed the alias as `string` and reflection as `boolean`. The obs
 
 ### Published package experiment
 
-The probe scans all 328 JS modules and 328 adjacent declarations, including labs, in the [locked fixture](../../tests/fixtures/webcomponents/package.json). It reads the CEM named by `package.json#customElements`. It counts calls in `__decorate` arrays whose local identifier matches a named import from `lit/decorators.js`, including aliases. A property site must target a prototype and have a literal member name. The counts describe syntactic candidates, before binding resolution, access checks or inheritance.
+The probe scans all 328 JS modules and 328 adjacent declarations, including labs, in the [locked fixture](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/28dedc6afb9ec99aab8378118e9e84b9dde51411/tests/fixtures/webcomponents/package.json). It reads the CEM named by `package.json#customElements`. It counts calls in `__decorate` arrays whose local identifier matches a named import from `lit/decorators.js`, including aliases. A property site must target a prototype and have a literal member name. The counts describe syntactic candidates, before binding resolution, access checks or inheritance.
 
 | Observed form                                                                                       |            Count |
 | --------------------------------------------------------------------------------------------------- | ---------------: |
@@ -120,14 +120,14 @@ supplementary analysis. An unresolved re-export cannot prove that origin.
 The experiment retained the consumer snapshot across a cancellation, two
 overlapping builds and replacements. All ten temporary snapshots were released.
 Consumer identity and membership stayed unchanged. The matrix below verifies
-both decorator forms with the production path. The [workload](../../tests/performance/metadata.mjs)
+both decorator forms with the production path. The [workload](../../tests/performance/metadata.ts)
 observes the TS7 client and actual Program creation and disposal.
 
 ## Verification scope
 
 [#81](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/81) owns the evidence policy and feature decisions. [#6](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/6) owns the optional manifest reader. [#62](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/62) owns consumer integration, supplementary JS and navigation.
 
-The [implementation scenarios](../../tests/declaration-metadata.test.mjs) cover discovery, registry, template analysis and CLI diagnostics. Verify direct inheritance, constructor intersections, shadowing, partial and stale CEM, conditional exports, symlinks, missing files and cancellation. Decide how to verify CEM freshness economically and which additional emit formats can be supported. Compare cold and warm runs with shared dependencies, recording supplementary reads and project counts. Repeat the CLI and host experiment after recovery, including missing and stale files. These baseline checks do not prove post-recovery parity.
+The [implementation scenarios](../../tests/declaration-metadata.test.ts) cover discovery, registry, template analysis and CLI diagnostics. Verify direct inheritance, constructor intersections, shadowing, partial and stale CEM, conditional exports, symlinks, missing files and cancellation. Decide how to verify CEM freshness economically and which additional emit formats can be supported. Compare cold and warm runs with shared dependencies, recording supplementary reads and project counts. Repeat the CLI and host experiment after recovery, including missing and stale files. These baseline checks do not prove post-recovery parity.
 
 ## Reproduce
 
@@ -135,7 +135,8 @@ The probe gave identical results with the core and discovery sources at [`31619f
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm perf:setup
+pnpm fixtures:reference
+pnpm fixtures:legacy
 pnpm --filter @ts7-lit-analyzer/analyzer-core... build
 node docs/research/2026-12-17-declaration-metadata-recovery-probes/run.mjs --gaps
 ```
@@ -146,7 +147,6 @@ For the consumer experiment, use macOS arm64 with the [pinned Native Preview arc
 
 ```sh
 pnpm build
-pnpm --filter ts7-lit-extension build:test
 # Declaration-only control
 node docs/research/2026-12-17-declaration-metadata-recovery-probes/host.mjs
 # Current implementation with the installed JS and a manifest

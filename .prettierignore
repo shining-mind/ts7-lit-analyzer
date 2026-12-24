@@ -4,3 +4,14 @@ dist
 pnpm-lock.yaml
 .agents/skills/openspec-*/
 .claude/skills/openspec-*/
+
+# Editor fixtures contain position-sensitive completion and diagnostic anchors.
+tests/fixtures/reference/apps/playground/actions/
+tests/fixtures/reference/apps/playground/buttons/
+tests/fixtures/reference/apps/playground/rules/
+tests/fixtures/reference/apps/playground/search/
+tests/fixtures/reference/packages/headless/
+tests/fixtures/reference/packages/badges/
+tests/fixtures/reference/packages/metadata/
+tests/fixtures/reference/packages/popover/
+tests/fixtures/reference/packages/rules/

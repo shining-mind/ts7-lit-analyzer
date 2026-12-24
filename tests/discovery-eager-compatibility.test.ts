@@ -1,17 +1,19 @@
+import {
+  createDiscoveryProject,
+  referenceRoot,
+} from './helpers/discovery-project.js';
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {afterAll, test} from 'vitest';
 
 import {
   createDiscoverySession,
   type DiscoveryResult,
 } from '../packages/cem-analyzer-ts7/dist/index.js';
 
-const fixtureDirectory = fileURLToPath(
-  new URL('fixtures/webcomponents/', import.meta.url)
-);
+const fixtureDirectory = createDiscoveryProject(afterAll);
 const baselineFile = fileURLToPath(
   new URL('discovery-eager-baseline.json', import.meta.url)
 );
@@ -23,6 +25,7 @@ function normalizePaths<T>(value: T): T {
   if (typeof value === 'string') {
     return value
       .replace(/node_modules\/\.pnpm\/[^/]+\/node_modules\//g, 'node_modules/')
+      .replaceAll(referenceRoot + '/', '<fixture>/')
       .replaceAll(fixtureDirectory, '<fixture>/') as T;
   }
   if (Array.isArray(value)) {
@@ -89,7 +92,7 @@ test('default eager session matches the recorded fixture contract', async (t) =>
     currentDirectory: fixtureDirectory,
     configFileName: join(fixtureDirectory, 'tsconfig.json'),
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const result = await session.collect();
   assert.equal(result.generation, 1);

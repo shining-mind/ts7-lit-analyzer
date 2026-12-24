@@ -89,10 +89,12 @@ Run the local checks from the analyzer repository root.
 pnpm typecheck
 pnpm lint
 pnpm format:check
-pnpm test:smoke
+pnpm test:unit
 ```
 
-The full `pnpm test` suite also requires a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](packages/vscode-extension/README.md#native-preview-archive). See [Contributing](CONTRIBUTING.md), [manual editor checks](docs/editor-acceptance.md) and [performance checks](docs/performance.md).
+Use `pnpm test:unit`, `pnpm test:integration` or `pnpm --filter @ts7-lit-analyzer/analyzer-cli test` for focused checks. The [test guide](tests/README.md) covers selection and historical comparisons. Use `pnpm test:perf --all --list` to see the [performance scenarios](docs/performance.md) available for both measurements and revision comparisons.
+
+Workspace `pnpm test:integration`, `pnpm test:e2e` and `pnpm test` require a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](packages/vscode-extension/README.md#native-preview-archive). For machines without VS Code use the [desktop-independent checks](tests/README.md#check-without-a-desktop). See [Contributing](CONTRIBUTING.md), [manual editor checks](docs/editor-acceptance.md) and [performance checks](docs/performance.md).
 
 ## Scope and plans
 

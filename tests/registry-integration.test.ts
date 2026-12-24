@@ -1,8 +1,10 @@
+import {createDiscoveryProject} from './helpers/discovery-project.js';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {existsSync} from 'node:fs';
+import {lstat, readFile, realpath} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import {dirname, join} from 'node:path';
+import {afterAll, test} from 'vitest';
 
 import {
   AnalysisCapability,
@@ -22,9 +24,7 @@ import {
   type WebComponentRecord,
 } from '../packages/analyzer-core/dist/index.js';
 
-const fixtureDirectory = fileURLToPath(
-  new URL('fixtures/webcomponents/', import.meta.url)
-);
+const fixtureDirectory = createDiscoveryProject(afterAll);
 const configFileName = join(fixtureDirectory, 'tsconfig.json');
 const consumerFile = join(fixtureDirectory, 'src/consumer.ts');
 
@@ -136,10 +136,49 @@ test('Material Web resolves properties, attributes, inherited events, and proven
 });
 
 test('re-exported dependency keeps canonical identity through pnpm symlinks', async () => {
+  const scope = join(fixtureDirectory, 'node_modules/@fixture');
+  const barrel = join(scope, 'reexport');
+  assert.ok((await lstat(barrel)).isSymbolicLink());
+  const direct = join(scope, 'js-only');
+  const nested = join(dirname(await realpath(barrel)), 'js-only');
+  assert.notEqual(direct, nested);
+  assert.ok((await lstat(direct)).isSymbolicLink());
+  assert.ok((await lstat(nested)).isSymbolicLink());
+  const target = await realpath(direct);
+  assert.equal(await realpath(nested), target);
+
+  const consumer = createRequire(consumerFile);
+  const reexport = createRequire(consumer.resolve('@fixture/reexport'));
+  for (const [importer, link] of [
+    [consumer, direct],
+    [reexport, nested],
+  ] as const) {
+    const candidates = importer.resolve.paths('@fixture/js-only');
+    assert.ok(candidates);
+    assert.equal(
+      candidates.map((dir) => join(dir, '@fixture/js-only')).find(existsSync),
+      link
+    );
+    assert.equal(
+      importer.resolve('@fixture/js-only'),
+      join(target, 'index.js')
+    );
+  }
+
   await withSession(async (_session, view) => {
     const record = view.byTagName('fixture-js-only');
     assert.ok(record);
     assert.equal(record.declaration.name, 'JsOnlyElement');
+    const records = view
+      .components()
+      .filter((item) => item.declaration.name === 'JsOnlyElement');
+    assert.equal(records.length, 1);
+    assert.equal(records[0], record);
+    assert.equal(record.declarationEvidence.package?.realPath, target);
+    assert.equal(
+      record.declarationEvidence.fileName,
+      join(target, 'element.js')
+    );
     assert.match(
       record.declarationEvidence.fileName,
       /@fixture\/js-only\/element\.js$/
@@ -291,7 +330,7 @@ const sourceBase = `
 const sourceChild = `
   import {Base} from './base.js';
   import {property} from 'lit/decorators.js';
-  const options = {attribute: 'aka'};
+  declare const options: {attribute: string};
   export class Child extends Base {}
   customElements.define('x-child',Child);
 `;
@@ -408,7 +447,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createRegistrySession({...options, eagerness})
         : undefined;
     const session = lazy ?? (await createRegistrySession(options));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
     const initial = lazy
       ? await lazy.collectScope([fileName])
       : await session.collect();
@@ -458,6 +497,56 @@ for (const eagerness of ['eager', 'lazy'] as const) {
     }
   });
 
+  test.skip(`FIXME #99: ${eagerness} resolves constant decorator overrides and disabled attributes`, async (t) => {
+    const text = `
+      import {Base} from './base.js';
+      import {property} from 'lit/decorators.js';
+      const options = {attribute: 'aka'};
+      const disabled = {attribute: false} as const;
+      export class Child extends Base {
+        @property(options) override readOnly = true;
+        @property(disabled) override labelText = '';
+      }
+      customElements.define('x-child', Child);
+    `;
+    const options = {
+      mode: 'standalone' as const,
+      currentDirectory: '/virtual',
+      rootFiles: [childFile],
+      files: Object.entries({...registryFiles, [childFile]: text}).map(
+        ([fileName, text]) => ({fileName, text})
+      ),
+      compilerOptions: {experimentalDecorators: true},
+    };
+    const lazy =
+      eagerness === 'lazy'
+        ? await createRegistrySession({...options, eagerness})
+        : undefined;
+    const session = lazy ?? (await createRegistrySession(options));
+    t.onTestFinished(() => session.dispose());
+    const initial = lazy
+      ? await lazy.collectScope([childFile])
+      : await session.collect();
+    const view = lazy
+      ? await lazy.enrich([component(initial, 'Child').declarationEvidence.id])
+      : initial;
+    const child = component(view, 'Child');
+    assert.equal(resolveAttribute(child, 'aka')?.property?.name, 'readOnly');
+    for (const name of [
+      'base-read-only',
+      'readonly',
+      'label-text',
+      'labeltext',
+    ]) {
+      assert.equal(resolveAttribute(child, name), undefined);
+    }
+    assert.ok(findProperty(child, 'labelText'));
+    assert.equal(
+      capabilityStatus(child, AnalysisCapability.attributes),
+      'complete'
+    );
+  });
+
   test(`${eagerness} registry preserves effective mappings across source and supplemental JS edits`, async (t) => {
     const options = {
       mode: 'standalone' as const,
@@ -475,7 +564,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createRegistrySession({...options, eagerness})
         : undefined;
     const session = lazy ?? (await createRegistrySession(options));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
 
     async function enriched(view: RegistryView) {
       return lazy
@@ -666,7 +755,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createRegistrySession({...options, eagerness})
         : undefined;
     const session = lazy ?? (await createRegistrySession(options));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
     async function load() {
       if (!lazy) {
         return session.collect();
