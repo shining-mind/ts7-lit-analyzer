@@ -5,6 +5,7 @@ import {verifyConsumerWork, type WorkEvent} from './consumer-work.js';
 import {controls} from './scenarios/controls.js';
 import {summarize} from './statistics.js';
 import type {Scenario} from './types.js';
+import {verifyProviders} from './provider-evidence.js';
 
 type Step = {elapsed: number; work: WorkEvent[]};
 type ConsumerReport = {
@@ -12,6 +13,7 @@ type ConsumerReport = {
   first: Step;
   edit: Step;
   warm: WorkEvent[];
+  providers?: unknown;
   client?: ReturnType<typeof timing>;
 };
 
@@ -59,6 +61,11 @@ export const editorConsumers: Scenario = {
       verifyConsumerWork(
         observations[count + '-open'] as ConsumerReport,
         count
+      );
+      const queries = 2 * Math.min(count, 2);
+      verifyProviders(
+        (observations[count + '-open'] as ConsumerReport).providers,
+        {hover: queries, definition: queries, completion: queries}
       );
     }
     return summarize(samples);

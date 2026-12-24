@@ -1,4 +1,6 @@
 import {stripVTControlCharacters} from 'node:util';
+import {median} from '../statistics.js';
+import type {ProviderPoint} from '../editor/performance.js';
 import type {Attempt} from '../runner/execute.js';
 import type {Series} from '../types.js';
 import type {Report} from './report.js';
@@ -129,6 +131,34 @@ function mib(value: unknown) {
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function providerRows(series: Series, side: string) {
+  const rows: string[][] = [];
+  function collect(name: string, data: Record<string, unknown>) {
+    if (!Array.isArray(data.providers)) return;
+    const groups = Map.groupBy(
+      data.providers as ProviderPoint[],
+      (point) => point.operation
+    );
+    for (const [operation, points] of groups) {
+      const duration = (key: 'waitingMs' | 'executionMs') =>
+        points.every((point) => Number.isFinite(point[key]))
+          ? decimal(median(points.map((point) => point[key])))
+          : '—';
+      rows.push([
+        name + operation,
+        side,
+        String(points.length),
+        duration('waitingMs'),
+        duration('executionMs'),
+      ]);
+    }
+  }
+  collect('', series.observations);
+  for (const [name, value] of Object.entries(series.observations))
+    if (record(value)) collect(name + '.', value);
+  return rows;
 }
 
 // Summarize known counters once per operation. The original observation tree
@@ -277,6 +307,18 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
       if (detail.some(Boolean))
         lines.push(safe(detail.filter(Boolean).join(' · ')));
       lines.push(...timing(attempt, markdown));
+      const providers = [
+        ...(base ? providerRows(base, 'base') : []),
+        ...providerRows(head, 'head'),
+      ];
+      if (providers.length)
+        lines.push(
+          table(
+            ['Provider', 'Side', 'n', 'Median wait ms', 'Median execution ms'],
+            providers,
+            markdown
+          )
+        );
       if (attempt.resources) {
         lines.push(
           table(

@@ -1,3 +1,4 @@
+import {traceProviders} from '../performance/editor/performance.js';
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
@@ -89,6 +90,10 @@ export async function run() {
     assert.equal(cold.sources, 0);
   }
 
+  const trace =
+    report && process.env.TS_API_TIMING_DIR
+      ? traceProviders(host.testing.logger)
+      : undefined;
   async function request(
     doc: vscode.TextDocument,
     index: number,
@@ -98,6 +103,12 @@ export async function run() {
     const offset = doc.getText().indexOf('.' + name) + 1;
     assert.ok(offset > 0);
     const position = doc.positionAt(offset);
+    const finish = trace?.begin(
+      times === samples.firstF12 ? 'firstF12' : 'warmF12',
+      'definition',
+      doc,
+      offset
+    );
     const start = performance.now();
     const links = await vscode.commands.executeCommand<vscode.DefinitionLink[]>(
       'vscode.executeDefinitionProvider',
@@ -127,6 +138,7 @@ export async function run() {
       ),
       lines[selection.line].trim()
     );
+    finish?.();
   }
 
   for (const index of [0, 1]) {
@@ -167,6 +179,7 @@ export async function run() {
         cold,
         first,
         warm: work,
+        providers: trace?.points,
       })
     );
   } else {

@@ -90,6 +90,14 @@ The [comparison policy](../tests/performance/reporting/classification.ts) looks 
 
 The runner repeats a suspicious or noisy series once. A sustained slowdown on the same operation yields `regression`. A confirmed improvement with no unresolved slowdown yields `improved`. Differences within tolerance are `stable`. Insufficient, conflicting or observation-only evidence is `inconclusive`. Two pairs are useful for testing the harness. Relative performance decisions are review signals. A maintainer decides whether a trade-off is acceptable.
 
+### Interactive providers
+
+Use `pnpm test:perf editor editor-catalog editor-typing editor-navigation editor-consumers` with the [desktop prerequisites](../packages/vscode-extension/README.md#native-preview-archive). The provider table reports median waiting and execution times from a separate instrumented Extension Host. End-to-end samples come from the normal host. A prepared answer can have zero execution time.
+
+The `providers` arrays in the observations contain the operation, request ID, provider kind, file name, document version, offset, outcome and both durations. Each verified command must match one successful `work.feature` event during the command. A missing, ambiguous, stale or cancelled request fails the workload. The controlled hold used by the functional race test stays outside these measurements.
+
+If `editor-typing` reports excess local updates for `deletion`, inspect `observations.work.deletionKeys` alongside `work.deletion`. The seven entries show elapsed time and cumulative snapshot requests after each keystroke. Check for an early snapshot before the final completion request. Keep the one-update budget while investigating.
+
 ### Memory comparisons
 
 Run `pnpm test:perf memory memory-sustained` for one observation or `pnpm perf:compare --base main memory memory-sustained` for alternating pairs. Each trial starts a fresh process and analysis session. The sustained control fixes a binding, removes the second template, restores the file and verifies the recovered diagnostic on a stable snapshot. It records a checkpoint after warm-up, halfway through the run and after the last cycle. An outstanding native child after disposal fails the workload.

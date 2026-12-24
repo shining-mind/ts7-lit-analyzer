@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {join, resolve} from 'node:path';
 import {isolated, json, launch, timing} from '../hosts.js';
 import {checkTyping, type TypingWork} from '../editor-typing.js';
-import type {Sample} from '../statistics.js';
+import {summarize, type Sample} from '../statistics.js';
+import {verifyProviders} from '../provider-evidence.js';
 import type {Scenario} from '../types.js';
 
 type Report = {
@@ -13,6 +14,7 @@ type Report = {
   nativePreview: string;
   sdk: string;
   work?: TypingWork;
+  providers?: unknown;
 };
 
 const root = resolve(import.meta.dirname, '../../..');
@@ -55,7 +57,8 @@ export function editorScenario(
     workload,
     sample: () => run(false).samples,
     observe: () => {
-      const {client, memory, vscode, nativePreview, sdk, work} = run(true);
+      const {client, memory, vscode, nativePreview, sdk, work, providers} =
+        run(true);
       return {
         fixture,
         openFiles: fixture === 'discovery' || fixture === 'catalog' ? 2 : 1,
@@ -67,12 +70,38 @@ export function editorScenario(
         sharedExtensionHost: memory,
         nativeRssBytes: null,
         ...(work && {work}),
+        ...(providers !== undefined && {providers}),
       };
     },
-    ...(fixture === 'typing' && {
-      verify(samples, {work}) {
-        return checkTyping(samples, work as TypingWork, repeats);
-      },
-    }),
+    verify(samples, {work, providers}) {
+      if (fixture === 'catalog')
+        verifyProviders(providers, {
+          'hover.number': repeats,
+          'definition.number': repeats,
+          'hover.string': repeats,
+          'definition.string': repeats,
+          typeToCompletion: repeats,
+        });
+      if (fixture === 'counter')
+        verifyProviders(providers, {
+          hover: repeats,
+          definition: repeats,
+          completion: repeats,
+        });
+      if (fixture === 'typing') {
+        const summary = checkTyping(samples, work as TypingWork, repeats);
+        const required = Object.entries(samples[0]).filter(
+          ([key]) => !['cold', 'keypress', 'bindingKey'].includes(key)
+        );
+        verifyProviders(
+          providers,
+          Object.fromEntries(
+            required.map(([key, times]) => [key, times.length])
+          )
+        );
+        return summary;
+      }
+      return summarize(samples);
+    },
   };
 }
