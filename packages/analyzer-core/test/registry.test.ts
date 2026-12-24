@@ -5,8 +5,8 @@ import {
   type AnalyzerWork,
   type ManifestClassDocumentation,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
-import {componentEntry, successorView} from './registry.js';
-import {declarationsIn, evidence} from './template/semantics/evidence.js';
+import {componentEntry, successorView} from '../dist/registry.js';
+import {declarationsIn, evidence} from '../dist/template/semantics/evidence.js';
 
 import {
   AnalysisCapability,
@@ -22,7 +22,7 @@ import {
   superclassReference,
   type DiscoveryResult,
   type WebComponentRecord,
-} from './index.js';
+} from '@ts7-lit-analyzer/analyzer-core';
 
 const project = {id: 'registry-test', currentDirectory: '/virtual'};
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'vitest';
-import {createCommand} from './command.js';
+import {createCommand} from '../dist/command.js';
 
 test('infers the option names, format choices and positive color flag', () => {
   const options = createCommand().opts();

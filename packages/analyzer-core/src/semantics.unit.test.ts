@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'vitest';
 
-import {
-  RegistrySemantics,
-  type SemanticProvider,
-  type SemanticReference,
-  type WebComponentRecord,
-} from './index.js';
+import {RegistrySemantics, type SemanticProvider} from './semantics.js';
+import type {
+  SemanticReference,
+  WebComponentRecord,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 
 const source: SemanticReference = {
   id: 'semantic-1',
