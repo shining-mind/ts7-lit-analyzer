@@ -55,6 +55,7 @@ try {
       sourceDriver ? fixture + '.ts' : 'performance.ts'
     ),
     extensionTestsEnv: {
+      LIT_TEST_STATIC_DRIVER: '1',
       LIT_PERF_CATALOG: catalog ? '1' : '',
       LIT_PERF_TYPING: typing ? '1' : '',
       LIT_PERF_SDK: sdk,
