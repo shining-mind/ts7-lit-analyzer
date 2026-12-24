@@ -1,6 +1,9 @@
 packages:
   - apps/*
   - packages/*
+
+lockfileIncludeTarballUrl: false
+registry: https://registry.npmjs.org/
 minimumReleaseAge: 20160
 minimumReleaseAgeStrict: true
 trustPolicy: no-downgrade
