@@ -11,7 +11,9 @@ const input = {
   base: 'b'.repeat(40),
   comparison: 'c'.repeat(64),
   verdict: 'regression',
-  checks: 'success',
+  static: 'success',
+  workspace: 'success',
+  editor: 'success',
   assessment: 'success',
   performance: 'success',
   review: 'success',
@@ -82,13 +84,26 @@ test('preflight requires protection before review and the final record carries t
   }
 });
 test('a trade-off cannot waive failed prerequisites, uncertainty or stale evidence', () => {
-  for (const field of ['checks', 'performance', 'assessment', 'review']) {
+  for (const field of [
+    'static',
+    'workspace',
+    'editor',
+    'performance',
+    'assessment',
+    'review',
+  ]) {
     for (const result of ['failure', 'cancelled', 'skipped', '']) {
       expect(() =>
         decide({...input, [field]: result}, 'final', read())
       ).toThrow();
     }
   }
+  expect(() => decide({...clean, editor: 'failure'}, 'final', read())).toThrow(
+    'Editor did not pass'
+  );
+  expect(() =>
+    decide({...input, workspace: 'skipped'}, 'preflight', read())
+  ).toThrow('Workspace did not pass');
   for (const verdict of ['', 'inconclusive', 'failed']) {
     expect(() => decide({...input, verdict}, 'final', read())).toThrow();
   }

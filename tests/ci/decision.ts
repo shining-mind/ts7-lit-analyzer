@@ -33,7 +33,9 @@ type Inputs = {
   comparison: string;
   measuredAttempt: string;
   verdict: string;
-  checks: string;
+  static: string;
+  workspace: string;
+  editor: string;
   performance: string;
   assessment: string;
   review: string;
@@ -117,16 +119,14 @@ export function decide(
     assert.match(value, /^[1-9]\d*$/);
   for (const sha of [input.base, input.head])
     assert.match(sha, /^[a-f0-9]{40}$/);
-  assert.equal(
-    input.checks,
-    'success',
-    'Required functional or static check did not pass'
-  );
-  assert.equal(
-    input.performance,
-    'success',
-    'Required measurements did not pass'
-  );
+  const prerequisites = {
+    Static: input.static,
+    Workspace: input.workspace,
+    Editor: input.editor,
+    'Performance measurements': input.performance,
+  };
+  for (const [name, result] of Object.entries(prerequisites))
+    assert.equal(result, 'success', name + ' did not pass');
   if (phase === 'final')
     assert.equal(
       input.assessment,
@@ -145,12 +145,7 @@ export function decide(
     const {jobs} = read(
       run + '/attempts/' + input.attempt + '/jobs?per_page=100'
     ) as {jobs: Job[]};
-    for (const name of [
-      'Static',
-      'Workspace',
-      'Editor',
-      'Performance measurements',
-    ]) {
+    for (const name of Object.keys(prerequisites)) {
       const current = jobs.filter((job) => job.name === name);
       assert.ok(
         current.length === 1 && current[0].conclusion === 'success',
@@ -212,7 +207,9 @@ if (import.meta.main) {
         comparison: env.COMPARISON!,
         measuredAttempt: env.MEASURED_ATTEMPT!,
         verdict: env.VERDICT!,
-        checks: env.CHECKS!,
+        static: env.STATIC_RESULT!,
+        workspace: env.WORKSPACE_RESULT!,
+        editor: env.EDITOR_RESULT!,
         performance: env.PERFORMANCE!,
         assessment: env.ASSESSMENT!,
         review: env.REVIEW!,
