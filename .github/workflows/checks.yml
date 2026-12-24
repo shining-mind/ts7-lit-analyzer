@@ -1,0 +1,67 @@
+name: Pull request checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+# An unrelated description edit must not cancel an active check.
+concurrency:
+  group: checks-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    if: github.event.action != 'edited' || github.event.changes.base
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [Static, Workspace, Editor]
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ github.event.pull_request.head.sha }}
+          desktop: ${{ matrix.check == 'Editor' }}
+      - run: pnpm build
+      - if: matrix.check == 'Static'
+        run: pnpm typecheck
+      - if: matrix.check == 'Static'
+        run: pnpm lint
+      - if: matrix.check == 'Static'
+        run: pnpm format:check
+      - if: matrix.check == 'Static'
+        run: pnpm exec openspec validate --all --strict
+      - if: matrix.check != 'Static'
+        run: pnpm fixtures:setup
+      - name: Workspace tests and offline package installation
+        if: matrix.check == 'Workspace'
+        env:
+          LIT_JUNIT_DIR: ${{ runner.temp }}/junit
+        run: LIT_TEST_PREPARED=1 pnpm run _test:workspace
+      - name: Real VS Code, installed VSIX and CLI agreement
+        if: matrix.check == 'Editor'
+        env:
+          LIT_JUNIT_DIR: ${{ runner.temp }}/junit
+        run: LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor
+      - name: Account for each required suite
+        if: always() && matrix.check != 'Static'
+        uses: ./.github/actions/test-results
+        with:
+          queue: ${{ matrix.check }}
+      - name: Preserve JUnit reports
+        if: always() && matrix.check != 'Static'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.check }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/junit/*.xml
+          if-no-files-found: error
+          retention-days: 7

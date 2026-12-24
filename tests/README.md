@@ -12,6 +12,17 @@ Use Node 26 and pnpm 12.14.0. Start with `pnpm install --frozen-lockfile` at the
 
 Desktop checks require the [pinned Native Preview archive and real VS Code host](../packages/vscode-extension/README.md#native-preview-archive). On headless Linux, run `xvfb-run -a pnpm test`. For a machine without VS Code, use the [desktop-independent checks](#check-without-a-desktop). Timing comparisons run separately. Use `pnpm perf:compare --base main template` for paired measurements with compatible lockfiles.
 
+## Pull request checks
+
+The [checks workflow](../.github/workflows/checks.yml) uses separate Ubuntu x64 machines for static checks and each functional queue. To reproduce a queue, install the pinned toolchain and dependencies, then run `pnpm build` and `pnpm fixtures:setup`. Set up [Native Preview](../packages/vscode-extension/README.md#native-preview-archive) for the editor queue.
+
+```sh
+LIT_TEST_PREPARED=1 pnpm run _test:workspace
+LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor
+```
+
+Omit `xvfb-run -a` on a desktop. Set `LIT_JUNIT_DIR` to a fresh absolute directory per queue to retain separate Vitest reports, including the in-process Extension Host. The [summary step](../.github/actions/test-results/action.yml) uses the Ubuntu runner's Python standard library to read JUnit XML. A failed, missing, empty or entirely skipped required suite fails the job. Download the corresponding JUnit artifact within seven days to inspect individual failures and deliberate skips. The [focus-dependent check](#real-vs-code-runs) remains manual.
+
 ## TypeScript entry points
 
 Use `pnpm test:unit` directly after a frozen install. Import isolated modules directly. Tests that load another workspace package at runtime belong in integration and use the real build. No project redirects workspace exports to TypeScript sources. The editor and performance helpers run from source without a separate test build. Node launchers use `tsx` and the real Extension Development Host loads the TypeScript drivers through its own process. The [in-process Vitest worker](../packages/vscode-extension/test/extension-host.ts) runs integration files directly in the editor. The [driver entry](../packages/vscode-extension/test/helpers/source-driver.ts) scopes `tsx` to E2E and benchmark modules that need relative source resolution. The installed extension, Native Preview and the public package imports keep their native loaders. Fixture builds produce the actual JavaScript, declarations and maps that the analyzer has to inspect.

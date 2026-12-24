@@ -65,6 +65,21 @@ export async function run() {
     configurable: true,
   });
   try {
+    const reports = process.env.LIT_JUNIT_DIR;
+    if (reports) {
+      options.reporters = [
+        'default',
+        [
+          'junit',
+          {
+            outputFile: resolve(reports, 'extension-host.xml'),
+            suiteNameTemplate: 'integration/{filename}',
+            includeConsoleOutput: false,
+          },
+        ],
+      ];
+    }
+
     const context = await startVitest(
       filter,
       {

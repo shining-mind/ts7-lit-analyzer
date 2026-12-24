@@ -1,0 +1,71 @@
+import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {expect, test} from 'vitest';
+import {parse} from 'yaml';
+import {createTestProject} from '../project-builder.js';
+
+function report(...projects: string[]) {
+  const suites = projects.map(
+    (name) =>
+      '<testsuite name="' + name + '/test.ts" tests="1"><testcase/></testsuite>'
+  );
+  return (
+    '<testsuites tests="' +
+    suites.length +
+    '">' +
+    suites.join('') +
+    '</testsuites>'
+  );
+}
+
+// Exercise the composite action on the runner that supplies its Python shell.
+test.runIf(process.env.GITHUB_ACTIONS === 'true')(
+  'JUnit accounting distinguishes skipped tests from absent, empty and failed suites',
+  ({onTestFinished}) => {
+    const {root, write} = createTestProject(onTestFinished);
+    const action = parse(
+      readFileSync('.github/actions/test-results/action.yml', 'utf8')
+    );
+    const summary = join(root, 'summary');
+    function summarize(success: boolean) {
+      write('summary', '');
+      const result = spawnSync('python3', ['-c', action.runs.steps[0].run], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: root,
+          QUEUE: 'Editor',
+          GITHUB_STEP_SUMMARY: summary,
+        },
+      });
+      expect(result.status, result.stderr).toBe(success ? 0 : 1);
+      return readFileSync(summary, 'utf8');
+    }
+
+    write(
+      'junit/workspace.xml',
+      report('consistency', 'consistency').replace(
+        '<testcase/>',
+        '<testcase><skipped/></testcase>'
+      )
+    );
+    write('junit/vscode-extension.xml', report('unit', 'e2e', 'vsix'));
+    expect(summarize(false)).toContain('extension-host (missing');
+    const host = 'junit/extension-host.xml';
+    write(host, report());
+    expect(summarize(false)).toContain('no executed tests');
+    write(
+      host,
+      report('integration').replace(
+        '<testcase/>',
+        '<testcase><failure/></testcase>'
+      )
+    );
+    expect(summarize(false)).toContain('integration | 0 | 1 | 0');
+    write(host, report('integration'));
+    expect(summarize(true)).toContain('consistency | 1 | 0 | 1');
+    write('junit/vscode-extension.xml', report('unit', 'e2e'));
+    expect(summarize(false)).toContain('vsix (no executed tests)');
+  }
+);
