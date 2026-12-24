@@ -213,6 +213,8 @@ pnpm exec vitest run --config tests/vitest.config.ts --mode legacy
 pnpm --dir tests/fixtures/legacy run test:upstream
 ```
 
+The manual [CLI baseline](../tests/legacy-cli-baseline.test.ts) has one intentional comparison skip. The [inline SVG decision](#bindings-and-templates) keeps the TS7 [unknown-tag regression](../packages/analyzer-core/src/template/rules/no-unknown-tag-name/rule.test.ts) active for `<circel/>`. A separate historical control still requires the pinned parser to ignore that child and flag its unknown HTML sibling. Only the expectation that both analyzers report the SVG typo is skipped. The three upstream Boolean-rule skips belong to the separate upstream run.
+
 Current integration checks prepare only the reference workspace. The optional historical directory can be removed before the first install. To reproduce the historical results in a checkout missing that directory, restore it from the same revision with `git restore --source=HEAD -- tests/fixtures/legacy` after checking for local edits. Run `pnpm fixtures:legacy` explicitly before historical tests or `pnpm perf cli-compare`. The first two test commands check current TS7 behavior. The final two commands report historical CLI evidence and pinned upstream cases separately. The three upstream skips concern the unimplemented boolean rule. Record an intentional difference in a current regression and link the decision from the specific skipped comparison. The [test guide](../tests/README.md) explains how to select a case.
 
 To reproduce the legacy CLI result alone after setup, run the following commands. Expect one error at line 6, column 3 and exit code 1. The numeric binding on line 4 passes.

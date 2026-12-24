@@ -10,7 +10,8 @@ import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
-import {test} from 'vitest';
+import {test, type TestContext} from 'vitest';
+import {createTestProject} from './project-builder.js';
 import {pluginProject, casingProject} from './cli-fixture.js';
 import {fileURLToPath} from 'node:url';
 
@@ -131,4 +132,35 @@ test('legacy CLI preserves custom literal casing in text and expressions', (t) =
     (match) => Number(match[1])
   );
   assert.deepEqual(lines, [3, 3, 4, 4], result.stdout);
+});
+
+function inlineSvgReport(t: TestContext) {
+  const {root, write} = createTestProject(t.onTestFinished);
+  write('tsconfig.json', '{"compilerOptions":{"strict":true}}');
+  write(
+    'shapes.ts',
+    [
+      'declare function html(l:TemplateStringsArray):unknown;',
+      'html`<svg><circel/></svg><x-missing></x-missing>`;',
+    ].join('\n')
+  );
+  const result = spawnSync(
+    join(fixtureDirectory, 'node_modules/.bin/lit-analyzer'),
+    ['shapes.ts', '--strict', '--format', 'list', '--noColor'],
+    {cwd: root, encoding: 'utf8'}
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /Unknown tag <x-missing>/);
+  return result.stdout;
+}
+
+test('the pinned parser skips inline SVG children but checks sibling tags', (t) => {
+  const report = inlineSvgReport(t);
+  assert.doesNotMatch(report, /circel/);
+  assert.match(report, /1 warning/);
+});
+
+test.skip('intentional divergence: TS7 checks inline SVG children (docs/parity.md#bindings-and-templates)', (t) => {
+  assert.match(inlineSvgReport(t), /Unknown .*<circel>/);
 });
