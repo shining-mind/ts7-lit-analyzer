@@ -63,32 +63,33 @@ async function verify(
   const host = await vscode.extensions
     .getExtension<TestHost>('ts7-lit-analyzer.ts7-lit-extension')!
     .activate();
-  async function publishedFindings(label: string) {
+  // activate() can finish before Native Preview reports a ready connection.
+  // Until then idle() is a no-op and the test coordinator is absent.
+  const coordinator = await until('Native Preview coordinator', () =>
+    host.testing.coordinator()
+  );
+  async function publication(label: string) {
     // A follow-up watcher notification can clear Problems while the other
     // project is being queried. Return the same publication that we inspect.
     return until(
       label + ' published diagnostics for ' + doc.fileName,
       async () => {
         await host.orchestration.idle();
-        const project = host.testing.coordinator();
-        const key = project.associations.get(doc.uri.toString(true));
-        const active = key && project.runtimes.get(key);
-        if (!active || active.stale) return undefined;
-        const current = findings(doc);
-        return current.length ? current : undefined;
+        assert.equal(host.testing.coordinator(), coordinator);
+        const key = coordinator.associations.get(doc.uri.toString(true));
+        const runtime = key && coordinator.runtimes.get(key);
+        if (!runtime || runtime.stale) return undefined;
+        const diagnostics = findings(doc);
+        return diagnostics.length ? {runtime, diagnostics} : undefined;
       }
     );
   }
-  const initialFindings = await publishedFindings('initial');
-  const initialErrors = initialFindings.filter(
+  const {runtime, diagnostics} = await publication('initial');
+  const initialErrors = diagnostics.filter(
     (d) => doc.getText(d.range) === 'variant'
   );
   assert.equal(initialErrors.length, 4);
-  const coordinator = host.testing.coordinator();
-  const runtime = coordinator.runtimes.get(
-    coordinator.associations.get(doc.uri.toString(true))!
-  );
-  assert.ok(runtime?.serverProject);
+  assert.ok(runtime.serverProject);
   const view = runtime.serverProject.current();
   assert.ok(view);
   for (const error of initialErrors) {
@@ -328,7 +329,7 @@ async function verify(
           4
         );
       }
-      const published = await publishedFindings(label);
+      const {diagnostics: published} = await publication(label);
       assert.equal(
         published.filter((d) => doc.getText(d.range) === 'variant').length,
         4,
