@@ -22,6 +22,8 @@ Capture the working product sources including uncommitted changes, independently
 
 Support explicit names, the existing focused default, all current scenarios and an affected set derived from the two endpoints. Expand changes through the package dependency graph. Broaden unknown impact. Preserve an explanation for every omission. Offer a selection preview without build or editor startup.
 
+Use a versioned JSON document as the source for every presentation. Redirected output defaults to JSON. An interactive terminal shows a compact summary. Both commands accept an explicit format, and the standalone renderer consumes a saved document or standard input without importing the workload registry. Present median changes as the median of paired differences. Present p95 changes as differences between pooled percentiles in a separate table. Keep raw samples, observation details and all retry decisions available in JSON.
+
 Each time series uses one median per session, paired changes in milliseconds and percent, median absolute deviation and pooled p95 for repeated operations. Treat thresholds as investigation signals. Require both a meaningful absolute and relative change, paired agreement and confirmation in a fresh series. Conflicting, short or excessively noisy comparisons remain inconclusive. An invalid result, a violated work budget or failed execution takes precedence over speed. Single runs report observations and checks without a relative verdict. Keep raw samples, identifiers, reasons, attempts and commands for repeatable review. A human accepts or rejects a performance trade-off.
 
 ## Risks / Trade-offs

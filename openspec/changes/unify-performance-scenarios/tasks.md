@@ -3,6 +3,7 @@
 - [x] 1.1 Inventory existing workloads and register current host and core trials, shared checks and separate observations. Preserve the focused default and explicit historical commands.
 - [x] 1.2 Implement named, all and affected selections with explained omissions. Cover downstream changes, documentation, unknown paths and historical isolation.
 - [x] 1.3 Implement shared single and paired execution, repeatable classification, terminal and JSON evidence. Test alternating order, tolerance, tails, retries, incomplete evidence, deterministic failures and cleanup.
+- [ ] 1.4 Render versioned JSON as terminal or Markdown tables, including separate paired median and p95 deltas. Test redirected output, replay, invalid inputs and failed checks.
 
 ## 2. Revision isolation
 

@@ -44,6 +44,14 @@ The workspace SHALL expose equivalent terminal and machine-readable evidence for
 - **AND** a paired result includes both endpoints and changes in milliseconds and percent where defined
 - **AND** a single run produces no relative performance claim
 
+#### Scenario: Render saved evidence
+
+- **WHEN** a contributor redirects a performance run or requests JSON explicitly
+- **THEN** standard output contains a single versioned JSON report, including on a failed check, with progress and build output kept separate
+- **AND** the same report can be rendered as Markdown or a terminal summary from a file or standard input without preparing fixtures or launching products
+- **AND** paired reports show the two medians and paired deltas separately from the two pooled p95 values and their deltas
+- **AND** missing tails and undefined percentages are never displayed as zero
+
 #### Scenario: Distinguish noise and sustained changes
 
 - **WHEN** paired measurements cross an absolute and relative threshold or exhibit high dispersion
