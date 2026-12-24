@@ -53,6 +53,7 @@ test('discovery counts actual recollection separately from identity and rejected
   }
   class API {
     getCurrentLanguageServerSnapshot() {}
+    createSourceFile(_file: string) {}
   }
 
   const transfer = observeDiscovery({
@@ -86,6 +87,11 @@ test('discovery counts actual recollection separately from identity and rejected
   });
 
   const edge = {};
+  const api = new API();
+  api.getCurrentLanguageServerSnapshot();
+  api.createSourceFile('input.ts');
+  api.createSourceFile('element.mjs');
+  api.createSourceFile('index.js');
   client.record();
   client.record();
   await snapshots.build(edge);
@@ -106,6 +112,8 @@ test('discovery counts actual recollection separately from identity and rejected
   assert.deepEqual(pending, ['a.ts']);
   pending.length = 0;
   const first = host.host.connection.discoveryCheckpoint();
+  assert.equal(first.snapshotRequests, 1);
+  assert.equal(first.parses, 2);
   assert.deepEqual(host.host.connection.checksSinceCheckpoint(), []);
   assert.deepEqual(first.sources.library, {
     files: 3,
@@ -137,6 +145,8 @@ test('discovery counts actual recollection separately from identity and rejected
 
   transfer('/lib.es5.d.ts', 50);
   const next = host.host.connection.discoveryCheckpoint();
+  assert.equal(next.snapshotRequests, 0);
+  assert.equal(next.parses, 0);
   assert.deepEqual(next.sources.library, {
     files: 1,
     bytes: 50,

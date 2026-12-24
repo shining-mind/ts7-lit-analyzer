@@ -17,3 +17,9 @@
 - [x] 3.1b Register the existing production and API controls for batch analysis, declaration metadata, shared consumers and mapped navigation. Exercise their fixed sizes and report growth without a profile switch.
 - [x] 3.2 Document commands, coverage, metric policy, snapshots, historical studies and agent checks. Update contribution guidance and validate OpenSpec.
 - [x] 3.3 Verify functional, installed, focused and aggregate workflows and paired comparisons without the optional historical project. Record failures separately from any timing conclusion.
+
+## 4. Review of editor measurements
+
+- [x] 4.1 Stop provider samples before checking the response and verify the timing boundary with a controlled clock.
+- [x] 4.2 Expose snapshot requests and parses on the discovery checkpoint type. Verify typed access, counts and reset across checkpoints.
+- [ ] 4.3 Recheck the affected benchmarks and record verification of the review findings across all three changes.

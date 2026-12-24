@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {realpath, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import * as vscode from 'vscode';
+import type * as vscode from 'vscode';
 
 type Sdk = {version: string; packageJsonPath: string; isCurrent(): boolean};
 type NativeApi = {
@@ -15,7 +15,24 @@ function requiredEnv(name: string): string {
   return value;
 }
 
-const execute = vscode.commands.executeCommand;
+// Keep this driver loadable by the native extension host without a TS loader.
+export async function providerSamples<T>(
+  count: number,
+  execute: () => PromiseLike<T | undefined>,
+  check: (value: T) => void
+) {
+  const times = [];
+  for (let i = 0; i <= count; i++) {
+    const start = performance.now();
+    const value = await execute();
+    const elapsed = performance.now() - start;
+    assert.ok(value);
+    check(value);
+    if (i > 0) times.push(elapsed);
+  }
+  return times;
+}
+
 const samples: Record<string, number[]> = {};
 const memory: Record<string, {heapUsed: number; rss: number}> = {};
 function checkpoint(name: string) {
@@ -29,8 +46,9 @@ export async function untilDiagnostic(
   uri: vscode.Uri,
   literal: string,
   action: () => Promise<unknown>,
-  expected = new vscode.Range(2, 23, 2, 28)
+  expected?: vscode.Range
 ) {
+  const vscode = await import('vscode');
   const done = Promise.withResolvers<{
     error: vscode.Diagnostic;
     end: number;
@@ -71,7 +89,7 @@ export async function untilDiagnostic(
     }
     assert.equal(error.code, 'no-incompatible-type-binding');
     assert.equal(error.severity, vscode.DiagnosticSeverity.Error);
-    assert.ok(error.range.isEqual(expected));
+    assert.ok(error.range.isEqual(expected ?? new vscode.Range(2, 23, 2, 28)));
     return {elapsed: end - start, end};
   } finally {
     clearTimeout(timer);
@@ -80,6 +98,8 @@ export async function untilDiagnostic(
 }
 
 export async function run() {
+  const vscode = await import('vscode');
+  const execute = vscode.commands.executeCommand;
   samples.launchToDriver = [
     performance.timeOrigin +
       performance.now() -
@@ -134,16 +154,11 @@ export async function run() {
       at: vscode.Position,
       check: (value: T) => void
     ) {
-      const times = [];
-      for (let i = 0; i <= count; i++) {
-        const start = performance.now();
-        const value = await execute<T>(command, file, at);
-        assert.ok(value);
-        const elapsed = performance.now() - start;
-        check(value);
-        if (i > 0) times.push(elapsed);
-      }
-      samples[name] = times;
+      samples[name] = await providerSamples<T>(
+        count,
+        () => execute<T>(command, file, at),
+        check
+      );
     }
 
     await repeat<vscode.Hover[]>(

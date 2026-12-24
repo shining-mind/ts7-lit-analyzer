@@ -8,36 +8,11 @@ export type DiscoveryRecord = {
 export type DiscoveryView = {
   byTagName(name: string): DiscoveryRecord | undefined;
 };
-export type DiscoveryCheckpoint = {
-  sources: Record<
-    string,
-    {
-      files: number;
-      bytes: number;
-      distinct: number;
-      duplicates: number;
-      nodes: number;
-    }
-  >;
-  checkedFiles: string[];
-  indexPasses: number;
-  frameworkScans: number;
-  frameworkFiles: number;
-  provenanceFiles: number;
-  referenceResolutions: number;
-  indexFiles: number;
+export type DiscoveryCheckpoint = ReturnType<typeof emptyWork> & {
   client: {sourceFilesFetched: number};
   reusedRecords: number;
-  recollections: number;
   records: Record<string, {reused: boolean; enriched: boolean}>;
-  resolutionChecks: number;
   reusedProjectEdges: number;
-  classCollections: number;
-  publications: number;
-  localUpdates: number;
-  metadataChecks: number;
-  provenanceScans: number;
-  retainedQueries: number;
   projectEdges: number;
 };
 export type DiscoveryConnection = {
