@@ -3,7 +3,7 @@
 Use the workspace scripts rather than invoking package-specific tool binaries directly. The repository requires Node 26 and pnpm 12.14.0.
 
 - `pnpm build` — compile all packages. Run before tests that consume compiled outputs and before validating package artifacts.
-- `pnpm typecheck` — run TypeScript checks without emitting files. This is independent of Oxlint.
+- `pnpm typecheck` — check source and tests without emitting files. In a fresh checkout run `pnpm build` first because integration tests import declarations from the built packages. A full `pnpm test` already builds them.
 - `pnpm lint` — run Oxlint with the repository configuration. Do not treat it as a type check or proof of exact ESLint parity.
 - `pnpm format` — format the workspace with Prettier when the requested changes permit broad formatting; otherwise format only the files you changed with `pnpm exec prettier --write <paths>`.
 - `pnpm format:check` — verify formatting without modifying files.

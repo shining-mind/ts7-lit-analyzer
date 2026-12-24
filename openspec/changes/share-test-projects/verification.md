@@ -52,7 +52,7 @@ pnpm perf editor-typing
 
 ### Measurement checks and remaining gaps
 
-The source launchers supersede the intermediate helper compilation in task 5.2. The pinned `tsx` loader resolves relative `.js` specifiers to TypeScript. The extension host loads its own drivers in process. There is no helper output directory. The product builds, genuine library artifacts, Mocha suite and native probe have separate build requirements.
+The source launchers supersede the intermediate helper compilation in task 5.2. The pinned `tsx` loader resolves relative `.js` specifiers to TypeScript. The extension host loads its own drivers in process. There is no helper output directory. Only the product packages and real fixture libraries require builds. The [Vitest migration](../migrate-tests-to-vitest/verification.md#real-editor-migration-for-38) supersedes the earlier Mocha commands.
 
 Template and eager discovery retained their first-operation request and source-transfer counts. Lazy discovery, both Catalog states and CLI scope completed. The new Catalog loads a different graph, so its elapsed time cannot isolate a launcher change. Two alternating template pairs using separate builds of the same workspace checked execution only. The previous revision has a different lockfile. A cross-revision comparison still needs compatible dependencies.
 
@@ -67,3 +67,23 @@ The checked-in workspace has a single `apps/` and `packages/` hierarchy. The edi
 The frozen setup, solution typecheck and offline-copy test passed. The real host verified both Search sizes, including optional registration of `x-price-filter` after adding the `price-filter.js` import and removal after deleting it. The CLI and editor agreed on diagnostics. Headless navigation, declaration fallback, installed dependency edits and link updates remained covered. Both graph sizes produced identical edit work apart from the expected 250 additional members.
 
 The six optional modules each register a filter matching their filename. The copy test checks all six filenames and tags. Catalog now uses `selection-preview.ts` and `selection-total.ts`. Rules uses `apply-button.ts` and `reset-button.ts`. After renaming the files, the focused CLI test, five Catalog benchmark runs, installed VSIX reload, independent copies and both sizes of the CLI and editor comparison passed. The Rules driver edits and restores the Apply label while checking configuration lookups.
+
+## Reference coverage audit for #38
+
+The [scenario inventory](../../../tests/fixtures/reference/README.md#find-a-regression) maps application sources to the focused and product tests. The direct host uses the real inline attribute, completion and mapped navigation. The shared host compares saved diagnostics against the built CLI on the same strict project. Bindings, markup and decorator options yielded seven, eleven and three findings respectively, including the UTF-16 slot range. Three directive gaps appeared in Output with no Problems. The quantity setter accepted numbers and strings, rejected a Boolean and showed only the getter type on hover (#100). The icon array and generic list remain reproducible (#105 and #107). These checks record current gaps without fixing product behavior.
+
+The extra visible-window run passed suggestion acceptance, including automatic insertion, binding names and values. Reproduce after the normal desktop prerequisites with `LIT_TEST_SHOW_WINDOW=1 pnpm --filter ts7-lit-extension test:e2e -t 'markup editing'`. Let the test window keep focus.
+
+The historical workflow now has five passing checks and one intentional inline SVG comparison skip. The active historical control still checks the HTML sibling and the active TS7 rule test checks the misspelled SVG child. The separate pinned upstream suite passed 162 checks with its three existing skips.
+
+### Repeated resolution during typing
+
+The instrumented typing workload reproduced the two extra module resolutions on a semantic edit. A temporary trace at the native Program lookup in a disposable copy showed `lit` and `typing-elements` from the consumer. Both calls came through `StartupDocumentation.load`, `collectManifestDocumentation` and `directRuntimeImports`. The [refresh decision](../../../packages/analyzer-core/src/server/connection.ts) excludes shared transitions from route reuse. The [manifest collector](../../../packages/cem-analyzer-ts7/src/recovery/manifest-documentation.ts) resolves the direct imports before comparing the previous route. The discovery graph retained all 180 edges.
+
+The old and new drivers agree on this failure. Leave the zero-resolution bound intact. Any product fix must independently prove that the imported packages, resolution inputs, conditions, overlays and metadata observations remain current. Shared transitions alone do not prove this. Use `pnpm perf editor-typing` with the pinned editor prerequisites to check the existing contract. The trace is diagnostic evidence only and does not contribute timing samples.
+
+### Functional run without historical files
+
+A new worktree at `aa70a7b` omitted `tests/fixtures/legacy/` before the first frozen install. Only the pinned VS Code application cache was copied. The full `pnpm test` command built the products and ran 123 test files. All 1,500 active checks passed, with the four known #99 cases skipped. This includes the installed CLI and VSIX, all 188 real host integration cases and the saved input comparisons. The hidden host did not exercise focus-dependent commands. The separate visible run above covers them.
+
+On a fresh checkout `pnpm typecheck` before the first build failed to find package declarations. After the aggregate build, workspace and reference type checking, lint, formatting and byte-identical HTML data regeneration passed. The Vite preview accepted selection in Catalog and Offers, opening and closing the Material dialog and toggling the Playground attribute in a headless browser. No current command recreated the historical directory or emitted a test build. Tasks 5.11 and 6.4 remain open for performance verification.

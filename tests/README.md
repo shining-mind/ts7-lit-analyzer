@@ -1,6 +1,6 @@
 # Running the analyzer tests
 
-Use Node 26 and pnpm 12.14.0. Start with `pnpm install --frozen-lockfile` at the repository root. The [workspace scripts](../package.json) run unit tests from source. Integration and E2E commands build the products and prepare the reference workspace once per run. Run one command at a time in each checkout. Use `pnpm typecheck` separately for strict TypeScript checks.
+Use Node 26 and pnpm 12.14.0. Start with `pnpm install --frozen-lockfile` at the repository root. The [workspace scripts](../package.json) run unit tests from source. Integration and E2E commands build the products and prepare the reference workspace once per run. Run one command at a time in each checkout. Run `pnpm build` before the first `pnpm typecheck` in a fresh checkout. The strict check resolves declaration files from the built packages. A full `pnpm test` already includes this build.
 
 | Command                   | Scope                                                                                  | Desktop                   |
 | ------------------------- | -------------------------------------------------------------------------------------- | ------------------------- |
