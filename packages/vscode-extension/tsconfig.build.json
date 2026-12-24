@@ -8,5 +8,5 @@
     "declarationMap": true,
     "types": ["node", "vscode"]
   },
-  "exclude": ["src/test/**/*.ts"]
+  "exclude": ["src/test/**/*.ts", "src/**/*.test.ts"]
 }

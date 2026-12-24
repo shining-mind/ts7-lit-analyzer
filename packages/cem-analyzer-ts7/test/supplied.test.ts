@@ -1,16 +1,8 @@
+import {createTestProject} from '../../../tests/project-builder.js';
 import assert from 'node:assert/strict';
 import {vi, test, type TestContext} from 'vitest';
-import {
-  mkdir,
-  mkdtemp,
-  writeFile,
-  rm,
-  realpath,
-  rename,
-  symlink,
-} from 'node:fs/promises';
+import {mkdir, writeFile, rm, rename, symlink} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
-import {tmpdir} from 'node:os';
 import {
   observedResolutions,
   updateResolutions,
@@ -1227,8 +1219,7 @@ for (const specifier of ['@test/self/choice.js', '#choice']) {
       ' even behind a nested manifest',
     async (t) => {
       const {api, context} = await setup(t);
-      const root = await mkdtemp(join(tmpdir(), 'self-resolution-'));
-      t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+      const {root} = createTestProject(t.onTestFinished);
       const importer = join(root, 'src', 'app.ts');
       const manifest = join(root, 'package.json');
       const nested = join(root, 'dist', 'package.json');
@@ -1332,8 +1323,7 @@ for (const specifier of ['@test/self/choice.js', '#choice']) {
 
 test('manifest removal and nearer installation veto a stale native lookup and drain failed reads', async (t) => {
   const {api, session, context} = await setup(t);
-  const root = await mkdtemp(join(tmpdir(), 'resolution-'));
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const importer = join(root, 'src', 'app.ts');
   const packageDir = join(root, 'node_modules', '@test', 'router');
   const manifest = join(packageDir, 'package.json');
@@ -1656,10 +1646,7 @@ for (const move of [
       move,
     async (t) => {
       const closed = move === 'after closure';
-      const root = await realpath(
-        await mkdtemp(join(tmpdir(), 'program-overlays-'))
-      );
-      t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+      const {root} = createTestProject(t.onTestFinished);
       const pkg = join(root, 'pkg');
       const other = join(root, 'other');
       const link = join(root, 'link');
@@ -1726,10 +1713,7 @@ for (const move of [
 }
 
 test('observed program compares unrelated script overlays with the committed revision', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'committed-overlays-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const fx = await setup(t);
   await fx.compare();
   const {artifacts} = state(fx.session).recovery;
@@ -3833,8 +3817,7 @@ for (const sideEffect of [false, true])
     (sideEffect ? 'a side-effect-only' : 'a typed') +
       ' global reference vetoes a stale program after a package redirect outside the graph',
     async (t) => {
-      const root = await mkdtemp(join(tmpdir(), 'lit-ambient-'));
-      t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+      const {root} = createTestProject(t.onTestFinished);
       const pkg = join(root, 'node_modules', 'defs');
       const dist = join(pkg, 'dist');
       const importer = join(root, 'aliases.d.ts');
@@ -4109,8 +4092,7 @@ for (const [scenario, syntax, specifier, created] of [
   ['dynamic ESM import', 'dynamic', '../future.js', 'future.ts'],
 ] as const) {
   test('a new source vetoes a stale lookup for a ' + scenario, async (t) => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), 'new-lookup-')));
-    t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+    const {root} = createTestProject(t.onTestFinished);
     const target = join(root, created);
     await mkdir(dirname(target), {recursive: true});
     await mkdir(join(root, 'src'));
@@ -4293,8 +4275,7 @@ test('discovery rejects an uncommitted lookup directory change and can retry the
 });
 
 test('one additional package probes only its new paths regardless of importer size', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'package-search-')));
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   await mkdir(join(root, 'node_modules'));
   function graph(count: number, directory: string) {
     const names = Array.from(
@@ -4425,8 +4406,7 @@ for (const noResolve of [true, false]) {
 }
 
 test('an unrelated declaration in another case does not veto a synchronized type reference', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'type-case-')));
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const target = join(root, 'future.d.ts');
   const files = inputs();
   files.set(config, JSON.stringify({...JSON.parse(settings()), files: [a]}));
@@ -4478,8 +4458,7 @@ test('moving an alias between graphs never probes an unaffected reference packag
 });
 
 test('one installed package search lives exactly as long as its directory has an importer', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'active-search-')));
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const pkg = join(root, 'node_modules', 'lib');
   await mkdir(join(root, 'node_modules'));
   function graph(...entries: string[]) {

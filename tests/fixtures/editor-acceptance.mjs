@@ -24,6 +24,12 @@ import {
 
 const sdk = resolve(import.meta.dirname, '../../node_modules/typescript');
 const lit = join(import.meta.dirname, 'webcomponents/node_modules/lit');
+export const referenceProfiles = Object.freeze({
+  small: 0,
+  standard: 250,
+  large: 2000,
+  stress: 10000,
+});
 const compilerOptions = {
   module: 'NodeNext',
   target: 'ES2022',
@@ -479,6 +485,54 @@ async function app(root, name, size, files, material = false) {
   compile(root, project);
 }
 
+async function referenceProject(root) {
+  const library = join(root, 'packages/reference');
+  await write(library, 'tsconfig.json', {
+    compilerOptions: {
+      ...compilerOptions,
+      composite: true,
+      declaration: true,
+      declarationMap: true,
+      rootDir: 'src',
+      outDir: 'dist',
+    },
+    include: ['src'],
+  });
+  await write(
+    library,
+    'src/card.ts',
+    [
+      "import {css, html, LitElement} from 'lit';",
+      'export class Card<T> extends LitElement {',
+      '  static styles = css`:host { display: block; color: var(--card-color); }`;',
+      '  value?: T;',
+      '  render() { return html`<slot></slot>`; }',
+      '}',
+      'export class NumberCard extends Card<number> {}',
+      "declare global { interface HTMLElementTagNameMap { 'x-number-card': NumberCard } }",
+      "customElements.define('x-number-card', NumberCard);",
+    ].join('\n')
+  );
+  compile(root, library);
+
+  const consumer = join(root, 'apps/references');
+  await write(consumer, 'tsconfig.json', {
+    compilerOptions: {...compilerOptions, noEmit: true},
+    references: [{path: '../../packages/reference'}],
+    include: ['src'],
+  });
+  await write(
+    consumer,
+    'src/main.ts',
+    [
+      "import {html} from 'lit';",
+      "import '../../../packages/reference/dist/card.js';",
+      'export const content = html`<x-number-card .value=${1}></x-number-card>`;',
+    ].join('\n')
+  );
+  compile(root, consumer);
+}
+
 export async function prepareEditorProject(
   directory,
   size = 250,
@@ -502,6 +556,7 @@ export async function prepareEditorProject(
   });
   await dependencies(root, deps);
   await rulesProject(root, deps);
+  await referenceProject(root);
   await app(root, 'catalog', 0, {
     counter,
     register:
@@ -558,21 +613,46 @@ export async function prepareEditorProject(
   return root;
 }
 
+export async function prepareReferenceWorkspace(
+  directory,
+  {profile = 'standard', material = false} = {}
+) {
+  if (!Object.hasOwn(referenceProfiles, profile)) {
+    throw new Error('Unknown reference profile: ' + profile);
+  }
+  return prepareEditorProject(directory, referenceProfiles[profile], {
+    material,
+  });
+}
+
 if (import.meta.main) {
   const {positionals, values} = parseArgs({
-    options: {size: {type: 'string'}, material: {type: 'boolean'}},
+    options: {
+      size: {type: 'string'},
+      profile: {type: 'string'},
+      material: {type: 'boolean'},
+    },
     allowPositionals: true,
   });
   if (positionals.length !== 1 || !positionals[0]) {
     throw new Error(
-      'Usage: pnpm editor:prepare <empty-directory> [--size 250] [--material]'
+      'Usage: pnpm editor:prepare <empty-directory> [--size 250 | --profile small|standard|large|stress] [--material]'
     );
   }
-  const destination = await prepareEditorProject(
-    positionals[0],
-    values.size === undefined ? undefined : Number(values.size),
-    {material: values.material}
-  );
+  if (values.size !== undefined && values.profile !== undefined) {
+    throw new Error('--size and --profile are mutually exclusive');
+  }
+  const destination =
+    values.profile === undefined
+      ? await prepareEditorProject(
+          positionals[0],
+          values.size === undefined ? undefined : Number(values.size),
+          {material: values.material}
+        )
+      : await prepareReferenceWorkspace(positionals[0], {
+          profile: values.profile,
+          material: values.material,
+        });
   console.log('Open this folder in VS Code:', destination);
   console.log(
     'Start with apps/catalog/src/a.ts and b.ts. See docs/editor-acceptance.md.'

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'vitest';
 
-import {SingleFlightCache} from '../dist/discovery/single-flight-cache.js';
+import {SingleFlightCache} from './single-flight-cache.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

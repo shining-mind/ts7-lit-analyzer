@@ -14,6 +14,11 @@ import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {summarize, type Sample} from './statistics.js';
+import {
+  checkCatalog,
+  prepareCatalog,
+  replaceCounter,
+} from './scenarios/catalog.js';
 import {checkTyping} from './editor-typing.js';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -139,6 +144,20 @@ export function resources(dir: string) {
 
 export function instrument(dir: string) {
   return {...process.env, LIT_PERF_RESOURCES: join(dir, 'memory.json')};
+}
+
+export function catalogBenchmark(runs: number) {
+  const samples = Array.from({length: runs}, () =>
+    isolated((workspace) => {
+      prepareCatalog(workspace);
+      const initial = checkCatalog(workspace, 'number');
+      replaceCounter(workspace);
+      const updated = checkCatalog(workspace, 'string');
+      return {initial: [initial.elapsed], updated: [updated.elapsed]};
+    })
+  );
+
+  return {summary: summarize(samples), samples};
 }
 
 export function coreMemory() {

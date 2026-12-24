@@ -1,16 +1,7 @@
+import {createTestProject} from '../../../tests/project-builder.js';
 import assert from 'node:assert/strict';
 import {resolve, relative, join} from 'node:path';
-import {
-  mkdtemp,
-  mkdir,
-  writeFile,
-  rm,
-  symlink,
-  realpath,
-  rename,
-  truncate,
-} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {mkdir, writeFile, symlink, rename, truncate} from 'node:fs/promises';
 import {Artifacts, ManifestReadBudget} from '../dist/recovery/artifacts.js';
 import {readManifest} from '../dist/recovery/manifest.js';
 import {withAnalyzerWork, type AnalyzerWork} from '../dist/embedded.js';
@@ -102,10 +93,7 @@ test('isolated recovery uses only supplied strategies and releases both successf
 });
 
 test('manifest bytes do not affect supplemental reads or bypass their limits', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'artifact-manifest-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const manifestPath = join(root, 'design-metadata.json');
   const body = JSON.stringify({schemaVersion: '1.0.0', modules: []});
   const size = 8 * 1024 * 1024;
@@ -135,10 +123,7 @@ test('manifest bytes do not affect supplemental reads or bypass their limits', a
 });
 
 test('manifest file and shared preload budgets are enforced before parsing', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'manifest-budget-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const file = join(root, 'large.json');
   const exceeded = join(root, 'oversize.json');
   const supplement = join(root, 'component.js');
@@ -187,8 +172,7 @@ test('manifest file and shared preload budgets are enforced before parsing', asy
 });
 
 test('startup checks the saved revision even with an unchanged matching overlay', async (t) => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'manifest-saved-')));
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const file = join(root, 'custom-elements.json');
   const matching = '{"name":"same"}';
   const replacement = '{"name":"next"}';
@@ -216,10 +200,7 @@ test('startup checks the saved revision even with an unchanged matching overlay'
 });
 
 test('installed metadata follows a directory alias without accepting conflicting overlays or a package escape', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'artifact-overlays-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const pkg = join(root, 'store');
   const link = join(root, 'linked');
   const file = join(pkg, 'component.js');
@@ -268,10 +249,7 @@ test('installed metadata follows a directory alias without accepting conflicting
 });
 
 test('unrelated script edits do not reverify all installed files', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'unrelated-script-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const pkg = join(root, 'pkg');
   await mkdir(pkg);
   const other = join(root, 'other.js');
@@ -298,10 +276,7 @@ test('unrelated script edits do not reverify all installed files', async (t) => 
 });
 
 test('retargeting a package directory invalidates identical overlay text at the same logical path', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'overlay-retarget-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const pkg = join(root, 'store');
   for (const name of ['v1', 'v2']) {
     await mkdir(join(pkg, name), {recursive: true});

@@ -1,28 +1,19 @@
-import {
-  symlinkSync,
-  mkdirSync,
-  mkdtempSync,
-  writeFileSync,
-  rmSync,
-  realpathSync,
-} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {symlinkSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {TestContext} from 'vitest';
+import {createTestProject} from './project-builder.js';
 
 export const fixtureDirectory = fileURLToPath(
   new URL('fixtures/legacy/', import.meta.url)
 );
 
 export function pluginProject(t: TestContext) {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'plugin-command-')));
-  t.onTestFinished(() => rmSync(cwd, {recursive: true, force: true}));
-  mkdirSync(join(cwd, 'src'));
+  const {root: cwd, write} = createTestProject(t.onTestFinished);
   const save = (path: string, data: unknown) =>
-    writeFileSync(join(cwd, path), JSON.stringify(data));
+    write(path, JSON.stringify(data));
   const project = (level: string) => ({
     compilerOptions: {
       plugins: [
@@ -37,20 +28,19 @@ export function pluginProject(t: TestContext) {
   });
   const code =
     'declare function html(l:TemplateStringsArray):unknown; html`<x-unknown></x-unknown>`;';
-  writeFileSync(join(cwd, 'src/a.ts'), code);
-  writeFileSync(join(cwd, 'src/b.ts'), code);
+  write('src/a.ts', code);
+  write('src/b.ts', code);
   return {cwd, save, code, project};
 }
 
 export function customDataProject(t: TestContext) {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'lit-choices-')));
-  t.onTestFinished(() => rmSync(cwd, {recursive: true, force: true}));
+  const {root: cwd, write} = createTestProject(t.onTestFinished);
   symlinkSync(
     join(fixtureDirectory, 'node_modules'),
     join(cwd, 'node_modules'),
     'dir'
   );
-  writeFileSync(join(cwd, 'package.json'), '{"type":"module"}');
+  write('package.json', '{"type":"module"}');
   const cli = fileURLToPath(
     new URL('../packages/analyzer-cli/dist/bin.js', import.meta.url)
   );
@@ -60,8 +50,8 @@ export function customDataProject(t: TestContext) {
       name,
       customHtmlData,
     }));
-    writeFileSync(
-      join(cwd, 'tsconfig.json'),
+    write(
+      'tsconfig.json',
       JSON.stringify({compilerOptions: {module: 'NodeNext', plugins}})
     );
   }
@@ -74,11 +64,11 @@ export function customDataProject(t: TestContext) {
     assert.equal(result.stderr, '');
     return result;
   }
-  return {cwd, configure, run};
+  return {cwd, configure, run, write};
 }
 
 export function casingProject(t: TestContext) {
-  const {cwd, configure, run} = customDataProject(t);
+  const {cwd, configure, run, write} = customDataProject(t);
   configure([{name: 'tone', values: [{name: 'dark'}]}]);
   const buttons = ['dark', 'Dark', 'other'].map(
     (value) =>
@@ -88,8 +78,8 @@ export function casingProject(t: TestContext) {
       value +
       '"}></button>'
   );
-  writeFileSync(
-    join(cwd, 'choices.ts'),
+  write(
+    'choices.ts',
     "import {html} from 'lit';\nhtml`" + buttons.join('\n') + '`;'
   );
   return {cwd, run};

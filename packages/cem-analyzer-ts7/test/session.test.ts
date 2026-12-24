@@ -1,6 +1,6 @@
+import {createTestProject} from '../../../tests/project-builder.js';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {test} from 'vitest';
 
@@ -150,8 +150,8 @@ test('rejects old references after an overlay creates a new snapshot', async () 
   }
 });
 
-test('loads disk projects and dependencies with in-memory files and overlays', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'cem-ts7-session-'));
+test('loads disk projects and dependencies with in-memory files and overlays', async (t) => {
+  const {root: directory} = createTestProject(t.onTestFinished);
   const configFileName = join(directory, 'tsconfig.json');
   const consumerFileName = join(directory, 'consumer.ts');
   const dependencyDirectory = join(
@@ -245,7 +245,6 @@ const numberValue = 1;
     assert.equal(await session.isAssignable(stringType, booleanTarget), false);
   } finally {
     await session?.dispose();
-    await rm(directory, {recursive: true, force: true});
   }
 });
 

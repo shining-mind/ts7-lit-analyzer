@@ -1,14 +1,7 @@
+import {createTestProject} from '../../../tests/project-builder.js';
 import assert from 'node:assert/strict';
 import {vi, test, type TestContext} from 'vitest';
-import {
-  mkdir,
-  mkdtemp,
-  writeFile,
-  readFile,
-  realpath,
-  rm,
-} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {mkdir, writeFile, readFile, rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {API} from 'typescript/async';
 import type {LazyRegistrySession} from '@ts7-lit-analyzer/analyzer-core';
@@ -1660,10 +1653,7 @@ test('project rule profile can accept saved plugin data only with same SDK and c
 
 async function staleConfig(t: TestContext, initial: string) {
   const {sources, connection, api} = await fixture(t);
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'lit-saved-profile-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const base = join(root, 'policy.json');
   sources.set(appConfig, JSON.stringify({extends: base, files: ['app.ts']}));
   sources.set(base, initial);

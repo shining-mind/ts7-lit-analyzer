@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {test} from 'vitest';
-import {
-  extensionRoot,
-  nativePreview,
-  testHost,
-} from './helpers/native-preview.js';
+import {extensionRoot, nativePreview, testHost} from './native-preview.js';
 
 test('editor tests preserve the isolated profile in background and visible launches', () => {
   const executable = '/test/Visual Studio Code.app/Contents/MacOS/Code';

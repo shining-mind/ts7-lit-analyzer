@@ -1,6 +1,7 @@
 import {parseArgs} from 'node:util';
 import {environment, scenarios, trial} from './trials.js';
 import {
+  catalogBenchmark,
   cliBenchmark,
   cliScope,
   compareCli,
@@ -19,6 +20,7 @@ const results: Record<string, unknown> = {};
 const metadata = {...environment(), runs};
 
 const extra = new Map<string, () => object>([
+  ['cli-catalog', () => catalogBenchmark(runs)],
   ['cli', () => cliBenchmark(runs)],
   ['cli-scope', cliScope],
   ['cli-compare', () => compareCli(runs)],

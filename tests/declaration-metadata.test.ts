@@ -2,15 +2,8 @@ import assert from 'node:assert/strict';
 import {setup, modes} from './metadata-project.js';
 import {test} from 'vitest';
 import {API} from 'typescript/async';
-import {
-  mkdtemp,
-  realpath,
-  rm,
-  truncate,
-  writeFile,
-  rename,
-} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {truncate, writeFile, rename} from 'node:fs/promises';
+import {createTestProject} from './project-builder.js';
 import {join} from 'node:path';
 import {
   base,
@@ -27,10 +20,7 @@ import {StartupDocumentation} from '../packages/analyzer-core/dist/server/startu
 import {TemplateAnalysisSessionImpl} from '../packages/analyzer-core/dist/template/analysis.js';
 
 test('startup manifests follow the selected consumer routes and reject obsolete bytes', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'lit-startup-routes-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const manifest = sampleManifest();
   manifest.modules.push(
     {
@@ -215,10 +205,7 @@ test('startup manifests follow the selected consumer routes and reject obsolete 
 
 for (const documented of [false, true]) {
   test(`retains CEM event prose under the unknown-event rule only when the event is eligible (${documented ? 'documented' : 'open'} coverage)`, async (t) => {
-    const root = await realpath(
-      await mkdtemp(join(tmpdir(), 'lit-cem-event-'))
-    );
-    t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+    const {root} = createTestProject(t.onTestFinished);
     const manifest = sampleManifest();
     manifest.modules[0].declarations[0].events = [
       {name: 'opened', description: 'Inherited opening event.'},

@@ -15,7 +15,7 @@ test('selection handles all source extensions, orders once and prunes dependenci
   const paths = ['js', 'jsx', 'ts', 'tsx', 'mts', 'cts', 'mjs', 'cjs'].map(
     (ext) => 'views/input.' + ext
   );
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     ...Object.fromEntries(paths.map((path) => [path, ''])),
     'views/api.d.cts': '',
     'views/api.d.ts': '',
@@ -41,7 +41,7 @@ test('selection handles all source extensions, orders once and prunes dependenci
 });
 
 test('the destination is checked again after the temporary file is written', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + valid,
     'result.txt': 'old',
   });

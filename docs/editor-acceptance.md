@@ -20,6 +20,21 @@ The generator compiles the demo libraries and checks the apps offline. Keep the 
 
 Keep the generated workspace settings for the short pass. They enable `onType`, automatic suggestions and debug logging, and disable Auto Save, format on save and word suggestions.
 
+### Reference profiles
+
+`pnpm editor:prepare ../lit-demo --profile standard` creates the default workspace. Choose the size of the unrelated Search graph with `--profile` or an explicit `--size` from 0 to 10,000. Add `--material` to include Material Web. Each profile contains the same applications and libraries.
+
+| Profile    | Generated Search modules |
+| ---------- | -----------------------: |
+| `small`    |                        0 |
+| `standard` |                      250 |
+| `large`    |                    2,000 |
+| `stress`   |                   10,000 |
+
+Use `apps/references/src/main.ts` to inspect a project reference to the compiled generic Lit card in `packages/reference/src/card.ts`. The card includes a CSS template and a declaration map. The Rules app inherits configuration, and the Buttons and Actions apps exercise compiled dependencies.
+
+To reproduce the shared property change, start from S1 below. Keep A and B unchanged, then replace `count = 0;` in `apps/catalog/src/counter.ts` with `count = '';` and save. B should clear and A should flag only the number on line 5. Hover shows `string` and F12 reaches the updated field. Restore the original field before continuing.
+
 ### Files and expected starting results
 
 With default rules, expect one `no-incompatible-type-binding` error per open file in this table. The underline covers the property name.

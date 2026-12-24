@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, realpath, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
 import {vi, test} from 'vitest';
+import {createTestProject} from '../project-builder.js';
 import {
   API,
   createFileSystemLayer,
@@ -21,8 +20,7 @@ import {
 import {largeProject} from './large.js';
 
 test('large CLI selection excludes the dashboard and spans shared and distinct tags', async (t) => {
-  const parent = await mkdtemp(join(tmpdir(), 'lit-batch-selection-'));
-  t.onTestFinished(() => rm(parent, {recursive: true, force: true}));
+  const {root: parent} = createTestProject(t.onTestFinished);
   const cwd = join(parent, 'project');
   prepareWorkspace(cwd, 'cli');
   const registry = {validateProjectSourceFile: async () => true};
@@ -45,13 +43,9 @@ test('rule entry captures actual lazy generations and editor retries independent
   const inputs = consumers('editor');
   const files = inputs.map(({name}) => '/virtual/' + name);
   // The server compares its program configuration with the saved profile.
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'lit-batch-config-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
-  const config = join(root, 'tsconfig.json');
+  const {write} = createTestProject(t.onTestFinished);
   const text = JSON.stringify({files});
-  await writeFile(config, text);
+  const config = write('tsconfig.json', text);
   const fileSystem = createFileSystemLayer([
     [config, text],
     ...inputs.map(({text}, i) => [files[i], text] as const),

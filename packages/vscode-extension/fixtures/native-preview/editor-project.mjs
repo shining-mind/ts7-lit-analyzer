@@ -4,7 +4,11 @@ import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runTests} from '@vscode/test-electron';
-import {prepareEditorProject} from '../../../../tests/fixtures/editor-acceptance.mjs';
+import {checkCatalog} from '../../../../tests/.test-dist/scenarios/catalog.js';
+import {
+  prepareEditorProject,
+  prepareReferenceWorkspace,
+} from '../../../../tests/fixtures/editor-acceptance.mjs';
 import {
   configure,
   extensionRoot,
@@ -16,14 +20,18 @@ import {
 
 const native = await nativePreview();
 
-async function verify(size) {
+async function verify(scale) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'lit-ep-')));
+  const source = await mkdtemp(
+    join(repository, 'tests/.test-dist', 'catalog-')
+  );
   try {
-    const workspace = await prepareEditorProject(
-      join(root, 'sample project'),
-      size
+    const workspace = await prepareReferenceWorkspace(
+      join(source, 'sample project'),
+      {profile: scale}
     );
     await assert.rejects(prepareEditorProject(workspace), /must be empty/);
+    const initial = checkCatalog(workspace, 'number');
     const flags = await installExtensions(root, native);
     await configure(
       join(root, 'profile'),
@@ -54,7 +62,14 @@ async function verify(size) {
     assert.match(result.stdout, /attribute-conversion-unavailable/);
     assert.match(result.stdout, /Checked 2 files\. 2 errors\./);
     assert.doesNotMatch(result.stdout, /debug/i);
-    const {problems, work, rules} = JSON.parse(await readFile(report, 'utf8'));
+    const {problems, work, rules, catalog} = JSON.parse(
+      await readFile(report, 'utf8')
+    );
+    assert.deepEqual(catalog.initial, initial.problems);
+    assert.deepEqual(
+      catalog.updated,
+      checkCatalog(workspace, 'string').problems
+    );
     const profile = spawnSync(
       process.execPath,
       [
@@ -85,12 +100,13 @@ async function verify(size) {
     }
     return work;
   } finally {
+    await rm(source, {force: true, recursive: true, maxRetries: 3});
     await rm(root, {force: true, recursive: true, maxRetries: 3});
   }
 }
 
-const {members: base, ...small} = await verify(0);
-const {members: expanded, ...large} = await verify(250);
+const {members: base, ...small} = await verify('small');
+const {members: expanded, ...large} = await verify('standard');
 assert.equal(expanded - base, 250);
 assert.deepEqual(large, small);
 console.log(

@@ -1,36 +1,24 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {
-  mkdirSync,
-  mkdtempSync,
-  writeFileSync,
-  rmSync,
-  readFileSync,
-  realpathSync,
-} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {API} from 'typescript/async';
 import {test} from 'vitest';
+import {createTestProject} from './project-builder.js';
 
 test('native plugin options keep extra keys only in the declaring JSON', async (t) => {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'ts7-config-')));
-  t.onTestFinished(() => rmSync(cwd, {recursive: true, force: true}));
-  const file = join(cwd, 'tsconfig.json');
-  const shared = join(cwd, 'node_modules', 'shared');
-  mkdirSync(shared, {recursive: true});
-  writeFileSync(join(cwd, 'check.ts'), 'export {};');
+  const {root: cwd, write} = createTestProject(t.onTestFinished);
+  write('check.ts', 'export {};');
   const name = 'ts7-lit-analyzer';
-  const base = join(shared, 'tsconfig.json');
-  writeFileSync(
-    base,
+  const base = write(
+    'node_modules/shared/tsconfig.json',
     JSON.stringify({
       compilerOptions: {
         plugins: [{name, strict: true, customHtmlData: './names.json'}],
       },
     })
   );
-  writeFileSync(file, JSON.stringify({extends: 'shared'}));
+  const file = write('tsconfig.json', JSON.stringify({extends: 'shared'}));
   const api = new API({cwd, runExternalCode: false});
   try {
     const conf = await api.parseConfigFile(file);
@@ -48,9 +36,8 @@ test('native plugin options keep extra keys only in the declaring JSON', async (
       ).status,
       0
     );
-    const child = join(cwd, 'child.json');
-    writeFileSync(
-      child,
+    const child = write(
+      'child.json',
       JSON.stringify({extends: 'shared', compilerOptions: {plugins: []}})
     );
     assert.equal(

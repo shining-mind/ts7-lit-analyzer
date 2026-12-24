@@ -34,7 +34,7 @@ function check(cwd: string, status: number, ...args: string[]) {
 }
 
 test('no inputs selects the current directory and project lookup starts there', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/card.ts': tag + invalid,
     'views/sub/valid.ts': tag + valid,
     'excluded.ts': tag + invalid,
@@ -72,7 +72,7 @@ test('no inputs selects the current directory and project lookup starts there', 
 });
 
 test('directory inputs include project dotfiles and nested hidden directories', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'tsconfig.json': JSON.stringify({
       files: ['app.ts', '.entry.ts', 'views/.hidden/bad.ts'],
     }),
@@ -90,7 +90,7 @@ test('directory inputs include project dotfiles and nested hidden directories', 
 });
 
 test('openable TS7 configs with diagnostics still allow checks', async (t) => {
-  const cwd = await fixture(t, {'views/a.ts': tag + invalid});
+  const cwd = fixture(t, {'views/a.ts': tag + invalid});
   for (const text of [
     '{"compilerOptions":{"unknownTestOption":true},"files":["views/a.ts"]}',
     '{"files":["views/a.ts"]',
@@ -104,7 +104,7 @@ test('openable TS7 configs with diagnostics still allow checks', async (t) => {
 });
 
 test('imported non-roots are eligible, explicit dependency inputs invalidate the whole request', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/app.ts': tag + "import '../shared.js';\n" + invalid,
     'shared.ts': tag + invalid,
     'other/ignored.ts': tag + invalid,
@@ -119,7 +119,7 @@ test('imported non-roots are eligible, explicit dependency inputs invalidate the
 });
 
 test('the core and CLI agree on property, boolean and event diagnostics', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/card.ts':
       tag +
       valid +
@@ -164,7 +164,7 @@ test('the core and CLI agree on property, boolean and event diagnostics', async 
 
 test('issues describe incomplete coverage without changing diagnostic counts', async (t) => {
   const child = 'html`<div>${missing}</div>`;';
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + child,
     'views/b.ts': tag + invalid,
   });
@@ -191,7 +191,7 @@ test('issues describe incomplete coverage without changing diagnostic counts', a
 
 test('ranges use UTF-16, strip the BOM and preserve CRLF and repeated names', async (t) => {
   const line = "html`🙂<counter-element .count=${'bad'}></counter-element>`;";
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/[card].ts':
       '\uFEFF' + (tag + valid + '\n').replaceAll('\n', '\r\n') + line,
   });
@@ -216,7 +216,7 @@ test('ranges use UTF-16, strip the BOM and preserve CRLF and repeated names', as
 });
 
 test('one session is disposed before publishing a result or reporting failure', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + invalid,
     'views/b.ts': tag + valid,
   });
@@ -289,7 +289,7 @@ test('one session is disposed before publishing a result or reporting failure', 
   );
 });
 test('warnings, errors and independent incomplete coverage in all formats', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts':
       tag + 'html`<!-- @ts-ignore --><input .value=${42}><div>${missing}`;',
     'views/b.ts': tag + invalid,
@@ -305,7 +305,7 @@ test('warnings, errors and independent incomplete coverage in all formats', asyn
 });
 
 test('ordered batches reproduce sequential reports including CRLF, emoji and imported metadata', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': (tag + invalid.replace('html`', 'html`🙂')).replaceAll(
       '\n',
       '\r\n'
@@ -396,7 +396,7 @@ function invoke(cwd: string, status: number, args: string[], failure?: string) {
 }
 
 test('the selected project supplies effective JSONC plugin data and paths', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts':
       tag + 'html`<button tone="other"></button><x-known></x-known>`;',
     'views/tsconfig.json': settings({disable: true}),
@@ -456,7 +456,7 @@ test('the selected project supplies effective JSONC plugin data and paths', asyn
 });
 
 test('reject invalid settings and data before checking or disabling', async (t) => {
-  const cwd = await fixture(t, {'views/a.ts': tag + invalid, 'bad.json': '{'});
+  const cwd = fixture(t, {'views/a.ts': tag + invalid, 'bad.json': '{'});
   const errors = [
     {strict: 1},
     {logging: 'trace'},
@@ -514,7 +514,7 @@ test('reject invalid settings and data before checking or disabling', async (t) 
 });
 
 test('strict precedence, scalar migration, aliases and explicit CLI overrides', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts':
       tag + 'html`<x-unknown></x-unknown><div @notreal=${()=>{}}></div>`;',
     'tsconfig.json': settings({
@@ -612,7 +612,7 @@ test('strict precedence, scalar migration, aliases and explicit CLI overrides', 
 });
 
 test('configured tags preserve suppression and canonical aliases and classify CSS separately', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts':
       tag +
       "import {html as canonical} from 'lit-html';\n" +
@@ -668,7 +668,7 @@ test('configured tags preserve suppression and canonical aliases and classify CS
 });
 
 test('quiet retains policy failures and totals across formats', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts':
       tag + 'html`<!-- @ts-ignore --><input .value=${42}><div>${missing}`;',
     'views/b.ts': tag + invalid,
@@ -698,7 +698,7 @@ test('quiet retains policy failures and totals across formats', async (t) => {
   }
 });
 test('exports and package tsconfig bases protect the actual resolved entry', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + invalid,
     'node_modules/@test/settings/tsconfig.json': settings({disable: true}),
     'node_modules/@test/settings/preset.json': settings({
@@ -739,7 +739,7 @@ test('exports and package tsconfig bases protect the actual resolved entry', asy
 });
 
 test('unresolved extends fails before selection and preserves the report', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + valid,
     'config/base.json': JSON.stringify({extends: './missing.json'}),
     'later.json': settings({disable: true}),
@@ -769,7 +769,7 @@ test('unresolved extends fails before selection and preserves the report', async
 });
 
 test('early stop preserves shared metadata, checked prefixes and disposal', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + 'html`<late-box .count=${"bad"}></late-box><div>`;',
     'views/b.ts': tag + 'html`<div><span>`;',
     'views/c.ts':
@@ -826,7 +826,7 @@ test('early stop preserves shared metadata, checked prefixes and disposal', asyn
 });
 
 test('report logging, replacement and failures stay isolated from stdout', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + invalid + 'html`<div>${missing}</div>`;',
     'result.txt': 'old',
   });
@@ -864,7 +864,7 @@ test('report logging, replacement and failures stay isolated from stdout', async
 });
 
 test('duplicate JSONC keys select and protect the final base and HTML data', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts': tag + invalid,
     'one.json': settings({disable: true}),
     'two.json':
@@ -883,7 +883,7 @@ test('duplicate JSONC keys select and protect the final base and HTML data', asy
 });
 
 test('inline names and referenced sets apply with ordinary case-sensitive events', async (t) => {
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts':
       tag +
       'html`<x-host></x-host><button tenant="A" tone="dark" @ready=${()=>{}} @done=${()=>{}}></button><button tone="light" @Ready=${()=>{}}></button><div tone="light" @done=${()=>{}}></div>`;',
@@ -921,7 +921,7 @@ test('inline names and referenced sets apply with ordinary case-sensitive events
 
 test('CSS and configured SCSS share skip, rule and flag precedence', async (t) => {
   const options = {skipCssChecks: true, scssTemplateTags: ['theme.sheet']};
-  const cwd = await fixture(t, {
+  const cwd = fixture(t, {
     'views/a.ts':
       tag +
       'html`<style>a { typo-css: red }</style>`;\r\ntheme.sheet`$ink: red; a { typo-sass: $ink }`;',

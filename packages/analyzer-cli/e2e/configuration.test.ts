@@ -1,14 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {
-  symlinkSync,
-  mkdtempSync,
-  writeFileSync,
-  rmSync,
-  readFileSync,
-  realpathSync,
-} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {symlinkSync, writeFileSync, readFileSync} from 'node:fs';
+import {createTestProject} from '../../../tests/project-builder.js';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -162,8 +155,7 @@ test('custom choices preserve incomplete coverage under CLI enforcement', (t) =>
 });
 
 test('configured CLI matches direct core for finite values and opaque alternatives', async (t) => {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'cli-finite-')));
-  t.onTestFinished(() => rmSync(cwd, {recursive: true, force: true}));
+  const {root: cwd, write} = createTestProject(t.onTestFinished);
   symlinkSync(
     join(fixtureDirectory, 'node_modules'),
     join(cwd, 'node_modules'),
@@ -173,7 +165,6 @@ test('configured CLI matches direct core for finite values and opaque alternativ
     await import('@ts7-lit-analyzer/analyzer-core');
   const {renderReport} = await import('../dist/report.js');
   const CLI = fileURLToPath(new URL('../dist/bin.js', import.meta.url));
-  const config = join(cwd, 'tsconfig.json');
   const choices = ['dark', 'light'];
   const values = choices.map((name) => ({name}));
   const settings = {
@@ -186,13 +177,10 @@ test('configured CLI matches direct core for finite values and opaque alternativ
       },
     ],
   };
-  writeFileSync(join(cwd, 'package.json'), '{"type":"module"}');
-  writeFileSync(
-    join(cwd, 'names.json'),
-    '{"version":1,"tags":[{"name":"x-known"}]}'
-  );
-  writeFileSync(
-    config,
+  write('package.json', '{"type":"module"}');
+  write('names.json', '{"version":1,"tags":[{"name":"x-known"}]}');
+  const config = write(
+    'tsconfig.json',
     JSON.stringify({
       compilerOptions: {module: 'NodeNext', strict: true, plugins: [settings]},
     })
@@ -209,10 +197,7 @@ test('configured CLI matches direct core for finite values and opaque alternativ
       "import {html} from 'lit';import type {DirectiveResult} from 'lit/directive.js';\r\ndeclare const value:" +
       type +
       ';\r\nhtml`🙂<button tone=${value}></button>`;';
-    writeFileSync(
-      join(cwd, matrix.findIndex((row) => row[0] === type) + '.ts'),
-      code
-    );
+    write(matrix.findIndex((row) => row[0] === type) + '.ts', code);
   }
   const registry = await createRegistrySession({
     mode: 'consumer',

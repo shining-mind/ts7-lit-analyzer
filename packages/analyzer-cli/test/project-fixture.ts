@@ -1,15 +1,12 @@
-import {mkdir, mkdtemp, realpath, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {createTestProject} from '../../../tests/project-builder.js';
 import type {TestContext} from 'vitest';
 
 export const tag = "import {html} from 'lit-html';\nimport 'counter';\n";
 export const valid = 'html`<counter-element .count=${1}></counter-element>`;';
 export const component = 'node_modules/counter/index.ts';
 
-export async function fixture(t: TestContext, sources: Record<string, string>) {
-  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'lit-cli-')));
-  t.onTestFinished(() => rm(cwd, {force: true, recursive: true}));
+export function fixture(t: TestContext, sources: Record<string, string>) {
+  const {root, write} = createTestProject(t.onTestFinished);
 
   const files = {
     'package.json': '{"type":"module"}',
@@ -27,9 +24,8 @@ export async function fixture(t: TestContext, sources: Record<string, string>) {
   };
 
   for (const [file, text] of Object.entries(files)) {
-    const path = join(cwd, file);
-    await mkdir(dirname(path), {recursive: true});
-    await writeFile(path, text);
+    write(file, text);
   }
-  return cwd;
+
+  return root;
 }

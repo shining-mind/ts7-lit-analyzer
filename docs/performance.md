@@ -15,16 +15,19 @@ pnpm perf:setup
 
 Each `pnpm perf` command builds the workspace before timing starts. With no arguments it runs the nine core and parser scenarios. Select a smaller set for a focused check.
 
-| Change              | Command                                    | What it measures                                                          |
-| ------------------- | ------------------------------------------ | ------------------------------------------------------------------------- |
-| Template checks     | `pnpm perf template edit`                  | First analysis, repeated queries and edits that clear or restore an error |
-| Component discovery | `pnpm perf checker eager lazy`             | Member types, full collection and on-demand lookup                        |
-| Large projects      | `pnpm perf large large-edit large-member`  | Analysis and updates across 500 generated components and Material Web     |
-| HTML parser         | `pnpm perf parser`                         | How parsing time grows with input size                                    |
-| CLI                 | `pnpm perf cli cli-scope`                  | Process startup, project scope and reporting                              |
-| Memory              | `pnpm perf memory`                         | Heap, process memory and cleanup after disposal                           |
-| VS Code             | `pnpm perf editor`                         | Startup, first diagnostics and warm editor requests                       |
-| Typing in VS Code   | `pnpm perf editor-typing editor-discovery` | Completion response time and work repeated across open files              |
+| Change               | Command                                    | What it measures                                                                    |
+| -------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------- |
+| Template checks      | `pnpm perf template edit`                  | First analysis, repeated queries and edits that clear or restore an error           |
+| Component discovery  | `pnpm perf checker eager lazy`             | Member types, full collection and on-demand lookup                                  |
+| Large projects       | `pnpm perf large large-edit large-member`  | Analysis and updates across 500 generated components and Material Web               |
+| HTML parser          | `pnpm perf parser`                         | How parsing time grows with input size                                              |
+| CLI                  | `pnpm perf cli cli-scope`                  | Process startup, project scope and reporting                                        |
+| Saved catalog change | `pnpm perf cli-catalog`                    | Cold CLI processes on the same consumers before and after a shared property changes |
+| Memory               | `pnpm perf memory`                         | Heap, process memory and cleanup after disposal                                     |
+| VS Code              | `pnpm perf editor`                         | Startup, first diagnostics and warm editor requests                                 |
+| Typing in VS Code    | `pnpm perf editor-typing editor-discovery` | Completion response time and work repeated across open files                        |
+
+The [catalog workload](../tests/performance/scenarios/catalog.ts) prepares five independent small [reference workspaces](editor-acceptance.md#reference-profiles). Each sample measures two fresh CLI processes separately. The first must report two errors and the second must report one at a different location. Each run verifies the complete findings, summary, stderr and status. Generation, dependency copies, compilation, file replacement and assertions are outside the measured intervals. The two states exercise different diagnostics, so compare each state with itself across revisions.
 
 For editor scenarios, follow the [Native Preview setup](../packages/vscode-extension/README.md#native-preview-archive). The typing benchmark measures the time until suggestions reach the editor. The [manual checklist](editor-acceptance.md#short-pass) covers what appears on screen and what gets inserted.
 

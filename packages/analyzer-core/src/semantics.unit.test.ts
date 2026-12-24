@@ -6,7 +6,7 @@ import {
   type SemanticProvider,
   type SemanticReference,
   type WebComponentRecord,
-} from '../dist/index.js';
+} from './index.js';
 
 const source: SemanticReference = {
   id: 'semantic-1',

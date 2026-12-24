@@ -1,5 +1,5 @@
 import {discoveryFixture} from './discovery-fixture.mjs';
-import {copyFile, mkdir, readFile, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readFile, rename, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 
 export async function createFixture(root) {
@@ -130,7 +130,8 @@ declare global {
     ].join('\n')
   );
   for (const name of ['alpha', 'beta']) {
-    const folder = join(root, name);
+    // Keep creation and the first observed edit at distinct paths on macOS.
+    const folder = join(root, name + '.prepared');
     await mkdir(folder);
     const plugins = [{name: 'ts7-lit-analyzer', strict: name === 'alpha'}];
     await writeFile(
@@ -189,6 +190,8 @@ declare global {
         ],
       })
     );
+
+    await rename(folder, join(root, name));
   }
   await writeFile(
     join(root, 'style-card.ts'),

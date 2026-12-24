@@ -4,18 +4,16 @@ import {
   createTemplateAnalysisSession,
 } from '../packages/analyzer-core/dist/index.js';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {readFile, realpath} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {test} from 'vitest';
 import {fileURLToPath} from 'node:url';
+import {createTestProject} from './project-builder.js';
 
 const repository = resolve(import.meta.dirname, '..');
 
 test('CLI and VS Code agree on SVG, registrations and a referenced count binding', async (t) => {
-  // Use one filesystem spelling for the editor, TypeScript and disk notifications.
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'lit-parity-')));
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const workspace = join(root, 'project');
 
   execFileSync(

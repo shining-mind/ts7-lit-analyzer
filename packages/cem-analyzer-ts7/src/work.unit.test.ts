@@ -6,7 +6,7 @@ import {
   decision,
   withAnalyzerWork,
   type AnalyzerWork,
-} from '../dist/embedded.js';
+} from './work.js';
 
 function trace(): AnalyzerWork {
   return {counts: {}, paths: [], decisions: []};

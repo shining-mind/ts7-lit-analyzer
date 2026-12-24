@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import {readFile, writeFile, rename, symlink} from 'node:fs/promises';
-import {basename, join} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 import * as vscode from 'vscode';
+import {
+  counterFile,
+  counterReplacements,
+  expectedProblems,
+  replaceCounter,
+} from '../../../../tests/.test-dist/scenarios/catalog.js';
 import {verifyActions} from './verify-actions.mjs';
 import {completionLabel, change, findings, open, until} from './providers.mjs';
 
@@ -1154,6 +1160,167 @@ async function verifyProfiles(host, entries, neighbour) {
   }
 }
 
+async function verifyCatalog(host, first, second, independent, entries) {
+  const documents = [first, second];
+  const versions = documents.map((doc) => doc.version);
+  const problems = () =>
+    documents.flatMap((doc) =>
+      findings(doc).map((item) => problemLine(doc, item))
+    );
+  const initial = problems();
+  assert.deepEqual(initial, expectedProblems.number);
+  await hover(first, '.count=', 'count', /count: number/);
+  await host.orchestration.idle();
+
+  const coordinator = host.testing.coordinator();
+  const runtime = coordinator.runtimes.get(
+    coordinator.associations.get(first.uri.toString(true))
+  );
+  assert.notEqual(runtime, independent);
+  const path = rootFile(counterFile);
+  const uri = vscode.Uri.file(path);
+  // The first observation can announce an existing file as newly created.
+  // Establish it before measuring changes to a known contributor.
+  const baseline = runtime.acceptedRevision;
+  await vscode.workspace.fs.writeFile(
+    uri,
+    Buffer.from((await readFile(path, 'utf8')) + '\n')
+  );
+  const notify = () => {
+    coordinator.server.watches.send(path, false, dirname(path));
+    coordinator.server.watches.send(path, false);
+  };
+  notify();
+  await until(
+    'established file observation',
+    () => runtime.acceptedRevision > baseline && !runtime.stale
+  );
+  await host.orchestration.idle();
+  assert.deepEqual(problems(), expectedProblems.number);
+  assert.equal(coordinator.tracker.get(uri), undefined);
+  const previous = runtime.acceptedRevision;
+  const independentRevision = independent.revision;
+  const start = entries.length;
+  const recent = () => entries.slice(start);
+  const position = at(first, '.count=', 'count');
+  const templates = runtime.serverProject.templates;
+  const original = templates.hover;
+  const gate = Promise.withResolvers();
+  let ready = false;
+  let holdMs = 0;
+  templates.hover = async function (...args) {
+    const result = await original.apply(this, args);
+    if (args[0] === first.fileName) {
+      assert.equal(result?.typeText, 'number');
+      ready = true;
+      const held = performance.now();
+      await gate.promise;
+      holdMs = performance.now() - held;
+    }
+    return result;
+  };
+
+  try {
+    const pending = execute('vscode.executeHoverProvider', first.uri, position);
+    await until('completed hover held before delivery', () => ready);
+    if (process.env.LIT_CATALOG_ATOMIC === '1') {
+      replaceCounter(rootFile(''));
+    } else {
+      for (const text of counterReplacements(await readFile(path, 'utf8'))) {
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(text));
+      }
+      notify();
+    }
+
+    await until('observed closed counter replacement', () =>
+      recent().some(
+        (e) =>
+          e.event === 'work.document' && e.action === 'disk' && e.file === path
+      )
+    );
+    gate.resolve();
+    const hovers = await pending;
+    assert.ok(
+      !hovers.some((item) =>
+        item.contents.some((value) => value.value?.includes('count: number'))
+      )
+    );
+  } finally {
+    templates.hover = original;
+    gate.resolve();
+  }
+
+  await until(
+    'updated catalog diagnostics',
+    () =>
+      runtime.acceptedRevision > previous &&
+      !runtime.stale &&
+      problems().length === 1 &&
+      problems()[0] === expectedProblems.string[0]
+  );
+  await host.orchestration.idle();
+
+  // Replay overlapping directory and workspace notifications for the settled file.
+  const current = runtime.revision;
+  notify();
+  await host.orchestration.idle();
+  assert.equal(runtime.revision, current);
+  await hover(first, '.count=', 'count', /count: string/);
+  await checkLink(first, '.count=', 'count', counterFile, "count = '';");
+  await host.orchestration.idle();
+  assert.deepEqual(
+    documents.map((doc) => doc.version),
+    versions
+  );
+  assert.equal(
+    independent.revision,
+    independentRevision,
+    'Search was invalidated by a Catalog change'
+  );
+  const updated = problems();
+  assert.deepEqual(updated, expectedProblems.string);
+
+  const analyses = recent().filter((e) => e.event === 'work.analysis');
+  const accepted = analyses.filter((e) => e.outcome === 'accepted');
+  assert.equal(accepted.length, 1, JSON.stringify(analyses));
+  assert.deepEqual(
+    accepted[0].checked.toSorted(),
+    documents.map((doc) => doc.fileName).sort()
+  );
+  assert.ok(analyses.every((e) => e.project === accepted[0].project));
+  const pendingHover = recent().find(
+    (e) =>
+      e.event === 'work.feature' &&
+      e.kind === 'hover' &&
+      e.file === first.fileName
+  );
+  assert.ok(
+    pendingHover && ['stale', 'cancelled'].includes(pendingHover.outcome),
+    JSON.stringify(pendingHover)
+  );
+  const {waitingMs, executionMs} = pendingHover;
+  assert.ok(waitingMs >= 0 && executionMs >= 0 && holdMs > 0);
+  // A synchronization retry may have no queued document event of its own.
+  assert.ok(analyses.some((e) => e.action === 'disk' && e.waitingMs >= 0));
+  assert.ok(analyses.every((e) => e.executionMs >= 0));
+  console.log(
+    'Verified counter replacement',
+    JSON.stringify({
+      provider: {waitingMs, executionMs, holdMs},
+      analyses: analyses.map(
+        ({action, outcome, waitingMs, executionMs, checked}) => ({
+          action,
+          outcome,
+          waitingMs: waitingMs ?? null,
+          executionMs,
+          checked: checked.length,
+        })
+      ),
+    })
+  );
+  return {initial, updated};
+}
+
 export async function run() {
   const host = await vscode.extensions
     .getExtension('ts7-lit-analyzer.ts7-lit-extension')
@@ -1214,6 +1381,13 @@ export async function run() {
       JSON.stringify(entries),
       /this\.opened|x-popover|selectedCountForPreview|Dismissed the popover/
     );
+    const catalogReport = await verifyCatalog(
+      host,
+      catalog,
+      second,
+      runtime,
+      entries
+    );
     await verifyActions(vscode.Uri.file(rootFile('apps/actions/src')), until);
     await host.orchestration.idle();
     await verifyThumbnail(host, entries);
@@ -1222,7 +1396,7 @@ export async function run() {
     console.log('Verified editor workload', JSON.stringify(work));
     await writeFile(
       process.env.EDITOR_PROJECT_REPORT,
-      JSON.stringify({problems, work, rules})
+      JSON.stringify({problems, work, rules, catalog: catalogReport})
     );
   } catch (error) {
     console.log('Recent work', JSON.stringify(entries.slice(-3)));

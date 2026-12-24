@@ -1,6 +1,6 @@
 import {spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {readFile, writeFile} from 'node:fs/promises';
+import {createTestProject} from './project-builder.js';
 import {join, resolve} from 'node:path';
 import {
   fixture,
@@ -24,8 +24,7 @@ export async function setup(
   onCleanup: TestContext['onTestFinished'],
   options: FixtureOptions = {}
 ) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'lit-built-')));
-  onCleanup(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(onCleanup);
   const app = await fixture(root, options);
   const pkg = join(
     root,

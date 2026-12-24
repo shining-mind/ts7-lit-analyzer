@@ -1,7 +1,7 @@
+import {createTestProject} from '../../../tests/project-builder.js';
 import assert from 'node:assert/strict';
 import {vi, test} from 'vitest';
-import {mkdir, mkdtemp, realpath, rm, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {Program} from 'typescript/async';
 
@@ -40,10 +40,7 @@ test('declaration screening rejects potential edges and component evidence', () 
 });
 
 test('screened lazy indexing preserves external registrations, checker types and overlay transitions', async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), 'declaration-leaves-'))
-  );
-  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+  const {root} = createTestProject(t.onTestFinished);
   const pkg = join(root, 'node_modules/contracts');
   await mkdir(pkg, {recursive: true});
   const configFileName = join(root, 'tsconfig.json');
@@ -167,10 +164,7 @@ for (const augment of [false, true])
   test(
     'external tag map with merged declaration, augmentation ' + augment,
     async (t) => {
-      const root = await realpath(
-        await mkdtemp(join(tmpdir(), 'merged-leaf-'))
-      );
-      t.onTestFinished(() => rm(root, {recursive: true, force: true}));
+      const {root} = createTestProject(t.onTestFinished);
       const pkg = join(root, 'node_modules/contracts');
       await mkdir(pkg, {recursive: true});
       const configFileName = join(root, 'tsconfig.json');

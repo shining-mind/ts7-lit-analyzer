@@ -1,7 +1,7 @@
 import {defineConfig} from 'vitest/config';
 import {defaults} from '../../tests/vitest-defaults.js';
 
-const unit = ['test/**/*.unit.test.ts'];
+const unit = ['src/**/*.unit.test.ts', 'test/**/*.unit.test.ts'];
 
 export default defineConfig({
   test: {
