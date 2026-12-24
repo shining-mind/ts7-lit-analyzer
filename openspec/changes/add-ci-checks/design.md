@@ -15,9 +15,23 @@ The [proposal](proposal.md) covers the verification portion of [#95](https://git
 
 ### Run untrusted code in read-only jobs
 
-Use `pull_request` for opening, reopening and synchronization, plus retargeting when the base changes. Cancel superseded work per PR. Use no path exclusions. Check out the event head by immutable SHA from the base repository's PR ref, verify both event commits and record the actual checkout. GitHub's default PR checkout uses a merge commit. A conflicting PR must first resolve its conflict and a fork may need permission to start. Neither condition grants a pass. [GitHub pull request events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
+Use `pull_request` for opening, reopening and synchronization, plus retargeting when the base changes. Cancel superseded work per PR. Use no workflow path exclusions. Give title and description edits a separate concurrency group and distinct job names so their skipped statuses cannot replace required results. Retargeting uses the ordinary check names and fresh endpoints. Check out the event head by immutable SHA from the base repository's PR ref, verify both event commits and record the actual checkout. GitHub's default PR checkout uses a merge commit. A conflicting PR must first resolve its conflict and a fork may need permission to start. Neither condition grants a pass. [GitHub pull request events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)
 
 Use fresh hosted runners with `contents: read`, credential persistence disabled and actions pinned to full commit IDs. Give only the decision jobs the additional read permissions needed for run history and PR metadata. Never use `pull_request_target` to execute candidate code. Pass untrusted values as data, validate object IDs and names, and escape summaries. Protect changes to workflows, the verifier and benchmark policy through required maintainer review. [GitHub secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use)
+
+Check pinned actions weekly with Dependabot in the workflow root and both composite action directories. Review updates before merging.
+
+### Classify the exact revisions before scheduling jobs
+
+Run the base revision's classifier in isolation. Compare the complete trees of the event base and head with a NUL-delimited Git diff and rename detection disabled. Both the deletion and addition must qualify. A branch behind its target can therefore receive extra checks. Missing policy on the first PR or an empty diff selects full checks. A failed checkout or classification blocks the decision.
+
+| Paths in the diff                                                                          | Static                                    | Workspace, Editor and measurements |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------- | ---------------------------------- |
+| Recognized documentation Markdown only                                                     | Formatting                                | Skip                               |
+| OpenSpec Markdown or change metadata (`.openspec.yaml`), optionally with documentation     | Formatting and strict OpenSpec validation | Skip                               |
+| Anything else, including fixtures, tools, CI, executable files, symlinks and unknown paths | All static checks                         | Run                                |
+
+Allow only regular, non-executable files. Recognize project guides at the root, package guides, `tests/README.md`, `docs/` and `.agents/docs/`. Treat OpenSpec configuration and executable research files as full changes. Publish the chosen scope and reason. Keep the final decision for every checked revision.
 
 ### Keep failures independent
 
@@ -30,11 +44,11 @@ Pin Node 26.12.1 and pnpm 12.14.0 initially. Install with `pnpm install --frozen
 | Editor      | `ubuntu-24.04`  | Verify prerequisites, build, prepare fixtures, then `LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor`                  |
 | Performance | `ubuntu-24.04`  | Use a separate job and VM. Run the shared commands serially under `xvfb-run -a`, including both revisions on that VM.        |
 
-The two queues already compose `pnpm test`. Splitting them keeps CLI and offline packaging results available during a desktop outage. Compare their combined coverage with the local command. Keep editor runs serial with disposable profiles.
+The table describes full checks. The two queues already compose `pnpm test`. Splitting them keeps CLI and offline packaging results available during a desktop outage. Compare their combined coverage with the local command. Keep editor runs serial with disposable profiles.
 
 ### Verify the Linux editor on the standard runner
 
-Follow the [VS Code CI guide](https://code.visualstudio.com/api/working-with-extensions/continuous-integration#github-actions) to supply a virtual X display. Provision Xvfb, xauth, Electron libraries, `unzip`, `ps` and `lsof`. Download the pinned [Native Preview archive](../../../packages/vscode-extension/README.md#native-preview-archive) for `linux-x64` once per job and set `NATIVE_PREVIEW_VSIX` to an absolute path. The shared helper must select the SHA-256 digest by the actual Node platform and architecture before installation. Never substitute another target or accept a digest supplied by the workflow.
+Follow the [VS Code CI guide](https://code.visualstudio.com/api/working-with-extensions/continuous-integration#github-actions) to supply a virtual X display. Check installed packages first. Refresh apt indexes only when installing missing prerequisites. Verify the tools and display on both paths. Provision Xvfb, xauth, Electron libraries, `unzip`, `ps` and `lsof`. Download the pinned [Native Preview archive](../../../packages/vscode-extension/README.md#native-preview-archive) for `linux-x64` once per job and set `NATIVE_PREVIEW_VSIX` to an absolute path. The shared helper must select the SHA-256 digest by the actual Node platform and architecture before installation. Never substitute another target or accept a digest supplied by the workflow.
 
 Exercise the actual VS Code 1.140.0 Extension Development Host, Native Preview 1.0.2, the installed VSIX and the workspace TypeScript 7.1.0-beta SDK. Verify activation, a provider response and cleanup on GitHub Actions before rollout. A local Linux container or a successful macOS run cannot establish hosted readiness. Keep the same helper usable with a local Linux display or macOS desktop.
 
@@ -42,7 +56,7 @@ Collect separate JUnit files for each Vitest invocation, including the embedded 
 
 ### Select once and compare serially
 
-Use a small typed adapter to combine the mandatory set with the existing selector. The [selector](../../../tests/performance/runner/selection.ts) accepts either explicit names or affected paths. Preserve its semantics and retain both selection reasons.
+For full PR checks, use a small typed adapter to combine the mandatory set with the existing selector. The [selector](../../../tests/performance/runner/selection.ts) accepts either explicit names or affected paths. Preserve its semantics and retain both selection reasons.
 
 1. Resolve the event SHAs, including for forks. Preview `pnpm perf:compare --base <base> --head <head> --affected --list --format json`.
 2. Take the union with `cli-reference`, `cli-catalog`, `editor-catalog`, `cli-batch` and `editor-typing` in registry order. The first three cover checked-in applications and saved changes. The batch control adds a generated 500-component graph. Typing enforces warm editor work contracts.
@@ -52,7 +66,7 @@ Use a small typed adapter to combine the mandatory set with the existing selecto
 
 Each night, resolve the default branch SHA and inspect the most recent full performance attempt on that branch. Skip expensive jobs only when that attempt succeeded on this SHA. Report the reason and link the successful run. A skipped schedule, PR comparison or calibration is never evidence of a successful full attempt. Run on a new SHA, first use, unavailable evidence or after a failed, cancelled or incomplete attempt. A later failure supersedes an earlier success for the same SHA. Serialize full runs and recheck after waiting for a running attempt.
 
-Allow a manual full run on the default branch even when that SHA already succeeded. Use the same `xvfb-run -a pnpm test:perf --all --format json` for both triggers. Include fixed-size stress controls and sustained memory checks. Keep manual calibration separate. After the full run, compare against the previous published revision if available and compatible. Record its commit or the reason for omission. The optional drift comparison cannot replace the current suite. Keep `legacy-cli-compare` out of every workflow.
+Allow a manual full run on the default branch even when that SHA already succeeded. Use the same `xvfb-run -a pnpm test:perf --all --format json` for both triggers. Include fixed-size stress controls and sustained memory checks. Use shallow checkouts for both modes. Keep calibration separate and fetch only the optional release tag for drift when needed. After the full run, compare against the previous published revision if available and compatible. Record its commit or the reason for omission. The optional drift comparison cannot replace the current suite. Keep `legacy-cli-compare` out of every workflow.
 
 ### Extend evidence where the measurements originate
 
@@ -64,19 +78,20 @@ Version the report extension and preserve replay of existing JSON. Keep raw samp
 
 ### Bind decisions to the evidence
 
-Use an isolated assessment job with a verifier from the trusted base revision. It reads bounded, schema-checked data from this run only. It never imports candidate code or executes artifacts. Verify expected coverage, both SHAs, attempt and artifact identity before requesting review. A new report format must have a compatible reader on the base branch before a candidate can rely on it.
+Start isolated assessment as soon as measurements succeed, independently of Static, Workspace and Editor. Use a verifier from the trusted base revision. Only a confirmed regression with successful scope, static, functional, measurement and assessment jobs can reach the protection preflight and then the review environment. It reads bounded, schema-checked data from this run only. It never imports candidate code or executes artifacts. Verify expected coverage, both SHAs, attempt and artifact identity before requesting review. A new report format must have a compatible reader on the base branch before a candidate can rely on it.
 
-| Evidence                                                                                                             | Outcome                                                |
-| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Failed, missing, cancelled or skipped prerequisite, invalid inputs, violated work contract or persistent uncertainty | Fail with the reason. No approval path.                |
-| All required metrics stable or improved                                                                              | Pass without review.                                   |
-| Confirmed timing or resource regression with all other requirements met                                              | Require a documented decision on the affected metrics. |
+| Evidence                                                                                                                      | Outcome                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Verified documentation or OpenSpec scope, Static passed, all functional, performance and review jobs skipped                  | Report intentional skips without a performance verdict. |
+| Failed, missing, cancelled or skipped required prerequisite, invalid inputs, violated work contract or persistent uncertainty | Fail with the reason. No approval path.                 |
+| All required metrics stable or improved                                                                                       | Pass without review.                                    |
+| Confirmed timing or resource regression with all other requirements met                                                       | Require a documented decision on the affected metrics.  |
 
 Preconfigure a secret-free `performance-review` environment with designated maintainers and bypass disabled. Use `deployment: false` for the review job. [GitHub environments without deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments)
 
 Display a comparison ID derived from the PR, both SHAs, run ID, attempt and report digest. Require that ID and a rationale in the review comment, with an optional follow-up URL. GitHub allows an empty comment, so verify the environment, approval, reviewer and comment through [run review history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run). Preserve the decision in the summary. Reject stale, ambiguous or unavailable evidence. [GitHub review procedure](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)
 
-Make `Performance decision` directly depend on every prerequisite and the conditional review. Evaluate all results with `always()`, recheck current PR endpoints and allow a skipped review only for a verified clean comparison. Require a full rerun for new measurements. A partial rerun cannot reuse approval from a different attempt.
+Make `Performance decision` directly depend on every prerequisite and the conditional review. Evaluate all results with `always()`, recheck current PR endpoints and validate the exact jobs for the current scope and attempt. Require preflight and review to be skipped for clean or reduced runs. Reject unknown scope, unexpected evidence or an incomplete rerun. Require a full rerun for new measurements. A partial rerun cannot reuse approval from a different attempt.
 
 ## Risks / Trade-offs
 

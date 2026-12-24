@@ -12,7 +12,7 @@ All automated checks SHALL run on standard GitHub-hosted runners available free 
 
 #### Scenario: Provision a clean editor job
 
-- **WHEN** a pull request starts on the standard Ubuntu x64 image
+- **WHEN** a pull request requires full checks on the standard Ubuntu x64 image
 - **THEN** the editor job provisions Xvfb and the platform-matched Native Preview archive and verifies real VS Code activation with the pinned SDK
 - **AND** the performance job uses a separate standard Ubuntu runner with the same prerequisites
 - **AND** neither job requires a physical desktop, a private machine or a paid fallback
@@ -39,13 +39,40 @@ Every new, reopened or updated pull request SHALL receive checks for its current
 - **THEN** the new revision receives fresh results even for documentation-only changes
 - **AND** a cancelled or superseded run cannot satisfy the new checks
 
+#### Scenario: Edit pull request metadata
+
+- **WHEN** only the title or description changes
+- **THEN** no required check is replaced or cancelled
+- **AND** changing the target branch triggers normal checks against the new base
+
+### Requirement: Select checks from the complete change
+
+CI SHALL classify both sides of every changed path using trusted base policy and report the scope. Only recognized regular non-executable documentation and specification files MAY reduce coverage.
+
+#### Scenario: Edit documentation alone
+
+- **WHEN** all changes are recognized documentation Markdown
+- **THEN** Static checks formatting alone and CI skips both functional queues and performance measurements
+
+#### Scenario: Edit specifications with or without documentation
+
+- **WHEN** the changes contain OpenSpec Markdown or change metadata (`.openspec.yaml`) and otherwise only recognized documentation
+- **THEN** Static checks formatting and runs `pnpm exec openspec validate --all --strict`
+- **AND** CI skips both functional queues and performance measurements
+
+#### Scenario: Require full coverage
+
+- **WHEN** a diff includes code, tests, fixtures, dependencies, configuration, CI, an unknown path or a rename from such a path
+- **THEN** all static, functional and performance checks run
+- **AND** empty or unavailable scope evidence cannot authorize a reduced run
+
 ### Requirement: Reproducible functional coverage
 
-CI SHALL use pinned tools, frozen workspace and reference dependencies, and freshly prepared products. It SHALL run the repository's static checks and project-owned functional suites with isolated mutable inputs.
+CI SHALL use pinned tools, frozen workspace and reference dependencies, and freshly prepared products. For full checks it SHALL run the repository's static checks and project-owned functional suites with isolated mutable inputs.
 
 #### Scenario: Verify a clean checkout
 
-- **WHEN** the runner starts with an empty cache
+- **WHEN** full checks start with an empty cache
 - **THEN** the build, strict type checking, lint, formatting and strict OpenSpec validation run
 - **AND** unit, integration and end-to-end coverage includes discovery, core, the built CLI, offline package installation, a real Extension Development Host, the installed VSIX and CLI/editor agreement on the same saved project
 - **AND** historical comparisons and their dependencies are unnecessary

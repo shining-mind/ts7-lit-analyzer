@@ -8,14 +8,20 @@ Give maintainers comparable evidence about performance changes and require an ex
 
 ### Requirement: Performance coverage by trigger
 
-Each pull request SHALL check deterministic work contracts and compare representative end-to-end workloads plus the shared affected selection. Nightly scheduling SHALL run the full performance suite, stress cases and sustained memory checks for an unverified default-branch revision. Maintainers MUST be able to request the same full run manually. Automated checks MUST exclude historical legacy comparisons.
+Each pull request selected for full checks SHALL check deterministic work contracts and compare representative end-to-end workloads plus the shared affected selection. Nightly scheduling SHALL run the full performance suite, stress cases and sustained memory checks for an unverified default-branch revision. Maintainers MUST be able to request the same full run manually. Automated checks MUST exclude historical legacy comparisons.
 
 #### Scenario: Select a pull request workload
 
-- **WHEN** a pull request changes code, tooling or documentation
+- **WHEN** the trusted scope requires full checks
 - **THEN** the selection includes full reference applications, saved changes through both hosts and a large workload even if the affected selection is empty
 - **AND** shared changes include downstream hosts, unknown impact widens coverage and overlapping selections run once
 - **AND** the report explains each selection and omission
+
+#### Scenario: Account for deliberate omissions
+
+- **WHEN** the current base policy selects documentation or OpenSpec checks alone
+- **THEN** the final decision requires successful scope and Static checks for the current revision and attempt
+- **AND** both functional queues, measurements, assessment, preflight and review must be skipped without a performance verdict or approval
 
 #### Scenario: Avoid repeating a successful full run
 
@@ -76,6 +82,12 @@ The final performance check SHALL become required for merge after repeated same-
 - **THEN** stable or improved results pass automatically
 - **AND** noisy evidence receives at most one independent confirmation from the shared runner
 - **AND** persistent uncertainty blocks success with a reason for investigation
+
+#### Scenario: Assess early and request review only when eligible
+
+- **WHEN** measurements finish successfully while other checks are pending
+- **THEN** assessment can evaluate the evidence immediately
+- **AND** requesting review requires a confirmed regression, successful prerequisites and verified environment protection
 
 #### Scenario: Review a measured trade-off
 

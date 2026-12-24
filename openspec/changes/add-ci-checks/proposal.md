@@ -7,9 +7,11 @@
 ## What Changes
 
 - Run read-only checks on new and updated pull requests, including forks, using only standard GitHub-hosted runners available free to this public repository.
-- Run the existing functional suites, offline package checks, installed VSIX and CLI/editor agreement on Ubuntu. Exercise the real editor under Xvfb with a platform-verified Native Preview archive. Preserve local macOS runs and report desktop-independent results separately.
-- Compare the exact base and head of each pull request using a fixed set of end-to-end workloads plus the shared affected selection. Check nightly for a new main revision or an unsuccessful full run. Run the full performance suite, stress checks and sustained memory checks when due or on manual request.
+- Classify each revision using the base branch policy. Check formatting for documentation alone and also validate OpenSpec strictly for specification changes. Run all checks for code, fixtures, configuration and unknown paths. Keep review status independent of PR title and description edits.
+- For full checks, run the existing functional suites, offline package checks, installed VSIX and CLI/editor agreement on Ubuntu. Exercise the real editor under Xvfb with a platform-verified Native Preview archive. Preserve local macOS runs and report desktop-independent results separately.
+- Compare the exact base and head of each pull request requiring full checks using a fixed set of end-to-end workloads plus the shared affected selection. Check nightly for a new main revision or an unsuccessful full run. Run the full performance suite, stress checks and sustained memory checks when due or on manual request.
 - Extend the shared tools with separate provider wait and execution measurements and reproducible resource comparisons. Publish check summaries, downloadable evidence and local reproduction commands.
+- Assess measurements as soon as they finish. Wait for all other checks before requesting review. Track action pins weekly with Dependabot, reuse installed desktop prerequisites and fetch only the revisions needed for performance runs.
 - Measure noise by comparing identical revisions on the standard Ubuntu runner before requiring a final performance decision. Only a confirmed performance trade-off can receive a documented exception for the measured revisions.
 
 This change covers the checks in #95 only. Release preparation, tags, publication and distribution are deferred. The issue stays open for that work. A periodic Windows compatibility check for the CLI and VS Code is a separate follow-up.
