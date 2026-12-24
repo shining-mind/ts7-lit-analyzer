@@ -94,7 +94,7 @@ For checks that compete for a single diagnostic, use `syntax`, `directive` or `a
 Write one case per entry. The test helper runs each case in a fresh project with only that rule enabled, once in eager mode and once in lazy mode.
 
 ```ts
-import {markup, testRule} from '../../../../.test-dist/rule-fixture.js';
+import {markup, testRule} from '../../../../test/rule-fixture.js';
 
 testRule('no-expressionless-property-binding', {
   valid: [markup('<input .value=${"ok"}>')],
@@ -109,4 +109,4 @@ testRule('no-expressionless-property-binding', {
 
 In each invalid case, use TypeScript FourSlash-style markers `[|...|]` around the exact range of one expected diagnostic. Here the range covers `value` and excludes the dot. Valid cases have no markers and must produce no diagnostics.
 
-From the repository root, run `pnpm build` and `pnpm test:rules` after preparing the fixture above. Put precedence, suppression and multiple findings in the [integration tests](../../tests/lit-rules.test.ts) and run them with `pnpm test:baseline`.
+From the repository root, run `pnpm --filter @ts7-lit-analyzer/analyzer-core test:integration src/template/rules/` to prepare the fixture and run all rule examples. Put precedence, suppression and multiple findings in the [integration tests](../../tests/lit-rules.test.ts) and run them with `pnpm test:integration`.

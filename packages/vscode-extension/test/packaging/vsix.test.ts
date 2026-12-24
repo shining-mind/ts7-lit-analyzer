@@ -11,14 +11,11 @@ import {
 import {isBuiltin} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import test from 'node:test';
+import {afterAll, beforeAll, describe, test} from 'vitest';
 import {parseSync, Visitor} from 'rolldown/utils';
+
 import {assertContained, verifyInstalled} from './installed.js';
-import {
-  extensionRoot,
-  nativePreview,
-  testHost,
-} from '../helpers/native-preview.js';
+import {extensionRoot} from '../helpers/native-preview.js';
 
 const notices = 'THIRD_PARTY_NOTICES.txt';
 
@@ -175,53 +172,31 @@ async function verifyRuntime(root: string) {
   );
 }
 
-test('editor tests preserve the isolated profile in background and visible launches', () => {
-  const executable = '/test/Visual Studio Code.app/Contents/MacOS/Code';
-  const launchArgs = [
-    'workspace',
-    '--user-data-dir=/test/user data',
-    '--extensions-dir=/test/extensions',
-  ];
-  const visible = {vscodeExecutablePath: executable, launchArgs};
-  assert.deepEqual(testHost(executable, launchArgs, true), visible);
+describe('VSIX verification rejects incomplete artifacts and installs the original', () => {
+  let temp: string;
+  let archive: string;
+  let root: string;
 
-  const background = testHost(executable, launchArgs, false);
-  if (process.platform === 'darwin') {
-    assert.equal(background.vscodeExecutablePath, '/bin/sh');
-    assert.deepEqual(background.launchArgs, [
-      join(extensionRoot, 'test/helpers/background.sh'),
-      executable,
-      ...launchArgs,
-    ]);
-  } else {
-    assert.deepEqual(background, visible);
-  }
-});
-
-test('integration requires the pinned Native Preview archive', async () => {
-  await assert.rejects(nativePreview(''), /Set NATIVE_PREVIEW_VSIX/);
-  await assert.rejects(
-    nativePreview(import.meta.filename),
-    /Expected TypeScriptTeam/
-  );
-});
-
-test('VSIX verification rejects incomplete artifacts and installs the original', async (t) => {
-  const temp = await mkdtemp(join(tmpdir(), 'lit-package-test-'));
-  t.after(() => rm(temp, {recursive: true, force: true}));
-  const archive = join(temp, 'release.vsix');
-  await assertContained(join(extensionRoot, 'dist'));
-  execFileSync('pnpm', ['run', 'package:vsix', '--out', archive], {
-    cwd: extensionRoot,
-    stdio: 'inherit',
+  beforeAll(async () => {
+    temp = await mkdtemp(join(tmpdir(), 'lit-package-test-'));
+    archive = join(temp, 'release.vsix');
+    await assertContained(join(extensionRoot, 'dist'));
+    execFileSync('pnpm', ['run', 'package:vsix', '--out', archive], {
+      cwd: extensionRoot,
+      stdio: 'inherit',
+    });
+    execFileSync('unzip', ['-q', archive, '-d', temp]);
+    root = join(temp, 'extension');
+    await verifyRuntime(root);
+    assert.match(
+      await readFile(join(temp, 'extension.vsixmanifest'), 'utf8'),
+      /Id="Microsoft\.VisualStudio\.Code\.ExtensionDependencies" Value="TypeScriptTeam\.native-preview"/
+    );
   });
-  execFileSync('unzip', ['-q', archive, '-d', temp]);
-  const root = join(temp, 'extension');
-  await verifyRuntime(root);
-  assert.match(
-    await readFile(join(temp, 'extension.vsixmanifest'), 'utf8'),
-    /Id="Microsoft\.VisualStudio\.Code\.ExtensionDependencies" Value="TypeScriptTeam\.native-preview"/
-  );
+
+  afterAll(async () => {
+    if (temp) await rm(temp, {recursive: true, force: true});
+  });
 
   async function corrupt(
     path: string,
@@ -238,7 +213,7 @@ test('VSIX verification rejects incomplete artifacts and installs the original',
     }
   }
 
-  await t.test('reject missing injections', () =>
+  test('reject missing injections', () =>
     corrupt(
       'package.json',
       (text) => {
@@ -247,37 +222,32 @@ test('VSIX verification rejects incomplete artifacts and installs the original',
         return JSON.stringify(pkg);
       },
       /Missing grammar contribution/
-    )
-  );
-  await t.test('reject broken includes', () =>
+    ));
+  test('reject broken includes', () =>
     corrupt(
       'dist/lit.templates.ts.json',
       (text) => text.replace('source.css', 'missing.language'),
       /Broken grammar/
-    )
-  );
-  await t.test('reject missing grammar licenses', () =>
+    ));
+  test('reject missing grammar licenses', () =>
     corrupt(
       'syntaxes/vscode-lit-html.LICENSE',
       () => '',
       /Missing grammar attribution/
-    )
-  );
-  await t.test('reject external runtime imports', () =>
+    ));
+  test('reject external runtime imports', () =>
     corrupt(
       'dist/index.js',
       (text) => text + "\nimport 'typescript/async';",
       /Unexpected external module: typescript\/async/
-    )
-  );
-  await t.test('reject missing attribution', () =>
+    ));
+  test('reject missing attribution', () =>
     corrupt(
       join('dist', notices),
       (text) => text.split('vscode-jsonrpc@')[0]!,
       /Missing license for vscode-jsonrpc/
-    )
-  );
-  await t.test('require Native Preview', () =>
+    ));
+  test('require Native Preview', () =>
     corrupt(
       'package.json',
       (text) => {
@@ -286,13 +256,15 @@ test('VSIX verification rejects incomplete artifacts and installs the original',
         return JSON.stringify(pkg);
       },
       /Missing native-preview extension dependency/
-    )
-  );
-  await t.test('reject links outside the deployment', async () => {
-    await symlink(archive, join(root, 'link'));
-    await assert.rejects(verifyRuntime(root), /Unexpected link/);
+    ));
+  test('reject links outside the deployment', async () => {
+    const link = join(root, 'link');
+    await symlink(archive, link);
+    try {
+      await assert.rejects(verifyRuntime(root), /Unexpected link/);
+    } finally {
+      await rm(link);
+    }
   });
-  await t.test('exercise installed production entry', () =>
-    verifyInstalled(archive)
-  );
+  test('exercise installed production entry', () => verifyInstalled(archive));
 });

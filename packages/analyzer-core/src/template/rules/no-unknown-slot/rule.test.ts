@@ -1,4 +1,4 @@
-import {markup, testRule} from '../../../../.test-dist/rule-fixture.js';
+import {markup, testRule} from '../../../../test/rule-fixture.js';
 
 const panel = `/** @slot heading - heading */
 export class Panel extends HTMLElement {}

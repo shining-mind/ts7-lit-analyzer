@@ -18,7 +18,7 @@ import {
   testHost,
 } from '../../../packages/vscode-extension/.test-dist/helpers/native-preview.js';
 import {prepareEditorProject} from '../../../tests/fixtures/editor-acceptance.mjs';
-import {summarize} from '../../../tests/performance/statistics.mjs';
+import {summarize} from '../../../tests/.test-dist/statistics.js';
 
 const {runTests} = createRequire(join(extensionRoot, 'package.json'))(
   '@vscode/test-electron'

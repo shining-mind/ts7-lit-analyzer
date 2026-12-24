@@ -5,9 +5,11 @@
   "type": "module",
   "sideEffects": false,
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc -p test/tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test:smoke": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && node --test test/*.test.ts"
+    "test": "node ../../tests/prepare.ts --legacy && vitest run",
+    "test:unit": "node ../../tests/prepare.ts && vitest run --project unit",
+    "test:integration": "node ../../tests/prepare.ts --legacy && vitest run --project integration"
   },
   "files": [
     "dist"
@@ -34,5 +36,8 @@
     "typescript": "7.1.0-beta",
     "vscode-css-languageservice": "6.3.10",
     "vscode-languageserver-textdocument": "1.0.16"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
   }
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import type {ClassField} from 'custom-elements-manifest';
 import dedent from 'ts-dedent';

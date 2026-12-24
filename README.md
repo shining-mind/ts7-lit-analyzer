@@ -89,8 +89,11 @@ Run the local checks from the analyzer repository root.
 pnpm typecheck
 pnpm lint
 pnpm format:check
-pnpm test:smoke
+pnpm test:unit
+pnpm test:integration
 ```
+
+Use `pnpm test:unit`, `pnpm test:integration` or `pnpm --filter @ts7-lit-analyzer/analyzer-cli test` for focused checks. The [test guide](tests/README.md) covers selection, historical comparisons and performance runs.
 
 The full `pnpm test` suite also requires a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](packages/vscode-extension/README.md#native-preview-archive). See [Contributing](CONTRIBUTING.md), [manual editor checks](docs/editor-acceptance.md) and [performance checks](docs/performance.md).
 

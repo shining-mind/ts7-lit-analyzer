@@ -181,7 +181,10 @@ export async function verifyInstalled(archive: string) {
       })
     );
     const tests = join(driver, 'installed.mjs');
-    await copyFile(join(import.meta.dirname, 'installed-driver.js'), tests);
+    await copyFile(
+      join(extensionRoot, '.test-dist/packaging/installed-driver.js'),
+      tests
+    );
     await copyFile(
       join(extensionRoot, 'fixtures/native-preview/verify-actions.mjs'),
       join(driver, 'verify-actions.mjs')

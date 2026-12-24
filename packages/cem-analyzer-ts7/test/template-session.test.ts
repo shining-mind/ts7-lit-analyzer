@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import {createDiscoverySession} from '../dist/index.js';
 import type {SnapshotFactory} from '../dist/session/snapshot-factory.js';

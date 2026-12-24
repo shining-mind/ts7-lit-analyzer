@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import {
   AnalysisCapability,
@@ -34,7 +34,7 @@ test('lazy scoped discovery matches the eager component set on the fixture', asy
     configFileName,
     eagerness: 'lazy',
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const empty = await session.collect();
   assert.deepEqual(empty.components, []);
@@ -78,7 +78,7 @@ test('lazy index keeps out-of-scope project components discoverable', async (t) 
     configFileName,
     eagerness: 'lazy',
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const result = await session.collectScope([
     join(fixtureDirectory, 'src/current-lit-element.ts'),
@@ -108,7 +108,7 @@ test('lazy on-demand types follow declaration overlays on the fixture', async (t
     configFileName,
     eagerness: 'lazy',
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const result = await session.collectScope([consumerFileName]);
   const dual = requireComponent(result.components, 'DualElement');

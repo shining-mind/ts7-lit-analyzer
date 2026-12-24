@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import {
   AnalysisCapability,
@@ -29,7 +29,7 @@ test('discovers representative project and dependency public APIs', async (t) =>
     mode: 'consumer',
     configFileName: join(fixtureDirectory, 'tsconfig.json'),
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const result = await session.collect();
   assert.equal(result.containsOverlays, false);
@@ -66,7 +66,7 @@ test('Material Web combines declaration semantics with JavaScript metadata', asy
     mode: 'consumer',
     configFileName: join(fixtureDirectory, 'tsconfig.json'),
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const result = await session.collect();
   const dialog = requireComponent(result.components, 'MdDialog');
@@ -103,7 +103,7 @@ test('Material Web text field inherits lowercase default names from its compiled
       },
     ],
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const result = await session.collect();
   const field = requireComponent(result.components, 'MdFilledTextField');

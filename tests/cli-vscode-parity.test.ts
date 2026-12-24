@@ -7,22 +7,28 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import test from 'node:test';
+import {test} from 'vitest';
 import {fileURLToPath} from 'node:url';
 
 const repository = resolve(import.meta.dirname, '..');
 
 test('CLI and VS Code agree on SVG, registrations and a referenced count binding', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'lit-parity-'));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  // Use one filesystem spelling for the editor, TypeScript and disk notifications.
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'lit-parity-')));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const workspace = join(root, 'project');
 
   execFileSync(
-    'pnpm',
-    ['--filter', 'ts7-lit-extension', 'run', 'test:providers:built', workspace],
+    process.execPath,
+    [
+      'packages/vscode-extension/fixtures/native-preview/run.mjs',
+      '--providers',
+      workspace,
+    ],
     {
       cwd: repository,
-      env: {...process.env, LIT_PARITY_ROOT: root},
+      // Keep pnpm's Vitest module search paths out of the editor host.
+      env: {...process.env, NODE_PATH: undefined, LIT_PARITY_ROOT: root},
       stdio: 'inherit',
     }
   );
@@ -170,4 +176,31 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
       'Checked 1 file. 1 error.',
     ]);
   }
+});
+
+// These editor fixtures also run the built CLI and compare its output with VS Code.
+const native = 'packages/vscode-extension/fixtures/native-preview/';
+test.each([
+  [
+    'editor project diagnostics and work counts',
+    native + 'editor-project.mjs',
+    [],
+  ],
+  ['declaration metadata', 'tests/editor/metadata.mjs', ['--matrix']],
+  [
+    'documented declaration metadata',
+    'tests/editor/metadata.mjs',
+    ['--matrix', '--documented'],
+  ],
+  [
+    'declaration maps and navigation',
+    native + 'declaration-maps.mjs',
+    ['--mapped'],
+  ],
+] as const)('CLI and VS Code agree on %s', (_name, script, args) => {
+  execFileSync(process.execPath, [script, ...args], {
+    cwd: repository,
+    env: {...process.env, NODE_PATH: undefined},
+    stdio: 'inherit',
+  });
 });

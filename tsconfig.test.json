@@ -6,6 +6,6 @@
     "declarationMap": false,
     "types": ["node"]
   },
-  "include": ["tests/**/*.test.ts"],
-  "exclude": ["tests/fixtures"]
+  "include": ["tests/**/*.ts", "packages/*/vitest.config.ts"],
+  "exclude": ["tests/fixtures", "tests/.test-dist"]
 }

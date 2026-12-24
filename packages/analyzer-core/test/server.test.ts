@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test, type TestContext} from 'node:test';
+import {vi, test, type TestContext} from 'vitest';
 import {
   mkdir,
   mkdtemp,
@@ -27,6 +27,8 @@ const component = '/lib/counter.ts';
 const second = '/second/app.ts';
 const loose = '/loose.ts';
 const appConfig = '/app/tsconfig.json';
+
+const readSaved = ProfileVerification.prototype.readSaved;
 
 async function fixture(t: TestContext) {
   const sources = new Map([
@@ -62,10 +64,8 @@ async function fixture(t: TestContext) {
   ]);
   // Use the fixture filesystem for virtual projects and the real files for
   // tests that deliberately let saved configuration diverge from the SDK.
-  const readSaved = ProfileVerification.prototype.readSaved;
-  t.mock.method(
-    ProfileVerification.prototype,
-    'readSaved',
+
+  vi.spyOn(ProfileVerification.prototype, 'readSaved').mockImplementation(
     async function (this: ProfileVerification, file: string) {
       if (
         file.startsWith('/app/') ||
@@ -91,13 +91,17 @@ async function fixture(t: TestContext) {
       ),
       ensurePrograms: true,
     });
-  const reads = t.mock.method(api, 'getCurrentLanguageServerSnapshot', acquire);
-  const close = t.mock.method(api, 'close');
-  const open = t.mock.method(API, 'fromLSPConnection', async () => api);
+  const reads = vi
+    .spyOn(api, 'getCurrentLanguageServerSnapshot')
+    .mockImplementation(acquire);
+  const close = vi.spyOn(api, 'close');
+  const open = vi
+    .spyOn(API, 'fromLSPConnection')
+    .mockImplementation(async () => api);
   const connection = await connectToServer('test-pipe');
-  open.mock.restore();
-  assert.equal(reads.mock.callCount(), 0);
-  t.after(() => connection.dispose());
+  open.mockRestore();
+  assert.equal(reads.mock.calls.length, 0);
+  t.onTestFinished(() => connection.dispose());
   return {api, connection, sources, reads, close, acquire};
 }
 
@@ -112,7 +116,7 @@ test('mapped syntax selects only matching named declarations without adopting so
   const project = await connection.openProject(association, [app]);
   const view = project.current();
   const inputs = project.inputs();
-  const snapshots = reads.mock.callCount();
+  const snapshots = reads.mock.calls.length;
   const path = '/lib/author.ts';
   const text =
     "/** @fires done */\r\n@customElement('x-widget') export class Widget { @property() value = '😀'; get flag() {return true;} async run() {} }";
@@ -134,9 +138,9 @@ test('mapped syntax selects only matching named declarations without adopting so
     range: span(part),
     originalOffset: text.indexOf(name),
   }));
-  const call = t.mock.method(api, 'createSourceFile');
+  const call = vi.spyOn(api, 'createSourceFile');
   const locations = await project.verifyLocations(path, text, targets);
-  assert.equal(call.mock.callCount(), 1);
+  assert.equal(call.mock.calls.length, 1);
   assert.deepEqual(
     locations.map(
       (location) =>
@@ -162,7 +166,7 @@ test('mapped syntax selects only matching named declarations without adopting so
   assert.equal(project.current(), view);
   assert.deepEqual(project.inputs(), inputs);
   assert.equal(await project.sourceText(path), undefined);
-  assert.equal(reads.mock.callCount(), snapshots);
+  assert.equal(reads.mock.calls.length, snapshots);
   for (const changed of [
     text.replace('Widget', 'Drawer'),
     text.replace("value = '😀';", 'value() {}'),
@@ -316,16 +320,18 @@ test('syntax leases drain on cancellation and disposal and survive a failed pars
   const create = api.createSourceFile.bind(api);
   let onParse = () => {};
   let released = 0;
-  t.mock.method(api, 'createSourceFile', async (file: string, text: string) => {
-    const lease = await create(file, text);
-    const dispose = lease.dispose.bind(lease);
-    lease.dispose = async () => {
-      released++;
-      await dispose();
-    };
-    onParse();
-    return lease;
-  });
+  vi.spyOn(api, 'createSourceFile').mockImplementation(
+    async (file: string, text: string) => {
+      const lease = await create(file, text);
+      const dispose = lease.dispose.bind(lease);
+      lease.dispose = async () => {
+        released++;
+        await dispose();
+      };
+      onParse();
+      return lease;
+    }
+  );
   const check = (signal?: AbortSignal) =>
     project.verifyLocations('/widget.ts', 'class Widget {}', [], signal);
   const controller = new AbortController();
@@ -333,14 +339,9 @@ test('syntax leases drain on cancellation and disposal and survive a failed pars
   await assert.rejects(check(controller.signal), {name: 'AbortError'});
   assert.equal(released, 1);
   // Reject before a lease is acquired.
-  t.mock.method(
-    api,
-    'createSourceFile',
-    async () => {
-      throw new Error('parse failed');
-    },
-    {times: 1}
-  );
+  vi.spyOn(api, 'createSourceFile').mockImplementationOnce(async () => {
+    throw new Error('parse failed');
+  });
   await assert.rejects(check(), /parse failed/);
   let disposed: Promise<void> | undefined;
   onParse = () => {
@@ -394,7 +395,7 @@ test('server scopes adopt the selected project, its references and imported decl
   );
   await Promise.all([one.dispose(), one.dispose()]);
   await assert.rejects(one.sourceText(component), /inactive/);
-  assert.equal(close.mock.callCount(), 0);
+  assert.equal(close.mock.calls.length, 0);
   assert.equal(
     two.current()?.project.id,
     (await two.templates.analyzeFile(second)).projectId
@@ -403,7 +404,7 @@ test('server scopes adopt the selected project, its references and imported decl
   const replacement = await connection.openProject(a, [app]);
   assert.ok(!replacement.current()?.byTagName('x-widget'));
   await Promise.all([connection.dispose(), connection.dispose()]);
-  assert.equal(close.mock.callCount(), 1);
+  assert.equal(close.mock.calls.length, 1);
   assert.equal(replacement.current(), undefined);
   await assert.rejects(two.templates.analyzeFile(second), /disposed/);
 });
@@ -421,8 +422,8 @@ test('connection identity survives repeated native IDs and cancelled preparation
   );
   const controller = new AbortController();
   const candidate = await next.acquire();
-  const dispose = t.mock.method(candidate, 'dispose');
-  next.reads.mock.mockImplementationOnce(async () => {
+  const dispose = vi.spyOn(candidate, 'dispose');
+  next.reads.mockImplementationOnce(async () => {
     controller.abort();
     return candidate;
   });
@@ -430,49 +431,55 @@ test('connection identity survives repeated native IDs and cancelled preparation
     next.connection.openProject(current, [app], controller.signal),
     {name: 'AbortError'}
   );
-  assert.equal(dispose.mock.callCount(), 1);
+  assert.equal(dispose.mock.calls.length, 1);
   assert.ok((await next.connection.openProject(current, [app])).current());
 });
 
-test('a disconnected pipe closes its client to unblock a pending native read', async (t) => {
+// These failure cases deliberately return incomplete server clients.
+const pipeFactory: {fromLSPConnection(...args: never[]): Promise<unknown>} =
+  API;
+
+test('a disconnected pipe closes its client to unblock a pending native read', async () => {
   const request = Promise.withResolvers<never>();
-  const close = t.mock.fn(async () => {
+  const close = vi.fn(async () => {
     request.reject(new Error('disconnected'));
   });
-  const open = t.mock.method(API, 'fromLSPConnection', async () => ({
-    getCurrentLanguageServerSnapshot: () => request.promise,
-    close,
-  }));
+  const open = vi
+    .spyOn(pipeFactory, 'fromLSPConnection')
+    .mockImplementation(async () => ({
+      getCurrentLanguageServerSnapshot: () => request.promise,
+      close,
+    }));
   const connection = await connectToServer('test-pipe');
-  open.mock.restore();
+  open.mockRestore();
   const rejected = assert.rejects(
     connection.defaultProject(app),
     /disconnected/
   );
   const cleanup = connection.dispose({disconnected: true});
-  assert.equal(close.mock.callCount(), 1);
+  assert.equal(close.mock.calls.length, 1);
   await Promise.all([cleanup, rejected, connection.dispose()]);
-  assert.equal(close.mock.callCount(), 1);
+  assert.equal(close.mock.calls.length, 1);
 });
 
 test('shutdown rejects a late routing result and drains its lease before closing', async (t) => {
   const {connection, acquire, reads, close} = await fixture(t);
   const release = Promise.withResolvers<void>();
   const candidate = await acquire();
-  const dispose = t.mock.method(candidate, 'dispose');
-  reads.mock.mockImplementationOnce(async () => {
+  const dispose = vi.spyOn(candidate, 'dispose');
+  reads.mockImplementationOnce(async () => {
     await release.promise;
     return candidate;
   });
   const pending = connection.defaultProject(app);
   const closing = connection.dispose();
   await assert.rejects(connection.defaultProject(second), /closing/);
-  assert.equal(close.mock.callCount(), 0);
+  assert.equal(close.mock.calls.length, 0);
   release.resolve();
   await assert.rejects(pending, /closing/);
   await closing;
-  assert.equal(dispose.mock.callCount(), 1);
-  assert.equal(close.mock.callCount(), 1);
+  assert.equal(dispose.mock.calls.length, 1);
+  assert.equal(close.mock.calls.length, 1);
 });
 
 test('unavailable graph evidence remains incomplete without creating a substitute program', async (t) => {
@@ -480,16 +487,16 @@ test('unavailable graph evidence remains incomplete without creating a substitut
   const a = await connection.defaultProject(app);
   assert.ok(a);
   sources.set(app, "import './not-built.js';");
-  const snapshots = t.mock.method(api, 'createSnapshot');
-  const resolver = t.mock.method(api, 'createModuleResolver');
+  const snapshots = vi.spyOn(api, 'createSnapshot');
+  const resolver = vi.spyOn(api, 'createModuleResolver');
   const project = await connection.openProject(a, [app]);
   assert.ok(
     project
       .current()
       ?.issues.some((issue) => issue.code === 'unresolved-module')
   );
-  assert.equal(snapshots.mock.callCount(), 1);
-  assert.equal(resolver.mock.callCount(), 0);
+  assert.equal(snapshots.mock.calls.length, 1);
+  assert.equal(resolver.mock.calls.length, 0);
   assert.deepEqual((await project.templates.analyzeFile(app)).diagnostics, []);
 });
 
@@ -498,15 +505,15 @@ test('project eviction drains a pending template read before releasing its canon
   const a = await connection.defaultProject(app);
   assert.ok(a);
   const candidate = await acquire();
-  const dispose = t.mock.method(candidate, 'dispose');
-  reads.mock.mockImplementationOnce(async () => candidate);
+  const dispose = vi.spyOn(candidate, 'dispose');
+  reads.mockImplementationOnce(async () => candidate);
   const project = await connection.openProject(a, [app]);
   const server = await candidate.getDefaultProjectForFile(app);
   assert.ok(server);
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const getSourceFile = server.program.getSourceFile.bind(server.program);
-  t.mock.method(server.program, 'getSourceFile', async (file: string) => {
+  vi.spyOn(server.program, 'getSourceFile').mockImplementation(async (file) => {
     entered.resolve();
     await resume.promise;
     return getSourceFile(file);
@@ -519,13 +526,13 @@ test('project eviction drains a pending template read before releasing its canon
   const closing = project.dispose();
   try {
     assert.equal(project.current(), undefined);
-    assert.equal(dispose.mock.callCount(), 0);
+    assert.equal(dispose.mock.calls.length, 0);
   } finally {
     resume.resolve();
   }
   await assert.rejects(result, /disposed|superseded|inactive/);
   await closing;
-  assert.equal(dispose.mock.callCount(), 1);
+  assert.equal(dispose.mock.calls.length, 1);
   const fresh = await connection.openProject(a, [app]);
   assert.ok(fresh.current()?.byTagName('x-counter'));
 });
@@ -539,15 +546,17 @@ test('an inferred document is scoped to the program selected by TS7', async (t) 
   assert.equal((await project.templates.analyzeFile(loose)).fileName, loose);
 });
 
-test('a server connection requires only a pipe and can close without opening a project', async (t) => {
-  const close = t.mock.fn(async () => {});
-  const open = t.mock.method(API, 'fromLSPConnection', async () => ({close}));
+test('a server connection requires only a pipe and can close without opening a project', async () => {
+  const close = vi.fn(async () => {});
+  const open = vi
+    .spyOn(pipeFactory, 'fromLSPConnection')
+    .mockImplementation(async () => ({close}));
   await assert.rejects(connectToServer(' '), /pipe is required/);
-  assert.equal(open.mock.callCount(), 0);
+  assert.equal(open.mock.calls.length, 0);
   const connection = await connectToServer('test-pipe');
-  assert.equal(open.mock.callCount(), 1);
+  assert.equal(open.mock.calls.length, 1);
   await connection.dispose();
-  assert.equal(close.mock.callCount(), 1);
+  assert.equal(close.mock.calls.length, 1);
 });
 
 for (const [failure, lookup] of [
@@ -561,11 +570,11 @@ for (const [failure, lookup] of [
   ['empty', async () => undefined],
   ['malformed', async () => ({id: 42, currentDirectory: '/app'})],
 ] as const) {
-  test(`server lookup releases its snapshot when the project response is ${failure}`, async (t) => {
-    const dispose = t.mock.fn(async () => {});
-    const close = t.mock.fn(async () => {});
+  test(`server lookup releases its snapshot when the project response is ${failure}`, async () => {
+    const dispose = vi.fn(async () => {});
+    const close = vi.fn(async () => {});
     const queried: string[] = [];
-    t.mock.method(API, 'fromLSPConnection', async () => ({
+    vi.spyOn(pipeFactory, 'fromLSPConnection').mockImplementation(async () => ({
       async getCurrentLanguageServerSnapshot() {
         return {
           dispose,
@@ -587,14 +596,14 @@ for (const [failure, lookup] of [
       } else {
         await assert.rejects(connection.defaultProject(app));
       }
-      assert.equal(close.mock.callCount(), 0);
+      assert.equal(close.mock.calls.length, 0);
     } finally {
       await connection.dispose();
     }
 
     assert.deepEqual(queried, lookup ? [app] : []);
-    assert.equal(dispose.mock.callCount(), 1);
-    assert.equal(close.mock.callCount(), 1);
+    assert.equal(dispose.mock.calls.length, 1);
+    assert.equal(close.mock.calls.length, 1);
   });
 }
 
@@ -608,10 +617,10 @@ test('cold opens and refreshes reject lag before graph work and verify late cont
   ]);
   async function candidate() {
     const snapshot = await acquire();
-    reads.mock.mockImplementationOnce(async () => snapshot);
+    reads.mockImplementationOnce(async () => snapshot);
     const program = (await snapshot.getDefaultProjectForFile(app))!.program;
-    const resolution = t.mock.method(program, 'getResolvedModule');
-    const dispose = t.mock.method(snapshot, 'dispose');
+    const resolution = vi.spyOn(program, 'getResolvedModule');
+    const dispose = vi.spyOn(snapshot, 'dispose');
     return {program, resolution, dispose};
   }
   const lagging = new Map([[app, 'older']]);
@@ -620,8 +629,8 @@ test('cold opens and refreshes reject lag before graph work and verify late cont
     connection.openProject(association, [app], undefined, {expected: lagging}),
     /synchronized/
   );
-  assert.equal(cold.resolution.mock.callCount(), 0);
-  assert.equal(cold.dispose.mock.callCount(), 1);
+  assert.equal(cold.resolution.mock.calls.length, 0);
+  assert.equal(cold.dispose.mock.calls.length, 1);
   const project = await connection.openProject(association, [app], undefined, {
     expected,
   });
@@ -631,14 +640,14 @@ test('cold opens and refreshes reject lag before graph work and verify late cont
     connection.refreshProject(project, [app], undefined, {expected: lagging}),
     /synchronized/
   );
-  assert.equal(early.resolution.mock.callCount(), 0);
-  assert.equal(early.dispose.mock.callCount(), 1);
+  assert.equal(early.resolution.mock.calls.length, 0);
+  assert.equal(early.dispose.mock.calls.length, 1);
   assert.equal(project.current(), previous);
 
   const late = await candidate();
   const source = late.program.getSourceFile.bind(late.program);
   let discovered = false;
-  t.mock.method(late.program, 'getSourceFile', async (file: string) => {
+  vi.spyOn(late.program, 'getSourceFile').mockImplementation(async (file) => {
     if (file === component && !discovered) {
       discovered = true;
       return undefined;
@@ -650,8 +659,8 @@ test('cold opens and refreshes reject lag before graph work and verify late cont
     connection.refreshProject(project, [app], undefined, {expected: stale}),
     /synchronized/
   );
-  assert.ok(late.resolution.mock.callCount() > 0);
-  assert.equal(late.dispose.mock.callCount(), 1);
+  assert.ok(late.resolution.mock.calls.length > 0);
+  assert.equal(late.dispose.mock.calls.length, 1);
   assert.equal(project.current(), previous);
   await connection.refreshProject(project, [app], undefined, {expected});
   assert.ok(project.current()!.generation > previous!.generation);
@@ -719,12 +728,12 @@ for (const missing of [
     const removed = sources.get(missing)!;
     sources.delete(missing);
     const candidate = await acquire();
-    reads.mock.mockImplementationOnce(async () => candidate);
-    const dispose = t.mock.method(candidate, 'dispose');
+    reads.mockImplementationOnce(async () => candidate);
+    const dispose = vi.spyOn(candidate, 'dispose');
     const refresh = () =>
       connection.refreshProject(project, [app, extra], undefined, {expected});
     await assert.rejects(refresh(), ServerSynchronizationError);
-    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(dispose.mock.calls.length, 1);
     assert.equal(project.current(), before);
     assert.equal(project.current()!.generation, generation);
     assert.equal(await project.sourceText(tracked), text);
@@ -735,7 +744,7 @@ for (const missing of [
     assert.ok(project.current()!.generation > generation);
     assert.ok(project.current()!.byTagName('x-counter'));
     assert.equal((await project.templates.analyzeFile(extra)).fileName, extra);
-    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(dispose.mock.calls.length, 1);
   });
 }
 
@@ -746,40 +755,43 @@ test('a newly matched root cannot be excluded by a lagging canonical program', a
   const project = await connection.openProject(association, [app]);
   const prior = project.inputs();
   const stale = await acquire();
-  const dispose = t.mock.method(stale, 'dispose');
+  const dispose = vi.spyOn(stale, 'dispose');
   const added = '/app/new-registration.ts';
   const text = 'interface Window { ready: boolean }';
   sources.set(added, text);
-  const parse = t.mock.method(api, 'parseConfigFile', async (file: string) => {
-    assert.equal(file, appConfig);
-    const snapshot = await acquire();
-    try {
-      return (await snapshot.getDefaultProjectForFile(app))!.parsedCommandLine;
-    } finally {
-      await snapshot.dispose();
-    }
-  });
+  const parse = vi
+    .spyOn(api, 'parseConfigFile')
+    .mockImplementation(async (file) => {
+      assert.equal(file, appConfig);
+      const snapshot = await acquire();
+      try {
+        return (await snapshot.getDefaultProjectForFile(app))!
+          .parsedCommandLine;
+      } finally {
+        await snapshot.dispose();
+      }
+    });
   const options = {
     expected: new Map([[added, text]]),
     verifyRoots: new Set([added]),
   };
-  reads.mock.mockImplementationOnce(async () => stale);
+  reads.mockImplementationOnce(async () => stale);
   await assert.rejects(
     connection.refreshProject(project, [app], undefined, options),
     ServerSynchronizationError
   );
-  assert.equal(dispose.mock.callCount(), 1);
+  assert.equal(dispose.mock.calls.length, 1);
   assert.equal(project.inputs(), prior);
 
   await connection.refreshProject(project, [app], undefined, options);
   assert.equal(await project.sourceText(added), text);
-  assert.equal(parse.mock.callCount(), 1);
+  assert.equal(parse.mock.calls.length, 1);
 
   await connection.refreshProject(project, [app], undefined, {
     expected: new Map([[second, sources.get(second)!]]),
     verifyRoots: new Set([second]),
   });
-  assert.equal(parse.mock.callCount(), 2);
+  assert.equal(parse.mock.calls.length, 2);
   assert.equal(await project.sourceText(second), undefined);
 });
 
@@ -879,7 +891,7 @@ test('one project refreshes referenced sources while an independent registry sta
   );
   await first.dispose();
   await assert.rejects(connection.refreshProject(first, [app]), /inactive/);
-  assert.equal(close.mock.callCount(), 0);
+  assert.equal(close.mock.calls.length, 0);
   await connection.refreshProject(independent, [app]);
   assert.equal(await independent.sourceText(component), sources.get(component));
 });
@@ -889,9 +901,10 @@ test('readers retain the old program until stale work exits and cancellation can
   const owner = (await connection.defaultProject(app))!;
   async function lease() {
     const snapshot = await acquire();
-    const retire = t.mock.method(snapshot, 'dispose');
-    reads.mock.mockImplementationOnce(async () => snapshot);
-    return {snapshot, retire};
+    const dispose = snapshot.dispose.bind(snapshot);
+    const retire = vi.spyOn(snapshot, 'dispose');
+    reads.mockImplementationOnce(async () => snapshot);
+    return {snapshot, retire, dispose};
   }
   const initial = await lease();
   const project = await connection.openProject(owner, [app]);
@@ -901,13 +914,13 @@ test('readers retain the old program until stale work exits and cancellation can
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   const source = program.getSourceFile.bind(program);
-  const hold = t.mock.method(program, 'getSourceFile');
+  const hold = vi.spyOn(program, 'getSourceFile');
   // The first read validates the scope on the mutation queue. Pause the following template read.
-  hold.mock.mockImplementationOnce(async (file: string) => {
+  hold.mockImplementationOnce(source).mockImplementationOnce(async (file) => {
     entered.resolve();
     await resume.promise;
     return source(file);
-  }, 1);
+  });
   const reading = project.templates.analyzeFile(app);
   await Promise.race([
     entered.promise,
@@ -918,23 +931,21 @@ test('readers retain the old program until stale work exits and cancellation can
   try {
     await connection.refreshProject(project, [app]);
     assert.notEqual(project.current(), old);
-    assert.equal(initial.retire.mock.callCount(), 0);
+    assert.equal(initial.retire.mock.calls.length, 0);
     assert.equal(await project.sourceText(app), sources.get(app));
   } finally {
     resume.resolve();
   }
   await assert.rejects(reading, /superseded|stale|current/);
   assert.equal(project.templates.current(), undefined);
-  assert.equal(initial.retire.mock.callCount(), 1);
+  assert.equal(initial.retire.mock.calls.length, 1);
   const previous = project.current();
   const rejected = await lease();
   const controller = new AbortController();
   const candidate = (await rejected.snapshot.getDefaultProjectForFile(app))!
     .program;
   const resolveModule = candidate.getResolvedModule.bind(candidate);
-  t.mock.method(
-    candidate,
-    'getResolvedModule',
+  vi.spyOn(candidate, 'getResolvedModule').mockImplementation(
     (...args: Parameters<typeof resolveModule>) => {
       assert.equal(project.current(), previous);
       controller.abort();
@@ -946,17 +957,17 @@ test('readers retain the old program until stale work exits and cancellation can
     {name: 'AbortError'}
   );
   assert.equal(project.current(), previous);
-  assert.equal(rejected.retire.mock.callCount(), 1);
+  assert.equal(rejected.retire.mock.calls.length, 1);
 
   const late = new AbortController();
   const third = await lease();
-  const dispose = second.snapshot.dispose.bind(second.snapshot);
+
   const retiring = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  t.mock.method(second.snapshot, 'dispose', async () => {
+  second.retire.mockImplementationOnce(async () => {
     retiring.resolve();
     await release.promise;
-    await dispose();
+    await second.dispose();
   });
   const pending = connection.refreshProject(project, [app], late.signal);
   await Promise.race([
@@ -971,9 +982,9 @@ test('readers retain the old program until stale work exits and cancellation can
     release.resolve();
   }
   await pending;
-  assert.equal(second.retire.mock.callCount(), 1);
+  assert.equal(second.retire.mock.calls.length, 1);
   await Promise.all([project.dispose(), project.dispose()]);
-  assert.equal(third.retire.mock.callCount(), 1);
+  assert.equal(third.retire.mock.calls.length, 1);
 });
 
 test('import coverage commits with each server view and remains independent across owners', async (t) => {
@@ -1005,7 +1016,7 @@ test('import coverage commits with each server view and remains independent acro
     first.templates,
     'registry'
   ) as LazyRegistrySession;
-  const admit = t.mock.method(registry, 'collectScope');
+  const admit = vi.spyOn(registry, 'collectScope');
   const local = await first.templates.analyzeFiles(
     [app],
     undefined,
@@ -1017,10 +1028,10 @@ test('import coverage commits with each server view and remains independent acro
     [app]
   );
   assert.deepEqual(
-    admit.mock.calls.map((call) => call.arguments[0]),
+    admit.mock.calls.map((call) => call[0]),
     [[app]]
   );
-  admit.mock.restore();
+  admit.mockRestore();
 
   await first.templates.analyzeFiles([app, extra]);
   const accepted = first.current()!;
@@ -1063,13 +1074,11 @@ test('resident refresh commits the current logging level with the program', asyn
   assert.equal(verbose.byTagName('x-counter'), initial.byTagName('x-counter'));
 
   const candidate = await acquire();
-  reads.mock.mockImplementationOnce(async () => candidate);
+  reads.mockImplementationOnce(async () => candidate);
   const program = (await candidate.getDefaultProjectForFile(app))!.program;
   const resolveModule = program.getResolvedModule.bind(program);
   let current = true;
-  t.mock.method(
-    program,
-    'getResolvedModule',
+  vi.spyOn(program, 'getResolvedModule').mockImplementation(
     (...args: Parameters<typeof resolveModule>) => {
       current = false;
       return resolveModule(...args);
@@ -1132,11 +1141,10 @@ for (const operation of ['batch', 'completion']) {
       operation === 'completion'
         ? await project.templates.analyzeFile(app)
         : undefined;
-    const publish = t.mock.method(TemplateDocumentsCache.prototype, 'publish');
-    const intercepted = t.mock.method(
-      registry,
-      'enrich',
-      async (...args: Parameters<typeof enrich>) => {
+    const publish = vi.spyOn(TemplateDocumentsCache.prototype, 'publish');
+    const intercepted = vi
+      .spyOn(registry, 'enrich')
+      .mockImplementationOnce(async (...args: Parameters<typeof enrich>) => {
         const [ids, options] = args;
         assert.equal(options?.signal, signal);
         assert.deepEqual(ids, [
@@ -1147,23 +1155,21 @@ for (const operation of ['batch', 'completion']) {
         const original = enrich(...args);
         await competing;
         return original;
-      },
-      {times: 1}
-    );
+      });
 
     const request =
       operation === 'batch'
         ? project.templates.analyzeFiles([app], {signal})
         : project.templates.completeProperties(app, position, {signal});
     await assert.rejects(request, /superseded/);
-    assert.equal(intercepted.mock.callCount(), 1);
+    assert.equal(intercepted.mock.calls.length, 1);
     assert.equal(project.current()!.generation, initial.generation + 1);
     assert.equal(project.templates.current(), previous);
-    assert.equal(publish.mock.callCount(), 0);
+    assert.equal(publish.mock.calls.length, 0);
     if (operation === 'completion') {
       const items = await project.templates.completeProperties(app, position);
       assert.ok(items.some(({name}) => name === 'count'));
-      assert.equal(publish.mock.callCount(), 1);
+      assert.equal(publish.mock.calls.length, 1);
       return;
     }
 
@@ -1171,7 +1177,7 @@ for (const operation of ['batch', 'completion']) {
     assert.equal(result.generation, project.current()!.generation);
     assert.equal(result.diagnostics[0].source, 'no-incompatible-type-binding');
     assert.equal(project.templates.current(), result);
-    assert.equal(publish.mock.callCount(), 1);
+    assert.equal(publish.mock.calls.length, 1);
   });
 }
 
@@ -1206,7 +1212,7 @@ test('committed input evidence covers unselected files and survives rejected ext
   });
   assert.equal(project.inputs(), prior);
   sources.delete(global);
-  const [initial, base] = reads.mock.calls.at(-1)!.arguments;
+  const [initial, base] = reads.mock.calls.at(-1)!;
   assert.equal(initial, undefined);
   assert.ok(base);
   const native = base
@@ -1218,7 +1224,7 @@ test('committed input evidence covers unselected files and survives rejected ext
     absent,
     ensureProgram: true,
   });
-  assert.deepEqual(reads.mock.calls.at(-1)!.arguments[0], {
+  assert.deepEqual(reads.mock.calls.at(-1)![0], {
     ensurePrograms: [id],
   });
   assert.ok(!project.inputs()?.sources.includes(global));
@@ -1341,7 +1347,7 @@ test('unrelated open tabs require one lookup and no traversal of the published r
       [app, sources.get(app)!],
       [second, sources.get(second)!],
     ]);
-    const reads = t.mock.method(project.program, 'getSourceFile');
+    const reads = vi.spyOn(project.program, 'getSourceFile');
     const validate = createSourceValidator(
       project,
       undefined,
@@ -1352,16 +1358,16 @@ test('unrelated open tabs require one lookup and no traversal of the published r
       () => {}
     );
     await validate();
-    const records = t.mock.fn(() => []);
+    const records = vi.fn(() => []);
     const view = {
       get components() {
         return records();
       },
     } as unknown as NonNullable<Parameters<typeof validate>[0]>;
     await validate(view, () => false);
-    assert.equal(records.mock.callCount(), 0);
+    assert.equal(records.mock.calls.length, 0);
     assert.equal(
-      reads.mock.calls.filter((call) => call.arguments[0] === second).length,
+      reads.mock.calls.filter((call) => call[0] === second).length,
       1
     );
     // Negative evidence is valid only for this candidate. An input discovered
@@ -1606,10 +1612,12 @@ test('project rule profile can accept saved plugin data only with same SDK and c
   const session = await connection.openProject(owner, [app]);
   assert.equal(session.inputs()?.ruleProfile?.strict, false);
   let current: unknown = initial;
-  const sdk = t.mock.method(api, 'readConfigFile', async (file: string) => {
-    assert.equal(file, parent);
-    return {config: current};
-  });
+  const sdk = vi
+    .spyOn(api, 'readConfigFile')
+    .mockImplementation(async (file) => {
+      assert.equal(file, parent);
+      return {config: current};
+    });
   const refresh = (text: string) =>
     connection.refreshProject(session, [app], undefined, {
       expected: new Map([[parent, text]]),
@@ -1621,7 +1629,7 @@ test('project rule profile can accept saved plugin data only with same SDK and c
   await refresh(saved);
   assert.equal(session.inputs()?.ruleProfile?.strict, true);
   assert.notEqual(session.current(), first);
-  assert.equal(sdk.mock.callCount(), 2);
+  assert.equal(sdk.mock.calls.length, 2);
   const accepted = session.inputs();
   const after = session.current();
   for (const incompatible of [
@@ -1645,7 +1653,7 @@ test('project rule profile can accept saved plugin data only with same SDK and c
   }
   current = updated;
   await assert.rejects(refresh(saved + 'broken'), ServerSynchronizationError);
-  assert.equal(sdk.mock.callCount(), 2);
+  assert.equal(sdk.mock.calls.length, 2);
   await refresh(JSON.stringify(initial));
   assert.equal(session.inputs()?.ruleProfile?.strict, false);
 });
@@ -1655,15 +1663,17 @@ async function staleConfig(t: TestContext, initial: string) {
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'lit-saved-profile-'))
   );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const base = join(root, 'policy.json');
   sources.set(appConfig, JSON.stringify({extends: base, files: ['app.ts']}));
   sources.set(base, initial);
   await writeFile(base, initial);
-  const sdk = t.mock.method(api, 'readConfigFile', async (file: string) => {
-    assert.equal(file, base);
-    return {config: JSON.parse(await readFile(file, 'utf8'))};
-  });
+  const sdk = vi
+    .spyOn(api, 'readConfigFile')
+    .mockImplementation(async (file) => {
+      assert.equal(file, base);
+      return {config: JSON.parse(await readFile(file, 'utf8'))};
+    });
   const owner = await connection.defaultProject(app);
   assert.ok(owner);
   return {
@@ -1701,7 +1711,7 @@ for (const plugins of [
       await first.dispose();
       const next = await open();
       assert.equal(next.inputs()?.ruleProfile?.strict, true);
-      assert.equal(sdk.mock.callCount(), 2);
+      assert.equal(sdk.mock.calls.length, 2);
     }
   );
 }
@@ -1723,7 +1733,7 @@ test('project rule profile distinguishes a missing array from a replacement that
   const session = await connection.openProject(owner, [app]);
   assert.equal(session.inputs()?.ruleProfile?.strict, true);
   const updated = {...root, compilerOptions: {plugins: []}};
-  const sdk = t.mock.method(api, 'readConfigFile', async () => ({
+  const sdk = vi.spyOn(api, 'readConfigFile').mockImplementation(async () => ({
     config: updated,
   }));
   await assert.rejects(
@@ -1732,7 +1742,7 @@ test('project rule profile distinguishes a missing array from a replacement that
     }),
     ServerSynchronizationError
   );
-  assert.equal(sdk.mock.callCount(), 0);
+  assert.equal(sdk.mock.calls.length, 0);
   assert.equal(session.inputs()?.ruleProfile?.strict, true);
 });
 
@@ -1773,16 +1783,14 @@ test('project rule profile drains concurrent configuration reads before releasin
   const owner = await connection.defaultProject(app);
   assert.ok(owner);
   const lease = await acquire();
-  reads.mock.mockImplementationOnce(async () => lease);
+  reads.mockImplementationOnce(async () => lease);
   const project = await lease.getDefaultProjectForFile(app);
   assert.ok(project);
   const pending = Promise.withResolvers<void>();
   const entered = Promise.withResolvers<void>();
-  const dispose = t.mock.method(lease, 'dispose');
-  t.mock.method(
-    project.program,
-    'getConfigSourceFile',
-    async (file: string) => {
+  const dispose = vi.spyOn(lease, 'dispose');
+  vi.spyOn(project.program, 'getConfigSourceFile').mockImplementation(
+    async (file) => {
       if (file === appConfig) throw Error('config unavailable');
       entered.resolve();
       await pending.promise;
@@ -1796,12 +1804,12 @@ test('project rule profile drains concurrent configuration reads before releasin
   await entered.promise;
   try {
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(dispose.mock.callCount(), 0);
+    assert.equal(dispose.mock.calls.length, 0);
   } finally {
     pending.resolve();
     await rejected;
   }
-  assert.equal(dispose.mock.callCount(), 1);
+  assert.equal(dispose.mock.calls.length, 1);
 });
 
 test('project rule profile rejects an unreadable or removed base instead of resurrecting an old profile', async (t) => {
@@ -1831,7 +1839,7 @@ test('project rule profile can add or remove a local analyzer override over the 
   const edited = {...root, ...override(false)};
   sources.set('/app/base.json', JSON.stringify(override(true)));
   let saved: unknown;
-  const sdk = t.mock.method(api, 'readConfigFile', async () => ({
+  const sdk = vi.spyOn(api, 'readConfigFile').mockImplementation(async () => ({
     config: saved,
   }));
   for (const initial of [root, edited]) {
@@ -1847,7 +1855,7 @@ test('project rule profile can add or remove a local analyzer override over the 
     assert.equal(session.inputs()?.ruleProfile?.strict, saved === root);
     await session.dispose();
   }
-  assert.equal(sdk.mock.callCount(), 2);
+  assert.equal(sdk.mock.calls.length, 2);
 });
 
 for (const added of [true, false]) {
@@ -1877,15 +1885,17 @@ for (const added of [true, false]) {
       const old = session.inputs();
       assert.equal(old?.ruleProfile?.strict, added);
       const saved = added ? local : {};
-      const sdk = t.mock.method(api, 'readConfigFile', async () => ({
-        config: saved,
-      }));
+      const sdk = vi
+        .spyOn(api, 'readConfigFile')
+        .mockImplementation(async () => ({
+          config: saved,
+        }));
       const expected = new Map([[second, JSON.stringify(saved)]]);
       await assert.rejects(
         connection.refreshProject(session, [app], undefined, {expected}),
         ServerSynchronizationError
       );
-      assert.equal(sdk.mock.callCount(), 0);
+      assert.equal(sdk.mock.calls.length, 0);
       assert.equal(session.inputs(), old);
       sources.set(second, JSON.stringify(saved));
       await connection.refreshProject(session, [app], undefined, {expected});
@@ -1942,16 +1952,16 @@ test('releasing an old stylesheet project cannot close a newer claim', async (t)
   const {connection, reads} = await fixture(t);
   const first = await connection.openStylesheetProject(appConfig);
   await Promise.all([first.dispose(), first.dispose()]);
-  assert.equal(reads.mock.callCount(), 2);
+  assert.equal(reads.mock.calls.length, 2);
   const next = await connection.openStylesheetProject(appConfig);
   await first.dispose();
-  assert.equal(reads.mock.callCount(), 3);
+  assert.equal(reads.mock.calls.length, 3);
   await assert.rejects(
     connection.openStylesheetProject(appConfig),
     /already open/
   );
   await next.dispose();
-  assert.equal(reads.mock.callCount(), 4);
+  assert.equal(reads.mock.calls.length, 4);
 });
 
 test('stylesheet refresh rejects lagging edits and removals from disk', async (t) => {

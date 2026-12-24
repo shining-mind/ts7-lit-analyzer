@@ -1,4 +1,4 @@
-import {markup, testRule} from '../../../../.test-dist/rule-fixture.js';
+import {markup, testRule} from '../../../../test/rule-fixture.js';
 
 const card = `/** @fires save - saved */
 export class Card extends HTMLElement { count = 0; }

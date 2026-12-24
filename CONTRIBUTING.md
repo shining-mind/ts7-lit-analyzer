@@ -109,18 +109,17 @@ Dependencies are installed from the public npm registry. Declare every direct de
 
 ## Tests and validation
 
-Library and workspace tests use `node:test` and `node:assert/strict`. Node 26 runs TypeScript tests directly with type stripping. Build packages before running tests that import their compiled entry points. The isolated legacy parity fixture has its own TypeScript 5 installation and frozen lockfile; `pnpm test` installs it before running the baseline tests.
+Use Vitest for unit, integration and built CLI scenarios. Run `pnpm typecheck` separately. The [test guide](tests/README.md) explains how to add a test, select one scenario, run the real editor and reproduce historical results. Project tests define the expected behavior. Run the [historical comparisons](docs/parity.md#reproducible-baseline) manually when collecting parity evidence.
 
-Run the applicable checks from the repository root:
+Run the applicable checks from the repository root.
 
 ```bash
 pnpm build
 pnpm typecheck
 pnpm lint
 pnpm format:check
-pnpm test
-pnpm test:packaging
-pnpm test:vscode
+pnpm test:unit
+pnpm test:integration
 ```
 
-VS Code integration requires a real Extension Development Host. Unit or mocked tests do not establish editor integration.
+With the [editor prerequisites](packages/vscode-extension/README.md#native-preview-archive), run `pnpm test` for all functional checks, including the CLI, offline consumer and real Extension Development Host.

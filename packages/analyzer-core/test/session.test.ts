@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {contextFor} from '../dist/project-context.js';
 
 import {
@@ -76,7 +76,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createRegistrySession({...config, eagerness})
         : undefined;
     const session = lazy ?? (await createRegistrySession(config));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
 
     const missing = (moduleSpecifier: string) => ({
       code: 'unresolved-module',
@@ -506,7 +506,7 @@ test('read-only collection rejects cancellation after the engine returns', async
 });
 
 for (const retentionBound of [0, 1]) {
-  test(`core reads share TS7 timing and survive eviction at bound ${retentionBound}`, async (t) => {
+  test(`core reads share TS7 timing and survive eviction at bound ${retentionBound}`, async () => {
     const session = await createRegistrySession({
       ...options(),
       collectTiming: true,
@@ -522,7 +522,7 @@ for (const retentionBound of [0, 1]) {
           engine: {state: {snapshot: {dispose(): Promise<void>}}};
         }
       ).engine;
-      const dispose = t.mock.method(engine.state.snapshot, 'dispose');
+      const dispose = vi.spyOn(engine.state.snapshot, 'dispose');
       await session.resetTimingInfo();
       const start = await session.getTimingInfo();
       await context.read(view, async (access) => {
@@ -555,11 +555,11 @@ for (const retentionBound of [0, 1]) {
       );
       const closing = session.dispose();
       assert.equal(session.dispose(), closing);
-      assert.equal(dispose.mock.callCount(), 0);
+      assert.equal(dispose.mock.calls.length, 0);
       release.resolve();
       assert.equal(await pending, 'number');
       await closing;
-      assert.equal(dispose.mock.callCount(), 1);
+      assert.equal(dispose.mock.calls.length, 1);
     } finally {
       release.resolve();
       await session.dispose();

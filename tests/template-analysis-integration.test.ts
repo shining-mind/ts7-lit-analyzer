@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {setImmediate} from 'node:timers/promises';
 import {contextFor} from '../packages/analyzer-core/dist/project-context.js';
 import {BindingContext} from '../packages/analyzer-core/dist/template/binding-context.js';
@@ -485,7 +485,7 @@ customElements.define('counter-element', CounterElement);
   }
 });
 
-test('superseded checker work rejects without publishing a current result', async (t) => {
+test('superseded checker work rejects without publishing a current result', async () => {
   const fileName = '/virtual/index.ts';
   const componentFile = '/virtual/counter.ts';
   const source = `
@@ -513,9 +513,7 @@ customElements.define('counter-element', CounterElement);
   try {
     const initial = await initialSession.analyzeFile(fileName);
     const describe = BindingContext.prototype.describe;
-    t.mock.method(
-      BindingContext.prototype,
-      'describe',
+    vi.spyOn(BindingContext.prototype, 'describe').mockImplementation(
       async function (
         this: BindingContext,
         ...args: Parameters<typeof describe>
@@ -737,7 +735,7 @@ customElements.define('counter-element', CounterElement);
   }
 });
 
-test('position features reuse the current analysis instead of re-extracting', async (t) => {
+test('position features reuse the current analysis instead of re-extracting', async () => {
   const fileName = '/virtual/index.ts';
   const componentFile = '/virtual/counter.ts';
   const source = `
@@ -768,19 +766,19 @@ customElements.define('counter-element', CounterElement);
   });
 
   try {
-    const extract = t.mock.method(registry, 'extractTaggedTemplates');
-    const lookup = t.mock.method(BindingContext.prototype, 'expression');
+    const extract = vi.spyOn(registry, 'extractTaggedTemplates');
+    const lookup = vi.spyOn(BindingContext.prototype, 'expression');
     const session = createTemplateAnalysisSession(registry);
     await session.analyzeFile(fileName);
-    assert.equal(extract.mock.callCount(), 1);
-    assert.equal(lookup.mock.callCount(), 1);
+    assert.equal(extract.mock.calls.length, 1);
+    assert.equal(lookup.mock.calls.length, 1);
 
     const position = source.indexOf('.count') + 2;
     await session.hoverProperty(fileName, position);
     await session.definitionProperty(fileName, position);
     await session.completeProperties(fileName, position);
-    assert.equal(extract.mock.callCount(), 1);
-    assert.equal(lookup.mock.callCount(), 1);
+    assert.equal(extract.mock.calls.length, 1);
+    assert.equal(lookup.mock.calls.length, 1);
   } finally {
     await registry.dispose();
   }
@@ -2282,7 +2280,7 @@ function activeSnapshot(registry: RegistrySession) {
   ).engine.state.snapshot;
 }
 
-test('a failed boolean operand waits for the pending checker request during shutdown', async (t) => {
+test('a failed boolean operand waits for the pending checker request during shutdown', async () => {
   const {fileName, options} = bindingFixture('<input ?disabled=${1}>');
   const registry = await createRegistrySession(options);
   const session = createTemplateAnalysisSession(registry);
@@ -2291,7 +2289,7 @@ test('a failed boolean operand waits for the pending checker request during shut
   let finished = false;
   try {
     const view = await registry.collect();
-    const dispose = t.mock.method(activeSnapshot(registry), 'dispose');
+    const dispose = vi.spyOn(activeSnapshot(registry), 'dispose');
     await contextFor(registry).read(view, async ({checker}) => {
       const display = checker.typeToString.bind(checker);
       let first = true;
@@ -2316,12 +2314,12 @@ test('a failed boolean operand waits for the pending checker request during shut
     const closing = registry.dispose();
     await assert.rejects(registry.collect(), /disposed/);
     await setImmediate();
-    assert.equal(dispose.mock.callCount(), 0);
+    assert.equal(dispose.mock.calls.length, 0);
     release.resolve();
     await failed;
     assert.ok(finished);
     await closing;
-    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(dispose.mock.calls.length, 1);
     assert.equal(session.current(), undefined);
   } finally {
     release.resolve();
@@ -2330,7 +2328,7 @@ test('a failed boolean operand waits for the pending checker request during shut
 });
 
 for (const retentionBound of [0, 1]) {
-  test(`template check holds the evicted snapshot at bound ${retentionBound}`, async (t) => {
+  test(`template check holds the evicted snapshot at bound ${retentionBound}`, async () => {
     const {fileName, text, options} = bindingFixture(
       '<x-example .active=${1}></x-example>'
     );
@@ -2341,7 +2339,7 @@ for (const retentionBound of [0, 1]) {
     try {
       const initial = await session.analyzeFile(fileName);
       assert.equal(initial.diagnostics.length, 1);
-      const dispose = t.mock.method(activeSnapshot(registry), 'dispose');
+      const dispose = vi.spyOn(activeSnapshot(registry), 'dispose');
       await contextFor(registry).read(
         registry.current()!,
         async ({checker}) => {
@@ -2363,10 +2361,10 @@ for (const retentionBound of [0, 1]) {
           {fileName, text: text.replace('false', String(index))},
         ]);
       }
-      assert.equal(dispose.mock.callCount(), 0);
+      assert.equal(dispose.mock.calls.length, 0);
       release.resolve();
       await assert.rejects(pending, /superseded/);
-      assert.equal(dispose.mock.callCount(), 1);
+      assert.equal(dispose.mock.calls.length, 1);
       assert.equal(session.current(), initial);
       const corrected = await session.analyzeFile(fileName);
       assert.deepEqual(corrected.diagnostics, []);
@@ -2470,7 +2468,7 @@ for (const race of ['none', 'before adoption', 'before publication'] as const) {
 }
 
 for (const empty of [false, true]) {
-  test(`completion checks the enriched generation for ${empty ? 'empty' : 'nonempty'} results`, async (t) => {
+  test(`completion checks the enriched generation for ${empty ? 'empty' : 'nonempty'} results`, async () => {
     const {fileName, text, options} = bindingFixture(
       '<x-example . ></x-example>',
       empty ? 'readonly active=false;' : 'active=false;'
@@ -2481,7 +2479,7 @@ for (const empty of [false, true]) {
     });
     const session = createTemplateAnalysisSession(registry);
     try {
-      const extract = t.mock.method(registry, 'extractTaggedTemplates');
+      const extract = vi.spyOn(registry, 'extractTaggedTemplates');
       const original = await session.analyzeFile(fileName);
       const generation = original.generation;
       const position = text.indexOf(' .') + 2;
@@ -2507,16 +2505,16 @@ for (const empty of [false, true]) {
       assert.ok(registry.current()!.generation > generation);
       assert.equal(session.current(), original);
       assert.equal(original.generation, generation);
-      assert.equal(extract.mock.callCount(), 1);
+      assert.equal(extract.mock.calls.length, 1);
       await session.hoverProperty(fileName, position);
-      assert.equal(extract.mock.callCount(), 2);
+      assert.equal(extract.mock.calls.length, 2);
     } finally {
       await registry.dispose();
     }
   });
 }
 
-test('static HTML shares one full expression lookup across lazy enrichment', async (t) => {
+test('static HTML shares one full expression lookup across lazy enrichment', async () => {
   const {fileName, text, options} = bindingFixture(
     '<x-example .active=${getNumber()}></x-example>'
   );
@@ -2530,10 +2528,10 @@ test('static HTML shares one full expression lookup across lazy enrichment', asy
     files: [{fileName, text: source}, ...litPackageFiles()],
   });
   try {
-    const lookup = t.mock.method(BindingContext.prototype, 'expression');
+    const lookup = vi.spyOn(BindingContext.prototype, 'expression');
     const enrich = registry.enrich.bind(registry);
     registry.enrich = async (...args) => {
-      assert.equal(lookup.mock.callCount(), 1);
+      assert.equal(lookup.mock.calls.length, 1);
       const before = activeSnapshot(registry);
       const refreshed = await enrich(...args);
       assert.equal(activeSnapshot(registry), before);
@@ -2542,8 +2540,8 @@ test('static HTML shares one full expression lookup across lazy enrichment', asy
     const result =
       await createTemplateAnalysisSession(registry).analyzeFile(fileName);
     assert.equal(result.diagnostics[0]?.sourceTypeText, 'number');
-    assert.equal(lookup.mock.callCount(), 2);
-    assert.equal(lookup.mock.calls[0].result, lookup.mock.calls[1].result);
+    assert.equal(lookup.mock.calls.length, 2);
+    assert.equal(lookup.mock.results[0].value, lookup.mock.results[1].value);
   } finally {
     await registry.dispose();
   }
@@ -2570,15 +2568,15 @@ test('static HTML shares lookups within a batch file and isolates equal source o
     files: [...options.files, ...files],
   });
 
-  t.after(() => registry.dispose());
-  const lookup = t.mock.method(BindingContext.prototype, 'expression');
+  t.onTestFinished(() => registry.dispose());
+  const lookup = vi.spyOn(BindingContext.prototype, 'expression');
   const session = createTemplateAnalysisSession(registry);
   const [first, second] = await session.analyzeFiles(
     files.map(({fileName}) => fileName)
   );
   assert.equal(first.diagnostics[0].source, 'no-incompatible-type-binding');
   assert.equal(second.diagnostics.length, 0);
-  const promises = lookup.mock.calls.map(({result}) => result);
+  const promises = lookup.mock.results.map(({value}) => value);
   assert.equal(promises.length, 4);
   assert.equal(new Set(promises).size, 2);
   for (const promise of new Set(promises)) {
@@ -2785,7 +2783,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         },
       ],
     });
-    t.after(() => registry.dispose());
+    t.onTestFinished(() => registry.dispose());
     const session = createTemplateAnalysisSession(registry);
     const result = await session.analyzeFile(fileName);
     assert.deepEqual(result.issues, []);
@@ -2869,24 +2867,24 @@ test('cold batch enrichment fetches a shared declaration source only once', asyn
     files: [...files, augmentation],
     compilerOptions,
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const api = Reflect.get(contextFor(registry), 'client');
   const wire = Reflect.get(api, 'client') as {
     apiRequestBinary(method: string, params: {file: string}): Promise<unknown>;
   };
   // Count actual TS7 source requests, not calls satisfied from its local cache.
-  const requests = t.mock.method(wire, 'apiRequestBinary');
-  const enrich = t.mock.method(registry, 'enrich');
+  const requests = vi.spyOn(wire, 'apiRequestBinary');
+  const enrich = vi.spyOn(registry, 'enrich');
   const results =
     await createTemplateAnalysisSession(registry).analyzeFiles(rootFiles);
-  assert.equal(enrich.mock.callCount(), 1);
-  assert.equal(enrich.mock.calls[0].arguments[0].length, files.length);
+  assert.equal(enrich.mock.calls.length, 1);
+  assert.equal(enrich.mock.calls[0][0].length, files.length);
   for (const result of results) {
     assert.equal(result.generation, registry.current()!.generation);
     assert.equal(result.diagnostics[0].source, 'no-incompatible-type-binding');
   }
   const transfers = requests.mock.calls.filter(
-    ({arguments: [method, params]}) =>
+    ([method, params]) =>
       method === 'getSourceFile' && /lib\.dom\.d\.ts$/i.test(params.file)
   );
   assert.equal(transfers.length, 1);

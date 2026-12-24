@@ -6,7 +6,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "pnpm build && node --test test/*.test.ts"
+    "test": "node ../../tests/prepare.ts && vitest run",
+    "test:unit": "node ../../tests/prepare.ts && vitest run --project unit",
+    "test:integration": "node ../../tests/prepare.ts && vitest run --project integration"
   },
   "files": [
     "dist"
@@ -27,6 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.5",
-    "ts-dedent": "2.3.0"
+    "ts-dedent": "2.3.0",
+    "vitest": "5.1.2"
   }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import {test} from 'vitest';
 import {parseFragment} from 'parse5';
 import {
   createRegistrySession,
@@ -117,7 +117,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ],
         compilerOptions: {strict: true},
       });
-      t.after(() => registry.dispose());
+      t.onTestFinished(() => registry.dispose());
       const session = createTemplateAnalysisSession(registry, {
         htmlTemplateTags: ['html'],
       });
@@ -342,7 +342,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         compilerOptions: {strict: true},
       });
 
-      t.after(() => registry.dispose());
+      t.onTestFinished(() => registry.dispose());
       const session = createTemplateAnalysisSession(registry, {
         htmlTemplateTags: ['html'],
       });
@@ -430,7 +430,7 @@ test('hover expands only complete, bounded string aliases and reads getters', as
     ],
     compilerOptions: {strict: true},
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const session = createTemplateAnalysisSession(registry, {
     htmlTemplateTags: ['html'],
   });
@@ -504,7 +504,7 @@ test('indexed names, namespaces, direct parents and protected source', async (t)
     ],
     compilerOptions: {strict: true},
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const session = createTemplateAnalysisSession(registry, {
     htmlTemplateTags: ['html'],
     rules: {'no-missing-import': 'error'},
@@ -630,7 +630,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
           {fileName: base, text: parent},
         ],
       });
-      t.after(() => registry.dispose());
+      t.onTestFinished(() => registry.dispose());
       const session = createTemplateAnalysisSession(registry, {
         htmlTemplateTags: ['html'],
       });
@@ -737,7 +737,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
           {fileName: component, text: declarations},
         ],
       });
-      t.after(() => registry.dispose());
+      t.onTestFinished(() => registry.dispose());
       const session = createTemplateAnalysisSession(registry, {
         htmlTemplateTags: ['html'],
       });
@@ -821,7 +821,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ],
         compilerOptions: {strict: true},
       });
-      t.after(() => registry.dispose());
+      t.onTestFinished(() => registry.dispose());
       const session = createTemplateAnalysisSession(registry, {
         htmlTemplateTags: ['html'],
       });
@@ -959,7 +959,7 @@ test('value edits recover an empty assignment without consuming its neighbors', 
     ],
     compilerOptions: {strict: true},
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const session = createTemplateAnalysisSession(registry, {
     htmlTemplateTags: ['html'],
   });
@@ -1062,7 +1062,7 @@ test('event choices describe only the receiving component and its bases', async 
     ],
     compilerOptions: {strict: true},
   });
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const session = createTemplateAnalysisSession(registry, {
     htmlTemplateTags: ['html'],
   });

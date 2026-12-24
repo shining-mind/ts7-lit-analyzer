@@ -206,11 +206,13 @@ Run these commands from the repository root with Node 26 and pnpm 12.14.0.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
-pnpm test:baseline
+pnpm test:integration
+pnpm --filter @ts7-lit-analyzer/analyzer-cli test:e2e
+pnpm exec vitest run --config tests/vitest.config.ts --mode legacy
+pnpm --dir tests/fixtures/legacy run test:upstream
 ```
 
-The baseline command installs the isolated fixture from its lockfile. It runs TS7 rule and integration tests separately from the legacy scenarios.
+The integration command prepares the frozen fixtures. The first two test commands check current TS7 behavior. The final two commands report historical CLI evidence and pinned upstream cases separately. The three upstream skips concern the unimplemented boolean rule. Record an intentional difference in a current regression and link the decision from the specific skipped comparison. The [test guide](../tests/README.md) explains how to select a case.
 
 To reproduce the legacy CLI result alone after setup, run the following commands. Expect one error at line 6, column 3 and exit code 1. The numeric binding on line 4 passes.
 
@@ -224,17 +226,17 @@ cd tests/fixtures/legacy
 
 Use the rule ID in place of `<id>` to find the test for a row in the rule matrix.
 
-| Coverage                                         | Files relative to the repository root                                                                                             |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| Legacy rules                                     | `tests/fixtures/legacy/src/test/rules/<id>.test.ts` where available                                                               |
-| TS7 rules                                        | `packages/analyzer-core/src/template/rules/<id>/rule.test.ts`                                                                     |
-| Binding behavior, directives and rule settings   | `tests/lit-rules.test.ts`                                                                                                         |
-| CLI inputs, reports and exit codes               | `tests/legacy-cli-baseline.test.ts`, `packages/analyzer-cli/test/project.test.ts`, `tests/packaging.test.ts`                      |
-| Template recognition and source ranges           | `tests/template-documents-integration.test.ts`                                                                                    |
-| Component discovery, dependencies and manifests  | `tests/registry-integration.test.ts`, `tests/declaration-metadata.test.mjs`                                                       |
-| Styles and editor diagnostics                    | `packages/analyzer-core/test/css.test.ts`, `tests/cli-vscode-parity.test.ts`                                                      |
-| Editor suggestions, navigation and unsaved edits | `packages/vscode-extension/fixtures/native-preview/markup.mjs`, `packages/vscode-extension/fixtures/native-preview/providers.mjs` |
-| Project references                               | `packages/cem-analyzer-ts7/test/project-references.test.ts`                                                                       |
+| Coverage                                         | Files relative to the repository root                                                                                                                          |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Legacy rules                                     | `tests/fixtures/legacy/src/test/rules/<id>.test.ts` where available                                                                                            |
+| TS7 rules                                        | `packages/analyzer-core/src/template/rules/<id>/rule.test.ts`                                                                                                  |
+| Binding behavior, directives and rule settings   | `tests/lit-rules.test.ts`                                                                                                                                      |
+| CLI inputs, reports and exit codes               | `tests/legacy-cli-baseline.test.ts`, `packages/analyzer-cli/e2e/configuration.test.ts`, `packages/analyzer-cli/e2e/project.test.ts`, `tests/packaging.test.ts` |
+| Template recognition and source ranges           | `tests/template-documents-integration.test.ts`                                                                                                                 |
+| Component discovery, dependencies and manifests  | `tests/registry-integration.test.ts`, `tests/declaration-metadata.test.ts`                                                                                     |
+| Styles and editor diagnostics                    | `packages/analyzer-core/test/css.test.ts`, `tests/cli-vscode-parity.test.ts`                                                                                   |
+| Editor suggestions, navigation and unsaved edits | `packages/vscode-extension/fixtures/native-preview/markup.mjs`, `packages/vscode-extension/fixtures/native-preview/providers.mjs`                              |
+| Project references                               | `packages/cem-analyzer-ts7/test/project-references.test.ts`                                                                                                    |
 
 </details>
 
@@ -250,7 +252,7 @@ Use the rule ID in place of `<id>` to find the test for a row in the rule matrix
 
 [^property-options]: [Issue #99 tracks support for constant options passed to `@property`](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/99).
 
-[^cli]: [CLI comparison](../tests/legacy-cli-baseline.test.ts) and [TS7 project selection and exit policy](../packages/analyzer-cli/test/project.test.ts).
+[^cli]: [Historical CLI](../tests/legacy-cli-baseline.test.ts), [current CLI](../packages/analyzer-cli/e2e/configuration.test.ts) and [TS7 project selection and exit policy](../packages/analyzer-cli/e2e/project.test.ts).
 
 [^migration]: [Migrate a project from lit-analyzer](cli-migration.md).
 

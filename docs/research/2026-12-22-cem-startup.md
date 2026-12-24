@@ -31,12 +31,12 @@ Run from the repository root with Node 26 and pnpm 12.14.0. Set `NATIVE_PREVIEW_
 pnpm install --frozen-lockfile
 pnpm perf:setup
 pnpm build
-node tests/performance/manifest.mjs --pairs 6
-node tests/performance/cem-css-candidates.mjs
-node tests/performance/cem-startup.mjs --pairs 6
-node tests/performance/cem-startup.mjs --preload early --pairs 6
-node tests/performance/cem-startup.mjs --preload css --pairs 6
-node tests/performance/cem-preload-memory.mjs
+node tests/.test-dist/manifest.js --pairs 6
+node tests/.test-dist/cem-css-candidates.js
+node tests/.test-dist/cem-startup.js --pairs 6
+node tests/.test-dist/cem-startup.js --preload early --pairs 6
+node tests/.test-dist/cem-startup.js --preload css --pairs 6
+node tests/.test-dist/cem-preload-memory.js
 ```
 
 Select a workload with `--workload control`, `--workload material-direct` or `--workload material-barrel`. Two pairs check execution. Keep raw samples outside version control.

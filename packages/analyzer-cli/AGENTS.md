@@ -30,4 +30,4 @@
 
 ## Required checks
 
-From the workspace root, follow the [tooling guide](../../.agents/docs/tooling.md). Run `pnpm --filter @ts7-lit-analyzer/analyzer-cli test:smoke` for CLI changes. Check output streams, file reports, totals and exit codes for the affected options. After `pnpm build`, use `pnpm test:baseline` for diagnostic compatibility and `pnpm test:packaging` for the installed command. For runtime changes measure the same selection and options before and after the change.
+From the workspace root, follow the [tooling guide](../../.agents/docs/tooling.md). Run `pnpm --filter @ts7-lit-analyzer/analyzer-cli test` for CLI changes. Check output streams, file reports, totals and exit codes for the affected options. Use `pnpm test:integration` for diagnostic compatibility and `pnpm test:e2e` for the installed command. For runtime changes measure the same selection and options before and after the change.

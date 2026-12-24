@@ -14,7 +14,7 @@ import {tmpdir} from 'node:os';
 import {Artifacts, ManifestReadBudget} from '../dist/recovery/artifacts.js';
 import {readManifest} from '../dist/recovery/manifest.js';
 import {withAnalyzerWork, type AnalyzerWork} from '../dist/embedded.js';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {API, ModuleKind, Snapshot} from 'typescript/async';
 import {collectSupplementary} from '../dist/recovery/program.js';
 import {createFragment} from '../dist/strategies/abstract.js';
@@ -54,12 +54,12 @@ test('recovery has no transitive imports of framework implementations', async ()
   }
 });
 
-test('isolated recovery uses only supplied strategies and releases both successful and failed snapshots', async (t) => {
+test('isolated recovery uses only supplied strategies and releases both successful and failed snapshots', async () => {
   const api = new API({cwd: '/virtual', runExternalCode: false});
   try {
     const path = '/virtual/element.js';
     const files = new Map([[path, 'export class Element {}']]);
-    const release = t.mock.method(Snapshot.prototype, 'dispose');
+    const release = vi.spyOn(Snapshot.prototype, 'dispose');
     const facts = await collectSupplementary(api, files, [
       {
         collect: async ({program, sourceFiles}) => {
@@ -93,9 +93,9 @@ test('isolated recovery uses only supplied strategies and releases both successf
       ]),
       /test failure/
     );
-    assert.equal(release.mock.callCount(), 2);
-    for (const call of release.mock.calls)
-      assert.ok(call.this instanceof Snapshot && call.this.isDisposed());
+    assert.equal(release.mock.calls.length, 2);
+    for (const receiver of release.mock.contexts)
+      assert.ok(receiver instanceof Snapshot && receiver.isDisposed());
   } finally {
     await api.close();
   }
@@ -105,7 +105,7 @@ test('manifest bytes do not affect supplemental reads or bypass their limits', a
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'artifact-manifest-'))
   );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const manifestPath = join(root, 'design-metadata.json');
   const body = JSON.stringify({schemaVersion: '1.0.0', modules: []});
   const size = 8 * 1024 * 1024;
@@ -138,7 +138,7 @@ test('manifest file and shared preload budgets are enforced before parsing', asy
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'manifest-budget-'))
   );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const file = join(root, 'large.json');
   const exceeded = join(root, 'oversize.json');
   const supplement = join(root, 'component.js');
@@ -188,7 +188,7 @@ test('manifest file and shared preload budgets are enforced before parsing', asy
 
 test('startup checks the saved revision even with an unchanged matching overlay', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'manifest-saved-')));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const file = join(root, 'custom-elements.json');
   const matching = '{"name":"same"}';
   const replacement = '{"name":"next"}';
@@ -219,7 +219,7 @@ test('installed metadata follows a directory alias without accepting conflicting
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'artifact-overlays-'))
   );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const pkg = join(root, 'store');
   const link = join(root, 'linked');
   const file = join(pkg, 'component.js');
@@ -271,7 +271,7 @@ test('unrelated script edits do not reverify all installed files', async (t) => 
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'unrelated-script-'))
   );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const pkg = join(root, 'pkg');
   await mkdir(pkg);
   const other = join(root, 'other.js');
@@ -301,7 +301,7 @@ test('retargeting a package directory invalidates identical overlay text at the 
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'overlay-retarget-'))
   );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const pkg = join(root, 'store');
   for (const name of ['v1', 'v2']) {
     await mkdir(join(pkg, name), {recursive: true});

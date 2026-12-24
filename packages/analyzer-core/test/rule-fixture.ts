@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test, {type TestContext} from 'node:test';
+import {test, type TestContext} from 'vitest';
 import {join} from 'node:path';
 import {
   createRegistrySession,
@@ -42,7 +42,7 @@ export async function project(
     compilerOptions: {strict: true, skipLibCheck: true, ...compilerOptions},
   });
 
-  t.after(() => registry.dispose());
+  t.onTestFinished(() => registry.dispose());
   const analyze = async (options: TemplateAnalysisOptions = {}) => {
     const result = await createTemplateAnalysisSession(
       registry,

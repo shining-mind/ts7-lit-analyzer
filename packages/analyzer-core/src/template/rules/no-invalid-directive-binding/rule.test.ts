@@ -1,4 +1,4 @@
-import {markup, testRule} from '../../../../.test-dist/rule-fixture.js';
+import {markup, testRule} from '../../../../test/rule-fixture.js';
 
 const repeatImport = "import {repeat} from 'lit/directives/repeat.js';\n";
 

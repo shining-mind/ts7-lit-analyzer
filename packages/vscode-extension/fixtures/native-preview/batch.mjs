@@ -17,7 +17,7 @@ import {
   traceRules,
   verify,
   verifyTrace,
-} from '../../../../tests/performance/batch-fixture.mjs';
+} from '../../../../tests/.test-dist/batch-fixture.js';
 
 async function eventually(read) {
   const end = Date.now() + 20000;

@@ -1,4 +1,4 @@
-import {testRule} from '../../../../.test-dist/rule-fixture.js';
+import {testRule} from '../../../../test/rule-fixture.js';
 
 testRule('no-missing-element-type-definition', {
   valid: [

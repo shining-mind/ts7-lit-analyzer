@@ -1,6 +1,6 @@
 import {mkdir, mkdtemp, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {prepareWorkspace} from '../../../../tests/performance/batch-fixture.mjs';
+import {prepareWorkspace} from '../../../../tests/.test-dist/batch-fixture.js';
 import {dirname, join} from 'node:path';
 import {runTests} from '@vscode/test-electron';
 import {

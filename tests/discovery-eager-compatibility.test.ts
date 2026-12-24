@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import {
   createDiscoverySession,
@@ -89,7 +89,7 @@ test('default eager session matches the recorded fixture contract', async (t) =>
     currentDirectory: fixtureDirectory,
     configFileName: join(fixtureDirectory, 'tsconfig.json'),
   });
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
 
   const result = await session.collect();
   assert.equal(result.generation, 1);

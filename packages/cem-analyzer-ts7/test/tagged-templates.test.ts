@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 
 import type {TaggedTemplateRecord} from '../src/contracts.js';
 import {extractTaggedTemplates} from '../dist/templates/index.js';
@@ -125,11 +125,11 @@ test('extracts nested templates independently and never executes expressions', a
   );
 });
 
-test('ordinary preparation adopts the first extraction for the same program and source', async (t) => {
+test('ordinary preparation adopts the first extraction for the same program and source', async () => {
   const source =
     'declare const html: any; html`<p>${html`<span>${1}</span>`}</p>`;';
   await withSemanticTestProgram({[fileName]: source}, async ({program}) => {
-    const reads = t.mock.method(program, 'getSourceFile');
+    const reads = vi.spyOn(program, 'getSourceFile');
     const options = {program, project, snapshotId: 'snapshot-test', fileName};
     const registered: string[] = [];
     const [early, verified] = await Promise.all([
@@ -142,10 +142,10 @@ test('ordinary preparation adopts the first extraction for the same program and 
     ]);
     assert.deepEqual(early, verified);
     assert.deepEqual(registered, ['html`<span>${1}</span>`', '1']);
-    assert.equal(reads.mock.callCount(), 1);
+    assert.equal(reads.mock.calls.length, 1);
     await extractTaggedTemplates({...options, retainForDiscovery: true});
     forgetTaggedTemplateExtraction(program, fileName);
     await extractTaggedTemplates(options);
-    assert.equal(reads.mock.callCount(), 3);
+    assert.equal(reads.mock.calls.length, 3);
   });
 });

@@ -46,29 +46,28 @@ export const thumbnailExample = [
 
 /** Match a packaged constructor intersection whose runtime import skips a barrel.
  * Install only the consumer-facing artifacts, with no source or manifest. */
-export async function installBundledMixin(modules, helper) {
+export function bundledMixinFiles(modules = '') {
+  const files = new Map();
   const pkg = join(modules, '@demo/buttons');
   const tools = join(modules, '@demo/tools');
-  const write = async (root, name, value) => {
+  const write = (root, name, value) => {
     const file = join(root, name);
-    await mkdir(dirname(file), {recursive: true});
-    await writeFile(
+    files.set(
       file,
       (typeof value === 'string' ? value : JSON.stringify(value, null, 2)) +
-        '\n',
-      {flag: 'wx'}
+        '\n'
     );
     return file;
   };
-  await write(tools, 'package.json', {
+  write(tools, 'package.json', {
     name: '@demo/tools',
     type: 'module',
     exports: {
       './mixins.js': {types: './dist/index.d.ts', default: './dist/index.js'},
     },
   });
-  await write(tools, 'dist/index.d.ts', "export * from './feature.js';");
-  const mixin = await write(
+  write(tools, 'dist/index.d.ts', "export * from './feature.js';");
+  const mixin = write(
     tools,
     'dist/feature.d.ts',
     `
@@ -76,13 +75,13 @@ export declare class FormFeature { focusForm():void; }
 type Constructor<T> = new (...args: any[]) => T;
 export declare const WithForm: <T extends abstract new (...args:any[])=>{context?:string;proof?:string}>(parent:T) => Constructor<FormFeature> & T;`
   );
-  await write(tools, 'dist/index.js', "export * from './feature.js';");
-  await write(
+  write(tools, 'dist/index.js', "export * from './feature.js';");
+  write(
     tools,
     'dist/feature.js',
     'export const WithForm = parent => class extends parent { focusForm(){} };'
   );
-  await write(pkg, 'package.json', {
+  write(pkg, 'package.json', {
     name: '@demo/buttons',
     type: 'module',
     exports: {
@@ -97,15 +96,14 @@ export declare const WithForm: <T extends abstract new (...args:any[])=>{context
       },
     },
   });
-  await copyFile(helper, join(pkg, 'decorate.js'));
-  await write(
+  write(
     pkg,
     'dist/base/types.d.ts',
     'export type Appearance = ' +
       appearances.map((value) => JSON.stringify(value)).join(' | ') +
       ';'
   );
-  const declaration = await write(
+  const declaration = write(
     pkg,
     'dist/base/base.d.ts',
     `import {LitElement} from 'lit';
@@ -119,7 +117,7 @@ export declare abstract class Base extends LitElement {
   plain?: boolean;
 }`
   );
-  const base = await write(
+  const base = write(
     pkg,
     'dist/base/base.js',
     `import apply from '../../decorate.js';
@@ -137,32 +135,28 @@ apply([property({type: String})], Base.prototype, 'rounding', void 0);
 apply([consume({})], Base.prototype, 'context', void 0);
 export {Base};`
   );
-  await write(
-    pkg,
-    'dist/base/context.js',
-    'export const consume = () => () => {};'
-  );
-  await write(
+  write(pkg, 'dist/base/context.js', 'export const consume = () => () => {};');
+  write(
     pkg,
     'dist/base/styles.d.ts',
     'export declare function createStyleSheet(text: string): CSSStyleSheet;'
   );
-  await write(
+  write(
     pkg,
     'dist/base/styles.js',
     'export function createStyleSheet(text) { const sheet = new CSSStyleSheet(); sheet.replaceSync(text); return sheet; }'
   );
-  await write(
+  write(
     pkg,
     'dist/base/index.d.ts',
     "export {Base} from './base.js';\nexport * from './types.js';"
   );
-  const barrel = await write(
+  const barrel = write(
     pkg,
     'dist/base/index.js',
     "import {Base} from './base.js'; export {Base};"
   );
-  await write(
+  write(
     pkg,
     'dist/button.d.ts',
     `import {Base} from './base/index.js';
@@ -173,7 +167,7 @@ export declare class Button extends Button_base {
   disabled?: boolean;
 }`
   );
-  const button = await write(
+  const button = write(
     pkg,
     'dist/button.js',
     `import apply from '../decorate.js';
@@ -191,7 +185,7 @@ Button = apply([customElement("x-button")], Button);
 export {Button};`
   );
   // The optimizer bypassed the base re-export entirely for direct inheritance.
-  const thumbnailDeclaration = await write(
+  const thumbnailDeclaration = write(
     pkg,
     'dist/thumbnail.d.ts',
     `import {Base} from './base/index.js';
@@ -206,7 +200,7 @@ declare global {
   interface HTMLElementTagNameMap { 'x-thumbnail': Thumbnail; }
 }`
   );
-  const thumbnail = await write(
+  const thumbnail = write(
     pkg,
     'dist/thumbnail.js',
     `import apply from '../decorate.js';
@@ -224,12 +218,25 @@ Thumbnail = apply([customElement("x-thumbnail")], Thumbnail);
 export {Thumbnail};`
   );
   return {
-    base,
-    barrel,
-    button,
-    declaration,
-    mixin,
-    thumbnail,
-    thumbnailDeclaration,
+    files,
+    paths: {
+      base,
+      barrel,
+      button,
+      declaration,
+      mixin,
+      thumbnail,
+      thumbnailDeclaration,
+    },
   };
+}
+
+export async function installBundledMixin(modules, helper) {
+  const {files, paths} = bundledMixinFiles(modules);
+  for (const [path, text] of files) {
+    await mkdir(dirname(path), {recursive: true});
+    await writeFile(path, text, {flag: 'wx'});
+  }
+  await copyFile(helper, join(modules, '@demo/buttons/decorate.js'));
+  return paths;
 }

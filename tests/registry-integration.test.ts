@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import {
   AnalysisCapability,
@@ -408,7 +408,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createRegistrySession({...options, eagerness})
         : undefined;
     const session = lazy ?? (await createRegistrySession(options));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
     const initial = lazy
       ? await lazy.collectScope([fileName])
       : await session.collect();
@@ -475,7 +475,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createRegistrySession({...options, eagerness})
         : undefined;
     const session = lazy ?? (await createRegistrySession(options));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
 
     async function enriched(view: RegistryView) {
       return lazy
@@ -666,7 +666,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createRegistrySession({...options, eagerness})
         : undefined;
     const session = lazy ?? (await createRegistrySession(options));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
     async function load() {
       if (!lazy) {
         return session.collect();

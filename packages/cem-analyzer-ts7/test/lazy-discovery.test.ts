@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import dedent from 'ts-dedent';
 import type {Snapshot} from 'typescript/async';
@@ -538,7 +538,7 @@ test('bounded lazy sessions keep reused-record queries valid and dispose cleanly
   const session = await createDiscoverySession(
     lazyOptions({retentionBound: 1})
   );
-  t.after(() => session.dispose());
+  t.onTestFinished(() => session.dispose());
   const initial = await session.collectScope([appFile]);
   const depId = componentNamed(initial, 'DepElement').declarationEvidence.id;
   const orphanId = componentNamed(initial, 'OrphanElement').declarationEvidence

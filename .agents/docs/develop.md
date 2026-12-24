@@ -51,7 +51,7 @@ Apply these conventions only where property minification, subclassing, or cross-
 - Check for focused tests and undeclared dependencies during review. The [current lint rules](../../docs/linting.md#known-differences-and-gaps) do not enforce either check.
 - Give each rule example one behavior to check. Use separate `valid` and `invalid` entries in the rule's own `rule.test.ts`. Mark exactly one UTF-16 diagnostic range in each invalid example using [TypeScript FourSlash-style markers](../../packages/analyzer-core/README.md#adding-a-rule). The helper runs both discovery modes.
 - Keep interactions such as rule precedence, session isolation, suppression and multiple diagnostics in [integration tests](../../tests/lit-rules.test.ts). For legacy cases, preserve the original trigger and document intentional differences.
-- Follow existing test conventions. Run TypeScript tests directly with Node 26 type stripping and check them separately with `pnpm typecheck`.
+- Follow the [test layout](../../tests/README.md). Use Vitest with explicit imports, restore spies and register cleanup with `onTestFinished`. Import TypeScript helpers through relative `.js` paths. Keep strict checking separate with `pnpm typecheck`. Preserve direct Node resolution for public and installed artifacts and the real VS Code host for editor behavior.
 - Test source ranges, unsaved changes, invalidation, and incomplete inputs where relevant.
 - Run `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, and `pnpm test` when applicable.
 - Verify package portability with packed artifacts when package metadata or dependencies change.

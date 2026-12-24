@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
 import dedent from 'ts-dedent';
 
@@ -82,7 +82,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         ? await createDiscoverySession({...options, eagerness})
         : undefined;
     const session = lazy ?? (await createDiscoverySession(options));
-    t.after(() => session.dispose());
+    t.onTestFinished(() => session.dispose());
 
     const initial = lazy
       ? await lazy.collectScope([consumer])

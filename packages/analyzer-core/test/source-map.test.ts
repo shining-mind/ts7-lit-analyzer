@@ -1,39 +1,18 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test} from 'vitest';
 
-import type {TaggedTemplateRecord} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import {
   buildVirtualTemplate,
-  createRegistrySession,
   mapSourcePosition,
   mapVirtualPosition,
 } from '../dist/index.js';
 
-async function extractTemplate(templateSource: string): Promise<{
-  record: TaggedTemplateRecord;
-  source: string;
-}> {
-  const fileName = '/virtual/index.ts';
-  const source = [
-    'declare const html: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;',
-    templateSource,
-  ].join('\n');
-  const session = await createRegistrySession({
-    mode: 'standalone',
-    currentDirectory: '/virtual',
-    rootFiles: [fileName],
-    files: [{fileName, text: source}],
-  });
-
-  try {
-    const records = await session.extractTaggedTemplates(fileName);
-    assert.equal(records.length, 1);
-    return {record: records[0]!, source};
-  } finally {
-    await session.dispose();
-  }
+import {extractTemplates} from './template-source.js';
+async function extractTemplate(templateSource: string) {
+  const {records, source} = await extractTemplates(templateSource);
+  assert.equal(records.length, 1);
+  return {record: records[0]!, source};
 }
-
 test('maps ordinary runs and interpolation markers in both directions', async () => {
   const {record, source} = await extractTemplate(
     ['declare const value: string;', 'html`<p>${value}</p>`;'].join('\n')

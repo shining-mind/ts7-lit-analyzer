@@ -1,6 +1,6 @@
 # TypeScript 7 Lit Analyzer
 
-This is a public, English-language project developing type-aware Lit template diagnostics and editor features with TypeScript 7. The workspace uses Node 26, pnpm, strict TypeScript, Oxlint, Prettier and Node.js tests.
+This is a public, English-language project developing type-aware Lit template diagnostics and editor features with TypeScript 7. The workspace uses Node 26, pnpm, strict TypeScript, Oxlint, Prettier and Vitest on Node.js.
 
 ## Rules
 

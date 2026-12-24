@@ -43,4 +43,4 @@ Discovery still provides template extraction and general-purpose type queries. P
 
 ## Required checks
 
-From the workspace root, follow the [tooling guide](../../.agents/docs/tooling.md). Run `pnpm --filter @ts7-lit-analyzer/analyzer-core test:smoke` for core changes. After `pnpm build`, use `pnpm test:registry` for registry changes and `pnpm test:baseline` for bindings and rules. Test precedence with the responsible rule disabled. Check editor features with `pnpm test:e2e`. Use [paired measurements](../../.agents/docs/performance.md#compare-two-revisions) for runtime changes.
+From the workspace root, follow the [tooling guide](../../.agents/docs/tooling.md). Run `pnpm --filter @ts7-lit-analyzer/analyzer-core test` for core changes. Use `pnpm test:integration` for registry, binding and rule changes. Test precedence with the responsible rule disabled. Check editor features with `pnpm test:e2e`. Use [paired measurements](../../.agents/docs/performance.md#compare-two-revisions) for runtime changes.

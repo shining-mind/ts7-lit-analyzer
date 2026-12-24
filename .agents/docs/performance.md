@@ -4,7 +4,7 @@ For runtime changes, **measure before editing** and run the same commands again 
 
 ## Run from the repository root
 
-Follow the [workspace setup](../../docs/performance.md#prepare-the-workspace) with the pinned Node and pnpm versions. The runner builds outside the timed interval. Use the checks below to select a workload and verify its results.
+Follow the [workspace setup](../../docs/performance.md#prepare-the-workspace) with the pinned Node and pnpm versions. `pnpm build` compiles the performance programs from `tests/performance/` into `tests/.test-dist/` before timing begins. Use the checks below to select a workload and verify its results.
 
 | Command                  | Timed scenario                                                                                                                                                     | Checks performed                                                                                                                                                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -20,7 +20,7 @@ Follow the [workspace setup](../../docs/performance.md#prepare-the-workspace) wi
 
 Run `pnpm perf` for all nine scenarios. Combine names for targeted checks. Use `pnpm perf template edit large large-edit large-member` for template analysis and editor queries, `pnpm perf checker eager lazy large large-edit large-member` for discovery, checker and batching changes, and `pnpm perf parser template` for parsing and source maps. For cross-cutting changes run all nine. If the harness changes, use identical benchmark code for both measurements.
 
-The [large project](../../tests/performance/large.mjs) is synthetic and built in memory before timing. The `large` scenario measures analysis of one entry file in a large dependency graph. Editor queries exercise the core API. Run `pnpm test:e2e` separately for VS Code behavior. Run `node --test packages/cem-analyzer-ts7/test/template-session.test.ts` for deterministic checks on 200 repeated tags and one readonly query per field. For lifetime or cancellation changes, also run the relevant [correctness suites](./tooling.md) and check retention and cleanup separately.
+The [large project](../../tests/performance/large.ts) is synthetic and built in memory before timing. The `large` scenario measures analysis of one entry file in a large dependency graph. Editor queries exercise the core API. Run `pnpm test:e2e` separately for VS Code behavior. Run `pnpm --filter @ts7-lit-analyzer/cem-analyzer-ts7 test:integration template-session.test.ts` for deterministic checks on 200 repeated tags and one readonly query per field. For lifetime or cancellation changes, also run the relevant [correctness suites](./tooling.md) and check retention and cleanup separately.
 
 ### Compare two revisions
 
@@ -33,7 +33,7 @@ Use `pnpm perf:compare --base main template edit large` to compare local `main` 
 
 ### Optional host and memory scenarios
 
-Run these separately from the nine default scenarios. Use `pnpm perf cli cli-scope memory editor` for general host and memory checks. Select the comparison, typing and discovery scenarios below for the affected behavior. For raw JSON on stdout use `node tests/performance/run.mjs cli cli-scope memory editor --json` after building. Leave `TS_API_TIMING_DIR` and `LIT_PERF_RESOURCES` unset. The runner sets them for isolated observations.
+Run these separately from the nine default scenarios. Use `pnpm perf cli cli-scope memory editor` for general host and memory checks. Select the comparison, typing and discovery scenarios below for the affected behavior. For raw JSON on stdout use `node tests/.test-dist/run.js cli cli-scope memory editor --json` after building. Leave `TS_API_TIMING_DIR` and `LIT_PERF_RESOURCES` unset. The runner sets them for isolated observations.
 
 | Command                                             | Scope                                                                                                                                                                                                        | Checks performed                                                                                                                                                                                                                                                |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -64,15 +64,15 @@ CLI and editor counters cover one whole additional TS7 client session per case. 
 
 #### Typing and completion
 
-Run `pnpm perf editor-typing` on both revisions when changing completion, automatic triggers, edit classification, cancellation or scheduling during typing. Use the same [Native Preview setup](../../packages/vscode-extension/README.md#native-preview-archive), fixture and profile settings. After building, `node tests/performance/run.mjs editor-typing --json` exposes the samples and work counters.
+Run `pnpm perf editor-typing` on both revisions when changing completion, automatic triggers, edit classification, cancellation or scheduling during typing. Use the same [Native Preview setup](../../packages/vscode-extension/README.md#native-preview-archive), fixture and profile settings. After building, `node tests/.test-dist/run.js editor-typing --json` exposes the samples and work counters.
 
-- Compare cold open and first completion separately from unchanged requests, single edits, rapid input, sustained deletion and automatic prefixes. The [runner](../../tests/performance/run.mjs) uses ten repetitions for repeated typing cases. Single operations and key sequences have their own sample counts.
-- Check median and p95 against the [fixture budgets](../../tests/performance/editor-typing.mjs). Inspect `observations.work` from the separate instrumented run. Local edits should retain project edges and enriched components without a full index pass or rereading dependencies. Check that long deletion bursts trigger work before the final request and that a new receiver is enriched on demand.
+- Compare cold open and first completion separately from unchanged requests, single edits, rapid input, sustained deletion and automatic prefixes. The [runner](../../tests/performance/run.ts) uses ten repetitions for repeated typing cases. Single operations and key sequences have their own sample counts.
+- Check median and p95 against the [fixture budgets](../../tests/performance/editor-typing.ts). Inspect `observations.work` from the separate instrumented run. Local edits should retain project edges and enriched components without a full index pass or rereading dependencies. Check that long deletion bursts trigger work before the final request and that a new receiver is enriched on demand.
 - Automatic completion timing stops at provider handoff. Use the [manual editor checks](../../docs/editor-acceptance.md#short-pass) for visible suggestions and actual insertion. Use `editor-discovery` for the effect on a second open file.
 
 #### Editor discovery across snapshots
 
-Run `pnpm perf editor-discovery` on both revisions with the same driver, SDK, profile settings and visibility. To obtain JSON after building, use `node tests/performance/run.mjs editor-discovery --json`. Use the same harness files on the starting revision if it predates this scenario. The first open includes connection setup. Each interval ends at the expected fresh diagnostic, before the idle check. The edit includes debounce. These end-to-end times include Native Preview activity and cannot isolate TS7 program update cost.
+Run `pnpm perf editor-discovery` on both revisions with the same driver, SDK, profile settings and visibility. To obtain JSON after building, use `node tests/.test-dist/run.js editor-discovery --json`. Use the same harness files on the starting revision if it predates this scenario. The first open includes connection setup. Each interval ends at the expected fresh diagnostic, before the idle check. The edit includes debounce. These end-to-end times include Native Preview activity and cannot isolate TS7 program update cost.
 
 Only the sixth profile loads a temporary copy of the bundled extension with observation hooks. Each step reports the following work since the preceding checkpoint, including retries.
 
@@ -82,7 +82,7 @@ Only the sixth profile loads a temporary copy of the bundled extension with obse
 
 Keep the hooks aligned with the bundled class names. They use weak identity sets between checkpoints. Memory includes the shared Extension Host and instrumentation overhead. No production code, installed VSIX or timed bundle is modified.
 
-Repeat the series before proposing fixture-specific budgets. Keep results in [#26](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/26). Run `pnpm test:parity` separately for saved cross-host ranges, referenced unsaved changes and cancellation.
+Repeat the series before proposing fixture-specific budgets. Keep results in [#26](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/26). Run `pnpm test:e2e` separately for saved cross-host ranges, referenced unsaved changes and cancellation.
 
 ### Editing a large project
 
@@ -97,7 +97,7 @@ Run `pnpm perf large-member` to exercise edits that require a full index refresh
 - Keep the same machine, tool versions, fixtures, settings and workload. Run serially without other builds or tests. Record the revisions and relevant local edits.
 - **Cold** — median of five fresh processes. `coldTotal` spans session creation through the first correct result, including lazy initialization. Startup of Node, module imports and fixture generation are excluded. OS caches may be warm. Creation and first operation are also shown separately. Parser timing excludes extraction.
 - **Warm** — for the default core scenarios except `large-edit` and `large-member`, take 20 sequential samples per process after priming. Report the median of five session medians and the nearest-rank p95 of all 100 samples. Edit cycles start from the initial analysis. Single operations have no p95. `madMs` is the median absolute deviation across the five primary values.
-- **Work** — one separate instrumented process measures RPC, bytes sent and received, and source files fetched as deltas per operation. Blank cells mean unmeasured. Use `node tests/performance/run.mjs template --json` after building for raw samples on stdout. Replace `template` with the selected scenarios.
+- **Work** — one separate instrumented process measures RPC, bytes sent and received, and source files fetched as deltas per operation. Blank cells mean unmeasured. Use `node tests/.test-dist/run.js template --json` after building for raw samples on stdout. Replace `template` with the selected scenarios.
 - Repeat the series if the median increases by at least 15% and 5 ms (0.1 ms for warm queries), warm p95 rises by 25%, or 4× input takes over 10× as long and adds over 2 ms. Treat these provisional thresholds as investigation signals. Investigate sustained RPC or byte growth even when latency improves.
 - Report commands, scenario, before → after, differences in ms and percent, variability, counters and skipped checks. Explain sustained regressions. Incorrect results and broken cache contracts fail immediately. Keep noisy timings out of unit test assertions.
 
@@ -106,10 +106,10 @@ Run `pnpm perf large-member` to exercise edits that require a full index refresh
 Build with `pnpm build`, prepare the frozen webcomponents fixture and set the [pinned Native Preview archive](../../packages/vscode-extension/README.md#native-preview-archive) for the editor. Leave `TS_API_TIMING_DIR`, `LIT_PERF_RESOURCES` and `LIT_TEST_SHOW_WINDOW` unset. Run the following commands serially from the repository root on an idle machine. Use the sequential commands on the starting revision with the same drivers, then repeat them and run the batch commands on the candidate. The editor control requires the resident project API from [#70](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/70). The sequential drivers can run without `analyzeFiles`. Keep results outside the checkout and record the full revision and any local changes with each series.
 
 ```sh
-node tests/performance/batch.mjs cli sequential
-node tests/performance/batch.mjs editor sequential
-node tests/performance/batch.mjs cli batch
-node tests/performance/batch.mjs editor batch
+node tests/.test-dist/batch.js cli sequential
+node tests/.test-dist/batch.js editor sequential
+node tests/.test-dist/batch.js cli batch
+node tests/.test-dist/batch.js editor batch
 ```
 
 Each size uses five fresh processes or profiles. The summary reports the median and median absolute deviation across trials plus pooled p95 for repeated operations. An independent instrumented process observes the file and generation at one built-in visitor factory per rule pass. TS7 client counts include non-checker operations. A source transfer can repeat. Neither metric counts rule passes.
@@ -117,18 +117,18 @@ Each size uses five fresh processes or profiles. The summary reports the median 
 - **CLI** selects one or sixteen files in the same 500-component project. Every consumer uses a shared tag and a distinct tag. The unselected dashboard imports Material and has its own error. The API replay uses the built CLI selector. `coldTotal` runs from configuration lookup through the first results. `first` includes admission and template analysis. `warm` repeats the selection 20 times on the same session after that first call. The sequential arm admits the whole scope once and then calls each single-file operation. The batch arm delegates admission to the core. The work trial reports separate client deltas for first and one warm operation. A further memory trial reports Node peak RSS and samples its TS7 child every 25 ms. Short spikes can be missed. `checkoutBinary` times the actual CLI in the checkout from Node launch through exit, including formatting. It must match the replay's list output exactly, emit no stderr and exit 1. Compare this metric across revisions since both arms launch the same binary within one checkout.
 - **Editor** opens one or four consumers with distinct lazy tags in a clean Extension Development Host and calls the public server session directly. Each arm keeps its own project through both operations. The driver validates every open text and document version, retries synchronization lag with a deadline and calls `refreshProject` on the same project after the edit. `initial` and `edited` time template analysis only, before and after replacing the invalid literal in A. The fixture checks the expected diagnostic text and spans for every input. For A–D the initial sequential rule order must be A B C D A B C. The initial batch checks A B C D once on the final generation. After refresh, all enriched component records must retain their identity and both paths check A B C D once on the new snapshot. Socket counts cover the full client lifetime, including synchronization. Peak RSS covers the shared Extension Host and excludes the language server. Production scheduling and publication are outside this comparison.
 
-Run `node --test tests/performance/*.test.mjs` after building to exercise selection and the trace assertions with a real TS7 program and a substituted transport.
+Run `pnpm exec vitest run --config tests/vitest.config.ts tests/performance/` after building to exercise selection and the trace assertions with a real TS7 program and a substituted transport.
 
 ## Production editor consumers
 
-After `pnpm build` and `pnpm --filter ts7-lit-extension build:test`, run `node tests/performance/consumers.mjs --baseline` on the starting revision with the same driver and fixture, then `node tests/performance/consumers.mjs` on the candidate. Use the pinned archive and an idle desktop. For each of one and four consumers, compare the median and median absolute deviation of three independent profiles. Each measures opening through the final correct Problems event, then an equal-length disk edit of an unopened shared declaration through the final changed diagnostic. This includes file notifications, debounce and synchronization. A separate resident should remain untouched.
+After `pnpm build` and `pnpm --filter ts7-lit-extension build:test`, run `node tests/.test-dist/consumers.js --baseline` on the starting revision with the same driver and fixture, then `node tests/.test-dist/consumers.js` on the candidate. Use the pinned archive and an idle desktop. For each of one and four consumers, compare the median and median absolute deviation of three independent profiles. Each measures opening through the final correct Problems event, then an equal-length disk edit of an unopened shared declaration through the final changed diagnostic. This includes file notifications, debounce and synchronization. A separate resident should remain untouched.
 
 A fourth profile instruments the production host. It records starts, synchronization attempts, individual file checks and generations, accepted publications, clears and whole-session client totals. The baseline flag allows extra passes. The candidate must demonstrate one pass per consumer on one generation and zero extra work while alternating warm provider commands. Keep this separate from `batch.mjs`, which invokes the public session directly.
 
 ### Declaration-backed consumers
 
 After building the workspace and installing the legacy fixture, run
-`node tests/performance/metadata.mjs` from the repository root. Run the same
+`node tests/.test-dist/metadata.js` from the repository root. Run the same
 driver serially against each build. Pass `--before-recovery` on older builds
 that predate the isolated JS Program. It compiles a fresh linked library outside
 the timed section, varies one and four consumer files with and without a CEM,
@@ -143,7 +143,7 @@ exclude this process from timing comparisons.
 
 ### Optional manifest comparison
 
-After the same setup, run `node tests/performance/manifest.mjs` on one build.
+After the same setup, run `node tests/.test-dist/manifest.js` on one build.
 Use `--pairs 12` for a repeat and `--json` for raw samples. The default six
 pairs alternate the order of two installations of the same synthetic package.
 `base` omits the manifest and `head` advertises it through `customElements`.
@@ -167,7 +167,7 @@ startup. Keep local measurements outside Git.
 ### Declaration map navigation
 
 After `pnpm build`, `pnpm perf:setup` and `pnpm --filter ts7-lit-extension build:test`, run
-`node tests/performance/declaration-maps.mjs --baseline` before the provider change.
+`node tests/.test-dist/declaration-maps.js --baseline` before the provider change.
 Repeat without `--baseline` on the candidate. Use the same driver, pinned Native
 Preview archive and idle desktop. Each arm opens two consumers sharing a
 linked and a copied dependency. The control installs declarations alone.

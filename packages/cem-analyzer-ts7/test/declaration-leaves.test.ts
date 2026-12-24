@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {vi, test} from 'vitest';
 import {mkdir, mkdtemp, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -43,7 +43,7 @@ test('screened lazy indexing preserves external registrations, checker types and
   const root = await realpath(
     await mkdtemp(join(tmpdir(), 'declaration-leaves-'))
   );
-  t.after(() => rm(root, {recursive: true, force: true}));
+  t.onTestFinished(() => rm(root, {recursive: true, force: true}));
   const pkg = join(root, 'node_modules/contracts');
   await mkdir(pkg, {recursive: true});
   const configFileName = join(root, 'tsconfig.json');
@@ -79,14 +79,13 @@ test('screened lazy indexing preserves external registrations, checker types and
   await writeFile(leaf, text);
   const original = Program.prototype.getSourceFile;
   let reads = 0;
-  t.mock.method(
-    Program.prototype,
-    'getSourceFile',
-    function (this: Program, ...args: Parameters<typeof original>) {
-      if (args[0] === leaf) reads++;
-      return original.apply(this, args);
-    }
-  );
+  vi.spyOn(Program.prototype, 'getSourceFile').mockImplementation(function (
+    this: Program,
+    ...args: Parameters<typeof original>
+  ) {
+    if (args[0] === leaf) reads++;
+    return original.apply(this, args);
+  });
   async function collect(screen: boolean) {
     reads = 0;
     const session = await createDiscoverySession({
@@ -171,7 +170,7 @@ for (const augment of [false, true])
       const root = await realpath(
         await mkdtemp(join(tmpdir(), 'merged-leaf-'))
       );
-      t.after(() => rm(root, {recursive: true, force: true}));
+      t.onTestFinished(() => rm(root, {recursive: true, force: true}));
       const pkg = join(root, 'node_modules/contracts');
       await mkdir(pkg, {recursive: true});
       const configFileName = join(root, 'tsconfig.json');

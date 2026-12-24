@@ -1,4 +1,4 @@
-import {markup, testRule} from '../../../../.test-dist/rule-fixture.js';
+import {markup, testRule} from '../../../../test/rule-fixture.js';
 
 const card = `export class Card extends HTMLElement { count = 0; }
 customElements.define("x-card", Card);

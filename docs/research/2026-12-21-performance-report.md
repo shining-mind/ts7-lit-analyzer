@@ -71,7 +71,7 @@ TS7 resolved one import per existing or missing module and two per new component
 
 ### Independent static fields and inherited utility calls
 
-Three serial runs after the [inheritance fix](2026-12-21-editor-invalidation-decisions.md#inherited-attributes-in-compiled-packages) used the smaller [typing fixture](../../tests/performance/editor-typing.mjs) in VS Code 1.140.0 with Native Preview 1.0.2 and separate [core benchmarks](../performance.md#choose-a-scenario). Ranges show the lowest and highest results across runs. Each run used five fresh profiles or processes. Deletion measures the last Backspace through completion. Automatic prefixes stop at provider handoff.
+Three serial runs after the [inheritance fix](2026-12-21-editor-invalidation-decisions.md#inherited-attributes-in-compiled-packages) used the smaller [typing fixture](../../tests/performance/editor-typing.ts) in VS Code 1.140.0 with Native Preview 1.0.2 and separate [core benchmarks](../performance.md#choose-a-scenario). Ranges show the lowest and highest results across runs. Each run used five fresh profiles or processes. Deletion measures the last Backspace through completion. Automatic prefixes stop at provider handoff.
 
 | Operation                          |  Median range |     p95 range |
 | ---------------------------------- | ------------: | ------------: |
