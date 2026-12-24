@@ -40,6 +40,8 @@ The [full-app check](../tests/scenarios/reference-apps.ts) and [saved Catalog ed
 
 The `cli` scenario checks one diagnostic on one selected file under three configurations. The minimal control has two explicit roots. The reference input has a third unselected Lit import. The larger control keeps the selected input and adds 27 roots including a dashboard importing Material Web. Its integration test verifies the configured roots and dependency graph. `sourceFilesFetched` counts transfers, including repeats. It does not count selected files or unique source paths.
 
+The `cli-scope` control keeps the same two explicit files and varies a third module. The compiler checks all three roots, including the unselected import of `Program` from `typescript/async`, the public TS7 API. The historical project uses the TypeScript 5 root export.
+
 The fixed-size controls isolate parsing, registration, consumer fan-out and batch work. They expose each size separately and report growth between the extremes. A 4× input taking more than 10× as long and adding over 2 ms warrants investigation. No scale profile is required.
 
 ## Compare two revisions
@@ -91,4 +93,4 @@ The runner repeats a suspicious or noisy series once. A sustained slowdown on th
 
 - [Registry and template studies](research/2026-11-18-analysis-baselines.md) cover eager and lazy collection, memory and template analysis.
 - [VS Code comparison](research/2026-12-21-performance-report.md#reproduce-the-comparison) pins the original fixture, probe scripts and checkout.
-- For the original CLI configuration, run `pnpm fixtures:legacy` followed by `pnpm perf cli-compare`. This manual study preserves the original 27 helper files and the one-import control. It is independent of the current selection and may be removed with the historical project.
+- For the original CLI configuration, run `pnpm fixtures:legacy` followed by `pnpm perf cli-compare`. Compare `ts7Explicit` with `ts7Full` for the two explicit roots and the entire 29-file configuration in the same project. These measurements include independent work and memory observations. The `Minimal`, `Empty`, `OneImport` and `Full` pairs exercise both CLIs. The `unselected` observations retain the four original third-root controls. This manual study is independent of the current selection and may be removed with the historical project.

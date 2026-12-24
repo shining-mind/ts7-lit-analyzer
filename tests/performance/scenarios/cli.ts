@@ -47,6 +47,47 @@ export function prepareMaterialScope(cwd: string) {
   return cwd;
 }
 
+export function prepareExplicitScope(
+  dir: string,
+  extraImport?: string,
+  cwd = fixture
+) {
+  const config = join(dir, 'tsconfig.json');
+  const files = [file, 'src/counter-element.ts'].map((name) => join(cwd, name));
+  if (extraImport) {
+    if (cwd === fixture) {
+      const modules = join(dir, 'node_modules');
+      mkdirSync(join(modules, '@ts7-lit-analyzer'), {recursive: true});
+      symlinkSync(join(referenceModules, 'lit'), join(modules, 'lit'), 'dir');
+      symlinkSync(
+        join(root, 'node_modules/typescript'),
+        join(modules, 'typescript'),
+        'dir'
+      );
+      symlinkSync(
+        join(root, 'packages/analyzer-core'),
+        join(modules, '@ts7-lit-analyzer/analyzer-core'),
+        'dir'
+      );
+    } else {
+      symlinkSync(join(cwd, 'node_modules'), join(dir, 'node_modules'), 'dir');
+    }
+    const extra = join(dir, 'unselected.ts');
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({type: 'module'}));
+    writeFileSync(extra, extraImport);
+    files.push(extra);
+  }
+  writeFileSync(
+    config,
+    JSON.stringify({
+      extends: join(cwd, 'tsconfig.json'),
+      include: [],
+      files,
+    })
+  );
+  return config;
+}
+
 const scopes = ['minimal', 'configured', 'material'] as const;
 type Scope = (typeof scopes)[number];
 
@@ -83,53 +124,7 @@ function cliTrial(
     );
     const args = [bin, '--format', 'list', '--no-color', file];
     if (scope === 'minimal') {
-      const config = join(dir, 'tsconfig.json');
-      const files = [file, 'src/counter-element.ts'].map((name) =>
-        join(cwd, name)
-      );
-      if (extraImport) {
-        if (cwd === fixture) {
-          const modules = join(dir, 'node_modules');
-          mkdirSync(join(modules, '@ts7-lit-analyzer'), {recursive: true});
-          symlinkSync(
-            join(referenceModules, 'lit'),
-            join(modules, 'lit'),
-            'dir'
-          );
-          symlinkSync(
-            join(root, 'node_modules/typescript'),
-            join(modules, 'typescript'),
-            'dir'
-          );
-          symlinkSync(
-            join(root, 'packages/analyzer-core'),
-            join(modules, '@ts7-lit-analyzer/analyzer-core'),
-            'dir'
-          );
-        } else {
-          symlinkSync(
-            join(cwd, 'node_modules'),
-            join(dir, 'node_modules'),
-            'dir'
-          );
-        }
-        const extra = join(dir, 'unselected.ts');
-        writeFileSync(
-          join(dir, 'package.json'),
-          JSON.stringify({type: 'module'})
-        );
-        writeFileSync(extra, extraImport);
-        files.push(extra);
-      }
-      writeFileSync(
-        config,
-        JSON.stringify({
-          extends: join(cwd, 'tsconfig.json'),
-          include: [],
-          files,
-        })
-      );
-      args.push('--project', config);
+      args.push('--project', prepareExplicitScope(dir, extraImport, cwd));
     }
     const env: NodeJS.ProcessEnv =
       mode === 'memory' ? instrument(dir) : {...process.env};
@@ -154,22 +149,23 @@ function cliTrial(
 const analyzerImport =
   "import {LitAnalyzer} from 'lit-analyzer/lib/analyze/lit-analyzer.js'; export {LitAnalyzer};";
 
+export const scopeSources = {
+  empty: 'export {};',
+  typescript:
+    "import type {Program} from 'typescript/async'; export type T = Program;",
+  analyzerCore:
+    "import type {AnalyzerConfig} from '@ts7-lit-analyzer/analyzer-core'; export type T = AnalyzerConfig;",
+  lit: "import type {LitElement} from 'lit'; export type T = LitElement;",
+};
+
 // Vary only a third root, never the selected consumer.
 export function cliScope(mode: 'latency'): Sample;
 export function cliScope(
   mode: 'counters'
 ): Record<string, ReturnType<typeof timing>>;
 export function cliScope(mode: 'counters' | 'latency') {
-  const cases = {
-    empty: 'export {};',
-    typescript:
-      "import type {Program} from 'typescript'; export type T = Program;",
-    analyzerCore:
-      "import type {AnalyzerConfig} from '@ts7-lit-analyzer/analyzer-core'; export type T = AnalyzerConfig;",
-    lit: "import type {LitElement} from 'lit'; export type T = LitElement;",
-  };
   return Object.fromEntries(
-    Object.entries(cases).map(([name, source]) => [
+    Object.entries(scopeSources).map(([name, source]) => [
       name,
       mode === 'counters'
         ? cliTrial('minimal', 'counters', {extraImport: source})
@@ -234,7 +230,7 @@ export function compareCli(runs: number) {
     })
       .filter((name) => name.endsWith('.ts'))
       .sort();
-    assert.ok(helpers.length > 0);
+    assert.equal(helpers.length, 27, 'Expected the original helper graph');
     // Keep the config and source paths identical. Vary only helper contents
     // between the two controls and the full project.
     function project(name: string, bodies?: (index: number) => string) {
@@ -281,6 +277,10 @@ export function compareCli(runs: number) {
         ],
       ]
     );
+    // The original CLI trial selected two explicit files in the full workspace.
+    // The separate Minimal copy uses a glob over a smaller source tree.
+    const original = {cwd: legacyFixture};
+    order.push(['ts7Explicit', () => cliTrial('minimal', 'latency', original)]);
     const samples = Array.from({length: runs}, (_, i) => {
       const sample: Sample = Object.fromEntries(
         order.map(([name]) => [name, []])
@@ -299,19 +299,34 @@ export function compareCli(runs: number) {
           typescript: requireLegacy('typescript').version,
         },
         helperCount: helpers.length,
-        legacyAnalyzer: cliTrial('minimal', 'counters', {
-          cwd: legacyFixture,
-          extraImport: analyzerImport,
-        }),
+        unselected: Object.fromEntries(
+          Object.entries({
+            empty: scopeSources.empty,
+            typescript:
+              "import type {Program} from 'typescript'; export type T = Program;",
+            analyzerCore: scopeSources.analyzerCore,
+            legacyAnalyzer: analyzerImport,
+          }).map(([name, extraImport]) => [
+            name,
+            cliTrial('minimal', 'counters', {...original, extraImport}),
+          ])
+        ),
+        ts7Memory: {
+          Explicit: cliTrial('minimal', 'memory', original),
+          Full: cliTrial('configured', 'memory', original),
+        },
         oneImportMemory: cliTrial('configured', 'memory', {
           cwd: projects.OneImport,
         }),
-        ts7: Object.fromEntries(
-          Object.entries(projects).map(([name, cwd]) => [
-            name,
-            cliTrial('configured', 'counters', {cwd}),
-          ])
-        ),
+        ts7: {
+          Explicit: cliTrial('minimal', 'counters', original),
+          ...Object.fromEntries(
+            Object.entries(projects).map(([name, cwd]) => [
+              name,
+              cliTrial('configured', 'counters', {cwd}),
+            ])
+          ),
+        },
       },
       summary: summarize(samples),
       samples,
