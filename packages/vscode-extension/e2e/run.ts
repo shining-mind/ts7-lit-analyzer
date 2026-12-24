@@ -5,7 +5,6 @@ import {
   mkdtemp,
   readFile,
   rename,
-  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -14,6 +13,7 @@ import {join, resolve} from 'node:path';
 import {
   runSourceTests,
   nativePreview,
+  releaseDesktopRoot,
   testHost,
   repository,
   extensionRoot,
@@ -36,7 +36,7 @@ const root = await mkdtemp(join(tmpdir(), 'lit-native-probe-'));
 // The caller can own the saved project and diagnostic report after the host exits.
 const target =
   providers && !consumers && !selective && process.argv[3]
-    ? resolve(process.argv[3])
+    ? resolve(process.env.LIT_DESKTOP_CWD ?? process.cwd(), process.argv[3])
     : join(root, 'workspace');
 // Keep macOS from coalescing creation at the test path with the first edit.
 const workspace = selective || consumers ? join(root, 'prepared') : target;
@@ -313,5 +313,5 @@ try {
       );
   }
 } finally {
-  await rm(root, {force: true, recursive: true, maxRetries: 3});
+  await releaseDesktopRoot(root);
 }

@@ -12,7 +12,6 @@ import {
   mkdir,
   mkdtemp,
   realpath,
-  rm,
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -23,6 +22,7 @@ import {
   installExtensions,
   runSourceTests,
   nativePreview,
+  releaseDesktopRoot,
   repository,
   testHost,
 } from '../../../packages/vscode-extension/test/helpers/native-preview.js';
@@ -86,7 +86,7 @@ try {
     },
   });
 } finally {
-  await rm(root, {recursive: true, force: true, maxRetries: 3});
+  await releaseDesktopRoot(root);
 }
 
 /** Observe only the disposable copy used by the counter profile. */

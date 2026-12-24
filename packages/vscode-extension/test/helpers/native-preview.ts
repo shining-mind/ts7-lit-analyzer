@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
-import {join, resolve} from 'node:path';
+import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {dirname, join, resolve} from 'node:path';
 import {
   downloadAndUnzipVSCode,
   resolveCliPathFromVSCodeExecutablePath,
@@ -28,6 +28,12 @@ export function runSourceTests(options: TestOptions) {
 export const version = '1.140.0';
 export const extensionRoot = resolve(import.meta.dirname, '../..');
 export const repository = resolve(extensionRoot, '../..');
+
+/** A managed run keeps all profiles until the owner stops the last host. */
+export async function releaseDesktopRoot(root: string) {
+  if (dirname(root) === process.env.LIT_DESKTOP_ROOT) return;
+  await rm(root, {force: true, recursive: true, maxRetries: 3});
+}
 
 export async function nativePreview(archive = process.env.NATIVE_PREVIEW_VSIX) {
   assert.ok(

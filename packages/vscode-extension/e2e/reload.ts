@@ -25,7 +25,12 @@ import {
 
 // A normal extension test exits on reload. Use a disposable driver extension
 // that resumes from disk in the next host, alongside the installed VSIX.
-export async function verifyReload(root: string, executable: string) {
+export async function verifyReload(
+  root: string,
+  executable: string,
+  signal?: AbortSignal
+) {
+  signal?.throwIfAborted();
   root = await realpath(root);
   const workspace = await prepareEditorProject(
     join(root, 'reload-workspace'),
@@ -68,6 +73,7 @@ export async function verifyReload(root: string, executable: string) {
     ],
     false
   );
+  signal?.throwIfAborted();
   const child = spawn(vscodeExecutablePath, launchArgs, {
     cwd: root,
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -86,7 +92,8 @@ export async function verifyReload(root: string, executable: string) {
       child.exitCode === null &&
       !child.signalCode
     )
-      await delay(100);
+      await delay(100, undefined, {signal});
+    signal?.throwIfAborted();
     assert.ok(existsSync(report), 'Missing isolated reload report. ' + errors);
     const {runs, error} = JSON.parse(await readFile(report, 'utf8'));
     assert.ok(!error, error);

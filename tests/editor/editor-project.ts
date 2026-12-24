@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {checkCatalog} from '../scenarios/catalog.js';
@@ -11,6 +11,7 @@ import {
   installExtensions,
   runSourceTests,
   nativePreview,
+  releaseDesktopRoot,
   repository,
   testHost,
 } from '../../packages/vscode-extension/test/helpers/native-preview.js';
@@ -109,7 +110,7 @@ async function verify(scale: number) {
     }
     return work;
   } finally {
-    await rm(root, {force: true, recursive: true, maxRetries: 3});
+    await releaseDesktopRoot(root);
   }
 }
 

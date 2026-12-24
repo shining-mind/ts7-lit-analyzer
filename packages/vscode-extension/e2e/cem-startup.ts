@@ -24,6 +24,7 @@ import {
   extensionRoot,
   installExtensions,
   nativePreview,
+  releaseDesktopRoot,
   repository,
   testHost,
 } from '../test/helpers/native-preview.js';
@@ -162,7 +163,7 @@ try {
     },
   });
 } finally {
-  await rm(root, {recursive: true, force: true, maxRetries: 3});
+  await releaseDesktopRoot(root);
 }
 
 function controlManifest() {

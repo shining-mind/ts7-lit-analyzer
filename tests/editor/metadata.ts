@@ -4,13 +4,15 @@ import {spawnSync} from 'node:child_process';
 import {mkdtemp, realpath, readFile, writeFile, rm} from 'node:fs/promises';
 import {fixture, base, separateBase} from '../helpers/declaration-metadata.js';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {
   configure,
   extensionRoot,
   installExtensions,
   runSourceTests,
   nativePreview,
+  releaseDesktopRoot,
+  repository,
   testHost,
 } from '../../packages/vscode-extension/test/helpers/native-preview.js';
 
@@ -49,7 +51,7 @@ async function prepare(root: string, documented: boolean) {
   const cli = spawnSync(
     process.execPath,
     [
-      resolve('packages/analyzer-cli/dist/bin.js'),
+      join(repository, 'packages/analyzer-cli/dist/bin.js'),
       '--format',
       'list',
       '--no-color',
@@ -88,7 +90,10 @@ try {
   }
   const native = await nativePreview();
   const flags = await installExtensions(root, native);
-  await configure(join(root, 'profile'), resolve('node_modules/typescript'));
+  await configure(
+    join(root, 'profile'),
+    join(repository, 'node_modules/typescript')
+  );
   await runSourceTests({
     ...testHost(native.executable, [workspace, ...flags], false),
     extensionTestsEnv: {
@@ -100,5 +105,5 @@ try {
     extensionTestsPath: join(import.meta.dirname, 'metadata-driver.ts'),
   });
 } finally {
-  await rm(root, {recursive: true, force: true});
+  await releaseDesktopRoot(root);
 }

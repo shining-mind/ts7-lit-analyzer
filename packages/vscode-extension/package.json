@@ -170,18 +170,18 @@
   "scripts": {
     "build": "rolldown -c && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json --noEmit",
-    "test": "node ../../tests/prepare.ts --reference && tsx test/integration.ts && vitest run --no-file-parallelism",
+    "test": "node ../../tests/prepare.ts --reference && tsx test/helpers/desktop-driver.ts test/integration.ts && vitest run --no-file-parallelism",
     "test:unit": "vitest run --project unit",
-    "test:integration": "node ../../tests/prepare.ts && tsx test/integration.ts",
+    "test:integration": "node ../../tests/prepare.ts && tsx test/helpers/desktop-driver.ts test/integration.ts",
     "test:e2e": "node ../../tests/prepare.ts --reference && vitest run --project vsix --project e2e --no-file-parallelism",
     "package:vsix": "vsce package --no-dependencies --readme-path MARKETPLACE.md --baseImagesUrl https://raw.githubusercontent.com/ts7-lit-analyzer/ts7-lit-analyzer/main/packages/vscode-extension --out dist",
     "test:providers": "pnpm --filter ts7-lit-extension... build && pnpm run test:providers:built",
     "probe:native-preview": "pnpm --filter @ts7-lit-analyzer/analyzer-core... build && pnpm run test:probe",
     "test:vsix": "vitest run --project vsix",
-    "test:installed": "node --import tsx/esm test/packaging/installed.ts",
+    "test:installed": "tsx test/helpers/desktop-driver.ts test/packaging/installed.ts",
     "test:native": "pnpm run test:probe && pnpm run test:providers:built",
-    "test:providers:built": "tsx e2e/run.ts --providers",
-    "test:probe": "tsx e2e/run.ts"
+    "test:providers:built": "tsx test/helpers/desktop-driver.ts e2e/run.ts --providers",
+    "test:probe": "tsx test/helpers/desktop-driver.ts e2e/run.ts"
   },
   "exports": {
     ".": {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, rm, readFile, realpath, symlink} from 'node:fs/promises';
+import {mkdtemp, readFile, realpath, symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -9,6 +9,7 @@ import {
   extensionRoot,
   installExtensions,
   nativePreview,
+  releaseDesktopRoot,
   repository,
   runSourceTests,
   testHost,
@@ -87,5 +88,5 @@ try {
     },
   });
 } finally {
-  await rm(root, {recursive: true, force: true, maxRetries: 3});
+  await releaseDesktopRoot(root);
 }

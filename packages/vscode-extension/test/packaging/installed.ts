@@ -24,6 +24,7 @@ import {
   extensionRoot,
   installExtensions,
   nativePreview,
+  releaseDesktopRoot,
   repository,
   testHost,
 } from '../helpers/native-preview.js';
@@ -150,7 +151,8 @@ async function fixture(root: string) {
   return workspace;
 }
 
-export async function verifyInstalled(archive: string) {
+async function verifyInstalled(archive: string, signal: AbortSignal) {
+  signal.throwIfAborted();
   const native = await nativePreview();
   ensureLitFixture();
   const root = await mkdtemp(join(tmpdir(), 'lit-installed-'));
@@ -192,6 +194,7 @@ export async function verifyInstalled(archive: string) {
     );
     const product = join(root, 'product.vsix');
     await copyFile(archive, product);
+    signal.throwIfAborted();
     const flags = await installExtensions(root, native, product);
     await configure(join(root, 'profile'), sdk);
     await assertContained(workspace);
@@ -203,6 +206,7 @@ export async function verifyInstalled(archive: string) {
       if (disconnected) {
         await configure(initial);
       }
+      signal.throwIfAborted();
       await runTests({
         ...testHost(native.executable, [
           workspace,
@@ -224,10 +228,10 @@ export async function verifyInstalled(archive: string) {
       });
     }
     const {verifyReload} = await import('../../e2e/reload.js');
-    await verifyReload(root, native.executable);
+    await verifyReload(root, native.executable, signal);
   } finally {
     process.chdir(original);
-    await rm(root, {recursive: true, force: true, maxRetries: 3});
+    await releaseDesktopRoot(root);
   }
 }
 
@@ -237,5 +241,15 @@ if (import.meta.main) {
   );
   const archive =
     process.argv[2] ?? join(extensionRoot, 'dist', `${name}-${version}.vsix`);
-  await verifyInstalled(resolve(archive));
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (process.env.LIT_DESKTOP_ROOT) process.once('SIGTERM', cancel);
+  try {
+    await verifyInstalled(
+      resolve(process.env.LIT_DESKTOP_CWD ?? process.cwd(), archive),
+      controller.signal
+    );
+  } finally {
+    process.off('SIGTERM', cancel);
+  }
 }

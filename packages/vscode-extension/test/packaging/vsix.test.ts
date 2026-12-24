@@ -14,7 +14,8 @@ import {join} from 'node:path';
 import {afterAll, beforeAll, describe, test} from 'vitest';
 import {parseSync, Visitor} from 'rolldown/utils';
 
-import {assertContained, verifyInstalled} from './installed.js';
+import {assertContained} from './installed.js';
+import {installedTest, runDesktopDriver} from '../helpers/desktop-driver.js';
 import {extensionRoot} from '../helpers/native-preview.js';
 
 const notices = 'THIRD_PARTY_NOTICES.txt';
@@ -266,5 +267,10 @@ describe('VSIX verification rejects incomplete artifacts and installs the origin
       await rm(link);
     }
   });
-  test('exercise installed production entry', () => verifyInstalled(archive));
+  test('exercise installed production entry', installedTest, (context) =>
+    runDesktopDriver(context, {
+      script: join(import.meta.dirname, 'installed.ts'),
+      args: [archive],
+    })
+  );
 });

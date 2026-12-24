@@ -3,35 +3,30 @@ import {
   createRegistrySession,
   createTemplateAnalysisSession,
 } from '../packages/analyzer-core/dist/index.js';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import {readFile, realpath} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {test} from 'vitest';
 import {fileURLToPath} from 'node:url';
 import {createTestProject} from './project-builder.js';
+import {
+  desktopTest,
+  runDesktopDriver,
+} from '../packages/vscode-extension/test/helpers/desktop-driver.js';
 
 const repository = resolve(import.meta.dirname, '..');
 
-test('CLI and VS Code agree on SVG, registrations and a referenced count binding', async (t) => {
+const bindingParity =
+  'CLI and VS Code agree on SVG, registrations and a referenced count binding';
+test(bindingParity, desktopTest, async (t) => {
   const {root} = createTestProject(t.onTestFinished);
   const workspace = join(root, 'project');
 
-  execFileSync(
-    process.execPath,
-    [
-      '--import',
-      'tsx/esm',
-      'packages/vscode-extension/e2e/run.ts',
-      '--providers',
-      workspace,
-    ],
-    {
-      cwd: repository,
-      // Keep pnpm's Vitest module search paths out of the editor host.
-      env: {...process.env, NODE_PATH: undefined, LIT_PARITY_ROOT: root},
-      stdio: 'inherit',
-    }
-  );
+  await runDesktopDriver(t, {
+    script: 'packages/vscode-extension/e2e/run.ts',
+    args: ['--providers', workspace],
+    env: {LIT_PARITY_ROOT: root},
+  });
 
   assert.equal(
     await readFile(join(root, 'sibling.ts'), 'utf8'),
@@ -48,17 +43,27 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
   const style = JSON.parse(
     await readFile(join(workspace, 'style-finding.json'), 'utf8')
   );
-  const css = spawnSync(
-    process.execPath,
-    [
-      resolve(cli, manifest.bin['ts7-lit-analyzer']),
-      '--format',
-      'list',
-      '--no-color',
-      'styles.ts',
-    ],
-    {cwd: workspace, encoding: 'utf8'}
-  );
+  const bin = resolve(cli, manifest.bin['ts7-lit-analyzer']);
+  function cliReport(cwd: string, file: string) {
+    return new Promise<{status: number; stdout: string; stderr: string}>(
+      (resolve, reject) => {
+        execFile(
+          process.execPath,
+          [bin, '--format', 'list', '--no-color', file],
+          {cwd, signal: t.signal, timeout: 30000, killSignal: 'SIGKILL'},
+          (error, stdout, stderr) => {
+            const status = error ? error.code : 0;
+            if (typeof status !== 'number') {
+              reject(error);
+              return;
+            }
+            resolve({status, stdout, stderr});
+          }
+        );
+      }
+    );
+  }
+  const css = await cliReport(workspace, 'styles.ts');
   assert.equal(css.status, 0, css.stderr);
   const location = (pair: number[]) => pair.map((part) => part + 1).join(':');
   assert.ok(
@@ -109,17 +114,7 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
     [workspace, 'levels.ts', levels],
     [join(workspace, 'alpha'), 'vector.ts', vector],
   ] as const) {
-    const output = spawnSync(
-      process.execPath,
-      [
-        resolve(cli, manifest.bin['ts7-lit-analyzer']),
-        '--format',
-        'list',
-        '--no-color',
-        file,
-      ],
-      {cwd: folder, encoding: 'utf8'}
-    );
+    const output = await cliReport(folder, file);
     assert.equal(output.status, 1, output.stderr);
     assert.deepEqual(output.stdout.trimEnd().split(/\r?\n/), [
       ...expected.map(
@@ -152,18 +147,7 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
       await realpath(fileURLToPath(report.uri)),
       await realpath(join(workspace, file))
     );
-    const result = spawnSync(
-      process.execPath,
-      [
-        resolve(cli, manifest.bin['ts7-lit-analyzer']),
-        '--format',
-        'list',
-        '--no-color',
-        file,
-      ],
-      {cwd: workspace, encoding: 'utf8', timeout: 30000}
-    );
-    if (result.error) throw result.error;
+    const result = await cliReport(workspace, file);
     assert.equal(result.status, 1, result.stderr);
     assert.equal(result.stderr, '');
 
@@ -179,30 +163,24 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
 });
 
 // These editor fixtures also run the built CLI and compare its output with VS Code.
-function referenceHost(...args: string[]) {
-  execFileSync(
-    process.execPath,
-    ['--import', 'tsx/esm', 'tests/editor/reference-host.ts', ...args],
-    {
-      cwd: repository,
-      env: {...process.env, NODE_PATH: undefined},
-      stdio: 'inherit',
-    }
-  );
-}
+const reference = 'tests/editor/reference-host.ts';
+test(
+  'Reference launch target supports inherited attributes and mapped source navigation',
+  desktopTest,
+  (context) => runDesktopDriver(context, {script: reference})
+);
 
-test('Reference launch target supports inherited attributes and mapped source navigation', () => {
-  referenceHost();
-});
+test.skip(
+  'FIXME #99: VS Code completes the inherited alias from constant decorator options',
+  desktopTest,
+  (context) =>
+    runDesktopDriver(context, {script: reference, args: ['--constant-options']})
+);
 
-test.skip('FIXME #99: VS Code completes the inherited alias from constant decorator options', () => {
-  referenceHost('--constant-options');
-});
-
-test.each([
+for (const [name, script, args] of [
   [
     'Playground examples, shared card diagnostics and independent Playground',
-    'tests/editor/reference-host.ts',
+    reference,
     ['--shared'],
   ],
   [
@@ -235,10 +213,8 @@ test.each([
     'tests/performance/editor/declaration-maps.ts',
     ['--mapped'],
   ],
-] as const)('CLI and VS Code agree on %s', (_name, script, args) => {
-  execFileSync(process.execPath, ['--import', 'tsx/esm', script, ...args], {
-    cwd: repository,
-    env: {...process.env, NODE_PATH: undefined},
-    stdio: 'inherit',
-  });
-});
+] as const) {
+  test('CLI and VS Code agree on ' + name, desktopTest, (context) =>
+    runDesktopDriver(context, {script, args})
+  );
+}
