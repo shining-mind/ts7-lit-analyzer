@@ -4,11 +4,13 @@
 
 **TS7 returned completions faster at the median in all 19 editing and repeat scenarios.** It also had a lower p95 in 18. Deleting a character from a tag name was the exception. Each analyzer returned the expected item, range and insertion on the first attempt for all 2,160 edit and repeat requests.
 
+> **Historical study.** Run the commands below at [`b28ec7f`](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/commit/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad), which includes the original fixtures, probes and performance runner. See [Performance checks](../performance.md) for the current suite.
+
 ## Public comparison with legacy
 
-The [Search fixture](../../tests/fixtures/editor-acceptance.mjs) imports Material Web 2.5.0, Lit 3.3.2 and 2,000 generated modules. Six pairs of fresh VS Code 1.151.0 profiles alternated launch order. Legacy used `runem.lit-plugin` 1.4.3 with the editor's TypeScript service. TS7 used Native Preview 1.1.0 and TypeScript 7.1.0-beta.
+The [Search fixture](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/tests/fixtures/editor-acceptance.mjs) imports Material Web 2.5.0, Lit 3.3.2 and 2,000 generated modules. Six pairs of fresh VS Code 1.151.0 profiles alternated launch order. Legacy used `runem.lit-plugin` 1.4.3 with the editor's TypeScript service. TS7 used Native Preview 1.1.0 and TypeScript 7.1.0-beta.
 
-All times are in milliseconds. The [driver](2026-12-21-performance-probes/driver.mjs) measures from the edit to the verified provider response, excluding menu rendering. Cold timing starts at file open and includes retries but excludes process startup. Repeat requests follow the same edit after 60 ms. For TypeScript edits, the driver requests an inherited event in the same file. Each row reports samples per analyzer, the median of profile medians and pooled nearest-rank p95.
+All times are in milliseconds. The [driver](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/docs/research/2026-12-21-performance-probes/driver.mjs) measures from the edit to the verified provider response, excluding menu rendering. Cold timing starts at file open and includes retries but excludes process startup. Repeat requests follow the same edit after 60 ms. For TypeScript edits, the driver requests an inherited event in the same file. Each row reports samples per analyzer, the median of profile medians and pooled nearest-rank p95.
 
 | Operation                       |   n | Legacy median | Legacy p95 | TS7 median | TS7 p95 |
 | ------------------------------- | --: | ------------: | ---------: | ---------: | ------: |
@@ -41,7 +43,7 @@ One result reversed on a separate monorepo with about 2,730 files and 6,610 impo
 
 ## Work per edit
 
-A [separate trace](2026-12-21-performance-probes/work.mjs) matched 66 edits to 66 accepted analyses in a 2,237-file program. Each edit checked the changed file's metadata twice, once per snapshot. No edit reparsed dependency JS or collected component classes. TS7 still listed program membership once per change.
+A [separate trace](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/docs/research/2026-12-21-performance-probes/work.mjs) matched 66 edits to 66 accepted analyses in a 2,237-file program. Each edit checked the changed file's metadata twice, once per snapshot. No edit reparsed dependency JS or collected component classes. TS7 still listed program membership once per change.
 
 | Edit                                                       | Source lookups | Indexed files | Import resolutions |
 | ---------------------------------------------------------- | -------------: | ------------: | -----------------: |
@@ -50,11 +52,11 @@ A [separate trace](2026-12-21-performance-probes/work.mjs) matched 66 edits to 6
 | Inferred result, field type, incomplete statement or JSDoc |             16 |             1 |                  0 |
 | Missing dynamic import or undo                             |             15 |             0 |                0–1 |
 
-Lookups covered five distinct paths and included cache hits. In a [two-consumer test](../../packages/vscode-extension/fixtures/native-preview/editor-driver.mjs), growing the program from 77 to 327 files left work counts unchanged. A method edit with a stable signature checked one consumer. A field type change, incomplete statement or import change checked both.
+Lookups covered five distinct paths and included cache hits. In a [two-consumer test](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/packages/vscode-extension/fixtures/native-preview/editor-driver.mjs), growing the program from 77 to 327 files left work counts unchanged. A method edit with a stable signature checked one consumer. A field type change, incomplete statement or import change checked both.
 
 ## Successive imports
 
-The [import driver](2026-12-21-performance-probes/imports.mjs) added six imports per profile without requesting completions. Both analyzers delivered all 72 diagnostics before the next edit and within the interval. Each row covers 12 edits and includes debounce.
+The [import driver](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/docs/research/2026-12-21-performance-probes/imports.mjs) added six imports per profile without requesting completions. Both analyzers delivered all 72 diagnostics before the next edit and within the interval. Each row covers 12 edits and includes debounce.
 
 | Import            | Interval | Legacy median | Legacy max | TS7 median | TS7 max |
 | ----------------- | -------: | ------------: | ---------: | ---------: | ------: |
@@ -71,7 +73,7 @@ TS7 resolved one import per existing or missing module and two per new component
 
 ### Independent static fields and inherited utility calls
 
-Three serial runs after the [inheritance fix](2026-12-21-editor-invalidation-decisions.md#inherited-attributes-in-compiled-packages) used the smaller [typing fixture](../../tests/performance/editor-typing.ts) in VS Code 1.140.0 with Native Preview 1.0.2 and separate [core benchmarks](../performance.md#choose-a-scenario). Ranges show the lowest and highest results across runs. Each run used five fresh profiles or processes. Deletion measures the last Backspace through completion. Automatic prefixes stop at provider handoff.
+Three serial runs after the [inheritance fix](2026-12-21-editor-invalidation-decisions.md#inherited-attributes-in-compiled-packages) used the smaller [typing fixture](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/tests/performance/editor-typing.mjs) in VS Code 1.140.0 with Native Preview 1.0.2 and separate [core benchmarks](../performance.md#choose-a-scenario). Ranges show the lowest and highest results across runs. Each run used five fresh profiles or processes. Deletion measures the last Backspace through completion. Automatic prefixes stop at provider handoff.
 
 | Operation                          |  Median range |     p95 range |
 | ---------------------------------- | ------------: | ------------: |
@@ -92,15 +94,17 @@ Three serial runs after the [inheritance fix](2026-12-21-editor-invalidation-dec
 
 Attribute, property and event edits reused all 180 dependency edges and transferred only the edited file. The cold editor session used 205 RPCs versus 204 before the fix, with 253 source transfers in both cases. The 27 instrumented core operations retained their transfer counts. The final lockfile differs from the base, preventing a paired revision comparison.
 
-**Window reload.** On the [three-tab fixture](../../packages/vscode-extension/fixtures/native-preview/reload-driver.mjs), F12 and completion both returned within 950 ms of reload when requested at activation, and within 980 ms when requested after diagnostics. Each path ran once, including window restoration.
+**Window reload.** On the [three-tab fixture](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/packages/vscode-extension/fixtures/native-preview/reload-driver.mjs), F12 and completion both returned within 950 ms of reload when requested at activation, and within 980 ms when requested after diagnostics. Each path ran once, including window restoration.
 
 **CLI.** Five fresh TS7 processes per configuration gave median times of 211.91 ms for two explicit roots and 412.77 ms for the full legacy fixture. Both selected the same input and reported the expected error with exit status 1.
 
 ## Reproduce the comparison
 
-The measurements used a working tree based on `8d9aa0e9062bb7f2a851aadb9e9c8b3d83c764f1`, macOS arm64, Apple M4 Pro, Node 26.12.1 and pnpm 12.14.0. Run serially from the repository root on an idle desktop. Adjust the executable and unpacked extension paths.
+The measurements used a working tree based on `8d9aa0e9062bb7f2a851aadb9e9c8b3d83c764f1`, macOS arm64, Apple M4 Pro, Node 26.12.1 and pnpm 12.14.0. That base predates the published probes. Use a separate checkout of the report revision to reproduce the method. Run the following commands serially on an idle desktop. Adjust the executable and unpacked extension paths.
 
 ```sh
+git worktree add --detach .worktrees/editor-perf-2026-12-21 b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad
+cd .worktrees/editor-perf-2026-12-21
 pnpm install --frozen-lockfile
 pnpm perf:setup
 pnpm build
@@ -131,7 +135,7 @@ pnpm --filter ts7-lit-extension test:installed
 
 ### Accepting suggestions in a focused editor
 
-Run the [insertion check](../../packages/vscode-extension/fixtures/native-preview/markup.mjs) separately and keep the window focused.
+From the same historical checkout, run the [insertion check](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/b28ec7f6d542d7dd4fa760b825f157fc36d3d0ad/packages/vscode-extension/fixtures/native-preview/markup.mjs) separately and keep the window focused.
 
 ```sh
 LIT_TEST_SHOW_WINDOW=1 node packages/vscode-extension/fixtures/native-preview/run.mjs --markup
