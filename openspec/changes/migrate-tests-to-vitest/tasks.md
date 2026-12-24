@@ -33,3 +33,9 @@
 - [x] 6.2 Discover native E2E scenarios via Vitest. Remove the test build and verify real probes, VSIX, workspace checks and isolation boundaries.
 - [x] 6.3 Document selection, desktop-independent checks and safe process sharing. Verify the aggregate workflow and tooling.
 - [x] 6.4 Convert the remaining 26 editor test launchers, drivers and helpers to strict TypeScript. Preserve direct source execution, native module identity, VSIX isolation and performance entry points.
+
+## 7. Full-run scheduling and desktop lifetime
+
+- [x] 7.1 Supersede the full-run scheduling in 4.2 with two pnpm queues after shared preparation. Verify package selection, failure propagation, isolation, overlap and the original functional inventory.
+- [ ] 7.2 Address review findings 1 and 2. Bound desktop launchers, preserve the installed SDK and reload budgets, propagate cancellation, and verify process-tree cleanup before profile removal.
+- [ ] 7.3 Exercise the final aggregate with both queues and the restored scenarios. Check named selections, packaging, functional results and tooling. Update guidance and verification records.

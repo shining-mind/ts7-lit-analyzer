@@ -17,7 +17,7 @@ Each package SHALL provide a `test` command and only the applicable functional c
 
 #### Scenario: Run package suites across the workspace
 
-- **WHEN** the workspace runs a functional suite shared by packages
+- **WHEN** the workspace runs a named functional suite shared by packages
 - **THEN** pnpm invokes matching package scripts one package at a time in dependency order
 - **AND** each package controls its own worker pool and test discovery
 - **AND** workspace tests run separately without rediscovering package tests
@@ -32,6 +32,16 @@ Each package SHALL provide a `test` command and only the applicable functional c
 
 - **WHEN** a contributor runs root `pnpm test`
 - **THEN** unit, integration and end-to-end checks run against prepared artifacts without running the legacy analyzer or benchmarks
+- **AND** after one build and one reference setup, pnpm starts two independent queues
+- **AND** one queue runs the extension package followed by CLI and editor comparisons, with at most one editor scenario active
+- **AND** the other runs workspace unit, integration and offline installation checks followed by the other packages serially in dependency order
+- **AND** every selected suite runs once and the command waits for both queues, failing if either fails
+
+#### Scenario: Stop a desktop driver
+
+- **WHEN** a desktop driver stalls during launch, a check or teardown, or its test is cancelled
+- **THEN** the owning test fails within a bounded deadline and stops the driver and its editor and language server descendants before releasing the temporary profile
+- **AND** valid sequential SDK and reload phases can use their full individual budgets without exhausting the enclosing test deadline
 
 #### Scenario: Run a named suite
 

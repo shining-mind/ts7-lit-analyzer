@@ -27,7 +27,16 @@ Each package owns its scripts and Vitest projects. Run `pnpm test` from the pack
 | [CLI](../packages/analyzer-cli/vitest.config.ts)           | Filesystem integration and end-to-end checks of the built command   |
 | [VS Code](../packages/vscode-extension/vitest.config.ts)   | Vitest in the real host, native scenarios and installed VSIX checks |
 
-From the root, workspace suites run the matching package scripts through `pnpm -r --workspace-concurrency=1 --if-present` in dependency order. A package can omit suites it does not support. The [workspace configuration](vitest.config.ts) covers only tests in this directory, including offline installation and CLI and editor agreement. The [shared defaults](vitest-defaults.ts) allow four Vitest workers within a run. The [package preparation step](prepare.ts) skips repeated builds and fixture setup when invoked by a prepared workspace command.
+The root `pnpm test` command builds the products and prepares the reference once. It then uses pnpm to start two queues together. Both queues use the same read-only outputs and their own temporary projects.
+
+| Queue     | Execution order                                                                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------- |
+| Editor    | Extension package, then workspace comparisons between the CLI and VS Code                                             |
+| Workspace | Workspace unit, integration and offline installation tests, then discovery, core and CLI packages in dependency order |
+
+The editor can use the built packages before their tests finish. Only one editor scenario runs at a time. The root waits for both queues and returns a failure if either fails. Do not start a second build or benchmark while they run.
+
+Named functional suites use `pnpm -r --workspace-concurrency=1 --if-present` in dependency order. A package can omit suites it does not support. The [workspace configuration](vitest.config.ts) covers only tests in this directory. The [shared defaults](vitest-defaults.ts) allow four Vitest workers within a run. The [package preparation step](prepare.ts) skips repeated builds and fixture setup when invoked by a prepared workspace command.
 
 From `packages/analyzer-cli`, use `pnpm test` for the full CLI suite, `pnpm test:unit` for source locations, `pnpm test:integration` for command parsing, public exports and filesystem contracts, or `pnpm test:e2e` for executable scenarios. From the repository root, use a pnpm package filter.
 
