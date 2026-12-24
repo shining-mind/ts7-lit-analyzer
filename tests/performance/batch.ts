@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {consumers, prepareWorkspace, sizes} from './batch-fixture.js';
-import {instrument, isolated, launch, resources, timing} from './hosts.js';
+import {
+  driverImports,
+  instrument,
+  isolated,
+  launch,
+  resources,
+  timing,
+} from './hosts.js';
 import {summarize} from './statistics.js';
 
 const [, , hostArgument, arm] = process.argv;
@@ -11,7 +18,6 @@ const host: 'cli' | 'editor' = hostArgument;
 assert.ok(arm === 'sequential' || arm === 'batch');
 assert.ok(!process.env.TS_API_TIMING_DIR && !process.env.LIT_PERF_RESOURCES);
 const root = resolve(import.meta.dirname, '../..');
-const preload = new URL('./resources.ts', import.meta.url);
 
 function cli(
   dir: string,
@@ -20,15 +26,13 @@ function cli(
   mode: 'time' | 'counters' | 'memory'
 ) {
   const args = [
-    '--import',
-    import.meta.resolve('tsx/esm'),
+    ...driverImports(mode === 'memory'),
     join(import.meta.dirname, 'batch-cli.ts'),
     arm,
     String(size),
     mode,
   ];
   const memory = mode === 'memory';
-  if (memory) args.unshift('--import', preload.href);
   const {result} = launch(
     args,
     workspace,

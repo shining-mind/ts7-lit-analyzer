@@ -106,6 +106,16 @@ export function launch(
   return {elapsed, result};
 }
 
+// Set up tsx before loading the TypeScript probe. Reversing these imports
+// initializes Node's type stripper as well, inflating the measured host RSS.
+export function driverImports(observeMemory = false) {
+  const args = ['--import', import.meta.resolve('tsx/esm')];
+  if (observeMemory) {
+    args.push('--import', new URL('./resources.ts', import.meta.url).href);
+  }
+  return args;
+}
+
 export function resources(dir: string) {
   const memory = json<MemoryReport>(join(dir, 'memory.json'));
   assert.ok(memory.spawned > 0, 'Missing TS7 child process');

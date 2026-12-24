@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'vitest';
-import {summarizeTiming} from './hosts.js';
+import {driverImports, summarizeTiming} from './hosts.js';
 
 const totals = {
   requestCount: 3,
@@ -42,4 +42,16 @@ test('missing server timing never becomes a zero measurement', () => {
       transportOverheadMs: null,
     });
   }
+});
+
+test('the measurement probe uses the existing TypeScript loader', () => {
+  const baseline = driverImports();
+  assert.equal(baseline.length, 2);
+  assert.equal(baseline[0], '--import');
+  assert.match(baseline[1], /tsx/);
+  assert.deepEqual(driverImports(true), [
+    ...baseline,
+    '--import',
+    new URL('./resources.ts', import.meta.url).href,
+  ]);
 });

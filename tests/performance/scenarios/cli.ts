@@ -9,6 +9,7 @@ import {
 import {createRequire} from 'node:module';
 import {basename, dirname, join, resolve} from 'node:path';
 import {
+  driverImports,
   instrument,
   isolated,
   launch,
@@ -21,7 +22,6 @@ import {largeProject} from '../large.js';
 import {summarize, type Sample} from '../statistics.js';
 
 const root = resolve(import.meta.dirname, '../../..');
-const preload = new URL('../resources.ts', import.meta.url);
 const fixture = join(root, 'tests/fixtures/reference/apps/playground/inputs');
 const referenceModules = join(root, 'tests/fixtures/reference/node_modules');
 const legacyFixture = join(root, 'tests/fixtures/legacy');
@@ -134,7 +134,7 @@ function cliTrial(
     const env: NodeJS.ProcessEnv =
       mode === 'memory' ? instrument(dir) : {...process.env};
     if (mode === 'memory') {
-      args.unshift('--import', preload.href);
+      args.unshift(...driverImports(true));
     } else if (mode === 'counters') {
       env.TS_API_TIMING_DIR = dir;
     }

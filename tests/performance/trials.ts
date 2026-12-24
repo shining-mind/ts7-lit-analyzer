@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {
+  driverImports,
   instrument,
   isolated,
   launch,
@@ -13,7 +14,6 @@ import {
 } from './hosts.js';
 
 const root = resolve(import.meta.dirname, '../..');
-const preload = new URL('./resources.ts', import.meta.url);
 const trialPath = fileURLToPath(new URL('./trial.ts', import.meta.url));
 const repeats = 20;
 const largeEditRepeats = 4;
@@ -45,8 +45,7 @@ export function trial(
     execFileSync(
       process.execPath,
       [
-        '--import',
-        import.meta.resolve('tsx/esm'),
+        ...driverImports(),
         trialPath,
         scenario,
         collectTiming ? 'counters' : String(count),
@@ -89,10 +88,7 @@ export function coreMemory() {
     measurements[scenario] = isolated((dir) => {
       launch(
         [
-          '--import',
-          preload.href,
-          '--import',
-          import.meta.resolve('tsx/esm'),
+          ...driverImports(true),
           join(import.meta.dirname, 'trial.ts'),
           scenario,
           scenario === 'large-member' ? '4' : '20',
