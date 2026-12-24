@@ -8,29 +8,29 @@ import {
   mkdtemp,
   readFile,
   realpath,
-  rm,
   writeFile,
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {prepareEditorProject} from '../../../tests/helpers/editor-acceptance.js';
 import {
   configure,
-  extensionRoot,
   installExtensions,
   nativePreview,
+  releaseDesktopRoot,
   testHost,
 } from '../test/helpers/native-preview.js';
+import {runInstalledCheck} from '../test/packaging/installed-entry.js';
 
 // A normal extension test exits on reload. Use a disposable driver extension
 // that resumes from disk in the next host, alongside the installed VSIX.
 export async function verifyReload(
   root: string,
   executable: string,
-  signal?: AbortSignal
+  signal: AbortSignal
 ) {
-  signal?.throwIfAborted();
+  signal.throwIfAborted();
   root = await realpath(root);
   const workspace = await prepareEditorProject(
     join(root, 'reload-workspace'),
@@ -73,7 +73,7 @@ export async function verifyReload(
     ],
     false
   );
-  signal?.throwIfAborted();
+  signal.throwIfAborted();
   const child = spawn(vscodeExecutablePath, launchArgs, {
     cwd: root,
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -93,7 +93,7 @@ export async function verifyReload(
       !child.signalCode
     )
       await delay(100, undefined, {signal});
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     assert.ok(existsSync(report), 'Missing isolated reload report. ' + errors);
     const {runs, error} = JSON.parse(await readFile(report, 'utf8'));
     assert.ok(!error, error);
@@ -117,16 +117,15 @@ export async function verifyReload(
 }
 
 if (import.meta.main) {
-  const native = await nativePreview();
-  const root = await mkdtemp(join(tmpdir(), 'lit-reload-'));
-  try {
-    const archive = resolve(
-      process.argv[2] ??
-        join(extensionRoot, 'dist', 'ts7-lit-extension-0.0.0.vsix')
-    );
-    await installExtensions(root, native, archive);
-    await verifyReload(root, native.executable);
-  } finally {
-    await rm(root, {force: true, recursive: true, maxRetries: 3});
-  }
+  await runInstalledCheck(async (archive, signal) => {
+    const native = await nativePreview();
+    const root = await mkdtemp(join(tmpdir(), 'lit-reload-'));
+    try {
+      signal.throwIfAborted();
+      await installExtensions(root, native, archive);
+      await verifyReload(root, native.executable, signal);
+    } finally {
+      await releaseDesktopRoot(root);
+    }
+  });
 }

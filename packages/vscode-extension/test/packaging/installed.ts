@@ -11,7 +11,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {basename, dirname, join, resolve} from 'node:path';
+import {basename, dirname, join} from 'node:path';
+import {runInstalledCheck} from './installed-entry.js';
 import {
   assertBlockMap,
   bundledBindings,
@@ -235,21 +236,4 @@ async function verifyInstalled(archive: string, signal: AbortSignal) {
   }
 }
 
-if (import.meta.main) {
-  const {name, version} = JSON.parse(
-    await readFile(join(extensionRoot, 'package.json'), 'utf8')
-  );
-  const archive =
-    process.argv[2] ?? join(extensionRoot, 'dist', `${name}-${version}.vsix`);
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  if (process.env.LIT_DESKTOP_ROOT) process.once('SIGTERM', cancel);
-  try {
-    await verifyInstalled(
-      resolve(process.env.LIT_DESKTOP_CWD ?? process.cwd(), archive),
-      controller.signal
-    );
-  } finally {
-    process.off('SIGTERM', cancel);
-  }
-}
+if (import.meta.main) await runInstalledCheck(verifyInstalled);

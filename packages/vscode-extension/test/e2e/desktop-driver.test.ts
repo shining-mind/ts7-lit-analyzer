@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
 import {existsSync, readFileSync, symlinkSync} from 'node:fs';
 import {delimiter, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
+import {promisify} from 'node:util';
 import {test, type TestContext, vi} from 'vitest';
 import {createTestProject} from '../../../../tests/project-builder.js';
 import {
@@ -131,6 +134,47 @@ test('a failed directory lookup still stops the editor and a server detached dur
     await Promise.allSettled([running]);
     vi.unstubAllEnvs();
   }
+});
+
+test('standalone reload stops surviving descendants on failed setup', async (context) => {
+  const {root, write} = createTestProject(context.onTestFinished);
+  const preload = write(
+    'before-reload.mts',
+    `
+    import {execFile} from 'node:child_process';
+    import {promisify} from 'node:util';
+    if (process.env.LIT_DESKTOP_ROOT) {
+      delete process.env.NODE_OPTIONS;
+      await promisify(execFile)(process.execPath, [
+        ${JSON.stringify(nestedServer)}, import.meta.dirname, 'early-exit'
+      ], {timeout: 5000});
+    }
+  `
+  );
+  // Start an independent server in the actual reload owner. The bad archive
+  // fails before any editor launches and must still trigger the same cleanup.
+  await assert.rejects(
+    promisify(execFile)(
+      process.execPath,
+      [
+        '--import',
+        import.meta.resolve('tsx/esm'),
+        join(import.meta.dirname, '../../e2e/reload.ts'),
+      ],
+      {
+        cwd: root,
+        signal: context.signal,
+        timeout: 35000,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: '--import=' + pathToFileURL(preload).href,
+          NATIVE_PREVIEW_VSIX: write('invalid.vsix', 'invalid'),
+        },
+      }
+    ),
+    /Expected TypeScriptTeam.native-preview/
+  );
+  assertStopped(join(root, 'server'));
 });
 
 test('desktop timeouts must leave room for cleanup', async (context) => {
