@@ -10,7 +10,7 @@ Use Node 26 and pnpm 12.14.0. Start with `pnpm install --frozen-lockfile` at the
 | `pnpm test:perf template` | Frozen fixtures and a selected [performance workload](../docs/performance.md)          | Only for editor workloads |
 | `pnpm test`               | All functional suites with shared preparation                                          | Yes                       |
 
-Desktop checks require the [pinned Native Preview archive and real VS Code host](../packages/vscode-extension/README.md#native-preview-archive). For a machine without VS Code, use the [desktop-independent checks](#check-without-a-desktop). Timing comparisons run separately. Use `pnpm perf:compare --base main template` for paired measurements with compatible lockfiles.
+Desktop checks require the [pinned Native Preview archive and real VS Code host](../packages/vscode-extension/README.md#native-preview-archive). On headless Linux, run `xvfb-run -a pnpm test`. For a machine without VS Code, use the [desktop-independent checks](#check-without-a-desktop). Timing comparisons run separately. Use `pnpm perf:compare --base main template` for paired measurements with compatible lockfiles.
 
 ## TypeScript entry points
 
@@ -117,7 +117,7 @@ LIT_CATALOG_ATOMIC=1 node --import tsx/esm tests/editor/editor-project.ts
 
 The [desktop driver](../packages/vscode-extension/test/helpers/desktop-driver.ts) reserves 30 seconds of each Vitest timeout for cleanup. Choose an enclosing timeout longer than this reserve. The installed VSIX gets enough time for both SDK sessions and reload. On cancellation, the Vitest finished hook waits for the driver before releasing test inputs. The integration suite, standalone probes and direct installed and reload commands use the same process owner.
 
-The owner checks process groups with macOS `ps` and uses `lsof` to find orphaned processes working anywhere inside its private directory. Keep unrelated processes out of that directory. The owner checks again after shutdown and retains the profile if it cannot verify that the processes exited. The [lifecycle tests](../packages/vscode-extension/test/e2e/desktop-driver.test.ts) exercise delayed phases, missing group leaders, failed lookups, cancellation, stalled shutdown and standalone setup failure.
+On Linux and macOS, the owner checks process groups with `ps` and uses `lsof` to find orphaned processes working anywhere inside its private directory. Keep unrelated processes out of that directory. The owner checks again after shutdown and retains the profile if it cannot verify that the processes exited. The [lifecycle tests](../packages/vscode-extension/test/e2e/desktop-driver.test.ts) exercise delayed phases, missing group leaders, failed lookups, cancellation, stalled shutdown and standalone setup failure.
 
 For [F5](fixtures/reference/README.md), the workspace suite resolves the checked-in launch configuration and runs its pre-launch task with a fresh profile. Only the pinned Native Preview extension is installed. The installation CLI and editor share the isolated extensions directory. The editor gets only the F5 user-data directory. The driver checks the active SDK, inherited attribute completion and hover, and the two mapped definition targets in the checked-in sources.
 

@@ -162,7 +162,13 @@ async function run(context: vscode.ExtensionContext) {
   };
   assert.ok(doc);
   checkDormant();
-  await until('analyzer activation', () => extension.isActive);
+  if (early) {
+    // Join activation directly. A polling interval can outlast the first
+    // project association. The passive reload still checks auto-activation.
+    await extension.activate();
+  } else {
+    await until('analyzer activation', () => extension.isActive);
+  }
   const activated = elapsed();
   if (early) {
     const tracked = state()?.documents.find(

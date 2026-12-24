@@ -22,29 +22,37 @@ The packaged guide loads its [demo GIF](media/live-bindings.gif) from GitHub. Ma
 
 ### Native Preview archive
 
-The editor tests and performance scenarios run in a macOS arm64 desktop session with `unzip`. They install TypeScript Native Preview 1.0.2 into an isolated profile. Set `NATIVE_PREVIEW_VSIX` to the absolute path of the archive in the shell that runs the checks.
+The editor tests and performance scenarios install TypeScript Native Preview 1.0.2 into an isolated VS Code 1.140.0 profile. Use Linux or macOS with `unzip`, `ps` and `lsof`. Linux also needs the [VS Code desktop dependencies](https://code.visualstudio.com/docs/supporting/requirements#_additional-linux-requirements). On headless Linux, install Xvfb and `xauth` and prefix the command with `xvfb-run -a`.
 
-If you already have the pinned archive, reuse it. Otherwise, check the VS Code cache first. The cached file has no `.vsix` extension.
+Run the tests in a trusted checkout or a disposable environment. On Linux, both `@vscode/test-electron` and the standalone reload test launch the test editor with `--no-sandbox`. This leaves your normal VS Code profile and system permissions unchanged.
+
+Set `NATIVE_PREVIEW_VSIX` to an absolute path in the shell that runs the checks. Match the platform and architecture of the Node process. The supported targets are `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64`. You can reuse the corresponding VS Code cache entry, which has no `.vsix` extension.
 
 ```sh
-export NATIVE_PREVIEW_VSIX="$HOME/Library/Application Support/Code/CachedExtensionVSIXs/typescriptteam.native-preview-1.0.2-darwin-arm64"
+target=$(node -p "process.platform + '-' + process.arch")
+case "$target" in
+  darwin-*) cache="$HOME/Library/Application Support/Code" ;;
+  linux-*) cache="${XDG_CONFIG_HOME:-$HOME/.config}/Code" ;;
+esac
+export NATIVE_PREVIEW_VSIX="$cache/CachedExtensionVSIXs/typescriptteam.native-preview-1.0.2-$target"
 ```
 
 If the cached file is missing or has a different checksum, download the pinned VSIX from Visual Studio Marketplace into a temporary directory.
 
 ```sh
+target=$(node -p "process.platform + '-' + process.arch")
 archive_dir=$(mktemp -d) &&
   curl -fL --compressed \
-    'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/TypeScriptTeam/vsextensions/native-preview/1.0.2/vspackage?targetPlatform=darwin-arm64' \
+    "https://marketplace.visualstudio.com/_apis/public/gallery/publishers/TypeScriptTeam/vsextensions/native-preview/1.0.2/vspackage?targetPlatform=$target" \
     -o "$archive_dir/native-preview.vsix" &&
   export NATIVE_PREVIEW_VSIX="$archive_dir/native-preview.vsix"
 ```
 
-Compare `shasum -a 256 "$NATIVE_PREVIEW_VSIX"` with the [digest in the test helper](test/helpers/native-preview.ts). The helper checks both the checksum and the platform before launching VS Code.
+The [test helper](test/helpers/native-preview.ts) verifies the target-specific SHA-256 digest before installing the archive or launching VS Code. To check a download manually, use `sha256sum "$NATIVE_PREVIEW_VSIX"` on Linux or `shasum -a 256 "$NATIVE_PREVIEW_VSIX"` on macOS.
 
 ### Run the checks
 
-Keep the archive exported in the same shell. The [test guide](../../tests/README.md#real-vs-code-runs) explains process isolation, workspace checks and filtering.
+Keep the archive exported in the same shell. The [test guide](../../tests/README.md#real-vs-code-runs) explains process isolation, workspace checks and filtering. On headless Linux, run `xvfb-run -a pnpm --filter ts7-lit-extension test:integration` for the real Extension Development Host or `xvfb-run -a pnpm test` for the full functional suite.
 
 ```sh
 pnpm --filter ts7-lit-extension test:integration
