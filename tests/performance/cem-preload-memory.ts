@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {preloadManifest} from '../../packages/vscode-extension/e2e/cem-startup-preload.js';
-import {summarize} from './statistics.js';
+import {medianAndMad} from './statistics.js';
 
 const directory = resolve(
   import.meta.dirname,
@@ -27,6 +27,7 @@ if (mode !== undefined) {
   gc();
   gc();
   const settled = process.memoryUsage();
+  assert.ok(Number.isFinite(preloadMs) && preloadMs >= 0);
   if (candidates) {
     assert.equal(candidates.variables.size, 59);
     assert.equal(
@@ -77,14 +78,9 @@ if (mode !== undefined) {
         modes.map((item) => [
           item,
           Object.fromEntries(
-            Object.entries(
-              summarize(samples[item]) as Record<
-                string,
-                {medianMs: number; madMs: number}
-              >
-            ).map(([metric, {medianMs, madMs}]) => [
+            Object.keys(samples[item][0]).map((metric) => [
               metric,
-              {median: medianMs, mad: madMs},
+              medianAndMad(samples[item].map((sample) => sample[metric][0])),
             ])
           ),
         ])

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'vitest';
-import {summarize} from './statistics.js';
+import {medianAndMad, summarize} from './statistics.js';
 
 test('summarizes independent session medians and the pooled warm tail', () => {
   const samples = [1, 2, 3, 4, 5].map((value) => ({
@@ -14,8 +14,14 @@ test('summarizes independent session medians and the pooled warm tail', () => {
   });
 });
 
-test('rejects missing operations, uneven groups and non-finite times', () => {
-  for (const sample of [{}, {cold: [1, 2]}, {cold: [NaN]}]) {
+test('allows finite signed observations after GC', () => {
+  assert.deepEqual(medianAndMad([-4096, 0, 4096]), {median: 0, mad: 4096});
+  for (const values of [[], [NaN], [Infinity], [-Infinity]])
+    assert.throws(() => medianAndMad(values));
+});
+
+test('rejects missing operations, uneven groups and invalid times', () => {
+  for (const sample of [{}, {cold: [1, 2]}, {cold: [NaN]}, {cold: [-1]}]) {
     assert.throws(() => summarize([{cold: [1]}, sample]));
   }
 });

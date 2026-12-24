@@ -15,6 +15,16 @@ export function median(values: readonly number[]) {
     : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
+/** Independent observations can include signed deltas, e.g. after garbage collection. */
+export function medianAndMad(values: readonly number[]) {
+  assert.ok(values.length > 0 && values.every(Number.isFinite));
+  const center = median(values);
+  return {
+    median: center,
+    mad: median(values.map((value) => Math.abs(value - center))),
+  };
+}
+
 export function summarize(samples: readonly Sample[]): Summary {
   assert.ok(
     samples.length && Object.keys(samples[0]).length,
@@ -36,9 +46,7 @@ export function summarize(samples: readonly Sample[]): Summary {
             group.every((time) => Number.isFinite(time) && time >= 0)
         )
     );
-    const centers = groups.map(median);
-    const medianMs = median(centers);
-    const madMs = median(centers.map((value) => Math.abs(value - medianMs)));
+    const {median: medianMs, mad: madMs} = medianAndMad(groups.map(median));
     summary[operation] = {medianMs, madMs};
 
     if (size > 1) {
