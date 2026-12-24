@@ -5,11 +5,7 @@ import {API} from 'typescript/async';
 import {truncate, writeFile, rename} from 'node:fs/promises';
 import {createTestProject} from './project-builder.js';
 import {join} from 'node:path';
-import {
-  base,
-  fixture,
-  sampleManifest,
-} from './fixtures/declaration-metadata.mjs';
+import {base, fixture, sampleManifest} from './helpers/declaration-metadata.js';
 import {
   createRegistrySession,
   resolveAttribute,

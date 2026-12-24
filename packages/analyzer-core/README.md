@@ -7,10 +7,10 @@
 From the repository root, [build the workspace](../../README.md#build-from-source) and install the counter fixture's dependencies.
 
 ```sh
-pnpm --dir tests/fixtures/legacy install --frozen-lockfile
+pnpm fixtures:reference
 ```
 
-Run this example as an ES module from `packages/analyzer-core`. The [fixture](../../tests/fixtures/legacy/src/incompatible-type-binding.ts) passes a number to `.count` in the first template and a string in the second.
+Run this example as an ES module from `packages/analyzer-core`. The [fixture](../../tests/fixtures/reference/apps/playground/inputs/src/incompatible-type-binding.ts) passes a number to `.count` in the first template and a string in the second.
 
 ```ts
 import {resolve} from 'node:path';
@@ -21,7 +21,9 @@ import {
 
 const registry = await createRegistrySession({
   mode: 'consumer',
-  currentDirectory: resolve('../../tests/fixtures/legacy'),
+  currentDirectory: resolve(
+    '../../tests/fixtures/reference/apps/playground/inputs'
+  ),
   configFileName: 'tsconfig.json',
   eagerness: 'lazy',
 });

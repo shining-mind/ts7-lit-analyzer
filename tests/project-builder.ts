@@ -11,11 +11,11 @@ import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import type {TestContext} from 'vitest';
 
 /** Creates a disposable directory and writes literal project files within it. */
-export function createTestProject(
-  onTestFinished: TestContext['onTestFinished']
-) {
+export function createTemporaryProject() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'ts7-project-')));
-  onTestFinished(() => rmSync(root, {recursive: true, force: true}));
+  function dispose() {
+    rmSync(root, {recursive: true, force: true, maxRetries: 3});
+  }
 
   function write(path: string, contents: string) {
     const target = resolve(root, path);
@@ -44,5 +44,26 @@ export function createTestProject(
     return target;
   }
 
-  return {root, write};
+  return {root, write, dispose};
+}
+
+/** Registers a disposable project with the owning Vitest test. */
+export function createTestProject(
+  onTestFinished: TestContext['onTestFinished']
+) {
+  const project = createTemporaryProject();
+  onTestFinished(project.dispose);
+  return project;
+}
+
+/** Keeps a project alive for a standalone operation and always disposes it. */
+export async function withTemporaryProject<T>(
+  run: (project: ReturnType<typeof createTemporaryProject>) => Promise<T>
+): Promise<T> {
+  const project = createTemporaryProject();
+  try {
+    return await run(project);
+  } finally {
+    project.dispose();
+  }
 }

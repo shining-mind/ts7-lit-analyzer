@@ -6,10 +6,7 @@ import {isolated, launch, timing} from './hosts.js';
 import {environment} from './trials.js';
 
 const root = resolve(import.meta.dirname, '../..');
-const launcher = join(
-  root,
-  'packages/vscode-extension/fixtures/native-preview/cem-startup.mjs'
-);
+const launcher = join(root, 'packages/vscode-extension/e2e/cem-startup.ts');
 const workloads = ['control', 'material-direct', 'material-barrel'];
 const {values} = parseArgs({
   options: {
@@ -49,10 +46,21 @@ for (const name of selected) {
         : side === 'base'
           ? 'without'
           : 'present';
-      launch([launcher, report, name, mode], root, {
-        ...process.env,
-        TS_API_TIMING_DIR: instrument ? dir : '',
-      });
+      launch(
+        [
+          '--import',
+          import.meta.resolve('tsx/esm'),
+          launcher,
+          report,
+          name,
+          mode,
+        ],
+        root,
+        {
+          ...process.env,
+          TS_API_TIMING_DIR: instrument ? dir : '',
+        }
+      );
       const {reports, observations, pid, memory} = JSON.parse(
         readFileSync(report, 'utf8')
       );

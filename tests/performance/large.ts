@@ -3,7 +3,7 @@ import {resolve} from 'node:path';
 export const componentCount = 500;
 
 export function largeProject() {
-  const currentDirectory = resolve('tests/fixtures/webcomponents');
+  const currentDirectory = resolve('tests/fixtures/reference');
   const files = Array.from({length: componentCount}, (_, index) => ({
     fileName: resolve(currentDirectory, 'src/card-' + index + '.ts'),
     text: [

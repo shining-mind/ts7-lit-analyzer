@@ -4,7 +4,7 @@ import {
   observeDiscovery,
   type DiscoveryConnection,
   type DiscoveryRecord,
-} from '../../packages/vscode-extension/fixtures/native-preview/discovery-counters.mjs';
+} from './editor/discovery-counters.js';
 
 test('discovery counts actual recollection separately from identity and rejected work', async () => {
   class ServerAnalysis {

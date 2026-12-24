@@ -27,7 +27,7 @@ import {
   bundleBase,
   sampleManifest,
   separateBase,
-} from './fixtures/declaration-metadata.mjs';
+} from './helpers/declaration-metadata.js';
 import {
   AnalysisCapability,
   resolveAttribute,

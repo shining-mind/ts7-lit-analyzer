@@ -1,3 +1,4 @@
+import {suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,

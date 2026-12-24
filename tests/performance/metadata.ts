@@ -7,7 +7,7 @@ import type {
   CreateSnapshotParams,
   Snapshot as SDKSnapshot,
 } from 'typescript/async';
-import {fixture} from '../fixtures/declaration-metadata.mjs';
+import {fixture} from '../helpers/declaration-metadata.js';
 import {
   createRegistrySession,
   createTemplateAnalysisSession,

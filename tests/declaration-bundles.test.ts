@@ -5,18 +5,18 @@ import {
   buttonExample,
   installBundledMixin,
   thumbnailExample,
-} from './fixtures/bundled-mixin.mjs';
+} from './helpers/bundled-mixin.js';
 import {
   actionExample,
   actionAttributes,
   actionVariants,
   mapsExample,
   installInheritedStatics,
-} from './fixtures/inherited-statics.mjs';
+} from './helpers/inherited-statics.js';
 import {test} from 'vitest';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {bundleBase} from './fixtures/declaration-metadata.mjs';
+import {bundleBase} from './helpers/declaration-metadata.js';
 
 test('type-only use of a declared base retains independently verified runtime imports', async (t) => {
   const {app, js, file, check} = await setup(t.onTestFinished, {

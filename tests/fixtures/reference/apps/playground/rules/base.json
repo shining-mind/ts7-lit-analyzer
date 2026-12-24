@@ -1,0 +1,6 @@
+{
+  "extends": [
+    "@demo/rules/first",
+    "@demo/rules/last"
+  ]
+}

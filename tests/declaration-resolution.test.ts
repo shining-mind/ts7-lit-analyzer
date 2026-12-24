@@ -7,7 +7,7 @@ import {
   base,
   sampleManifest,
   type ManifestModule,
-} from './fixtures/declaration-metadata.mjs';
+} from './helpers/declaration-metadata.js';
 import {AnalysisCapability} from '../packages/analyzer-core/dist/index.js';
 
 test('disk misses, redirection and failed validations agree with a new project', async (t) => {

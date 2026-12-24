@@ -9,7 +9,7 @@ import {
   createTemplateAnalysisSession,
   type ConsumerDiscoveryOptions,
 } from '../../packages/analyzer-core/dist/index.js';
-import {fixture} from '../fixtures/declaration-metadata.mjs';
+import {fixture} from '../helpers/declaration-metadata.js';
 import {compare, print} from './compare.js';
 import {environment} from './trials.js';
 
@@ -151,6 +151,8 @@ function main() {
         const output = execFileSync(
           process.execPath,
           [
+            '--import',
+            import.meta.resolve('tsx/esm'),
             import.meta.filename,
             '--trial',
             operation,

@@ -26,3 +26,10 @@
 - [x] 5.1 Convert all remaining project test files, the declaration project helper and performance programs to strict TypeScript. Preserve cases, assertions and native fixture access.
 - [x] 5.2 Compile performance programs outside measured intervals. Check direct launches and ensure paired runs copy the same compiled workload into both builds.
 - [x] 5.3 Compare the original and emitted workloads on the same product build, validate result shapes and counters, and check package and workspace selection.
+
+## 6. Vitest in the real Extension Development Host
+
+- [x] 6.1 Migrate the 188 integration cases to Vitest in one real editor process. Compare names with the original inventory, repeat the run and verify filtering and failure propagation.
+- [x] 6.2 Discover native E2E scenarios via Vitest. Remove the test build and verify real probes, VSIX, workspace checks and isolation boundaries.
+- [x] 6.3 Document selection, desktop-independent checks and safe process sharing. Verify the aggregate workflow and tooling.
+- [x] 6.4 Convert the remaining 26 editor test launchers, drivers and helpers to strict TypeScript. Preserve direct source execution, native module identity, VSIX isolation and performance entry points.

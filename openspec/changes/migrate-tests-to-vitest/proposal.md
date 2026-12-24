@@ -7,7 +7,7 @@
 - Adopt Vitest for TypeScript tests after the [runner experiment](../../../docs/research/2026-12-24-test-runners.md).
 - **BREAKING** Make legacy comparisons manual and separate the functional, desktop and performance entry points. Expose four named workspace suites. Retire overlapping shortcuts and select focused cases via package scripts and Vitest filters.
 - Let each package select and configure its tests. Run package scripts sequentially in dependency order through pnpm.
-- Typecheck all project-owned tests and performance drivers. Compile benchmark code before measurement and preserve workload behavior.
+- Typecheck all project-owned tests and performance drivers. Run source drivers with scoped TypeScript resolution and keep preparation outside measured operations.
 - Build once per aggregate run and keep production, installed package and real editor checks in their actual hosts.
 
 ## Capabilities

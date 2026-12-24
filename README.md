@@ -90,12 +90,11 @@ pnpm typecheck
 pnpm lint
 pnpm format:check
 pnpm test:unit
-pnpm test:integration
 ```
 
 Use `pnpm test:unit`, `pnpm test:integration` or `pnpm --filter @ts7-lit-analyzer/analyzer-cli test` for focused checks. The [test guide](tests/README.md) covers selection, historical comparisons and performance runs.
 
-The full `pnpm test` suite also requires a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](packages/vscode-extension/README.md#native-preview-archive). See [Contributing](CONTRIBUTING.md), [manual editor checks](docs/editor-acceptance.md) and [performance checks](docs/performance.md).
+Workspace `pnpm test:integration`, `pnpm test:e2e` and `pnpm test` require a macOS arm64 desktop session, `unzip` and the [pinned Native Preview archive](packages/vscode-extension/README.md#native-preview-archive). For machines without VS Code use the [desktop-independent checks](tests/README.md#check-without-a-desktop). See [Contributing](CONTRIBUTING.md), [manual editor checks](docs/editor-acceptance.md) and [performance checks](docs/performance.md).
 
 ## Scope and plans
 

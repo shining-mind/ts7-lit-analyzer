@@ -5,17 +5,17 @@ import {
   buttonExample,
   installBundledMixin,
   thumbnailExample,
-} from './fixtures/bundled-mixin.mjs';
+} from './helpers/bundled-mixin.js';
 import {
   actionExample,
   actionAttributes,
   installInheritedStatics,
-} from './fixtures/inherited-statics.mjs';
+} from './helpers/inherited-statics.js';
 import {describe, test, type TestContext} from 'vitest';
 import type {CheckContext} from './metadata-project.js';
 import {mkdir, readFile, writeFile, cp} from 'node:fs/promises';
 import {join} from 'node:path';
-import {bundleBase} from './fixtures/declaration-metadata.mjs';
+import {bundleBase} from './helpers/declaration-metadata.js';
 
 // Enumerate edits without opening a project during test collection.
 const {files, paths} = bundledMixinFiles();

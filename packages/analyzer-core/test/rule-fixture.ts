@@ -11,7 +11,7 @@ import {builtins} from '../dist/template/rules/builtins.js';
 
 export const currentDirectory = join(
   import.meta.dirname,
-  '../../../tests/fixtures/legacy'
+  '../../../tests/fixtures/reference/apps/playground/inputs'
 );
 export const fileName = join(currentDirectory, 'src/rules.ts');
 export const imports =

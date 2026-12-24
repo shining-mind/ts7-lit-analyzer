@@ -10,5 +10,7 @@ trustPolicyIgnoreAfter: 525600
 blockExoticSubdeps: true
 strictDepBuilds: true
 allowBuilds:
+  # tsx uses esbuild's platform package without its download fallback.
+  esbuild: false
   '@vscode/vsce-sign': true
 saveExact: true

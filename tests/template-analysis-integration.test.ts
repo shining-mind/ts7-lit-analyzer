@@ -17,8 +17,8 @@ import {
   type RegistrySession,
 } from '../packages/analyzer-core/dist/index.js';
 
-const legacyDirectory = fileURLToPath(
-  new URL('fixtures/legacy/', import.meta.url)
+const fixtureDirectory = fileURLToPath(
+  new URL('fixtures/reference/apps/playground/inputs/', import.meta.url)
 );
 
 const compilerOptions = {
@@ -75,16 +75,16 @@ export declare const html: typeof coreHtml;
   ];
 }
 
-test('legacy counter fixture produces an exact property diagnostic', async () => {
+test('reference counter fixture produces an exact property diagnostic', async () => {
   const consumerFile = join(
-    legacyDirectory,
+    fixtureDirectory,
     'src/incompatible-type-binding.ts'
   );
-  const counterFile = join(legacyDirectory, 'src/counter-element.ts');
+  const counterFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = await readFile(consumerFile, 'utf8');
   const registry = await createRegistrySession({
     mode: 'standalone',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [consumerFile, counterFile],
     compilerOptions,
   });
@@ -868,8 +868,11 @@ test('facade rejects non-project paths before lazy scope collection', async () =
 });
 
 test('property checks use setter types and reject unavailable member semantics', async () => {
-  const fileName = join(legacyDirectory, 'src/review-accessors.ts');
-  const componentFile = join(legacyDirectory, 'src/review-accessor-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-accessors.ts');
+  const componentFile = join(
+    fixtureDirectory,
+    'src/review-accessor-element.ts'
+  );
   const source = [
     "import {html} from 'lit';",
     "import './review-accessor-element.js';",
@@ -891,7 +894,7 @@ test('property checks use setter types and reject unavailable member semantics',
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [
         {fileName, text: source},
@@ -938,8 +941,8 @@ test('property checks use setter types and reject unavailable member semantics',
 });
 
 test('canonical live and removal work while opaque directive wrappers stay incomplete', async () => {
-  const fileName = join(legacyDirectory, 'src/review-lit-values.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-lit-values.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html, noChange, nothing} from 'lit';",
     "import {live} from 'lit/directives/live.js';",
@@ -957,7 +960,7 @@ test('canonical live and removal work while opaque directive wrappers stay incom
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -978,8 +981,8 @@ test('canonical live and removal work while opaque directive wrappers stay incom
 });
 
 test('expression handles stay snapshot-bound when member types have successors', async () => {
-  const fileName = join(legacyDirectory, 'src/review-handle-boundary.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-handle-boundary.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html} from 'lit';",
     "import './counter-element.js';",
@@ -993,7 +996,7 @@ test('expression handles stay snapshot-bound when member types have successors',
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       retentionBound: 0,
@@ -1036,8 +1039,8 @@ test('expression handles stay snapshot-bound when member types have successors',
 });
 
 test('position features reject cancellation and snapshot changes during enrichment', async () => {
-  const fileName = join(legacyDirectory, 'src/review-feature-race.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-feature-race.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html} from 'lit';",
     "import './counter-element.js';",
@@ -1046,7 +1049,7 @@ test('position features reject cancellation and snapshot changes during enrichme
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [fileName, componentFile],
     files: [{fileName, text: source}],
     compilerOptions,
@@ -1102,9 +1105,9 @@ test('position features reject cancellation and snapshot changes during enrichme
 });
 
 test('consumer analysis accepts a local imported source outside root files', async () => {
-  const fileName = join(legacyDirectory, 'src/review-imported-source.ts');
-  const entryFile = join(legacyDirectory, 'src/review-import-entry.ts');
-  const configFile = join(legacyDirectory, 'tsconfig.review-import.json');
+  const fileName = join(fixtureDirectory, 'src/review-imported-source.ts');
+  const entryFile = join(fixtureDirectory, 'src/review-import-entry.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.review-import.json');
   const source = [
     "import {html} from 'lit';",
     "import './counter-element.js';",
@@ -1112,7 +1115,7 @@ test('consumer analysis accepts a local imported source outside root files', asy
   ].join('\n');
   const registry = await createRegistrySession({
     mode: 'consumer',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     configFileName: configFile,
     files: [
       {
@@ -1140,8 +1143,8 @@ test('consumer analysis accepts a local imported source outside root files', asy
 });
 
 test('static markup uncertainty suppresses dependent semantic verdicts', async () => {
-  const fileName = join(legacyDirectory, 'src/review-static-markup.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-static-markup.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html as staticHtml, unsafeStatic} from 'lit/static-html.js';",
     "import './counter-element.js';",
@@ -1153,7 +1156,7 @@ test('static markup uncertainty suppresses dependent semantic verdicts', async (
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1197,8 +1200,8 @@ test('static markup uncertainty suppresses dependent semantic verdicts', async (
 });
 
 test('completion isolates elements and lazy features enrich mixed properties', async () => {
-  const fileName = join(legacyDirectory, 'src/review-completion-target.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-completion-target.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const header = "import {html} from 'lit';\nimport './counter-element.js';\n";
   const duplicate =
     header +
@@ -1206,7 +1209,7 @@ test('completion isolates elements and lazy features enrich mixed properties', a
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [fileName, componentFile],
     files: [{fileName, text: duplicate}],
     compilerOptions,
@@ -1264,8 +1267,11 @@ test('completion isolates elements and lazy features enrich mixed properties', a
 });
 
 test('generic and readonly write targets are explicitly unavailable', async () => {
-  const fileName = join(legacyDirectory, 'src/review-generic-writes.ts');
-  const componentFile = join(legacyDirectory, 'src/review-generic-elements.ts');
+  const fileName = join(fixtureDirectory, 'src/review-generic-writes.ts');
+  const componentFile = join(
+    fixtureDirectory,
+    'src/review-generic-elements.ts'
+  );
   const componentSource = [
     'class Base<T> extends HTMLElement {',
     '  get item(): T { throw new Error(); }',
@@ -1300,7 +1306,7 @@ test('generic and readonly write targets are explicitly unavailable', async () =
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [
         {fileName, text: source},
@@ -1357,8 +1363,8 @@ test('generic and readonly write targets are explicitly unavailable', async () =
 });
 
 test('generic Lit values and erroneous event members are incomplete', async () => {
-  const fileName = join(legacyDirectory, 'src/review-generic-lit-values.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-generic-lit-values.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html, nothing} from 'lit';",
     "import {type DirectiveResult} from 'lit/directive.js';",
@@ -1381,7 +1387,7 @@ test('generic Lit values and erroneous event members are incomplete', async () =
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1410,11 +1416,11 @@ test('generic Lit values and erroneous event members are incomplete', async () =
 });
 
 test('project admission follows the TypeScript program before lazy scope expansion', async () => {
-  const currentDirectory = join(legacyDirectory, 'app');
+  const currentDirectory = join(fixtureDirectory, 'app');
   const configFile = join(currentDirectory, 'tsconfig.json');
   const entryFile = join(currentDirectory, 'entry.ts');
   const localFile = join(currentDirectory, 'import.ts');
-  const siblingFile = join(legacyDirectory, 'common/helper.ts');
+  const siblingFile = join(fixtureDirectory, 'common/helper.ts');
   const excludedFile = join(currentDirectory, 'excluded.ts');
   const missingFile = join(currentDirectory, 'nonexistent.ts');
   const dependencyFile = join(
@@ -1483,13 +1489,13 @@ test('project admission follows the TypeScript program before lazy scope expansi
 });
 
 test('completion and static features respect HTML lexical context', async () => {
-  const fileName = join(legacyDirectory, 'src/review-lexical-features.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-lexical-features.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const header = "import {html} from 'lit';\nimport './counter-element.js';\n";
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [fileName, componentFile],
     files: [{fileName, text: header}],
     compilerOptions,
@@ -1535,8 +1541,8 @@ test('completion and static features respect HTML lexical context', async () => 
 });
 
 test('shared constraints are classified independently per recursion path', async () => {
-  const fileName = join(legacyDirectory, 'src/review-shared-constraints.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-shared-constraints.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const source = [
     "import {html} from 'lit';",
     "import {type DirectiveResult} from 'lit/directive.js';",
@@ -1563,7 +1569,7 @@ test('shared constraints are classified independently per recursion path', async
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1592,17 +1598,17 @@ test('shared constraints are classified independently per recursion path', async
 });
 
 test('first lazy analysis validates and publishes one project snapshot', async () => {
-  const configFile = join(legacyDirectory, 'tsconfig.two-roots.json');
-  const rootA = join(legacyDirectory, 'src/root-a.ts');
-  const rootB = join(legacyDirectory, 'src/root-b.ts');
-  const localFile = join(legacyDirectory, 'src/local.ts');
-  const missingFile = join(legacyDirectory, 'src/missing.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.two-roots.json');
+  const rootA = join(fixtureDirectory, 'src/root-a.ts');
+  const rootB = join(fixtureDirectory, 'src/root-b.ts');
+  const localFile = join(fixtureDirectory, 'src/local.ts');
+  const missingFile = join(fixtureDirectory, 'src/missing.ts');
   const template =
     "import {html} from 'lit';\nhtml`<button @click=${42}></button>`;";
   const registry = await createRegistrySession({
     mode: 'consumer',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     configFileName: configFile,
     files: [
       {
@@ -1639,7 +1645,7 @@ test('first lazy analysis validates and publishes one project snapshot', async (
     const emptyRegistry = await createRegistrySession({
       mode: 'consumer',
       eagerness: 'lazy',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       configFileName: configFile,
       files: [
         {
@@ -1668,8 +1674,8 @@ test('first lazy analysis validates and publishes one project snapshot', async (
 });
 
 test('completion handles comments, raw text, declarations, casing, and static uncertainty', async () => {
-  const fileName = join(legacyDirectory, 'src/review-html-contexts.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-html-contexts.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const cases = [
     ['comment arrow', '<!-- a > b <counter-element .| > -->', false, []],
     [
@@ -1723,7 +1729,7 @@ test('completion handles comments, raw text, declarations, casing, and static un
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1748,8 +1754,8 @@ test('completion handles comments, raw text, declarations, casing, and static un
 });
 
 test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
-  const fileName = join(legacyDirectory, 'src/review-raw-end.ts');
-  const componentFile = join(legacyDirectory, 'src/counter-element.ts');
+  const fileName = join(fixtureDirectory, 'src/review-raw-end.ts');
+  const componentFile = join(fixtureDirectory, 'src/counter-element.ts');
   const cases: [string, string, string[]][] = [
     ...['textarea', 'title', 'style', 'script'].flatMap(
       (tag): [string, string, string[]][] => [
@@ -1844,7 +1850,7 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName, componentFile],
       files: [{fileName, text: source}],
       compilerOptions,
@@ -1885,9 +1891,9 @@ test('markup resumes after exact RCDATA and RAWTEXT closing tags', async () => {
 });
 
 test('cold membership uses the complete program and one initial snapshot', async () => {
-  const configFile = join(legacyDirectory, 'tsconfig.cold.json');
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
-  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.cold.json');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
+  const localFile = join(fixtureDirectory, 'src/probe-local.ts');
   const template =
     "import {html} from 'lit';\nhtml`<button @click=${42}></button>`;";
 
@@ -1898,7 +1904,7 @@ test('cold membership uses the complete program and one initial snapshot', async
     const registry = await createRegistrySession({
       mode: 'consumer',
       eagerness: 'lazy',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       configFileName: configFile,
       files: [
         {
@@ -1945,8 +1951,8 @@ test('cold membership uses the complete program and one initial snapshot', async
 });
 
 test('cold lazy extraction follows overlay updates and removal', async () => {
-  const configFile = join(legacyDirectory, 'tsconfig.cold.json');
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const configFile = join(fixtureDirectory, 'tsconfig.cold.json');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
   const initial = [
     'declare const html: (strings: TemplateStringsArray) => unknown;',
     'html`<p>old</p>`;',
@@ -1957,7 +1963,7 @@ test('cold lazy extraction follows overlay updates and removal', async () => {
     for (const action of ['update', 'remove'] as const) {
       const options: DiscoveryOptions & {eagerness: 'lazy'} = {
         eagerness: 'lazy',
-        currentDirectory: legacyDirectory,
+        currentDirectory: fixtureDirectory,
         ...(mode === 'standalone'
           ? {mode: 'standalone' as const, rootFiles: [rootFile]}
           : {mode: 'consumer' as const, configFileName: configFile}),
@@ -1996,8 +2002,8 @@ test('cold lazy extraction follows overlay updates and removal', async () => {
 });
 
 test('cold lazy membership follows import edits', async () => {
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
-  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
+  const localFile = join(fixtureDirectory, 'src/probe-local.ts');
   const localSource = [
     "import {html} from 'lit';",
     'html`<button @click=${42}></button>`;',
@@ -2008,7 +2014,7 @@ test('cold lazy membership follows import edits', async () => {
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness: 'lazy',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [rootFile],
       files: [
         {
@@ -2054,14 +2060,14 @@ test('cold lazy membership follows import edits', async () => {
 });
 
 test('concurrent cold registry extraction remains usable', async () => {
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
   const initial =
     'declare const html: (strings: TemplateStringsArray) => unknown;\n' +
     'html`<p>old</p>`;';
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [rootFile],
     files: [{fileName: rootFile, text: initial}],
   });
@@ -2088,12 +2094,12 @@ test('concurrent cold registry extraction remains usable', async () => {
 });
 
 test('cold admission and template analysis see an import added by a pending edit', async () => {
-  const rootFile = join(legacyDirectory, 'src/probe-root.ts');
-  const localFile = join(legacyDirectory, 'src/probe-local.ts');
+  const rootFile = join(fixtureDirectory, 'src/probe-root.ts');
+  const localFile = join(fixtureDirectory, 'src/probe-local.ts');
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [rootFile],
     files: [
       {fileName: rootFile, text: 'export {};'},
@@ -2698,7 +2704,7 @@ test('a JS dependency added during expansion provides the final checker setter',
 });
 
 test('boolean bindings resolve Lit aliases before checking sources and targets', async () => {
-  const fileName = join(legacyDirectory, 'src/boolean-alias.ts');
+  const fileName = join(fixtureDirectory, 'src/boolean-alias.ts');
   const text = [
     "import {html,LitElement} from 'lit';",
     'export class Toggle extends LitElement {',
@@ -2715,7 +2721,7 @@ test('boolean bindings resolve Lit aliases before checking sources and targets',
     const registry = await createRegistrySession({
       mode: 'standalone',
       eagerness,
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       rootFiles: [fileName],
       files: [{fileName, text}],
       compilerOptions,
@@ -2739,8 +2745,8 @@ test('boolean bindings resolve Lit aliases before checking sources and targets',
 
 for (const eagerness of ['eager', 'lazy'] as const) {
   test(`${eagerness} checks Lit and JS-only literal unions independently of conversion options`, async (t) => {
-    const fileName = join(legacyDirectory, 'src/union-consumer.ts');
-    const jsPackage = join(legacyDirectory, 'node_modules/js-only');
+    const fileName = join(fixtureDirectory, 'src/union-consumer.ts');
+    const jsPackage = join(fixtureDirectory, 'node_modules/js-only');
     const source = [
       "import {html} from 'lit';",
       "import './union-component.js';",
@@ -2750,14 +2756,14 @@ for (const eagerness of ['eager', 'lazy'] as const) {
     ].join('\n');
     const registry = await createRegistrySession({
       mode: 'standalone',
-      currentDirectory: legacyDirectory,
+      currentDirectory: fixtureDirectory,
       eagerness,
       rootFiles: [fileName],
       compilerOptions,
       files: [
         {fileName, text: source},
         {
-          fileName: join(legacyDirectory, 'src/union-component.ts'),
+          fileName: join(fixtureDirectory, 'src/union-component.ts'),
           text: `
           import {LitElement} from 'lit';
           export class Config extends LitElement {
@@ -2845,7 +2851,7 @@ for (const eagerness of ['eager', 'lazy'] as const) {
 
 test('cold batch enrichment fetches a shared declaration source only once', async (t) => {
   const files = Array.from({length: 5}, (_, i) => ({
-    fileName: join(legacyDirectory, 'src/batch-' + i + '.ts'),
+    fileName: join(fixtureDirectory, 'src/batch-' + i + '.ts'),
     text: [
       "import {html, LitElement} from 'lit';",
       `export class Card${i} extends LitElement { count = 0; }`,
@@ -2856,13 +2862,13 @@ test('cold batch enrichment fetches a shared declaration source only once', asyn
   const rootFiles = files.map(({fileName}) => fileName);
   // A merged member must be resolved to decide which declaration wins.
   const augmentation = {
-    fileName: join(legacyDirectory, 'src/batch-augmentation.ts'),
+    fileName: join(fixtureDirectory, 'src/batch-augmentation.ts'),
     text: 'export {}; declare global {interface HTMLElement { click(): void; focus(options?: FocusOptions): void; }}',
   };
   const registry = await createRegistrySession({
     mode: 'standalone',
     eagerness: 'lazy',
-    currentDirectory: legacyDirectory,
+    currentDirectory: fixtureDirectory,
     rootFiles: [...rootFiles, augmentation.fileName],
     files: [...files, augmentation],
     compilerOptions,

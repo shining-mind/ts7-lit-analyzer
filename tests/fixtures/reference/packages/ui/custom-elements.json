@@ -1,0 +1,99 @@
+{
+  "schemaVersion": "1.0.0",
+  "readme": "",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/shop-action/shop-action.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "ShopAction",
+          "tagName": "shop-action",
+          "customElement": true,
+          "members": [
+            {
+              "kind": "field",
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "attribute": "action-label"
+            },
+            {
+              "kind": "field",
+              "name": "disabled",
+              "type": {
+                "text": "boolean"
+              },
+              "attribute": "action-disabled"
+            },
+            {
+              "kind": "field",
+              "name": "emphasized",
+              "type": {
+                "text": "boolean"
+              },
+              "attribute": "is-emphasized"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "action-label",
+              "fieldName": "label"
+            },
+            {
+              "name": "action-disabled",
+              "fieldName": "disabled"
+            },
+            {
+              "name": "is-emphasized",
+              "fieldName": "emphasized"
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "shop-action",
+          "declaration": {
+            "name": "ShopAction",
+            "module": "dist/components/shop-action/shop-action.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "dist/components/shop-navigation/shop-navigation.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "ShopNavigation",
+          "tagName": "shop-navigation",
+          "customElement": true,
+          "members": [
+            {
+              "kind": "field",
+              "name": "leftIcons",
+              "type": {
+                "text": "('back' | 'menu')[]"
+              }
+            }
+          ]
+        }
+      ],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "shop-navigation",
+          "declaration": {
+            "name": "ShopNavigation",
+            "module": "dist/components/shop-navigation/shop-navigation.js"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -7,7 +7,7 @@ import type {TestContext} from 'vitest';
 import {createTestProject} from './project-builder.js';
 
 export const fixtureDirectory = fileURLToPath(
-  new URL('fixtures/legacy/', import.meta.url)
+  new URL('fixtures/reference/apps/playground/inputs/', import.meta.url)
 );
 
 export function pluginProject(t: TestContext) {
@@ -33,13 +33,14 @@ export function pluginProject(t: TestContext) {
   return {cwd, save, code, project};
 }
 
-export function customDataProject(t: TestContext) {
+export function customDataProject(
+  t: TestContext,
+  modules = fileURLToPath(
+    new URL('fixtures/reference/node_modules/', import.meta.url)
+  )
+) {
   const {root: cwd, write} = createTestProject(t.onTestFinished);
-  symlinkSync(
-    join(fixtureDirectory, 'node_modules'),
-    join(cwd, 'node_modules'),
-    'dir'
-  );
+  symlinkSync(modules, join(cwd, 'node_modules'), 'dir');
   write('package.json', '{"type":"module"}');
   const cli = fileURLToPath(
     new URL('../packages/analyzer-cli/dist/bin.js', import.meta.url)
@@ -67,8 +68,8 @@ export function customDataProject(t: TestContext) {
   return {cwd, configure, run, write};
 }
 
-export function casingProject(t: TestContext) {
-  const {cwd, configure, run, write} = customDataProject(t);
+export function casingProject(t: TestContext, modules?: string) {
+  const {cwd, configure, run, write} = customDataProject(t, modules);
   configure([{name: 'tone', values: [{name: 'dark'}]}]);
   const buttons = ['dark', 'Dark', 'other'].map(
     (value) =>

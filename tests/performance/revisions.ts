@@ -106,14 +106,17 @@ function build(dir: string, revision: string | undefined) {
   const harness = join(dir, 'tests/performance');
   mkdirSync(harness, {recursive: true});
   writeFileSync(join(harness, 'package.json'), '{"type":"module"}');
-  for (const file of ['trial.js', 'large.js']) {
-    copyFileSync(
-      join(import.meta.dirname, '../.test-dist', file),
-      join(harness, file)
-    );
+  for (const file of [
+    'trial.ts',
+    'large.ts',
+    '../helpers/discovery-project.ts',
+    '../project-builder.ts',
+  ]) {
+    mkdirSync(dirname(join(harness, file)), {recursive: true});
+    copyFileSync(join(import.meta.dirname, file), join(harness, file));
   }
 
-  return join(harness, 'trial.js');
+  return join(harness, 'trial.ts');
 }
 
 export function withBuilds<T>(

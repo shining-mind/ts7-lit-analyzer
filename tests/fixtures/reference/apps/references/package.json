@@ -1,0 +1,10 @@
+{
+  "name": "@shop/references",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@shop/ui": "workspace:*",
+    "lit": "3.3.2"
+  }
+}

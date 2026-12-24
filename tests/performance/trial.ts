@@ -71,7 +71,9 @@ async function repeat<T>(
 }
 
 async function templateProject() {
-  const currentDirectory = resolve('tests/fixtures/legacy');
+  const currentDirectory = resolve(
+    'tests/fixtures/reference/apps/playground/inputs'
+  );
   const fileName = resolve(
     currentDirectory,
     'src/incompatible-type-binding.ts'
@@ -337,7 +339,25 @@ async function checker() {
 }
 
 async function discovery(scenario: 'lazy' | 'eager') {
-  const currentDirectory = resolve('tests/fixtures/webcomponents');
+  // Use the same four package distributions as the functional suite. Keep
+  // setup and cleanup outside the observed interval on both revisions.
+  const {createDiscoveryProject} =
+    await import('../helpers/discovery-project.js');
+  let cleanup: (() => void) | undefined;
+  try {
+    const currentDirectory = createDiscoveryProject((dispose) => {
+      cleanup = dispose;
+    }, resolve('tests/fixtures/reference'));
+    await measureDiscovery(scenario, currentDirectory);
+  } finally {
+    cleanup?.();
+  }
+}
+
+async function measureDiscovery(
+  scenario: 'lazy' | 'eager',
+  currentDirectory: string
+) {
   const configFileName = resolve(currentDirectory, 'tsconfig.json');
   const consumer = resolve(currentDirectory, 'src/consumer.ts');
   const lazy = scenario === 'lazy';

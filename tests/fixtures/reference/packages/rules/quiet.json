@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "ts7-lit-analyzer",
+        "strict": false
+      }
+    ]
+  }
+}

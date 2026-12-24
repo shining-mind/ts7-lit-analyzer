@@ -1,0 +1,14 @@
+{
+  "name": "@shop/offers",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "lit": "3.3.2",
+    "@shop/components": "workspace:*",
+    "@shop/models": "workspace:*",
+    "@shop/utils": "workspace:*",
+    "@shop/ui": "workspace:*",
+    "@material/web": "2.5.0"
+  }
+}

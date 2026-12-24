@@ -3,7 +3,7 @@ import {setup, names, modes, type CheckContext} from './metadata-project.js';
 import {
   installBundledMixin,
   thumbnailExample,
-} from './fixtures/bundled-mixin.mjs';
+} from './helpers/bundled-mixin.js';
 import {test} from 'vitest';
 import {readFile, rm, writeFile, cp} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -12,7 +12,7 @@ import {
   sampleManifest,
   separateBase,
   baseSpecifier,
-} from './fixtures/declaration-metadata.mjs';
+} from './helpers/declaration-metadata.js';
 import {AnalysisCapability} from '../packages/analyzer-core/dist/index.js';
 
 for (const mode of modes) {

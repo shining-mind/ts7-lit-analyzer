@@ -15,9 +15,7 @@ export const scenarios = [
   'large-member',
   'parser',
 ];
-const trialPath = fileURLToPath(
-  new URL('../.test-dist/trial.js', import.meta.url)
-);
+const trialPath = fileURLToPath(new URL('./trial.ts', import.meta.url));
 const repeats = 20;
 const largeEditRepeats = 4;
 
@@ -52,6 +50,8 @@ export function trial(
     execFileSync(
       process.execPath,
       [
+        '--import',
+        import.meta.resolve('tsx/esm'),
         path,
         scenario,
         collectTiming ? 'counters' : String(count),

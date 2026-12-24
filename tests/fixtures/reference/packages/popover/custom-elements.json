@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "dist/popover.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Popover",
+          "tagName": "x-popover",
+          "members": [],
+          "superclass": {
+            "name": "Base",
+            "package": "@demo/headless/components/popover.js"
+          }
+        }
+      ]
+    }
+  ]
+}

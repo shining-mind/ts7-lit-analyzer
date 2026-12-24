@@ -1,0 +1,11 @@
+{
+  "js/ts.experimental.useTsgo": true,
+  "js/ts.tsdk.path": "node_modules/typescript",
+  "files.autoSave": "off",
+  "editor.formatOnSave": false,
+  "editor.suggestOnTriggerCharacters": true,
+  "editor.wordBasedSuggestions": "off",
+  "ts7LitAnalyzer.analysis.trigger": "onType",
+  "ts7LitAnalyzer.logging.level": "debug",
+  "typescript.tsdk": "node_modules/typescript/lib"
+}

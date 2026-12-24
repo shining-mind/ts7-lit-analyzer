@@ -1,8 +1,8 @@
+import {createDiscoveryProject} from './helpers/discovery-project.js';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {test} from 'vitest';
+import {afterAll, test} from 'vitest';
 
 import {
   AnalysisCapability,
@@ -10,9 +10,7 @@ import {
   type WebComponentRecord,
 } from '../packages/cem-analyzer-ts7/dist/index.js';
 
-const fixtureDirectory = fileURLToPath(
-  new URL('fixtures/webcomponents/', import.meta.url)
-);
+const fixtureDirectory = createDiscoveryProject(afterAll);
 const configFileName = join(fixtureDirectory, 'tsconfig.json');
 const consumerFileName = join(fixtureDirectory, 'src/consumer.ts');
 

@@ -1,3 +1,4 @@
+import {suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import {
   createRegistryView,
@@ -7,6 +8,7 @@ import {
   type RegistryView,
 } from '@ts7-lit-analyzer/analyzer-core';
 import * as vscode from 'vscode';
+import {restoreFile} from './restore-file.js';
 
 import {AnalysisScheduler} from '../host/analysis-scheduler.js';
 import {EditorAnalysisCoordinator} from '../host/coordinator.js';
@@ -222,15 +224,6 @@ async function waitFor(
 
 async function closeEditors(): Promise<void> {
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-}
-
-async function restoreFile(uri: vscode.Uri, original: string): Promise<void> {
-  await vscode.workspace.fs.writeFile(uri, Buffer.from(original));
-  const document = await vscode.workspace.openTextDocument(uri);
-  await waitFor(
-    () => document.getText() === original && !document.isDirty,
-    `restore ${uri.toString(true)}`
-  );
 }
 
 function openFakeDocument(

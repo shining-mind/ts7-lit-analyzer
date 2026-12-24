@@ -40,7 +40,7 @@ for (const scenario of selected) {
   if (!values.json) console.log(scenario);
   const measure = extra.get(scenario);
   if (measure) {
-    const measured = measure();
+    const measured = await measure();
     results[scenario] = measured;
     if (!values.json) {
       if ('summary' in measured && measured.summary)

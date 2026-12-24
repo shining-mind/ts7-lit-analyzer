@@ -44,7 +44,16 @@ Compare `shasum -a 256 "$NATIVE_PREVIEW_VSIX"` with the [digest in the test help
 
 ### Run the checks
 
-After building, run `pnpm perf:setup` from the repository root to prepare the fixtures. Keep the archive path exported in the same shell.
+Keep the archive exported in the same shell. The [test guide](../../tests/README.md#real-vs-code-runs) explains process isolation, workspace checks and filtering.
+
+```sh
+pnpm --filter ts7-lit-extension test:integration
+pnpm --filter ts7-lit-extension test:integration orchestration.test.ts -t 'startup waiting'
+pnpm --filter ts7-lit-extension test:e2e
+pnpm --filter ts7-lit-extension test:e2e -t 'workspace SDK'
+```
+
+These commands build their product prerequisites. The desktop-independent `test:unit` runs directly from source. For the standalone checks below, build the packages and run `pnpm fixtures:reference` first.
 
 | What to check                                 | Command                                                |
 | --------------------------------------------- | ------------------------------------------------------ |

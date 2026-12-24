@@ -14,7 +14,7 @@ import {
 } from '../packages/analyzer-core/dist/index.js';
 
 const currentDirectory = fileURLToPath(
-  new URL('fixtures/legacy/', import.meta.url)
+  new URL('fixtures/reference/apps/playground/inputs/', import.meta.url)
 );
 const fileName = join(currentDirectory, 'src/documents.ts');
 const other = join(currentDirectory, 'src/other.ts');

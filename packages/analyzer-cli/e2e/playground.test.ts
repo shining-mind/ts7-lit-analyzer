@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {join, resolve} from 'node:path';
+import {test} from 'vitest';
+
+const repository = resolve(import.meta.dirname, '../../..');
+const cli = join(repository, 'packages/analyzer-cli/dist/bin.js');
+const playground = join(repository, 'tests/fixtures/reference/apps/playground');
+
+function strictOutput(file: string) {
+  const result = spawnSync(
+    process.execPath,
+    [
+      cli,
+      '--project',
+      'examples/tsconfig.json',
+      '--strict',
+      '--format',
+      'list',
+      '--no-color',
+      'examples/' + file,
+    ],
+    {cwd: playground, encoding: 'utf8', timeout: 30000}
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stderr, '');
+  return result.stdout.trimEnd();
+}
+
+test('the Playground strict profile reports its exact findings and coverage gaps', () => {
+  assert.equal(
+    strictOutput('cases.ts'),
+    [
+      "examples/cases.ts:8:20–8:25  error  The Array converter does not match 'values'.  (no-incompatible-property-type)",
+      "examples/cases.ts:23:53–23:58  error  Event listener type 'Function' is not callable and has no callable handleEvent.  (no-noncallable-event-binding)",
+      "examples/cases.ts:37:19–37:25  error  Type '42' is not assignable to '[number, number]'.  (no-incompatible-type-binding)",
+      "examples/cases.ts:38:19–38:26  warning  Unknown slot 'missing'.  (no-unknown-slot)",
+      "examples/cases.ts:40:11–40:19  warning  Unknown property 'readonly' on <input>.  (no-unknown-property)",
+      "examples/cases.ts:40:29–40:40  error  Boolean binding 'data-active' targets a non-boolean attribute.  (no-invalid-boolean-binding)",
+      "examples/cases.ts:41:8–41:15  warning  Unknown attribute 'viewbox' on <svg>.  (no-unknown-attribute)",
+      "examples/cases.ts:41:36–41:47  warning  Unknown attribute 'unknown-svg' on <circle>.  (no-unknown-attribute)",
+      'examples/cases.ts:42:4–42:18  warning  Unknown HTML element <unknown-sample>.  (no-unknown-tag-name)',
+      "examples/cases.ts:45:7–45:17  error  Unknown property: 'typo-style'  (no-invalid-css)",
+      "examples/cases.ts:53:5–53:18  error  Unknown property: 'typo-property'  (no-invalid-css)",
+      '',
+      'Incomplete coverage — 2 issues',
+      '',
+      "examples/cases.ts:37:33–37:39  issue  Cannot establish property semantics for 'locked'.  (binding-type-unavailable)",
+      "examples/cases.ts:40:11–40:19  issue  Cannot establish property semantics for 'readonly'.  (unknown-template-member)",
+      '',
+      'Checked 1 file. 6 errors. 5 warnings.',
+    ].join('\n')
+  );
+});
+
+test('inline decorator options recognize aka and preserve the label type', () => {
+  const output = strictOutput('property-options.ts');
+  assert.match(
+    output,
+    /24:4–24:9  error  Type '123' is not assignable to 'string'/
+  );
+  assert.match(
+    output,
+    /25:3–25:7  warning  Unknown attribute 'typo' on <inline-options>/
+  );
+  assert.doesNotMatch(output, /property-options.ts:23:/);
+});
+
+test.skip('FIXME #99: constant decorator options preserve the alias, typo warning and label type', () => {
+  const output = strictOutput('property-options.ts');
+  assert.match(
+    output,
+    /19:4–19:9  error  Type '123' is not assignable to 'string'/
+  );
+  assert.doesNotMatch(output, /property-options.ts:18:/);
+  assert.match(
+    output,
+    /20:3–20:7  warning  Unknown attribute 'typo' on <referenced-options>/
+  );
+  assert.doesNotMatch(output, /Incomplete coverage/);
+});

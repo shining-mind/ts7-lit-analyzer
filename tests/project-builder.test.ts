@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync, readFileSync, symlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {test, type OnTestFinishedHandler} from 'vitest';
-import {createTestProject} from './project-builder.js';
+import {createTestProject, withTemporaryProject} from './project-builder.js';
 
 test('isolated projects retain malformed inputs and clean up independently', (t) => {
   const first = createTestProject(t.onTestFinished);
@@ -70,4 +70,44 @@ test('registered cleanup removes the project even after a failed write', async (
   assert.ok(cleanup);
   await cleanup(t);
   assert.equal(existsSync(project.root), false);
+});
+
+test('standalone Node owns and disposes a temporary project', () => {
+  const script = `
+    import {existsSync} from 'node:fs';
+    import {createTemporaryProject} from './tests/project-builder.ts';
+    const project = createTemporaryProject();
+    try {
+      project.write('src/index.ts', 'export {};');
+      if (!existsSync(project.root)) throw Error('missing project');
+    } finally {
+      project.dispose();
+    }
+    if (existsSync(project.root)) throw Error('project survived disposal');
+  `;
+  const result = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', script],
+    {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    }
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('standalone lifetime disposes after setup, launch failure and normal exit', async () => {
+  for (const phase of ['setup', 'launch', 'exit']) {
+    let root = '';
+    const operation = withTemporaryProject(async (project) => {
+      root = project.root;
+      project.write('workspace.code-workspace', '{}');
+      assert.equal(existsSync(root), true);
+      if (phase !== 'exit') throw new Error(phase);
+    });
+    if (phase === 'exit') await operation;
+    else await assert.rejects(operation, new RegExp(phase));
+    assert.equal(existsSync(root), false);
+  }
 });

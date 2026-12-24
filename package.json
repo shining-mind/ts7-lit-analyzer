@@ -7,20 +7,20 @@
     "node": ">=26 <27"
   },
   "scripts": {
-    "build": "pnpm -r --if-present run build && tsc -p tests/performance/tsconfig.json",
+    "build": "pnpm -r --if-present run build",
     "typecheck": "pnpm -r --if-present run typecheck && tsc -p tsconfig.test.json --noEmit",
     "lint": "oxlint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "editor:prepare": "node tests/fixtures/editor-acceptance.mjs",
-    "fixtures:setup": "pnpm run fixtures:legacy && pnpm run fixtures:webcomponents",
+    "editor:prepare": "tsx tests/helpers/editor-acceptance.ts",
+    "fixtures:reference": "pnpm --dir tests/fixtures/reference install --frozen-lockfile && pnpm --dir tests/fixtures/reference build && tsx tests/helpers/editor-acceptance.ts --setup",
+    "fixtures:setup": "pnpm run fixtures:reference",
     "fixtures:legacy": "pnpm --dir tests/fixtures/legacy install --frozen-lockfile",
-    "fixtures:webcomponents": "pnpm --dir tests/fixtures/webcomponents install --frozen-lockfile",
     "perf:setup": "pnpm run fixtures:setup",
-    "perf:compare": "pnpm build && node tests/.test-dist/compare.js",
-    "perf": "pnpm build && node tests/.test-dist/run.js",
+    "perf:compare": "tsx tests/performance/compare.ts",
+    "perf": "pnpm build && tsx tests/performance/run.ts",
     "test": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test && vitest run --config tests/vitest.config.ts --project unit --project integration --project packaging && vitest run --config tests/vitest.config.ts --project consistency",
-    "test:unit": "pnpm build && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test:unit && vitest run --config tests/vitest.config.ts --project unit",
+    "test:unit": "pnpm -r --workspace-concurrency=1 --if-present run test:unit && vitest run --config tests/vitest.config.ts --project unit",
     "test:integration": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test:integration && vitest run --config tests/vitest.config.ts --project integration",
     "test:e2e": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test:e2e && vitest run --config tests/vitest.config.ts --project packaging --project consistency --no-file-parallelism",
     "test:perf": "pnpm run perf:setup && pnpm run perf"
@@ -28,8 +28,11 @@
   "devDependencies": {
     "@fission-ai/openspec": "1.15.0",
     "@types/node": "26.6.5",
+    "@types/vscode": "1.140.0",
+    "@vscode/web-custom-data": "0.4.13",
     "oxlint": "1.90.0",
     "prettier": "3.9.10",
+    "tsx": "4.23.15",
     "typescript": "7.1.0-beta",
     "vitest": "5.1.2"
   }

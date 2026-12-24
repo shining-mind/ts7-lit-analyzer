@@ -40,9 +40,9 @@ Each package SHALL provide a `test` command and only the applicable functional c
 
 #### Scenario: Run a performance comparison
 
-- **WHEN** a contributor builds the performance programs and compares two compatible revisions
-- **THEN** the same compiled trial and fixture run in both builds against each revision's own analyzer and discovery artifacts
-- **AND** compilation stays outside the measured intervals and the reported operations, sample counts and independent work counters are preserved
+- **WHEN** a contributor compares two compatible revisions
+- **THEN** the same source trial and fixture run in both builds against each revision's own analyzer and discovery artifacts
+- **AND** setup stays outside the measured intervals and the reported operations, sample counts and independent work counters are preserved
 
 #### Scenario: Run product end-to-end checks
 
@@ -59,8 +59,20 @@ Each package SHALL provide a `test` command and only the applicable functional c
 #### Scenario: Run without a desktop
 
 - **WHEN** a contributor runs the documented desktop-independent checks
-- **THEN** unit, integration, CLI and offline consumer tests run without starting VS Code
+- **THEN** unit, desktop-independent integration, CLI and offline consumer tests run without starting VS Code
 - **AND** newly added tests in the supported locations are discovered or reported as unassigned
+
+#### Scenario: Exercise extension integration
+
+- **WHEN** a contributor runs the extension integration suite
+- **THEN** Vitest discovers and runs the selected TypeScript tests inside one real Extension Development Host with the editor API
+- **AND** an empty selection, failed test or unhandled error fails the command
+
+#### Scenario: Select desktop end-to-end checks
+
+- **WHEN** a contributor selects extension E2E tests through Vitest
+- **THEN** the selected drivers exercise the real editor without compiling test sources ahead of time
+- **AND** each scenario preserves its required initial workspace, profile, SDK and activation state
 
 ## ADDED Requirements
 

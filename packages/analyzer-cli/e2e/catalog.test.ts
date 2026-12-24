@@ -6,9 +6,9 @@ import {
   replaceCounter,
 } from '../../../tests/performance/scenarios/catalog.js';
 
-test('a saved counter type change updates both unchanged catalog consumers', (t) => {
+test('a saved counter type change updates both unchanged catalog consumers', async (t) => {
   const {root: workspace} = createTestProject(t.onTestFinished);
-  prepareCatalog(workspace);
+  await prepareCatalog(workspace);
   checkCatalog(workspace, 'number');
   replaceCounter(workspace);
   checkCatalog(workspace, 'string');

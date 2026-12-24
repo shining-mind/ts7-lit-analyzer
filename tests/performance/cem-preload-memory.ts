@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {preloadManifest} from '../../packages/vscode-extension/fixtures/native-preview/cem-startup-preload.mjs';
+import {preloadManifest} from '../../packages/vscode-extension/e2e/cem-startup-preload.js';
 import {summarize} from './statistics.js';
 
 const directory = resolve(
   import.meta.dirname,
-  '../fixtures/webcomponents/node_modules/@material/web'
+  '../fixtures/reference/node_modules/@material/web'
 );
 const modes = ['current', 'early', 'css'];
 const mode = process.argv[2];
@@ -56,7 +56,13 @@ if (mode !== undefined) {
     for (const item of order) {
       const output = execFileSync(
         process.execPath,
-        ['--expose-gc', script, item],
+        [
+          '--expose-gc',
+          '--import',
+          import.meta.resolve('tsx/esm'),
+          script,
+          item,
+        ],
         {
           encoding: 'utf8',
         }

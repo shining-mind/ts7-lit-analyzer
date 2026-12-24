@@ -12,10 +12,9 @@ type MapReport = {
   pid: number;
 };
 
-const launcher =
-  'packages/vscode-extension/fixtures/native-preview/declaration-maps.mjs';
+const launcher = 'tests/performance/editor/declaration-maps.ts';
 for (const mapped of [false, true]) {
-  const args = [launcher];
+  const args = ['--import', import.meta.resolve('tsx/esm'), launcher];
   if (mapped) args.push('--mapped');
   if (process.argv.includes('--baseline')) args.push('--baseline');
 

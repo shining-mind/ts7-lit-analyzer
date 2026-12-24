@@ -8,6 +8,7 @@ export default defineConfig({
     ...defaults,
     projects: [
       {test: {name: 'unit', include: unit}},
+      {test: {name: 'e2e', include: ['test/e2e/**/*.test.ts'], exclude: unit}},
       {
         test: {
           name: 'vsix',

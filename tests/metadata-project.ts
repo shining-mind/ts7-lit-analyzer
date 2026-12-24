@@ -2,10 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {readFile, writeFile} from 'node:fs/promises';
 import {createTestProject} from './project-builder.js';
 import {join, resolve} from 'node:path';
-import {
-  fixture,
-  type FixtureOptions,
-} from './fixtures/declaration-metadata.mjs';
+import {fixture, type FixtureOptions} from './helpers/declaration-metadata.js';
 import type {
   MetadataOptions,
   TemplateAnalysisOptions,

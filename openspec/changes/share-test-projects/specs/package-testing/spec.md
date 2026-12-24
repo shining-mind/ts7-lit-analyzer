@@ -77,6 +77,7 @@ The local CLI, editor, manual and performance checks SHALL share a checked-in re
 
 - **WHEN** a contributor installs pinned dependencies and builds the required libraries
 - **THEN** the checked-in folder opens directly in VS Code and through F5 in an Extension Development Host without generating application source
+- **AND** application examples live under `apps/` and shared libraries under `packages/`. Setup creates only the required installed layouts and build outputs
 - **AND** a local browser preview renders the product flows with deterministic data, direct external controls and local wrappers
 - **AND** intentional negative examples are independently selectable from the valid product screens
 

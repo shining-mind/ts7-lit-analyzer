@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0.0",
+  "modules": [
+    {
+      "kind": "javascript-module",
+      "path": "dist/base.js",
+      "declarations": [
+        {
+          "kind": "class",
+          "name": "Base",
+          "tagName": "x-base-popover",
+          "members": [
+            {
+              "kind": "field",
+              "name": "side"
+            },
+            {
+              "kind": "field",
+              "name": "internal"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "stale-side",
+              "fieldName": "side"
+            },
+            {
+              "name": "internal",
+              "fieldName": "internal"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

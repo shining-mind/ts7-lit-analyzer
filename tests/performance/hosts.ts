@@ -1,3 +1,4 @@
+import {withTemporaryProject} from '../project-builder.js';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {
@@ -22,7 +23,7 @@ import {
 import {checkTyping} from './editor-typing.js';
 
 const root = resolve(import.meta.dirname, '../..');
-const preload = new URL('./resources.js', import.meta.url);
+const preload = new URL('./resources.ts', import.meta.url);
 type TimingTotals = {
   requestCount: number;
   bytesSent: number;
@@ -146,17 +147,17 @@ export function instrument(dir: string) {
   return {...process.env, LIT_PERF_RESOURCES: join(dir, 'memory.json')};
 }
 
-export function catalogBenchmark(runs: number) {
-  const samples = Array.from({length: runs}, () =>
-    isolated((workspace) => {
-      prepareCatalog(workspace);
+export async function catalogBenchmark(runs: number) {
+  const samples: Sample[] = [];
+  for (let i = 0; i < runs; i++) {
+    await withTemporaryProject(async ({root: workspace}) => {
+      await prepareCatalog(workspace);
       const initial = checkCatalog(workspace, 'number');
       replaceCounter(workspace);
       const updated = checkCatalog(workspace, 'string');
-      return {initial: [initial.elapsed], updated: [updated.elapsed]};
-    })
-  );
-
+      samples.push({initial: [initial.elapsed], updated: [updated.elapsed]});
+    });
+  }
   return {summary: summarize(samples), samples};
 }
 
@@ -168,7 +169,9 @@ export function coreMemory() {
         [
           '--import',
           preload.href,
-          join(import.meta.dirname, 'trial.js'),
+          '--import',
+          import.meta.resolve('tsx/esm'),
+          join(import.meta.dirname, 'trial.ts'),
           scenario,
           scenario === 'large-member' ? '4' : '20',
           '0',
@@ -182,7 +185,9 @@ export function coreMemory() {
   return measurements;
 }
 
-const fixture = join(root, 'tests/fixtures/legacy');
+const fixture = join(root, 'tests/fixtures/reference/apps/playground/inputs');
+const referenceModules = join(root, 'tests/fixtures/reference/node_modules');
+const legacyFixture = join(root, 'tests/fixtures/legacy');
 const file = 'src/incompatible-type-binding.ts';
 
 function cliTrial(
@@ -220,11 +225,31 @@ function cliTrial(
         join(cwd, name)
       );
       if (extraImport) {
-        symlinkSync(
-          join(cwd, 'node_modules'),
-          join(dir, 'node_modules'),
-          'dir'
-        );
+        if (cwd === fixture) {
+          const modules = join(dir, 'node_modules');
+          mkdirSync(join(modules, '@ts7-lit-analyzer'), {recursive: true});
+          symlinkSync(
+            join(referenceModules, 'lit'),
+            join(modules, 'lit'),
+            'dir'
+          );
+          symlinkSync(
+            join(root, 'node_modules/typescript'),
+            join(modules, 'typescript'),
+            'dir'
+          );
+          symlinkSync(
+            join(root, 'packages/analyzer-core'),
+            join(modules, '@ts7-lit-analyzer/analyzer-core'),
+            'dir'
+          );
+        } else {
+          symlinkSync(
+            join(cwd, 'node_modules'),
+            join(dir, 'node_modules'),
+            'dir'
+          );
+        }
         const extra = join(dir, 'unselected.ts');
         writeFileSync(
           join(dir, 'package.json'),
@@ -274,7 +299,7 @@ export function cliScope() {
       "import type {Program} from 'typescript'; export type T = Program;",
     analyzerCore:
       "import type {AnalyzerConfig} from '@ts7-lit-analyzer/analyzer-core'; export type T = AnalyzerConfig;",
-    legacyAnalyzer: analyzerImport,
+    lit: "import type {LitElement} from 'lit'; export type T = LitElement;",
   };
   return Object.fromEntries(
     Object.entries(cases).map(([name, source]) => [
@@ -285,9 +310,9 @@ export function cliScope() {
 }
 
 export function cliBenchmark(runs: number) {
-  const scopes = ['minimal', 'legacy'] as const;
+  const scopes = ['minimal', 'configured'] as const;
   const samples = Array.from({length: runs}, (_, index) => {
-    const sample: Sample = {minimal: [], legacy: []};
+    const sample: Sample = {minimal: [], configured: []};
     for (const scope of index % 2 ? scopes.toReversed() : scopes)
       sample[scope].push(cliTrial(scope, 'latency'));
     return sample;
@@ -303,8 +328,8 @@ export function cliBenchmark(runs: number) {
   );
   return {
     selectedFiles: 1,
-    fixture: 'legacy',
-    configurations: {minimal: 'two explicit files', legacy: 'src/**/*.ts'},
+    fixture: 'reference counter',
+    configurations: {minimal: 'two explicit files', configured: 'src/**/*.ts'},
     summary: summarize(samples),
     samples,
     observations,
@@ -334,13 +359,13 @@ function legacyTrial(bin: string, cwd: string) {
 export function compareCli(runs: number) {
   const bin = resolve(
     process.env.LIT_LEGACY_CLI ??
-      join(fixture, 'node_modules/lit-analyzer/cli.js')
+      join(legacyFixture, 'node_modules/lit-analyzer/cli.js')
   );
   const requireLegacy = createRequire(bin);
   const pkg = requireLegacy('./package.json');
   assert.equal(pkg.name, 'lit-analyzer');
   return isolated((dir) => {
-    const helpers = readdirSync(join(fixture, 'src/test'), {
+    const helpers = readdirSync(join(legacyFixture, 'src/test'), {
       recursive: true,
       encoding: 'utf8',
     })
@@ -358,9 +383,9 @@ export function compareCli(runs: number) {
         file,
         'src/counter-element.ts',
       ])
-        copyFileSync(join(fixture, path), join(cwd, path));
+        copyFileSync(join(legacyFixture, path), join(cwd, path));
       symlinkSync(
-        join(fixture, 'node_modules'),
+        join(legacyFixture, 'node_modules'),
         join(cwd, 'node_modules'),
         'dir'
       );
@@ -379,7 +404,7 @@ export function compareCli(runs: number) {
       OneImport: project('one-import', (i) =>
         i === 0 ? analyzerImport : 'export {};'
       ),
-      Full: fixture,
+      Full: legacyFixture,
     };
     const order: [string, () => number][] = Object.entries(projects).flatMap(
       ([name, cwd]) => [
@@ -436,15 +461,19 @@ export function editorBenchmark(
     process.env.NATIVE_PREVIEW_VSIX,
     'Set NATIVE_PREVIEW_VSIX to the pinned Native Preview archive.'
   );
-  const launcher = join(
-    root,
-    'packages/vscode-extension/fixtures/native-preview/benchmark.mjs'
-  );
+  const launcher = join(root, 'tests/performance/editor/benchmark.ts');
   function trial(collect: boolean) {
     return isolated((dir) => {
       const file = join(dir, 'report.json');
       launch(
-        [launcher, file, String(repeats), fixture],
+        [
+          '--import',
+          import.meta.resolve('tsx/esm'),
+          launcher,
+          file,
+          String(repeats),
+          fixture,
+        ],
         root,
         collect ? {...process.env, TS_API_TIMING_DIR: dir} : process.env
       );

@@ -6,9 +6,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node ../../tests/prepare.ts --legacy --webcomponents && vitest run",
-    "test:unit": "node ../../tests/prepare.ts && vitest run --project unit",
-    "test:e2e": "node ../../tests/prepare.ts --legacy --webcomponents && vitest run --project e2e",
+    "test": "node ../../tests/prepare.ts --reference && vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:e2e": "node ../../tests/prepare.ts --reference && vitest run --project e2e",
     "test:integration": "node ../../tests/prepare.ts && vitest run --project integration"
   },
   "bin": {

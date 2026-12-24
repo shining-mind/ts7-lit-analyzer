@@ -1,0 +1,8 @@
+{
+  "name": "@demo/rules",
+  "version": "1.0.0",
+  "exports": {
+    "./first": "./quiet.json",
+    "./last": "./checks.json"
+  }
+}

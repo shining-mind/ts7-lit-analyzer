@@ -1,3 +1,4 @@
+import {suite, test} from 'vitest';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {mkdtemp, realpath, rename, rm, writeFile} from 'node:fs/promises';

@@ -19,7 +19,9 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
   execFileSync(
     process.execPath,
     [
-      'packages/vscode-extension/fixtures/native-preview/run.mjs',
+      '--import',
+      'tsx/esm',
+      'packages/vscode-extension/e2e/run.ts',
       '--providers',
       workspace,
     ],
@@ -177,26 +179,49 @@ test('CLI and VS Code agree on SVG, registrations and a referenced count binding
 });
 
 // These editor fixtures also run the built CLI and compare its output with VS Code.
-const native = 'packages/vscode-extension/fixtures/native-preview/';
+function referenceHost(...args: string[]) {
+  execFileSync(
+    process.execPath,
+    ['--import', 'tsx/esm', 'tests/editor/reference-host.ts', ...args],
+    {
+      cwd: repository,
+      env: {...process.env, NODE_PATH: undefined},
+      stdio: 'inherit',
+    }
+  );
+}
+
+test('Reference launch target supports inherited attributes and mapped source navigation', () => {
+  referenceHost();
+});
+
+test.skip('FIXME #99: VS Code completes the inherited alias from constant decorator options', () => {
+  referenceHost('--constant-options');
+});
+
 test.each([
   [
+    'shared card diagnostics and independent Playground',
+    'tests/editor/reference-host.ts',
+    ['--shared'],
+  ],
+  [
     'editor project diagnostics and work counts',
-    native + 'editor-project.mjs',
+    'tests/editor/editor-project.ts',
     [],
   ],
-  ['declaration metadata', 'tests/editor/metadata.mjs', ['--matrix']],
   [
-    'documented declaration metadata',
-    'tests/editor/metadata.mjs',
-    ['--matrix', '--documented'],
+    'declaration metadata with separate and documented bases',
+    'tests/editor/metadata.ts',
+    ['--matrix', '--pair'],
   ],
   [
     'declaration maps and navigation',
-    native + 'declaration-maps.mjs',
+    'tests/performance/editor/declaration-maps.ts',
     ['--mapped'],
   ],
 ] as const)('CLI and VS Code agree on %s', (_name, script, args) => {
-  execFileSync(process.execPath, [script, ...args], {
+  execFileSync(process.execPath, ['--import', 'tsx/esm', script, ...args], {
     cwd: repository,
     env: {...process.env, NODE_PATH: undefined},
     stdio: 'inherit',

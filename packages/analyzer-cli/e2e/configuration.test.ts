@@ -157,7 +157,12 @@ test('custom choices preserve incomplete coverage under CLI enforcement', (t) =>
 test('configured CLI matches direct core for finite values and opaque alternatives', async (t) => {
   const {root: cwd, write} = createTestProject(t.onTestFinished);
   symlinkSync(
-    join(fixtureDirectory, 'node_modules'),
+    fileURLToPath(
+      new URL(
+        '../../../tests/fixtures/reference/node_modules/',
+        import.meta.url
+      )
+    ),
     join(cwd, 'node_modules'),
     'dir'
   );

@@ -16,7 +16,9 @@ for (const count of [1, 4]) {
       const report = join(dir, 'report.json');
       launch(
         [
-          'packages/vscode-extension/fixtures/native-preview/run.mjs',
+          '--import',
+          import.meta.resolve('tsx/esm'),
+          'packages/vscode-extension/e2e/run.ts',
           '--consumers',
           String(count),
           report,

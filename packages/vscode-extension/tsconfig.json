@@ -5,7 +5,7 @@
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
-    "types": ["node", "mocha", "vscode"]
+    "types": ["node", "vscode"]
   },
   "include": ["src/**/*.ts"]
 }

@@ -11,7 +11,7 @@ const host: 'cli' | 'editor' = hostArgument;
 assert.ok(arm === 'sequential' || arm === 'batch');
 assert.ok(!process.env.TS_API_TIMING_DIR && !process.env.LIT_PERF_RESOURCES);
 const root = resolve(import.meta.dirname, '../..');
-const preload = new URL('./resources.js', import.meta.url);
+const preload = new URL('./resources.ts', import.meta.url);
 
 function cli(
   dir: string,
@@ -20,7 +20,9 @@ function cli(
   mode: 'time' | 'counters' | 'memory'
 ) {
   const args = [
-    join(import.meta.dirname, 'batch-cli.js'),
+    '--import',
+    import.meta.resolve('tsx/esm'),
+    join(import.meta.dirname, 'batch-cli.ts'),
     arm,
     String(size),
     mode,
@@ -64,15 +66,24 @@ function editor(
   mode: 'time' | 'counters' | 'memory'
 ) {
   const report = join(dir, 'report.json');
-  const driver = join(
-    root,
-    'packages/vscode-extension/fixtures/native-preview/batch-run.mjs'
-  );
+  const driver = join(root, 'tests/performance/editor/batch-run.ts');
   const env =
     mode === 'counters'
       ? {...process.env, TS_API_TIMING_DIR: dir}
       : process.env;
-  launch([driver, workspace, arm, String(size), report], root, env);
+  launch(
+    [
+      '--import',
+      import.meta.resolve('tsx/esm'),
+      driver,
+      workspace,
+      arm,
+      String(size),
+      report,
+    ],
+    root,
+    env
+  );
   const {samples, pid, work, hostPeakRssBytes} = JSON.parse(
     readFileSync(report, 'utf8')
   );

@@ -15,7 +15,7 @@ import {summarize} from './statistics.js';
 const source = realpathSync(
   resolve(
     import.meta.dirname,
-    '../fixtures/webcomponents/node_modules/@material/web'
+    '../fixtures/reference/node_modules/@material/web'
   )
 );
 const metadata = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'));

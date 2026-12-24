@@ -84,12 +84,15 @@ test('each build loads its own discovery engine and cleans up on failure', () =>
     () =>
       withBuilds(undefined, undefined, ({base, head}) => {
         assert.notEqual(base, head);
-        for (const file of ['trial.js', 'large.js']) {
-          const emitted = readFileSync(
-            resolve(import.meta.dirname, '../.test-dist', file)
-          );
-          assert.deepEqual(readFileSync(resolve(dirname(base), file)), emitted);
-          assert.deepEqual(readFileSync(resolve(dirname(head), file)), emitted);
+        for (const file of [
+          'trial.ts',
+          'large.ts',
+          '../helpers/discovery-project.ts',
+          '../project-builder.ts',
+        ]) {
+          const source = readFileSync(resolve(import.meta.dirname, file));
+          assert.deepEqual(readFileSync(resolve(dirname(base), file)), source);
+          assert.deepEqual(readFileSync(resolve(dirname(head), file)), source);
         }
         for (const trial of [base, head]) {
           const packages = resolve(dirname(trial), '../../packages');

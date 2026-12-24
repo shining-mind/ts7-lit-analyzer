@@ -13,7 +13,7 @@ pnpm perf:setup
 
 ## Choose a scenario
 
-Each `pnpm perf` command builds the workspace before timing starts. With no arguments it runs the nine core and parser scenarios. Select a smaller set for a focused check.
+Each `pnpm perf` command builds the products before timing starts. The programs in `tests/performance/` run from TypeScript with `tsx`. To repeat an individual run against an existing build use `pnpm exec tsx tests/performance/run.ts template --json`. Node resolves the workload before operation timing starts. Editor launch-to-driver samples include host-side module loading. Use the same driver revision and loader on both sides. With no arguments it runs the nine core and parser scenarios. Select a smaller set for a focused check.
 
 | Change               | Command                                    | What it measures                                                                    |
 | -------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------- |
@@ -27,7 +27,7 @@ Each `pnpm perf` command builds the workspace before timing starts. With no argu
 | VS Code              | `pnpm perf editor`                         | Startup, first diagnostics and warm editor requests                                 |
 | Typing in VS Code    | `pnpm perf editor-typing editor-discovery` | Completion response time and work repeated across open files                        |
 
-The [catalog workload](../tests/performance/scenarios/catalog.ts) prepares five independent small [reference workspaces](editor-acceptance.md#reference-profiles). Each sample measures two fresh CLI processes separately. The first must report two errors and the second must report one at a different location. Each run verifies the complete findings, summary, stderr and status. Generation, dependency copies, compilation, file replacement and assertions are outside the measured intervals. The two states exercise different diagnostics, so compare each state with itself across revisions.
+The [catalog workload](../tests/performance/scenarios/catalog.ts) prepares five independent [offline copies](editor-acceptance.md#reference-workspace). Each sample measures two fresh CLI processes separately. The first must report two errors and the second must report one at a different location. Each run verifies the complete findings, summary, stderr and status. Generation, dependency copies, compilation, file replacement and assertions are outside the measured intervals. The two states exercise different diagnostics, so compare each state with itself across revisions.
 
 For editor scenarios, follow the [Native Preview setup](../packages/vscode-extension/README.md#native-preview-archive). The typing benchmark measures the time until suggestions reach the editor. The [manual checklist](editor-acceptance.md#short-pass) covers what appears on screen and what gets inserted.
 

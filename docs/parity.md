@@ -206,13 +206,14 @@ Run these commands from the repository root with Node 26 and pnpm 12.14.0.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm test:integration
+pnpm --filter @ts7-lit-analyzer/analyzer-core test:integration
 pnpm --filter @ts7-lit-analyzer/analyzer-cli test:e2e
+pnpm fixtures:legacy
 pnpm exec vitest run --config tests/vitest.config.ts --mode legacy
 pnpm --dir tests/fixtures/legacy run test:upstream
 ```
 
-The integration command prepares the frozen fixtures. The first two test commands check current TS7 behavior. The final two commands report historical CLI evidence and pinned upstream cases separately. The three upstream skips concern the unimplemented boolean rule. Record an intentional difference in a current regression and link the decision from the specific skipped comparison. The [test guide](../tests/README.md) explains how to select a case.
+Current integration checks prepare only the reference workspace. The optional historical directory can be removed before the first install. To reproduce the historical results in a checkout missing that directory, restore it from the same revision with `git restore --source=HEAD -- tests/fixtures/legacy` after checking for local edits. Run `pnpm fixtures:legacy` explicitly before historical tests or `pnpm perf cli-compare`. The first two test commands check current TS7 behavior. The final two commands report historical CLI evidence and pinned upstream cases separately. The three upstream skips concern the unimplemented boolean rule. Record an intentional difference in a current regression and link the decision from the specific skipped comparison. The [test guide](../tests/README.md) explains how to select a case.
 
 To reproduce the legacy CLI result alone after setup, run the following commands. Expect one error at line 6, column 3 and exit code 1. The numeric binding on line 4 passes.
 
@@ -235,7 +236,7 @@ Use the rule ID in place of `<id>` to find the test for a row in the rule matrix
 | Template recognition and source ranges           | `tests/template-documents-integration.test.ts`                                                                                                                 |
 | Component discovery, dependencies and manifests  | `tests/registry-integration.test.ts`, `tests/declaration-metadata.test.ts`                                                                                     |
 | Styles and editor diagnostics                    | `packages/analyzer-core/test/css.test.ts`, `tests/cli-vscode-parity.test.ts`                                                                                   |
-| Editor suggestions, navigation and unsaved edits | `packages/vscode-extension/fixtures/native-preview/markup.mjs`, `packages/vscode-extension/fixtures/native-preview/providers.mjs`                              |
+| Editor suggestions, navigation and unsaved edits | `packages/vscode-extension/e2e/markup.ts`, `packages/vscode-extension/e2e/providers.ts`                                                                        |
 | Project references                               | `packages/cem-analyzer-ts7/test/project-references.test.ts`                                                                                                    |
 
 </details>

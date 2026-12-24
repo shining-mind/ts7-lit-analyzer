@@ -109,7 +109,7 @@ Dependencies are installed from the public npm registry. Declare every direct de
 
 ## Tests and validation
 
-Use Vitest for unit, integration and built CLI scenarios. Run `pnpm typecheck` separately. The [test guide](tests/README.md) explains how to add a test, select one scenario, run the real editor and reproduce historical results. Project tests define the expected behavior. Run the [historical comparisons](docs/parity.md#reproducible-baseline) manually when collecting parity evidence.
+Use Vitest for unit, integration and end-to-end scenarios. Extension integration runs inside the real VS Code Extension Development Host. Run `pnpm typecheck` separately. The [test guide](tests/README.md) explains how to add a test, select one scenario, run the real editor and reproduce historical results. Project tests define the expected behavior. Run the [historical comparisons](docs/parity.md#reproducible-baseline) manually when collecting parity evidence.
 
 Run the applicable checks from the repository root.
 
@@ -119,7 +119,6 @@ pnpm typecheck
 pnpm lint
 pnpm format:check
 pnpm test:unit
-pnpm test:integration
 ```
 
-With the [editor prerequisites](packages/vscode-extension/README.md#native-preview-archive), run `pnpm test` for all functional checks, including the CLI, offline consumer and real Extension Development Host.
+Follow the [desktop-independent checks](tests/README.md#check-without-a-desktop) for integration, CLI and offline consumer tests without VS Code. Workspace `pnpm test:integration` and `pnpm test:e2e` both launch VS Code. With the [editor prerequisites](packages/vscode-extension/README.md#native-preview-archive), run `pnpm test` for all functional checks, including the CLI, offline consumer and real Extension Development Host.

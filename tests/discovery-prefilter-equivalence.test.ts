@@ -1,8 +1,8 @@
+import {createDiscoveryProject} from './helpers/discovery-project.js';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {test} from 'vitest';
+import {afterAll, test} from 'vitest';
 
 import {ScriptTarget} from 'typescript/ast';
 import {
@@ -24,9 +24,7 @@ import {
 } from '../packages/cem-analyzer-ts7/dist/graph/index.js';
 import {createSnapshotServices} from '../packages/cem-analyzer-ts7/dist/semantics/index.js';
 
-const fixtureDirectory = fileURLToPath(
-  new URL('fixtures/webcomponents/', import.meta.url)
-);
+const fixtureDirectory = createDiscoveryProject(afterAll);
 
 function projectResult(result: DiscoveryResult) {
   return {

@@ -11,7 +11,12 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {test} from 'vitest';
-import {fixtureDirectory, pluginProject, casingProject} from './cli-fixture.js';
+import {pluginProject, casingProject} from './cli-fixture.js';
+import {fileURLToPath} from 'node:url';
+
+const fixtureDirectory = fileURLToPath(
+  new URL('fixtures/legacy/', import.meta.url)
+);
 
 test('legacy baseline reports an incompatible property binding', () => {
   const result = spawnSync(
@@ -115,7 +120,7 @@ test('legacy merges global and local choices and folds event case', (t) => {
 });
 
 test('legacy CLI preserves custom literal casing in text and expressions', (t) => {
-  const {cwd} = casingProject(t);
+  const {cwd} = casingProject(t, join(fixtureDirectory, 'node_modules'));
   const result = spawnSync(
     join(fixtureDirectory, 'node_modules/.bin/lit-analyzer'),
     ['choices.ts', '--format', 'list', '--noColor'],

@@ -9,11 +9,8 @@ if (process.env.LIT_TEST_PREPARED !== '1') {
     cwd,
     stdio: 'inherit',
   });
-  if (process.argv.includes('--legacy')) {
-    execFileSync('pnpm', ['run', 'fixtures:legacy'], {cwd, stdio: 'inherit'});
-  }
-  if (process.argv.includes('--webcomponents')) {
-    execFileSync('pnpm', ['run', 'fixtures:webcomponents'], {
+  if (process.argv.includes('--reference')) {
+    execFileSync('pnpm', ['run', 'fixtures:reference'], {
       cwd,
       stdio: 'inherit',
     });

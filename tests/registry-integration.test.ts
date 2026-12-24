@@ -1,8 +1,8 @@
+import {createDiscoveryProject} from './helpers/discovery-project.js';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {test} from 'vitest';
+import {afterAll, test} from 'vitest';
 
 import {
   AnalysisCapability,
@@ -22,9 +22,7 @@ import {
   type WebComponentRecord,
 } from '../packages/analyzer-core/dist/index.js';
 
-const fixtureDirectory = fileURLToPath(
-  new URL('fixtures/webcomponents/', import.meta.url)
-);
+const fixtureDirectory = createDiscoveryProject(afterAll);
 const configFileName = join(fixtureDirectory, 'tsconfig.json');
 const consumerFile = join(fixtureDirectory, 'src/consumer.ts');
 
@@ -291,7 +289,7 @@ const sourceBase = `
 const sourceChild = `
   import {Base} from './base.js';
   import {property} from 'lit/decorators.js';
-  const options = {attribute: 'aka'};
+  declare const options: {attribute: string};
   export class Child extends Base {}
   customElements.define('x-child',Child);
 `;
@@ -456,6 +454,56 @@ for (const eagerness of ['eager', 'lazy'] as const) {
         );
       }
     }
+  });
+
+  test.skip(`FIXME #99: ${eagerness} resolves constant decorator overrides and disabled attributes`, async (t) => {
+    const text = `
+      import {Base} from './base.js';
+      import {property} from 'lit/decorators.js';
+      const options = {attribute: 'aka'};
+      const disabled = {attribute: false} as const;
+      export class Child extends Base {
+        @property(options) override readOnly = true;
+        @property(disabled) override labelText = '';
+      }
+      customElements.define('x-child', Child);
+    `;
+    const options = {
+      mode: 'standalone' as const,
+      currentDirectory: '/virtual',
+      rootFiles: [childFile],
+      files: Object.entries({...registryFiles, [childFile]: text}).map(
+        ([fileName, text]) => ({fileName, text})
+      ),
+      compilerOptions: {experimentalDecorators: true},
+    };
+    const lazy =
+      eagerness === 'lazy'
+        ? await createRegistrySession({...options, eagerness})
+        : undefined;
+    const session = lazy ?? (await createRegistrySession(options));
+    t.onTestFinished(() => session.dispose());
+    const initial = lazy
+      ? await lazy.collectScope([childFile])
+      : await session.collect();
+    const view = lazy
+      ? await lazy.enrich([component(initial, 'Child').declarationEvidence.id])
+      : initial;
+    const child = component(view, 'Child');
+    assert.equal(resolveAttribute(child, 'aka')?.property?.name, 'readOnly');
+    for (const name of [
+      'base-read-only',
+      'readonly',
+      'label-text',
+      'labeltext',
+    ]) {
+      assert.equal(resolveAttribute(child, name), undefined);
+    }
+    assert.ok(findProperty(child, 'labelText'));
+    assert.equal(
+      capabilityStatus(child, AnalysisCapability.attributes),
+      'complete'
+    );
   });
 
   test(`${eagerness} registry preserves effective mappings across source and supplemental JS edits`, async (t) => {

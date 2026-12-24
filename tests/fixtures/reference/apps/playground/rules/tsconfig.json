@@ -1,0 +1,9 @@
+{
+  "extends": [
+    "./base",
+    "./shared.json"
+  ],
+  "include": [
+    "src"
+  ]
+}

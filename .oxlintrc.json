@@ -43,9 +43,33 @@
       }
     },
     {
-      "files": ["tests/**/*.mjs", "packages/**/*.ts"],
+      "files": ["tests/**/*.mjs", "tests/**/*.ts", "packages/**/*.ts"],
       "env": {
         "node": true
+      }
+    },
+    {
+      "files": [
+        "tests/fixtures/reference/apps/catalog/src/selection-preview.ts",
+        "tests/fixtures/reference/apps/catalog/src/selection-total.ts",
+        "tests/fixtures/reference/apps/playground/search/src/results.ts"
+      ],
+      "rules": {
+        "eslint/no-unused-expressions": "off"
+      }
+    },
+    {
+      "files": [
+        "tests/fixtures/reference/apps/playground/buttons/src/thumbnail.ts"
+      ],
+      "rules": {
+        "eslint/no-constant-condition": "off"
+      }
+    },
+    {
+      "files": ["tests/fixtures/reference/packages/metadata/src/cards.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "off"
       }
     }
   ]

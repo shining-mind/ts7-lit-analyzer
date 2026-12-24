@@ -5,7 +5,7 @@ const unit = ['tests/**/*.unit.test.ts'];
 const legacy = ['tests/legacy-*.test.ts'];
 const packaging = ['tests/packaging.test.ts'];
 const consistency = ['tests/cli-vscode-parity.test.ts'];
-const exclude = ['tests/fixtures/**', 'tests/.test-dist/**', ...legacy];
+const exclude = ['tests/fixtures/**', ...legacy];
 
 export default defineConfig(({mode}) => ({
   test: {

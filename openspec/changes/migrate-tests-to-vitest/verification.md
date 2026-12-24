@@ -43,17 +43,29 @@ The original and compiled benchmark programs ran against the same product build 
 
 A follow-up ran six alternating pairs of the original and emitted drivers for `template`, `eager`, `parser` and `large-edit`. Two independent builds also completed the same compiled template workload. The metadata driver passed all four combinations of consumer count and manifest presence. The final desktop-independent run passed 51 unit, 1,187 integration, 31 CLI and one offline installation check.
 
-## Local verification and remaining failure
+## Earlier verification with Mocha
 
 The workspace run built each package and installed each frozen fixture once. It ran discovery, core, CLI and VS Code in sequence, then the workspace suites. All 188 extension-host Mocha cases passed. Vitest passed 1,282 of 1,283 cases. The hidden editor run omits focus-dependent suggestion acceptance. The public import probe also rejected a deliberately missing built entry.
 
-The saved-input consistency test intermittently times out waiting for `closed source changed on disk`. The same failure occurred with the original Node test from `28dedc6` against the same built products. Both runners also have successful isolated runs. The failing [editor fixture](../../../packages/vscode-extension/fixtures/native-preview/providers.mjs) opens `alpha/card.css`, changes the documented part from `alpha` to `gamma` in the closed `alpha/card.ts` file and queries completion. During a failing run the extension received the file change, but TypeScript source verification rejected the refreshed project and subsequent attempts to reopen it. The underlying synchronization failure remains unresolved. The timeout and expected completion remain unchanged.
+The saved-input consistency test intermittently times out waiting for `closed source changed on disk`. The same failure occurred with the original Node test from `28dedc6` against the same built products. Both runners also have successful isolated runs. The failing [editor fixture](../../../packages/vscode-extension/e2e/providers.ts) opens `alpha/card.css`, changes the documented part from `alpha` to `gamma` in the closed `alpha/card.ts` file and queries completion. During a failing run the extension received the file change, but TypeScript source verification rejected the refreshed project and subsequent attempts to reopen it. The underlying synchronization failure remains unresolved. The timeout and expected completion remain unchanged.
 
-After preparing the [editor prerequisites](../../../packages/vscode-extension/README.md#native-preview-archive), reproduce the focused case from the repository root.
+After preparing the [editor prerequisites](../../../packages/vscode-extension/README.md#native-preview-archive), run the current equivalent of this case from the repository root.
 
 ```sh
 pnpm build
-pnpm run fixtures:legacy
-pnpm --filter ts7-lit-extension build:test
+pnpm fixtures:reference
 pnpm exec vitest run --config tests/vitest.config.ts --project consistency -t 'CLI and VS Code agree on SVG'
 ```
+
+## Real editor migration for #38
+
+The [earlier experiment](../../../docs/research/2026-12-24-vscode-vitest.md) evaluated a split. The selected implementation keeps every case in a real VS Code 1.140.0 host with pinned Native Preview 1.0.2. The package no longer depends on Mocha or the VS Code test CLI.
+
+- Compared the complete multiset of leaf test names from the original Mocha output with two Vitest JSON reports. Both runs passed the same 188 distinct names in 13 source files with one editor launch each. A file and name filter selected only activation. An unmatched name and a failing startup assertion both returned exit code 1.
+- The failing trace contained a cancelled analysis and a later accepted result. Rewriting an unchanged file while restoring an unsaved overlay produced an unrelated disk notification. Cleanup now avoids that write. The assertion verifies exactly one accepted analysis and matches the hover's project, revision and run ID.
+- The six native scenarios and eight packaging checks passed under Vitest. The installed extension ran with independent syntax-only and connected profiles, then a dedicated driver exercised reload. Hidden windows omit the focus-dependent suggestion acceptance step. The visible run is documented in the [test guide](../../../tests/README.md#real-vs-code-runs).
+- The old aggregate used 17 test-electron launches and one separate reload driver. Integration now uses one test-electron launch. E2E uses 15 plus the reload driver. Launch counts exclude extension installation and internal window reloads. The two metadata matrices passed together in both orders, with separate CLI checks and cross-project completion, navigation and diagnostic controls.
+- Converted all 26 JavaScript test programs under the extension E2E and helper directories and the workspace editor directory to strict TypeScript. Rechecked the Native Preview connection, consumer work for one and four files, CEM preload, editor batch cancellation, discovery, typing and declaration maps without emitted test files. The project still builds the real packages, reference dependencies and distribution archive.
+- Without a desktop, a separate checkout with no historical directory passed a frozen install and all [desktop-independent commands](../../../tests/README.md#check-without-a-desktop). The run did not recreate the historical project or emit an extension test build.
+- One aggregate run reported a TypeScript source synchronization error while deleting an unimported registration in [selective refresh](../../../packages/vscode-extension/e2e/selective.ts). The isolated scenario and the same step in the following aggregate run passed. No retry or relaxed assertion was added. To check this path, use `pnpm --filter ts7-lit-extension test:e2e -t 'selective project refresh'`.
+- The repeated `pnpm test` aggregate passed 1,488 checks with four deliberate `FIXME #99` skips (two registry modes, CLI and editor). The standalone `pnpm test:e2e` passed 56 checks with the CLI and editor skips. Type checking, Oxlint, formatting and strict OpenSpec validation passed.

@@ -1,35 +1,24 @@
 import assert from 'node:assert/strict';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 
 const repository = resolve(import.meta.dirname, '../../..');
 const cli = join(repository, 'packages/analyzer-cli/dist/bin.js');
 export const counterFile = 'apps/catalog/src/counter.ts';
-export const consumers = ['src/a.ts', 'src/b.ts'];
+export const consumers = ['src/selection-preview.ts', 'src/selection-total.ts'];
 
 export const expectedProblems = {
   number: [
-    `src/a.ts:6:18–6:23  error  Type '"bad"' is not assignable to 'number'.  (no-incompatible-type-binding)`,
-    `src/b.ts:2:18–2:23  error  Type '"two"' is not assignable to 'number'.  (no-incompatible-type-binding)`,
+    `src/selection-preview.ts:6:18–6:23  error  Type '"bad"' is not assignable to 'number'.  (no-incompatible-type-binding)`,
+    `src/selection-total.ts:2:18–2:23  error  Type '"two"' is not assignable to 'number'.  (no-incompatible-type-binding)`,
   ],
   string: [
-    "src/a.ts:5:18–5:23  error  Type 'number' is not assignable to 'string'.  (no-incompatible-type-binding)",
+    "src/selection-preview.ts:5:18–5:23  error  Type 'number' is not assignable to 'string'.  (no-incompatible-type-binding)",
   ],
 };
 
-export function prepareCatalog(directory: string) {
-  execFileSync(
-    process.execPath,
-    [
-      join(repository, 'tests/fixtures/editor-acceptance.mjs'),
-      directory,
-      '--profile',
-      'small',
-    ],
-    {encoding: 'utf8'}
-  );
-}
+export {prepareEditorProject as prepareCatalog} from '../../helpers/editor-acceptance.js';
 
 export function counterReplacements(original: string) {
   assert.equal(original.split('count = 0;').length, 2);
