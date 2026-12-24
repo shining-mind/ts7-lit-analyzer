@@ -90,7 +90,7 @@ A user-reported regression needs a primary unit or integration test at the respo
 
 The [catalog scenario](scenarios/catalog.ts) supplies one change and exact saved findings to the CLI, editor comparison and benchmark. Run the built CLI check with `pnpm --filter @ts7-lit-analyzer/analyzer-cli test:e2e catalog.test.ts` and measure it with `pnpm test:perf cli-catalog`. The workspace consistency suite exercises the default graph and a copy with 250 extra Search modules in VS Code. Keep the clean installation consumer and pinned historical project independent.
 
-The [watcher readiness check](editor/workspace-watcher.ts) writes a temporary probe beside the closed source until VS Code reports a real filesystem event. This runs before the edit and outside the measured interval. The test never retries the component change.
+The [watcher readiness check](editor/workspace-watcher.ts) writes a temporary probe in the workspace or beside the closed source. It allows up to 30 seconds for a real VS Code event before starting the disk edit. This setup runs outside the measured interval. It never retries the component change or extends the deadline for the expected result.
 
 The editor driver establishes observation of the closed declaration with a whitespace-only save. It then withholds one real hover while replacing the declaration three times through the VS Code filesystem. It replays overlapping change notifications through the extension's watcher before releasing the request and again after acceptance. The driver requires one accepted refresh, current navigation, no stale hover and no extra checks in Search. Provider execution includes the deliberate hold, which is reported separately. These observations are functional checks, not a latency budget.
 

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import * as vscode from 'vscode';
-import {until} from '../../packages/vscode-extension/e2e/providers.js';
 
 /** In a disposable workspace the editor can be active before its recursive watcher starts. */
 export async function waitForWorkspaceWatcher(directory?: string) {
@@ -14,18 +14,22 @@ export async function waitForWorkspaceWatcher(directory?: string) {
   // A string glob uses the workspace watcher. A direct Node write requires
   // real OS delivery and leaves the component under test untouched.
   const watcher = vscode.workspace.createFileSystemWatcher('**/' + name);
-  let observed = false;
-  const ready = () => {
-    observed = true;
-  };
+  const observed = Promise.withResolvers<boolean>();
+  const ready = () => observed.resolve(true);
   watcher.onDidCreate(ready);
   watcher.onDidChange(ready);
   try {
+    // Let the watcher flush a single event before issuing another probe.
+    // Hidden windows can start recursive watching well after activation.
+    const deadline = performance.now() + 30_000;
     let version = 0;
-    await until('VS Code workspace file events', async () => {
-      if (!observed) await writeFile(file, String(++version));
-      return observed;
-    });
+    do {
+      await writeFile(file, String(++version));
+      if (await Promise.race([observed.promise, delay(250, false)])) {
+        return;
+      }
+    } while (performance.now() < deadline);
+    throw new Error('Timed out waiting for VS Code workspace file events');
   } finally {
     watcher.dispose();
     await rm(file, {force: true});
