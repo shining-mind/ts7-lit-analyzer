@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {compareSizes} from '../reporting/growth.js';
 import {summarize} from '../statistics.js';
 import {
   assess,
@@ -78,6 +79,8 @@ export async function execute(
         phase = side + ' checks';
         if (driver.verify)
           series.summary = driver.verify(series.samples, series.observations);
+        if (driver.sizes)
+          series.growth = compareSizes(series.summary, driver.sizes);
       }
 
       if (!current.base)
@@ -92,7 +95,11 @@ export async function execute(
       phase = 'pairing';
       current.metrics = assess(head.product, current.base, current.head);
       assessments.push(current.metrics);
-      if (!needsRepeat(current.metrics, pairs)) break;
+      const scaling =
+        current.head.growth?.some((size) => size.investigate) ||
+        current.base.growth?.some((size) => size.investigate);
+      if (!needsRepeat(current.metrics, pairs) && !(scaling && pairs >= 4))
+        break;
     }
 
     return {attempts, ...classify(assessments)};

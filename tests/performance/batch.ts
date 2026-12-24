@@ -1,3 +1,4 @@
+import {scales} from './reporting/growth.js';
 import assert from 'node:assert/strict';
 import {readFileSync, realpathSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -10,16 +11,16 @@ import {
   resources,
   timing,
 } from './hosts.js';
-import {summarize} from './statistics.js';
+import {summarize, type Sample} from './statistics.js';
+import {controls} from './scenarios/controls.js';
+import type {Scenario, Observations} from './types.js';
 
-const [, , hostArgument, arm] = process.argv;
-assert.ok(hostArgument === 'cli' || hostArgument === 'editor');
-const host: 'cli' | 'editor' = hostArgument;
-assert.ok(arm === 'sequential' || arm === 'batch');
-assert.ok(!process.env.TS_API_TIMING_DIR && !process.env.LIT_PERF_RESOURCES);
+type Host = keyof typeof sizes;
+type Arm = 'sequential' | 'batch';
 const root = resolve(import.meta.dirname, '../..');
 
 function cli(
+  arm: Arm,
   dir: string,
   workspace: string,
   size: number,
@@ -64,6 +65,7 @@ function cli(
 }
 
 function editor(
+  arm: Arm,
   dir: string,
   workspace: string,
   size: number,
@@ -76,15 +78,7 @@ function editor(
       ? {...process.env, TS_API_TIMING_DIR: dir}
       : process.env;
   launch(
-    [
-      '--import',
-      import.meta.resolve('tsx/esm'),
-      driver,
-      workspace,
-      arm,
-      String(size),
-      report,
-    ],
+    [...driverImports(), driver, workspace, arm, String(size), report],
     root,
     env
   );
@@ -96,25 +90,63 @@ function editor(
   return samples;
 }
 
-function trial(size: number, mode: 'time' | 'counters' | 'memory') {
-  return isolated((dir: string) => {
-    const workspace = join(realpathSync(dir), 'workspace');
-    prepareWorkspace(workspace, host);
-    return host === 'cli'
-      ? cli(dir, workspace, size, mode)
-      : editor(dir, workspace, size, mode);
-  });
+function control(host: Host, arm: Arm, size: number) {
+  function trial(mode: 'time'): Sample;
+  function trial(mode: 'counters' | 'memory'): Observations;
+  function trial(mode: 'time' | 'counters' | 'memory') {
+    return isolated((dir) => {
+      const workspace = join(realpathSync(dir), 'workspace');
+      prepareWorkspace(workspace, host);
+      return host === 'cli'
+        ? cli(arm, dir, workspace, size, mode)
+        : editor(arm, dir, workspace, size, mode);
+    });
+  }
+
+  return {
+    label: size + '-files',
+    sample: () => trial('time'),
+    observe: () => ({
+      work: trial('counters'),
+      ...(host === 'cli' ? {memory: trial('memory')} : {}),
+    }),
+  };
 }
 
-for (const size of sizes[host]) {
-  const samples = Array.from({length: 5}, () => trial(size, 'time'));
-  const work = trial(size, 'counters');
-  const memory = host === 'cli' ? trial(size, 'memory') : undefined;
-  console.log(
-    JSON.stringify(
-      {host, arm, size, timings: summarize(samples), work, memory},
-      null,
-      2
-    )
-  );
+export function batchScenario(host: Host): Scenario {
+  return {
+    name: host + '-batch',
+    sizes: scales(
+      '1-files',
+      sizes[host][1] + '-files',
+      sizes[host][1],
+      host === 'cli'
+        ? ['coldTotal', 'first', 'warm', 'checkoutBinary']
+        : ['initial', 'edited']
+    ),
+    product: host,
+    workload:
+      host === 'cli'
+        ? 'One and 16 selected files through the batch API and CLI binary'
+        : 'One and four open files through the server session in VS Code',
+    ...controls(sizes[host].map((size) => control(host, 'batch', size))),
+  };
+}
+
+if (import.meta.main) {
+  const [, , host, arm] = process.argv;
+  assert.ok(host === 'cli' || host === 'editor');
+  assert.ok(arm === 'sequential' || arm === 'batch');
+  assert.ok(!process.env.TS_API_TIMING_DIR && !process.env.LIT_PERF_RESOURCES);
+  for (const size of sizes[host]) {
+    const variant = control(host, arm, size);
+    const samples = Array.from({length: 5}, variant.sample);
+    console.log(
+      JSON.stringify(
+        {host, arm, size, timings: summarize(samples), ...variant.observe()},
+        null,
+        2
+      )
+    );
+  }
 }

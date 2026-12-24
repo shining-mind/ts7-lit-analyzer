@@ -1,3 +1,7 @@
+import {metadata} from './scenarios/metadata.js';
+import {editorConsumers} from './consumers.js';
+import {editorNavigation} from './declaration-maps.js';
+import {batchScenario} from './batch.js';
 import {checkReferenceApps} from '../scenarios/reference-apps.js';
 import {prepareReferenceWorkspace} from '../helpers/editor-acceptance.js';
 import {withTemporaryProject} from '../project-builder.js';
@@ -26,10 +30,17 @@ export const registry: readonly Scenario[] = [
   core('large', '500 component registrations and the Material Web barrel'),
   core('large-edit', 'Registration updates with one and 21 active files'),
   core('large-member', 'Change an imported field in a 500-component graph'),
-  core(
-    'parser',
-    'Adjacent comments and false closing tags at three fixed sizes'
-  ),
+  {
+    ...core(
+      'parser',
+      'Adjacent comments and false closing tags at three fixed sizes'
+    ),
+    sizes: [
+      {small: 'comment20', large: 'comment80', factor: 4},
+      {small: 'raw8000', large: 'raw32000', factor: 4},
+    ],
+  },
+  metadata,
   {
     name: 'memory',
     product: 'core',
@@ -72,6 +83,7 @@ export const registry: readonly Scenario[] = [
         return checkCatalogUpdate(root);
       }),
   },
+  batchScenario('cli'),
   editorScenario(
     'editor',
     'counter',
@@ -96,4 +108,7 @@ export const registry: readonly Scenario[] = [
     'Unopened registration, two consumers and an edit',
     1
   ),
+  editorConsumers,
+  editorNavigation,
+  batchScenario('editor'),
 ];

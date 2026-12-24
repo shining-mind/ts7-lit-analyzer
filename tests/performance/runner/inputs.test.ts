@@ -53,6 +53,7 @@ test('one current workload feeds both builds despite later driver and reference 
     'tests/editor/driver.ts',
     'packages/vscode-extension/test/helpers/driver.ts',
     'packages/vscode-extension/e2e/run.ts',
+    'packages/vscode-extension/src/test/provider-races.ts',
     'pnpm-lock.yaml',
   ]) {
     write(name, 'before');
@@ -62,6 +63,10 @@ test('one current workload feeds both builds despite later driver and reference 
   const frozen = join(root, 'frozen');
   const before = workload(frozen, root);
   write(driver, 'changed driver');
+  write(
+    'packages/vscode-extension/src/test/provider-races.ts',
+    'changed race helper'
+  );
   write(example, 'later edit');
   const extra = 'tests/fixtures/reference/apps/catalog/later.ts';
   write(extra, 'additional work');
@@ -70,6 +75,12 @@ test('one current workload feeds both builds despite later driver and reference 
     const target = join(root, side);
     restoreWorkload(frozen, target);
     expect(readFileSync(join(target, driver), 'utf8')).toBe('before');
+    expect(
+      readFileSync(
+        join(target, 'packages/vscode-extension/src/test/provider-races.ts'),
+        'utf8'
+      )
+    ).toBe('before');
     expect(
       readFileSync(
         join(target, 'tests/fixtures/reference/current/new.ts'),

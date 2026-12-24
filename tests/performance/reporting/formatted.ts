@@ -261,6 +261,23 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
       if (detail.some(Boolean))
         lines.push(safe(detail.filter(Boolean).join(' · ')));
       lines.push(...timing(attempt, markdown));
+      for (const [side, series] of Object.entries({base, head})) {
+        if (series?.growth?.length)
+          lines.push(
+            table(
+              ['Scale', 'Side', 'Input', 'Median ratio', 'Δ ms', 'Check'],
+              series.growth.map((size) => [
+                size.small + ' → ' + size.large,
+                side,
+                size.factor + '×',
+                size.ratio === null ? '—' : decimal(size.ratio) + '×',
+                change(size.deltaMs),
+                size.investigate ? 'investigate' : '—',
+              ]),
+              markdown
+            )
+          );
+      }
       const rows = [
         ...(base ? counters(base, 'base') : []),
         ...counters(head, 'head'),

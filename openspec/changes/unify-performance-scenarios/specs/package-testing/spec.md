@@ -17,6 +17,13 @@ The workspace SHALL run current workloads through one registry for both `test:pe
 - **AND** named core, parser, scaling and focused editor controls retain their independent work and timing assertions
 - **AND** an absent historical directory has no effect on the selection
 
+#### Scenario: Inspect fixed workload sizes
+
+- **WHEN** a contributor runs parser, batch, consumer or declaration metadata controls
+- **THEN** the scenario selects its own fixed sizes and preserves each measurement separately
+- **AND** results identify the input factor, median time ratio where defined and absolute time increase on each side
+- **AND** disproportionate growth is a reason for investigation independent of the comparison between revisions
+
 #### Scenario: Preserve selective CLI analysis on a broad project
 
 - **WHEN** a contributor runs `cli` without the historical fixture

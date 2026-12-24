@@ -38,6 +38,7 @@ const harness = [
   'tests/project-builder.ts',
   'packages/vscode-extension/test/helpers',
   'packages/vscode-extension/e2e',
+  'packages/vscode-extension/src/test/provider-races.ts',
   'tests/fixtures/reference',
 ];
 const defaultStore = '.test-dist/perf-snapshots';

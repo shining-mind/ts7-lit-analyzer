@@ -5,6 +5,7 @@ import {
 } from '../../../packages/vscode-extension/test/helpers/declaration-fixture.js';
 import {
   appendFile,
+  readdir,
   readFile,
   writeFile,
   copyFile,
@@ -92,8 +93,17 @@ try {
 async function observed() {
   const target = join(root, 'observed');
   await mkdir(join(target, 'dist'), {recursive: true});
-  for (const name of ['package.json', 'dist/index.js']) {
-    await copyFile(join(extensionRoot, name), join(target, name));
+  await copyFile(
+    join(extensionRoot, 'package.json'),
+    join(target, 'package.json')
+  );
+  for (const file of await readdir(join(extensionRoot, 'dist'))) {
+    if (file === 'index.js' || file.endsWith('.json')) {
+      await copyFile(
+        join(extensionRoot, 'dist', file),
+        join(target, 'dist', file)
+      );
+    }
   }
 
   await appendFile(

@@ -62,10 +62,14 @@ function observe<K extends 'createSnapshot' | 'update'>(
   };
   Object.assign(prototype, {[method]: wrapped});
 }
-observe(API.prototype, 'createSnapshot');
-observe(Snapshot.prototype, 'update');
-console.log(environment());
 const resourceIndex = process.argv.indexOf('--resources');
+const trial = process.argv[2] === '--trial';
+const inspect = !trial || resourceIndex !== -1;
+if (inspect) {
+  observe(API.prototype, 'createSnapshot');
+  observe(Snapshot.prototype, 'update');
+}
+if (!trial) console.log(environment());
 if (resourceIndex !== -1) {
   const output = process.argv[resourceIndex + 1];
   assert.ok(output, 'Expected a resource output path');
@@ -74,6 +78,12 @@ if (resourceIndex !== -1) {
 }
 for (const count of [1, 4]) {
   for (const manifest of [false, true]) {
+    if (
+      trial &&
+      (process.argv[3] !== String(count) ||
+        process.argv[4] !== String(manifest))
+    )
+      continue;
     const root = await mkdtemp(join(tmpdir(), 'lit-work-'));
     try {
       const app = await fixture(root, {count, manifest});
@@ -94,7 +104,7 @@ for (const count of [1, 4]) {
       };
       const clients = new Set<object>();
       const leases = new Set<SDKSnapshot>();
-      active = {clients, counters, leases, configFileName};
+      if (inspect) active = {clients, counters, leases, configFileName};
       const start = performance.now();
       const registry = await createRegistrySession({
         mode: 'consumer',
@@ -102,32 +112,38 @@ for (const count of [1, 4]) {
         configFileName,
         currentDirectory: app,
         eagerness: 'lazy',
-        metadata: {
-          observe(event, bytes = 0) {
-            counters[event]++;
-            counters.bytes += bytes;
-          },
-        },
+        metadata: inspect
+          ? {
+              observe(event, bytes = 0) {
+                counters[event]++;
+                counters.bytes += bytes;
+              },
+            }
+          : {},
       });
       try {
         const session = createTemplateAnalysisSession(registry);
         assert.ok(
           'prepareFile' in session && typeof session.prepareFile === 'function'
         );
-        const prepare = session.prepareFile.bind(session);
-        session.prepareFile = (...args: unknown[]) => {
-          counters.passes++;
-          return prepare(...args);
-        };
+        if (inspect) {
+          const prepare = session.prepareFile.bind(session);
+          session.prepareFile = (...args: unknown[]) => {
+            counters.passes++;
+            return prepare(...args);
+          };
+        }
         const results = await session.analyzeFiles(files);
         const cold = performance.now() - start;
         assert.equal(new Set(results.map((r) => r.projectId)).size, 1);
-        assert.equal(counters.configured, 1);
-        assert.ok(counters.consumerBuilds >= 1);
-        const expected = process.argv.includes('--before-recovery') ? 0 : 1;
-        assert.equal(counters.supplementary, expected);
-        assert.equal(leases.size, expected);
-        for (const lease of leases) assert.ok(lease.isDisposed());
+        if (inspect) {
+          assert.equal(counters.configured, 1);
+          assert.ok(counters.consumerBuilds >= 1);
+          const expected = process.argv.includes('--before-recovery') ? 0 : 1;
+          assert.equal(counters.supplementary, expected);
+          assert.equal(leases.size, expected);
+          for (const lease of leases) assert.ok(lease.isDisposed());
+        }
         for (const result of results)
           assert.equal(
             result.diagnostics.filter(
@@ -155,13 +171,13 @@ for (const count of [1, 4]) {
           }
         }
         const mixed = (performance.now() - providers) / (20 * count);
-        assert.equal(clients.size, 1);
+        if (inspect) assert.equal(clients.size, 1);
         assert.deepEqual(counters, before);
         const totals = process.env.LIT_PERF_RESOURCES
           ? (await registry.getTimingInfo()).totals
           : undefined;
         assert.equal(registry.current(), view);
-        assert.equal(counters.passes, count);
+        if (inspect) assert.equal(counters.passes, count);
         console.log(
           JSON.stringify({
             count,

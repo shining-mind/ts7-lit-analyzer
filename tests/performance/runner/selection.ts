@@ -86,7 +86,8 @@ export function select({names, all, changed}: Request): Selection[] {
       };
     }
 
-    const selected = product === 'core' && name !== 'memory';
+    const selected =
+      product === 'core' && name !== 'memory' && name !== 'metadata';
     return {
       ...item,
       selected,

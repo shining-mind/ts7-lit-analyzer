@@ -27,6 +27,15 @@ test('the registry preserves focused and optional workloads without historical d
     'parser',
   ]);
   expect(affected('unknown.config')).toEqual(names);
+  expect(names).toEqual(
+    expect.arrayContaining([
+      'cli-batch',
+      'editor-batch',
+      'editor-consumers',
+      'editor-navigation',
+      'metadata',
+    ])
+  );
   expect(names).not.toContain('cli-compare');
   expect(
     affected('README.md', 'docs/setup.md', 'tests/fixtures/legacy/index.ts')

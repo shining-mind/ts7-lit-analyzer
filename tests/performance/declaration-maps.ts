@@ -1,7 +1,8 @@
-import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {isolated, launch, timing} from './hosts.js';
+import {join, resolve} from 'node:path';
+import {driverImports, isolated, json, launch, timing} from './hosts.js';
 import {summarize, type Sample} from './statistics.js';
+import {controls} from './scenarios/controls.js';
+import type {Scenario} from './types.js';
 
 type MapReport = {
   samples: Sample;
@@ -12,41 +13,63 @@ type MapReport = {
   pid: number;
 };
 
-const launcher = 'tests/performance/editor/declaration-maps.ts';
-for (const mapped of [false, true]) {
-  const args = ['--import', import.meta.resolve('tsx/esm'), launcher];
+function navigation(mapped: boolean, baseline = false) {
+  const args = [
+    ...driverImports(),
+    'tests/performance/editor/declaration-maps.ts',
+  ];
   if (mapped) args.push('--mapped');
-  if (process.argv.includes('--baseline')) args.push('--baseline');
+  if (baseline) args.push('--baseline');
 
-  function trial(observe: false): Sample;
-  function trial(observe: true): {
-    cold: unknown;
-    first: unknown;
-    warm: unknown;
-    projects: unknown;
-    client: ReturnType<typeof timing>;
-  };
   function trial(observe: boolean) {
     return isolated((dir) => {
       const report = join(dir, 'report.json');
-      launch(args, process.cwd(), {
+      launch(args, resolve(import.meta.dirname, '../..'), {
         ...process.env,
         MAP_REPORT: report,
         TS_API_TIMING_DIR: observe ? dir : '',
       });
-      const result = JSON.parse(readFileSync(report, 'utf8')) as MapReport;
-      if (!observe) return result.samples;
-      const {cold, first, warm, projects, pid} = result;
-      return {cold, first, warm, projects, client: timing(dir, pid, 'socket')};
+      const {samples, cold, first, warm, projects, pid} =
+        json<MapReport>(report);
+      return {
+        samples,
+        cold,
+        first,
+        warm,
+        projects,
+        client: observe ? timing(dir, pid, 'socket') : undefined,
+      };
     });
   }
 
-  const samples = Array.from({length: 3}, () => trial(false));
-  console.log(
-    JSON.stringify({
-      mapped,
-      summary: summarize(samples),
-      observations: trial(true),
-    })
-  );
+  return {
+    label: mapped ? 'mapped' : 'declaration',
+    sample: () => trial(false).samples,
+    observe() {
+      const {cold, first, warm, projects, client} = trial(true);
+      return {cold, first, warm, projects, client};
+    },
+  };
+}
+
+export const editorNavigation: Scenario = {
+  name: 'editor-navigation',
+  product: 'editor',
+  workload:
+    'First and warm F12 in two dependencies with and without declaration maps',
+  ...controls([navigation(false), navigation(true)]),
+};
+
+if (import.meta.main) {
+  for (const mapped of [false, true]) {
+    const control = navigation(mapped, process.argv.includes('--baseline'));
+    const samples = Array.from({length: 3}, control.sample);
+    console.log(
+      JSON.stringify({
+        mapped,
+        summary: summarize(samples),
+        observations: control.observe(),
+      })
+    );
+  }
 }

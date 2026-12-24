@@ -1,3 +1,4 @@
+import type {Scale, compareSizes} from './reporting/growth.js';
 import type {Sample, Summary} from './statistics.js';
 
 export type Product = 'core' | 'cli' | 'editor';
@@ -18,6 +19,7 @@ export type Scenario = {
   name: string;
   product: Product;
   workload: string;
+  sizes?: readonly Scale[];
   sample?: (index: number) => Sample | Promise<Sample>;
   observe?: () => Observations | Promise<Observations>;
   verify?: (samples: Sample[], observations: Observations) => Summary;
@@ -25,6 +27,7 @@ export type Scenario = {
 
 export type Series = {
   samples: Sample[];
+  growth?: ReturnType<typeof compareSizes>;
   summary: Summary;
   observations: Observations;
 };
