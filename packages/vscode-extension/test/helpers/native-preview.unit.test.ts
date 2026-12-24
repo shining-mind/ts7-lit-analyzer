@@ -8,15 +8,23 @@ import {
   testHost,
 } from './native-preview.js';
 
-const targets = ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'];
+const expectedDigests = {
+  'linux-x64':
+    'b337274bc4c275e4acb51e0bc06bc29e3e8b2b61e9e5da165988f81164b16967',
+  'linux-arm64':
+    '0edce174a2f2a945c5dd281fb16ba3cbf874549123d8c95e6bbf6eb8263a9b0f',
+  'darwin-x64':
+    '84338ddb305b47d92976b81cefaa3d79069ba0d624750da644ef8180264c1b42',
+  'darwin-arm64':
+    '5c109385db6235fea538c303168266ae54036d839dfd5571c9f59daaea8ccde1',
+};
 
-test('Native Preview pins separate Linux and macOS archives for each CPU', () => {
-  const digests = targets.map(nativePreviewDigest);
-  for (const digest of digests) {
-    assert.match(digest, /^[0-9a-f]{64}$/);
+test.each(Object.entries(expectedDigests))(
+  'Native Preview pins the %s archive',
+  (target, digest) => {
+    assert.equal(nativePreviewDigest(target), digest);
   }
-  assert.equal(new Set(digests).size, targets.length);
-});
+);
 
 test('an unsupported Native Preview target never falls back to another archive', () => {
   for (const target of [
@@ -58,7 +66,7 @@ test('editor tests preserve the isolated profile in background and visible launc
 test('editor setup checks the archive against the current host before launch', async () => {
   const target = `${process.platform}-${process.arch}`;
   await assert.rejects(nativePreview(''), /Set NATIVE_PREVIEW_VSIX/);
-  if (!targets.includes(target)) {
+  if (!Object.hasOwn(expectedDigests, target)) {
     await assert.rejects(nativePreview(import.meta.filename), /No pinned/);
     return;
   }

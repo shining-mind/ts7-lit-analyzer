@@ -41,10 +41,19 @@ runs:
                 if root.tag != "testsuites" or int(root.attrib["tests"]) != len(root.findall(".//testcase")):
                     raise ValueError("Incomplete report")
                 for suite in root.findall("testsuite"):
-                    project = suite.attrib["name"].split("/", 1)[0]
+                    name = suite.attrib["name"]
+                    project = name.split("/", 1)[0]
                     cases = suite.findall("testcase")
                     if len(cases) != int(suite.attrib["tests"]):
                         raise ValueError("Incomplete suite")
+                    if name == "vitest unhandled errors":
+                        counts.setdefault("unhandled", Counter())["failed"] += len(cases)
+                        failed = True
+                        continue
+                    if project not in projects:
+                        project = "unexpected coverage"
+                        counts.setdefault(project, Counter())
+                        failed = True
                     for case in cases:
                         if case.find("failure") is not None or case.find("error") is not None:
                             counts[project]["failed"] += 1

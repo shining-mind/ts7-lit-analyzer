@@ -63,6 +63,24 @@ test.runIf(process.env.GITHUB_ACTIONS === 'true')(
       )
     );
     expect(summarize(false)).toContain('integration | 0 | 1 | 0');
+    write(
+      host,
+      report('integration', 'unhandled').replace(
+        'name="unhandled/test.ts" tests="1"><testcase/>',
+        'name="vitest unhandled errors" tests="1"><testcase><error/></testcase>'
+      )
+    );
+    const errors = summarize(false);
+    expect(errors).toContain('extension-host / integration | 1 | 0 | 0');
+    expect(errors).toContain('extension-host / unhandled | 0 | 1 | 0');
+    expect(errors).not.toContain('missing or invalid XML');
+    write(host, report('unknown', 'integration'));
+    const unexpected = summarize(false);
+    expect(unexpected).toContain(
+      'extension-host / unexpected coverage | 1 | 0 | 0'
+    );
+    expect(unexpected).toContain('extension-host / integration | 1 | 0 | 0');
+    expect(unexpected).not.toContain('missing or invalid XML');
     write(host, report('integration'));
     expect(summarize(true)).toContain('consistency | 1 | 0 | 1');
     write('junit/vscode-extension.xml', report('unit', 'e2e'));

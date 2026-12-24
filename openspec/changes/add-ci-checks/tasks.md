@@ -1,5 +1,10 @@
 # Tasks
 
+## Review follow-ups at 127a8e2
+
+- **1.5** The new JUnit action now counts Vitest unhandled errors separately and flags unexpected projects without discarding ordinary results. The hosted regression cases cover both mixed reports. Execution is pending.
+- **1.4** The new platform selection tests now assert each of the four Native Preview 1.0.2 digests independently. Keep real archive checks in the platform rollout. Execution of the revised assertions is pending.
+
 ## 1. Reproduce the functional checks
 
 - [ ] 1.1 Add a read-only pull request workflow with pinned actions, head checkout, isolated standard `ubuntu-24.04` jobs and cancellation per PR. Verify every runner is free for public repositories and that no paid storage expansion or private machine is required. Test opening, reopening, synchronization and base changes without path filters or privileged triggers.
