@@ -42,7 +42,7 @@ Pin Node 26.12.1 and pnpm 12.14.0 initially. Install with `pnpm install --frozen
 | Static      | `ubuntu-24.04`  | `pnpm build` before `pnpm typecheck`, plus `pnpm lint`, `pnpm format:check` and `pnpm exec openspec validate --all --strict` |
 | Workspace   | `ubuntu-24.04`  | Build, prepare fixtures, then `LIT_TEST_PREPARED=1 pnpm run _test:workspace`                                                 |
 | Editor      | `ubuntu-24.04`  | Verify prerequisites, build, prepare fixtures, then `LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor`                  |
-| Performance | `ubuntu-24.04`  | Use a separate job and VM. Run the shared commands serially under `xvfb-run -a`, including both revisions on that VM.        |
+| Performance | `ubuntu-24.04`  | Use up to four isolated VMs for independent groups. Keep each scenario serial on one VM.                                     |
 
 The table describes full checks. The two queues already compose `pnpm test`. Splitting them keeps CLI and offline packaging results available during a desktop outage. Compare their combined coverage with the local command. Keep editor runs serial with disposable profiles.
 
@@ -54,13 +54,18 @@ Exercise the actual VS Code 1.140.0 Extension Development Host, Native Preview 1
 
 Collect separate JUnit files for each Vitest invocation, including the embedded host, with opt-in CI reporting. Keep local output unchanged. Always summarize completed, failed, missing and intentionally skipped coverage. Include the [manual focus-dependent check](../../../tests/README.md#real-vs-code-runs). Verify the expected suites collected tests. A package that declares no suite for a category creates no obligation to run one.
 
-### Select once and compare serially
+### Partition PR scenarios and compare each pair serially
 
 For full PR checks, use a small typed adapter to combine the mandatory set with the existing selector. The [selector](../../../tests/performance/runner/selection.ts) accepts either explicit names or affected paths. Preserve its semantics and retain both selection reasons.
 
 1. Resolve the event SHAs, including for forks. Preview `pnpm perf:compare --base <base> --head <head> --affected --list --format json`.
 2. Take the union with `cli-reference`, `cli-catalog`, `editor-catalog`, `cli-batch` and `editor-typing` in registry order. The first three cover checked-in applications and saved changes. The batch control adds a generated 500-component graph. Typing enforces warm editor work contracts.
-3. Run `pnpm perf:compare --base <base> --head <head> --format json <names...>` once. Freeze the current driver, SDK and prepared fixture for both isolated builds. Compare lockfiles and let the existing dependency checks decide compatibility. Alternate six pairs with at most one independent confirmation. Keep counters outside timing samples.
+3. Use a matrix only for PR measurements. Partition the selection deterministically into at most four nonempty groups based on the first serial run's log. Give every group a mandatory scenario and keep registry order within each group. Assign new scenarios by default so an unfamiliar name cannot fall out of coverage. Keep the timings outside version control.
+4. Run `pnpm perf:compare --base <base> --head <head> --format json <names...>` once per group. Freeze the current driver, SDK and prepared fixture for both isolated builds. Compare lockfiles and let the existing dependency checks decide compatibility. Alternate six pairs with at most one independent confirmation. Keep counters outside timing samples.
+
+Each group gets an isolated standard runner and a distinct artifact for this run and attempt. A failed group must leave other groups running. Assess all groups together using the base policy. Recompute the expected partition, check each plan and report, and require matching revisions, workload identity and toolchain across groups. Keep per-runner metadata and compare samples only within their own scenario. Bind the combined decision to all plans and reports in a stable order.
+
+Compare the longest parallel job with the original serial job and report total runner time separately. Parallel jobs repeat setup and builds. They do not change the nightly, manual or calibration schedules or the local comparison command.
 
 ### Avoid redundant full runs
 
@@ -78,7 +83,7 @@ Version the report extension and preserve replay of existing JSON. Keep raw samp
 
 ### Bind decisions to the evidence
 
-Start isolated assessment as soon as measurements succeed, independently of Static, Workspace and Editor. Use a verifier from the trusted base revision. Only a confirmed regression with successful scope, static, functional, measurement and assessment jobs can reach the protection preflight and then the review environment. It reads bounded, schema-checked data from this run only. It never imports candidate code or executes artifacts. Verify expected coverage, both SHAs, attempt and artifact identity before requesting review. A new report format must have a compatible reader on the base branch before a candidate can rely on it.
+Start isolated assessment as soon as all measurement groups succeed, independently of Static, Workspace and Editor. Use a verifier from the trusted base revision. Only a confirmed regression with successful scope, static, functional, measurement and assessment jobs can reach the protection preflight and then the review environment. It reads bounded, schema-checked data from this run only. It never imports candidate code or executes artifacts. Verify expected coverage, both SHAs, attempt and artifact identity before requesting review. A new report format must have a compatible reader on the base branch before a candidate can rely on it.
 
 | Evidence                                                                                                                      | Outcome                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |

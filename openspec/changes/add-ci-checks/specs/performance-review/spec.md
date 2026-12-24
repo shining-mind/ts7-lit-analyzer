@@ -50,7 +50,21 @@ Each pull request selected for full checks SHALL check deterministic work contra
 
 ### Requirement: Comparable automated evidence
 
-Each required comparison SHALL use the exact event base and head commits, one driver, SDK, fixture and isolated measuring runner with alternating serial trials. CI SHALL preserve the shared runner's measurements and classifications in a readable summary and downloadable machine-readable evidence.
+Each required scenario comparison SHALL use the exact event base and head commits, one driver, SDK, fixture and isolated measuring runner with alternating serial trials. CI SHALL preserve the shared runner's measurements and classifications in a readable summary and downloadable machine-readable evidence.
+
+#### Scenario: Measure independent PR scenarios in parallel
+
+- **WHEN** a pull request requires performance measurements
+- **THEN** at most four standard runners cover the complete selection exactly once
+- **AND** one runner executes both revisions, all alternating pairs, work checks and any confirmation for a given scenario
+- **AND** a failing group leaves other groups running and each group retains its available evidence
+
+#### Scenario: Verify a combined decision
+
+- **WHEN** all measurement groups succeed
+- **THEN** the base verifier reconstructs the expected groups and binds one comparison ID to all their plans and reports in deterministic order
+- **AND** missing, duplicated, stale, unexpected or incompatible evidence prevents success and approval
+- **AND** observations from different runners remain separate and any unresolved scenario blocks approval
 
 #### Scenario: Reproduce a comparison
 

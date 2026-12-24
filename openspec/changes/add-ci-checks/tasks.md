@@ -48,10 +48,12 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 ### Implementation
 
 - [x] 3.1 Combine the five required scenarios with the shared affected preview in registry order for full PR checks. Add [selection tests](../../../tests/ci/selection.unit.test.ts) for coverage, reasons and deduplication.
-- [x] 3.2 Fetch and verify exact base and head commits and run one serial comparison with the shared driver. Include the revisions, lockfile changes and reproduction command in the [plan](../../../tests/ci/performance.ts).
+- [x] 3.2 Fetch and verify exact base and head commits and run alternating serial comparisons with the shared driver. Include the revisions, lockfile changes and reproduction command in the [plan](../../../tests/ci/performance.ts).
 - [x] 3.3 Share the full performance, stress and sustained memory run between nightly scheduling and manual dispatch in [performance.yml](../../../.github/workflows/performance.yml). Add history fixtures and serialize full runs.
 - [x] 3.4 Use shallow checkouts and fetch only the optional published release tag for drift. Report missing or incompatible baselines separately from the current suite.
 - [x] 3.5 Render the summary from the shared report and retain available JSON, plan and Markdown artifacts on failure. Add separate manual calibration on the default branch and document scheduling, reproduction and interpretation.
+
+- [ ] 3.12 Split PR measurements into up to four deterministic groups using the initial serial log. Preserve complete coverage, serial pairs per scenario and separate evidence. Add partition tests and per-group reproduction instructions.
 
 ### Verification
 
@@ -62,6 +64,8 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [ ] 3.10 Replay the documented command and inspect artifacts including partial failures. Verify both SHAs, environment, tool versions, fixture, counts, medians, paired deltas, dispersion, p95, work, provider and resource data.
 - [ ] 3.11 Verify one bounded confirmation, visible uncertainty and calibration isolation from PR results. Keep timings out of version control.
 
+- [ ] 3.13 Compare hosted wall time and total runner time against the serial run. Check coverage, artifact names and continued collection after a group failure.
+
 ## 4. Performance decisions
 
 ### Implementation
@@ -71,12 +75,16 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [x] 4.3 Evaluate all direct prerequisites and current PR endpoints in [Performance decision](../../../tests/ci/decision.ts). Add fixtures for reduced scopes, stale attempts, unexpected skips and approval outcomes.
 - [x] 4.4 Document the decision table, reviewer procedure, required checks, workflow protection, reruns and rollback in [contributor guidance](../../../CONTRIBUTING.md#performance-review).
 
+- [ ] 4.9 Verify all group plans and reports together with the trusted base policy. Bind one decision to the complete set and add fixtures for missing, repeated, stale and incompatible groups.
+
 ### Verification
 
 - [ ] 4.5 Verify that a missing base verifier blocks assessment and the final decision on the first PR. With the verifier available, check early assessment and rejection of unsupported, malformed, incomplete, duplicate, stale and mismatched evidence, including zero exit status with a regression or uncertainty. Confirm candidate code and executable artifacts never run in assessment.
 - [ ] 4.6 Verify no preflight or approval request while a prerequisite is pending or failed. Test approval with rationale and optional link, rejection, empty rationale, missing protection, wrong environment, inaccessible history and stale comparison IDs.
 - [ ] 4.7 Test clean and improved results, both reduced scopes, missing scope, unexpected evidence, invalid skips, failed or cancelled jobs, uncertainty, expired approval, changed endpoints and full or partial reruns. Verify a work violation on either side cannot be approved.
 - [ ] 4.8 Walk through the documented examples against decision fixtures. Confirm the review path requires no secrets or deployment.
+
+- [ ] 4.10 Exercise fresh complete and partial reruns with the base verifier available. Confirm that one missing or conflicting group blocks review and that approval covers all groups.
 
 ## 5. Integration and rollout
 
