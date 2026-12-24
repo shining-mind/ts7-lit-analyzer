@@ -1,0 +1,53 @@
+import {expect, test} from 'vitest';
+import {registry} from '../performance/registry.js';
+import {pullRequestSelection} from './selection.js';
+
+const names = registry.map((item) => item.name);
+const mandatory = [
+  'cli-reference',
+  'cli-catalog',
+  'cli-batch',
+  'editor-catalog',
+  'editor-typing',
+];
+function selected(...paths: string[]) {
+  return pullRequestSelection(paths)
+    .filter((item) => item.selected)
+    .map((item) => item.name);
+}
+
+test('even a docs-only PR covers both products and the large CLI graph', () => {
+  expect(selected()).toEqual(mandatory);
+  expect(selected('README.md', 'tests/fixtures/legacy/index.ts')).toEqual(
+    mandatory
+  );
+  expect(selected('pnpm-workspace.yaml')).toEqual(names);
+  expect(selected('packages/cem-analyzer-ts7/src/index.ts')).toEqual(names);
+  expect(selected('packages/analyzer-core/src/index.ts')).toEqual(names);
+  expect(names).not.toContain('legacy-cli-compare');
+});
+
+test.each([
+  ['cli', 'analyzer-cli'],
+  ['editor', 'vscode-extension'],
+])(
+  'the %s selection retains both reasons without duplicates',
+  (product, folder) => {
+    const path = 'packages/' + folder + '/src/index.ts';
+    const items = pullRequestSelection([path, path]);
+    expect(selected(path)).toEqual(
+      registry
+        .filter(
+          (item) => mandatory.includes(item.name) || item.product === product
+        )
+        .map((item) => item.name)
+    );
+    for (const item of items) {
+      expect(item.reason.length).toBeGreaterThan(0);
+      if (item.product === product && mandatory.includes(item.name)) {
+        expect(item.reason).toContain('Required');
+        expect(item.reason).toContain(path);
+      }
+    }
+  }
+);

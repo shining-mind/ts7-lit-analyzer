@@ -89,6 +89,16 @@ The [comparison policy](../tests/performance/reporting/classification.ts) looks 
 
 The runner repeats a suspicious or noisy series once. A sustained slowdown on the same operation yields `regression`. A confirmed improvement with no unresolved slowdown yields `improved`. Differences within tolerance are `stable`. Insufficient, conflicting or observation-only evidence is `inconclusive`. Two pairs are useful for testing the harness. Relative performance decisions are review signals. A maintainer decides whether a trade-off is acceptable.
 
+## Pull request measurements
+
+The [checks workflow](../.github/workflows/checks.yml) compares the pull request's base and head commits on a dedicated Ubuntu x64 runner. The [selection](../tests/ci/selection.ts) combines the shared affected preview with `cli-reference`, `cli-catalog`, `cli-batch`, `editor-catalog` and `editor-typing` in registry order. A documentation change still exercises both products. The historical suite stays manual.
+
+Open **Performance measurements** to see the reproduction command. Download the artifact for that run attempt to inspect `plan.json` (both SHAs, changed lockfiles and selection reasons), `report.json` (raw evidence) and `report.md` (rendered tables). Replay the JSON with `pnpm perf:report report.json --format markdown`. For new measurements, use the same head checkout, ensure both Git objects exist and run the printed comparison with the [desktop prerequisites](../packages/vscode-extension/README.md#native-preview-archive).
+
+**Performance assessment** checks out the base revision in a fresh job, reads the current attempt's evidence as data and replays the shared statistical policy and available work checks. A successful measurement process can still report a confirmed regression or an inconclusive comparison. Both produce a failed assessment during rollout. Inspect the scenario table to distinguish them from execution failures. A missing base verifier, including on the PR introducing the verifier, cannot yield a verified pass. Rerun the whole workflow to obtain fresh evidence.
+
+This assessment remains advisory until hosted calibration and the protected approval path have been verified. Observation-only memory workloads currently yield an inconclusive assessment. The assessment does not establish that candidate code produced truthful samples. Protect the workflows, workloads and policy through maintainer review before relying on them for merges.
+
 ## Previous measurements
 
 - [Registry and template studies](research/2026-11-18-analysis-baselines.md) cover eager and lazy collection, memory and template analysis.

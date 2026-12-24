@@ -1,6 +1,9 @@
 name: Prepare the analyzer workspace
 description: Install the pinned toolchain and frozen dependencies on Ubuntu x64
 inputs:
+  cache:
+    description: Reuse the pnpm store within the current trust scope
+    default: 'true'
   desktop:
     description: Provision VS Code and a virtual display
     default: 'false'
@@ -32,6 +35,7 @@ runs:
         echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
         echo "versions=$(node --version)-$(pnpm --version)" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'true'
       with:
         path: ${{ steps.tools.outputs.store }}
         key: pnpm-${{ github.event.pull_request.number || 'default' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.versions }}-${{ hashFiles('pnpm-lock.yaml', 'tests/fixtures/reference/pnpm-lock.yaml') }}
