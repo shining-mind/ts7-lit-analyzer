@@ -289,29 +289,44 @@ export async function run() {
     );
     const index = document.getText().indexOf('.expanded=') + 1;
     assert.ok(index > 0);
-    let last = 0;
-    const deletionKeys: {elapsedMs: number; snapshots: number}[] = [];
-    const burstStart = performance.now();
-    for (let remaining = 'expanded'.length; remaining > 1; remaining--) {
-      const change = new vscode.WorkspaceEdit();
-      change.delete(
-        uri,
-        new vscode.Range(
-          document.positionAt(index + remaining - 1),
-          document.positionAt(index + remaining)
-        )
-      );
-      last = performance.now();
-      assert.ok(await vscode.workspace.applyEdit(change));
-      samples.keypress.push(performance.now() - last);
+    // Schedule against the start of the burst so applyEdit and timer delays
+    // do not accumulate. The 33-key burst spans 800 ms, crossing one 500 ms
+    // maximum wait with room for jitter before the second one.
+    async function erase(
+      start: number,
+      count: number,
+      key: 'keypress' | 'bindingKey'
+    ) {
+      const checkpoints: {elapsedMs: number; snapshots: number}[] = [];
+      const burstStart = performance.now();
+      let submitted = burstStart;
+      for (let i = 0; i < count; i++) {
+        const wait = burstStart + i * 25 - performance.now();
+        if (wait > 0) await delay(wait);
+        const end = start + count - i;
+        const change = new vscode.WorkspaceEdit();
+        change.delete(
+          uri,
+          new vscode.Range(
+            document.positionAt(end - 1),
+            document.positionAt(end)
+          )
+        );
+        submitted = performance.now();
+        assert.ok(await vscode.workspace.applyEdit(change));
+        samples[key].push(performance.now() - submitted);
+        if (trace)
+          checkpoints.push({
+            elapsedMs: performance.now() - burstStart,
+            snapshots: host.testing.connection().pendingSnapshotCount(),
+          });
+      }
       if (trace)
-        deletionKeys.push({
-          elapsedMs: performance.now() - burstStart,
-          snapshots: host.testing.connection().pendingSnapshotCount(),
-        });
-      if (remaining > 2) await delay(25);
+        work[key === 'keypress' ? 'deletionKeys' : 'bindingDeletionKeys'] =
+          checkpoints;
+      return submitted;
     }
-    if (trace) work.deletionKeys = deletionKeys;
+    let last = await erase(index + 1, 'expanded'.length - 1, 'keypress');
     await query('deletion', index + 1, 'expanded', 'e', kinds.Property);
     samples.deletion.push(performance.now() - last);
     await observe('deletion');
@@ -328,20 +343,7 @@ export async function run() {
     const binding = '.e=${this.expandedUntilDismissed}';
     const begin = document.getText().indexOf(binding);
     assert.ok(begin >= 0);
-    for (let n = binding.length; n > 0; n--) {
-      const change = new vscode.WorkspaceEdit();
-      change.delete(
-        uri,
-        new vscode.Range(
-          document.positionAt(begin + n - 1),
-          document.positionAt(begin + n)
-        )
-      );
-      last = performance.now();
-      assert.ok(await vscode.workspace.applyEdit(change));
-      samples.bindingKey.push(performance.now() - last);
-      if (n > 1) await delay(Math.max(0, 30 - (performance.now() - last)));
-    }
+    last = await erase(begin, binding.length, 'bindingKey');
     if (process.env.TS_API_TIMING_DIR) {
       work.beforeFinalRequest = host.testing
         .connection()

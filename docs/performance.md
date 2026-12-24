@@ -96,7 +96,7 @@ Use `pnpm test:perf editor editor-catalog editor-typing editor-navigation editor
 
 The `providers` arrays in the observations contain the operation, request ID, provider kind, file name, document version, offset, outcome and both durations. Each verified command must match one successful `work.feature` event during the command. A missing, ambiguous, stale or cancelled request fails the workload. The controlled hold used by the functional race test stays outside these measurements.
 
-If `editor-typing` reports excess local updates for `deletion`, inspect `observations.work.deletionKeys` alongside `work.deletion`. The seven entries show elapsed time and cumulative snapshot requests after each keystroke. Check for an early snapshot before the final completion request. Keep the one-update budget while investigating.
+For `editor-typing`, inspect `observations.work.deletionKeys` and `bindingDeletionKeys` alongside the corresponding work counters. Each entry records elapsed time and cumulative snapshot requests after a keystroke. Both sequences schedule keystrokes every 25 ms from the start of the burst. The seven-key sequence should finish before the first maximum wait. The 33-key sequence should cross one maximum wait before the final completion request. Each must produce one local update.
 
 ### Memory comparisons
 
