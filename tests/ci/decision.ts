@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {appendFileSync} from 'node:fs';
+
+const environmentName = 'performance-review';
+type Environment = {
+  id: number;
+  name: string;
+  protection_rules: {
+    type: string;
+    reviewers?: {type: string; reviewer: {id: number}}[];
+  }[];
+};
+type Review = {
+  state: string;
+  comment: string | null;
+  user: {id: number; login: string};
+  environments: {id: number; name: string}[];
+};
+type Request = {
+  state: string;
+  base: {sha: string; ref: string};
+  head: {sha: string};
+};
+type Job = {name: string; conclusion: string | null};
+type Inputs = {
+  pr: string;
+  run: string;
+  attempt: string;
+  head: string;
+  base: string;
+  branch: string;
+  comparison: string;
+  measuredAttempt: string;
+  verdict: string;
+  checks: string;
+  performance: string;
+  assessment: string;
+  review: string;
+};
+
+function reviewers(environment: Environment) {
+  assert.equal(environment.name, environmentName);
+  assert.ok(Number.isSafeInteger(environment.id) && environment.id > 0);
+  const rules = environment.protection_rules.filter(
+    (rule) => rule.type === 'required_reviewers'
+  );
+  assert.equal(rules.length, 1, 'Required reviewers must be configured');
+  const users = rules[0].reviewers?.filter(
+    (entry) =>
+      entry.type === 'User' &&
+      Number.isSafeInteger(entry.reviewer.id) &&
+      entry.reviewer.id > 0
+  );
+  assert.ok(
+    users?.length,
+    'Configure individual maintainers for performance-review'
+  );
+  return users.map((entry) => entry.reviewer.id);
+}
+
+function approval(id: string, environment: Environment, history: Review[]) {
+  const designated = reviewers(environment);
+  const matching = history.filter(
+    (entry) => entry.comment?.trim().split(/\s+/)[0] === id
+  );
+  assert.equal(
+    matching.length,
+    1,
+    'Expected one review for this comparison ID'
+  );
+  const [record] = matching;
+  assert.equal(record.state, 'approved', 'The comparison was not approved');
+  assert.ok(
+    record.environments.some(
+      (item) => item.id === environment.id && item.name === environmentName
+    ),
+    'Wrong review environment'
+  );
+  assert.ok(
+    designated.includes(record.user.id),
+    'Reviewer is not a designated maintainer'
+  );
+  assert.match(record.user.login, /^[a-zA-Z0-9-]+$/);
+  const rationale = record.comment!.trim().slice(id.length).trim();
+  assert.ok(
+    /\p{L}/u.test(rationale.replace(/https?:\/\/\S+/gi, '')),
+    'Approval requires a rationale'
+  );
+  return (
+    'Approved by ' +
+    record.user.login +
+    ' for `' +
+    id +
+    '`\n\n    ' +
+    rationale.replace(/\s+/g, ' ')
+  );
+}
+
+function api(path: string) {
+  return JSON.parse(
+    execFileSync('gh', ['api', 'repos/{owner}/{repo}/' + path], {
+      encoding: 'utf8',
+      timeout: 30000,
+      maxBuffer: 8 * 1024 * 1024,
+    })
+  );
+}
+
+// Only the trusted checkout executes this file. No dependency installation is needed.
+export function decide(
+  input: Inputs,
+  phase: 'preflight' | 'final',
+  read: (path: string) => unknown = api
+) {
+  for (const value of [input.run, input.pr, input.attempt])
+    assert.match(value, /^[1-9]\d*$/);
+  for (const sha of [input.base, input.head])
+    assert.match(sha, /^[a-f0-9]{40}$/);
+  assert.equal(
+    input.checks,
+    'success',
+    'Required functional or static check did not pass'
+  );
+  assert.equal(
+    input.performance,
+    'success',
+    'Required measurements did not pass'
+  );
+  if (phase === 'final')
+    assert.equal(
+      input.assessment,
+      'success',
+      'Required assessment did not pass'
+    );
+  assert.equal(
+    input.measuredAttempt,
+    input.attempt,
+    'Run all jobs again for a new comparison'
+  );
+  assert.match(input.comparison, /^[a-f0-9]{64}$/);
+  const run = 'actions/runs/' + input.run;
+  if (input.attempt !== '1') {
+    // A partial rerun can inherit successful needs from a different attempt.
+    const {jobs} = read(
+      run + '/attempts/' + input.attempt + '/jobs?per_page=100'
+    ) as {jobs: Job[]};
+    for (const name of [
+      'Static',
+      'Workspace',
+      'Editor',
+      'Performance measurements',
+    ]) {
+      const current = jobs.filter((job) => job.name === name);
+      assert.ok(
+        current.length === 1 && current[0].conclusion === 'success',
+        'Rerun all jobs including ' + name
+      );
+    }
+  }
+  const pr = read('pulls/' + input.pr) as Request;
+  assert.equal(pr.state, 'open');
+  assert.equal(pr.head.sha, input.head, 'Pull request head changed');
+  assert.equal(pr.base.sha, input.base, 'Pull request base changed');
+  assert.equal(pr.base.ref, input.branch, 'Pull request target changed');
+  if (input.verdict === 'passed') {
+    assert.equal(phase, 'final');
+    assert.equal(
+      input.review,
+      'skipped',
+      'Unexpected review on clean evidence'
+    );
+    return (
+      'Verified comparison `' + input.comparison + '` passed without review.'
+    );
+  }
+  assert.equal(
+    input.verdict,
+    'regression',
+    'Only confirmed regressions can be reviewed'
+  );
+  const environment = read('environments/' + environmentName) as Environment;
+  if (phase === 'preflight') {
+    reviewers(environment);
+    return (
+      'Review the affected metrics. Begin the approval comment with `' +
+      input.comparison +
+      '` followed by a rationale and optional follow-up URL.'
+    );
+  }
+  assert.equal(input.review, 'success', 'Review did not complete successfully');
+  return approval(
+    input.comparison,
+    environment,
+    read(run + '/approvals') as Review[]
+  );
+}
+
+if (import.meta.main) {
+  const env = process.env;
+  const phase = process.argv[2];
+  assert.ok(phase === 'preflight' || phase === 'final');
+  try {
+    const message = decide(
+      {
+        pr: env.PR_NUMBER!,
+        run: env.GITHUB_RUN_ID!,
+        attempt: env.GITHUB_RUN_ATTEMPT!,
+        head: env.HEAD_SHA!,
+        base: env.BASE_SHA!,
+        branch: env.GITHUB_BASE_REF!,
+        comparison: env.COMPARISON!,
+        measuredAttempt: env.MEASURED_ATTEMPT!,
+        verdict: env.VERDICT!,
+        checks: env.CHECKS!,
+        performance: env.PERFORMANCE!,
+        assessment: env.ASSESSMENT!,
+        review: env.REVIEW!,
+      },
+      phase
+    );
+    appendFileSync(env.GITHUB_STEP_SUMMARY!, message + '\n');
+  } catch (error) {
+    appendFileSync(
+      env.GITHUB_STEP_SUMMARY!,
+      'Performance decision unavailable. Inspect the failed prerequisite or review evidence and rerun all jobs.\n'
+    );
+    throw error;
+  }
+}

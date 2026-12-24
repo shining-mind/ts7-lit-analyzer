@@ -117,7 +117,15 @@ jobs:
 
   assessment:
     name: Performance assessment
-    needs: performance
+    needs: [checks, performance]
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      verdict: ${{ steps.assess.outputs.verdict }}
+      comparison: ${{ steps.assess.outputs.comparison }}
+      attempt: ${{ steps.assess.outputs.attempt }}
     if: always() && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -154,4 +162,67 @@ jobs:
           name: performance-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/evidence
       - name: Check coverage, work contracts and paired decisions from the base revision
+        id: assess
         run: pnpm exec tsx tests/ci/performance.ts assess "$RUNNER_TEMP/evidence"
+      - name: Require existing protection before requesting approval
+        if: steps.assess.outputs.verdict == 'regression'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ needs.checks.result }}
+          PERFORMANCE: ${{ needs.performance.result }}
+          VERDICT: ${{ steps.assess.outputs.verdict }}
+          COMPARISON: ${{ steps.assess.outputs.comparison }}
+          MEASURED_ATTEMPT: ${{ steps.assess.outputs.attempt }}
+        run: node tests/ci/decision.ts preflight
+
+  review:
+    name: Performance review
+    needs: [checks, performance, assessment]
+    if: needs.assessment.outputs.verdict == 'regression'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    environment:
+      name: performance-review
+      deployment: false
+    steps:
+      - run: echo 'Review completed. The decision job will verify the recorded approval.'
+
+  decision:
+    name: Performance decision
+    needs: [checks, performance, assessment, review]
+    if: always() && (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.12.1'
+          package-manager-cache: false
+      - name: Verify prerequisites, current endpoints and any required approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.number }}
+          CHECKS: ${{ needs.checks.result }}
+          PERFORMANCE: ${{ needs.performance.result }}
+          ASSESSMENT: ${{ needs.assessment.result }}
+          REVIEW: ${{ needs.review.result }}
+          VERDICT: ${{ needs.assessment.outputs.verdict }}
+          COMPARISON: ${{ needs.assessment.outputs.comparison }}
+          MEASURED_ATTEMPT: ${{ needs.assessment.outputs.attempt }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          if ! test -f tests/ci/decision.ts; then
+            echo 'The trusted base lacks the decision verifier.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          node tests/ci/decision.ts final

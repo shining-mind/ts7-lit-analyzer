@@ -117,14 +117,22 @@ function main() {
       '',
     ].join('\n')
   );
-  if (verdict !== 'passed') {
+  if (verdict === 'inconclusive') {
     process.exitCode = 1;
     console.error(
-      verdict === 'regression'
-        ? 'Confirmed regression. Review the measured trade-off.'
-        : 'Incomplete or uncertain evidence. Inspect the report before rerunning.'
+      'Incomplete or uncertain evidence. Inspect the report before rerunning.'
     );
+    return;
   }
+  appendFileSync(
+    required('GITHUB_OUTPUT', /.+/),
+    [
+      'verdict=' + verdict,
+      'comparison=' + digest,
+      'attempt=' + plan.attempt,
+      '',
+    ].join('\n')
+  );
 }
 
 if (import.meta.main) {
