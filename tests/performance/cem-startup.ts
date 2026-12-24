@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {compare, print} from './compare.js';
+import {compare, print} from './study.js';
 import {isolated, launch, timing} from './hosts.js';
 import {environment} from './trials.js';
 

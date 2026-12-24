@@ -4,7 +4,7 @@ import type {Selection} from '../types.js';
 
 export type Report = {
   command: string[];
-  environment: ReturnType<typeof environment>;
+  environment?: ReturnType<typeof environment>;
   selection: Selection[];
   inputs?: Record<string, unknown>;
   results: Record<string, Result>;
@@ -70,7 +70,7 @@ export function printReport(report: Report, json: boolean) {
     return;
   }
   console.log(report.command.join(' '));
-  console.log(report.environment);
+  if (report.environment) console.log(report.environment);
   if (report.inputs) console.dir(report.inputs, {depth: 3});
   for (const item of report.selection) {
     console.log(item.selected ? 'run' : 'skip', item.name, '—', item.reason);

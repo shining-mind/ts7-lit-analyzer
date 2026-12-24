@@ -10,7 +10,7 @@ import {
   type ConsumerDiscoveryOptions,
 } from '../../packages/analyzer-core/dist/index.js';
 import {fixture} from '../helpers/declaration-metadata.js';
-import {compare, print} from './compare.js';
+import {compare, print} from './study.js';
 import {environment} from './trials.js';
 
 type Operation = 'firstCompletion' | 'fullIndex';

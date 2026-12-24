@@ -21,26 +21,22 @@ const largeEditRepeats = 4;
 export function trial(
   scenario: string,
   collectTiming: false,
-  index?: number,
-  path?: string
+  index?: number
 ): Sample;
 export function trial(
   scenario: string,
   collectTiming: true,
-  index?: number,
-  path?: string
+  index?: number
 ): Counters;
 export function trial(
   scenario: string,
   collectTiming: boolean,
-  index?: number,
-  path?: string
+  index?: number
 ): Sample | Counters;
 export function trial(
   scenario: string,
   collectTiming: boolean,
-  index = 0,
-  path = trialPath
+  index = 0
 ): Sample | Counters {
   const count = ['large-edit', 'large-member'].includes(scenario)
     ? largeEditRepeats
@@ -51,7 +47,7 @@ export function trial(
       [
         '--import',
         import.meta.resolve('tsx/esm'),
-        path,
+        trialPath,
         scenario,
         collectTiming ? 'counters' : String(count),
         String(index),

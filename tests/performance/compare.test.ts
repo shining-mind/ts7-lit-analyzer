@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import {test} from 'vitest';
 import {existsSync, readFileSync, realpathSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
-import {withBuilds} from './revisions.js';
-import {compare} from './compare.js';
+import {withBuilds} from './runner/revisions.js';
+import {endpoint} from './runner/inputs.js';
+import {compare} from './study.js';
 import {pairedDeltas} from './statistics.js';
 
 test('alternates revisions with the same trial index and keeps counters out of timings', () => {
@@ -77,41 +78,46 @@ test('a failed workload aborts the comparison', () => {
   assert.equal(calls, 1);
 });
 
-test('each build loads its own discovery engine and cleans up on failure', () => {
+test('each build loads its own discovery engine and cleans up on failure', async () => {
   const paths: string[] = [];
   const failure = new Error('stop after checking builds');
-  assert.throws(
-    () =>
-      withBuilds(undefined, undefined, ({base, head}) => {
-        assert.notEqual(base, head);
-        for (const file of [
-          'trial.ts',
-          'large.ts',
-          '../helpers/discovery-project.ts',
-          '../project-builder.ts',
-        ]) {
-          const source = readFileSync(resolve(import.meta.dirname, file));
-          assert.deepEqual(readFileSync(resolve(dirname(base), file)), source);
-          assert.deepEqual(readFileSync(resolve(dirname(head), file)), source);
-        }
-        for (const trial of [base, head]) {
-          const packages = resolve(dirname(trial), '../../packages');
-          const core = resolve(packages, 'analyzer-core/dist/index.js');
-          const discovery = resolve(
-            packages,
-            'cem-analyzer-ts7/dist/embedded.js'
-          );
-          const embedded = resolve(
-            packages,
-            'analyzer-core/node_modules/@ts7-lit-analyzer/cem-analyzer-ts7/dist/embedded.js'
-          );
-          assert.equal(realpathSync(embedded), realpathSync(discovery));
-          assert.ok(existsSync(core));
-          paths.push(trial, core, discovery);
-        }
+  const current = endpoint();
+  await assert.rejects(
+    withBuilds({base: current, head: current}, ['core'], async ({roots}) => {
+      const base = resolve(roots.base, 'tests/performance/trial.ts');
+      const head = resolve(roots.head, 'tests/performance/trial.ts');
+      assert.notEqual(base, head);
+      for (const file of [
+        'trial.ts',
+        'large.ts',
+        '../helpers/discovery-project.ts',
+        '../project-builder.ts',
+        '../fixtures/reference/apps/catalog/src/selection-total.ts',
+        '../scenarios/catalog.ts',
+        'registry.ts',
+      ]) {
+        const source = readFileSync(resolve(import.meta.dirname, file));
+        assert.deepEqual(readFileSync(resolve(dirname(base), file)), source);
+        assert.deepEqual(readFileSync(resolve(dirname(head), file)), source);
+      }
+      for (const trial of [base, head]) {
+        const packages = resolve(dirname(trial), '../../packages');
+        const core = resolve(packages, 'analyzer-core/dist/index.js');
+        const discovery = resolve(
+          packages,
+          'cem-analyzer-ts7/dist/embedded.js'
+        );
+        const embedded = resolve(
+          packages,
+          'analyzer-core/node_modules/@ts7-lit-analyzer/cem-analyzer-ts7/dist/embedded.js'
+        );
+        assert.equal(realpathSync(embedded), realpathSync(discovery));
+        assert.ok(existsSync(core));
+        paths.push(trial, core, discovery);
+      }
 
-        throw failure;
-      }),
+      throw failure;
+    }),
     (error) => error === failure
   );
   for (const path of paths) {

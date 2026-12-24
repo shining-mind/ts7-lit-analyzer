@@ -17,7 +17,7 @@
     "fixtures:setup": "pnpm run fixtures:reference",
     "fixtures:legacy": "pnpm --dir tests/fixtures/legacy install --frozen-lockfile",
     "perf:setup": "pnpm run fixtures:setup",
-    "perf:compare": "tsx tests/performance/compare.ts",
+    "perf:compare": "tsx tests/performance/compare.ts --prepare",
     "perf": "tsx tests/performance/run.ts --build",
     "test": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test && vitest run --config tests/vitest.config.ts --project unit --project integration --project packaging && vitest run --config tests/vitest.config.ts --project consistency",
     "test:unit": "pnpm -r --workspace-concurrency=1 --if-present run test:unit && vitest run --config tests/vitest.config.ts --project unit",
@@ -34,6 +34,7 @@
     "prettier": "3.9.10",
     "tsx": "4.23.15",
     "typescript": "7.1.0-beta",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
   }
 }

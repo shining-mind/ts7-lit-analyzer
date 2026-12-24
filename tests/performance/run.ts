@@ -1,3 +1,3 @@
 import {command} from './runner/command.js';
 
-await command();
+await command('single');
