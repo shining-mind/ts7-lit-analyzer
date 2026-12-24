@@ -550,31 +550,56 @@ export async function run() {
       'second'
     );
     await measureSecond(open('view1.ts'));
-    const edit = new vscode.WorkspaceEdit();
-    const start = document.getText().indexOf("'bad'");
-    assert.ok(start >= 0);
-    edit.replace(
-      document.uri,
-      new vscode.Range(
-        document.positionAt(start),
-        document.positionAt(start + 5)
-      ),
-      "'new'"
-    );
-    const measureEdit = expectProblems('editToProblems', document.uri, 'new');
-    const apply = vscode.workspace.applyEdit(edit).then((applied) => {
-      assert.ok(applied);
-      return document;
-    });
-    await measureEdit(apply);
-    await api.orchestration.idle();
+
+    async function editLiteral(
+      name: string,
+      from: string,
+      to: string,
+      extractAs?: string
+    ) {
+      const edit = new vscode.WorkspaceEdit();
+      const literal = `'${from}'`;
+      const start = document.getText().indexOf(literal);
+      assert.ok(start >= 0);
+      if (extractAs) {
+        edit.insert(
+          document.uri,
+          document.positionAt(0),
+          `export const ${extractAs} = '${to}';\n`
+        );
+      }
+      edit.replace(
+        document.uri,
+        new vscode.Range(
+          document.positionAt(start),
+          document.positionAt(start + literal.length)
+        ),
+        extractAs ?? `'${to}'`
+      );
+      const measure = expectProblems(name, document.uri, to);
+      await measure(
+        vscode.workspace.applyEdit(edit).then((applied) => {
+          assert.ok(applied);
+          return document;
+        })
+      );
+      await api.orchestration.idle();
+    }
+
+    await editLiteral('editToProblems', 'bad', 'new');
     checkpoint('afterEdit');
     reports.warmCompletion = [];
     for (let index = 0; index < 20; index++) {
       const start = performance.now();
       reports.warmCompletion.push((await completion(document)) - start);
     }
-    if (variant === 'handoff') await checkReplacedDocumentation(document);
+    if (variant === 'handoff') {
+      await editLiteral('extractToProblems', 'new', 'selected', 'selection');
+      // Only the exported value changes. The template and both imports stay put.
+      await editLiteral('semanticEditToProblems', 'selected', 'changed');
+      await checkManifestDocumentation(document, true);
+      await checkReplacedDocumentation(document);
+    }
 
     await writeFile(
       process.env.LIT_CEM_REPORT!,

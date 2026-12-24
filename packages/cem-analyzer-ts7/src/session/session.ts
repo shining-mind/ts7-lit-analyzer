@@ -46,6 +46,7 @@ import {
 import {
   getAffectedModuleFiles,
   manifestChanges,
+  reuseRuntimeResolutions,
   type ProjectSnapshot,
 } from '../graph/module-graph.js';
 import {RegistrationIndex} from '../registry/registration-index.js';
@@ -394,6 +395,18 @@ class DiscoverySessionImpl implements LazyDiscoverySession {
       state,
       registry.enrichedIds(transition ? this.registry : undefined)
     );
+
+    // A semantic edit can change the registry without changing any import.
+    // Stable watch paths alone do not prove the same resolution routes.
+    if (
+      reuseRecovery &&
+      transition.stableInputs &&
+      state.graph === previous.graph &&
+      state.indexGraph === previous.indexGraph
+    ) {
+      reuseRuntimeResolutions(previous.project.program, project.program);
+    }
+
     this.registry = registry;
     this.configuration = configuration;
     this.snapshots = snapshots;

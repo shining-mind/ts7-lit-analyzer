@@ -17,6 +17,7 @@ import {
 } from 'typescript/async';
 import {createFileSystemLayer} from 'typescript/fs';
 import {
+  collectManifestDocumentation,
   createEmbeddedDiscovery,
   ProjectContext,
   suppliedSourceNames,
@@ -2738,6 +2739,112 @@ test('observed program preserves package observations across a binding-only impo
   assert.ok(recovery === state(fx.session).recovery);
   assert.equal(byTag(old, 'x-input'), byTag(result, 'x-input'));
   await fx.compare();
+});
+
+test('manifest refresh reuses observed runtime imports across semantic edits and undo', async (t) => {
+  const files = inputs();
+  const source = `import {Base} from './base.js';
+import './shared.js';
+export class Demo extends Base {
+  expanded = false;
+  caption = '';
+  reset(): void { if (this.expanded) this.caption = ''; }
+  select() { if (this.caption) return 1; return 0; }
+  clear(): void { this.reset(); }
+  render() { return html\`<x-input></x-input>\`; }
+}
+customElements.define('x-demo', Demo);`;
+  files.set(a, source);
+  const fx = await setup(t, files);
+  const preload = () =>
+    collectManifestDocumentation(fx.context.supplied!.project, a, new Map());
+  let previous = await fx.session.collect();
+  const cold = vi.spyOn(
+    fx.context.supplied!.project.program,
+    'getResolvedModule'
+  );
+  assert.equal(await preload(), undefined);
+  assert.deepEqual(
+    cold.mock.calls.map(([, name]) => name),
+    ['./base.js', './shared.js']
+  );
+
+  for (const [from, to] of [
+    ['<x-input>', '<x-inpu>'],
+    ['if (this.expanded)', 'if (!this.expanded)'],
+    ['if (this.caption)', 'if (!this.caption)'],
+    ['expanded = false', 'expanded = 1'],
+    ['this.reset();', 'this.'],
+  ]) {
+    for (const text of [source.replace(from, to), source]) {
+      const {result, resolved} = await observe(fx, a, text);
+      assert.notEqual(result.snapshotId, previous.snapshotId);
+      previous = result;
+      await preload();
+      assert.deepEqual(resolved, [], text === source ? 'undo ' + from : to);
+      const {id} = byTag(result, 'x-demo').declarationEvidence;
+      await fx.session.enrich([id]);
+      const type = await fx.session.getMemberType(id, 'expanded');
+      assert.equal(
+        type?.text,
+        text.includes('expanded = 1') ? 'number' : 'boolean'
+      );
+    }
+  }
+
+  // An unobserved refresh breaks continuity even if the buffer is identical.
+  await fx.refresh();
+  const afterGap = vi.spyOn(
+    fx.context.supplied!.project.program,
+    'getResolvedModule'
+  );
+  await preload();
+  assert.deepEqual(
+    afterGap.mock.calls.map(([, name]) => name),
+    ['./base.js', './shared.js']
+  );
+});
+
+test('manifest refresh retries unresolved and pending imports on the current program', async (t) => {
+  const files = inputs();
+  const source =
+    "import './shared.js'; import './missing.js'; export const value = 0;";
+  files.set(a, source);
+  const fx = await setup(t, files);
+  await fx.session.collect();
+  const preload = () =>
+    collectManifestDocumentation(fx.context.supplied!.project, a, new Map());
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<void>();
+  const {program} = fx.context.supplied!.project;
+  const original = await program.getResolvedModule(
+    a,
+    './shared.js',
+    ModuleKind.ESNext
+  );
+  assert.ok(original);
+  vi.spyOn(program, 'getResolvedModule').mockImplementationOnce(async () => {
+    entered.resolve();
+    await pending.promise;
+    return original;
+  });
+  const initial = preload();
+  await entered.promise;
+  const changed = await observe(fx, a, source.replace('0;', '1;'));
+  pending.resolve();
+  await initial;
+  await preload();
+  assert.deepEqual(
+    changed.resolved.map(([, name]) => name),
+    ['./shared.js', './missing.js']
+  );
+
+  const undo = await observe(fx, a, source);
+  await preload();
+  assert.deepEqual(
+    undo.resolved.map(([, name]) => name),
+    ['./missing.js']
+  );
 });
 
 test('observed program resolves only one new specifier in a large importer', async (t) => {

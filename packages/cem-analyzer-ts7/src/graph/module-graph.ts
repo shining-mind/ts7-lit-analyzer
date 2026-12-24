@@ -251,7 +251,38 @@ function resolutionKey(text: string, mode: ResolutionMode | undefined) {
 }
 
 type ProgramResolution = ReturnType<Program['getResolvedModule']>;
-const earlyResolutions = new WeakMap<Program, Map<string, ProgramResolution>>();
+
+interface EarlyResolutions {
+  readonly inherited?: ReadonlyMap<string, ResolvedModule>;
+  local?: Map<string, ProgramResolution | ResolvedModule>;
+}
+
+const earlyResolutions = new WeakMap<Program, EarlyResolutions>();
+
+/** Only completed, positive lookups can outlive their program's lease. */
+export function reuseRuntimeResolutions(previous: Program, current: Program) {
+  const prior = earlyResolutions.get(previous);
+  if (!prior || earlyResolutions.has(current)) {
+    return;
+  }
+
+  // Share the immutable evidence across keystrokes until a new lookup occurs.
+  let inherited = prior.inherited;
+  if (prior.local) {
+    const resolved = new Map(inherited);
+    for (const [key, value] of prior.local) {
+      if ('resolvedFileName' in value) {
+        resolved.set(key, value);
+      }
+    }
+
+    inherited = resolved;
+  }
+
+  if (inherited?.size) {
+    earlyResolutions.set(current, {inherited});
+  }
+}
 
 function programResolution(
   program: Program,
@@ -261,16 +292,37 @@ function programResolution(
   retain = false
 ) {
   let early = earlyResolutions.get(program);
-  if (!early && retain) earlyResolutions.set(program, (early = new Map()));
+  if (!early && retain) {
+    early = {};
+    earlyResolutions.set(program, early);
+  }
+
   const key = early && JSON.stringify([file, name, mode]);
-  const prior = key === undefined ? undefined : early?.get(key);
-  if (prior) return prior;
+  const prior =
+    key === undefined
+      ? undefined
+      : (early?.inherited?.get(key) ?? early?.local?.get(key));
+  if (prior) {
+    return prior;
+  }
+
   const resolution = program.getResolvedModule(
     file,
     name,
     mode ?? ModuleKind.None
   );
-  if (key !== undefined && retain) early?.set(key, resolution);
+  if (early && key !== undefined && retain) {
+    const local = (early.local ??= new Map());
+    const pending = resolution.then((result) => {
+      if (result) {
+        local.set(key, result);
+      }
+      return result;
+    });
+    local.set(key, pending);
+    return pending;
+  }
+
   return resolution;
 }
 
