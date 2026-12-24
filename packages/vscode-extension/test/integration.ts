@@ -1,5 +1,6 @@
 import {join} from 'node:path';
 import {createTemporaryProject} from '../../../tests/project-builder.js';
+import {reporting} from '../../../tests/vitest-defaults.js';
 import {writeOrchestrationWorkspace} from './helpers/orchestration.js';
 import {
   configure,
@@ -24,7 +25,12 @@ try {
     ]),
     extensionDevelopmentPath: extensionRoot,
     extensionTestsPath: join(import.meta.dirname, 'extension-host.ts'),
-    extensionTestsEnv: {LIT_VITEST_ARGS: JSON.stringify(process.argv.slice(2))},
+    extensionTestsEnv: {
+      LIT_VITEST_ARGS: JSON.stringify(process.argv.slice(2)),
+      LIT_VITEST_REPORTERS: JSON.stringify(
+        reporting('extension-host').reporters ?? null
+      ),
+    },
   });
 } finally {
   await releaseDesktopRoot(root);

@@ -1,9 +1,39 @@
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
 import {parse} from 'yaml';
 import {createTestProject} from '../project-builder.js';
+import {reporting} from '../vitest-defaults.js';
+
+test('both Vitest launchers keep annotations and separate JUnit files with one queue summary', ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv('LIT_JUNIT_DIR', undefined);
+  expect(reporting()).toEqual({});
+  expect(reporting('extension-host')).toEqual({});
+  vi.stubEnv('LIT_JUNIT_DIR', '/reports');
+  vi.stubEnv('GITHUB_ACTIONS', 'true');
+  for (const host of [undefined, 'extension-host'] as const) {
+    const config = JSON.parse(JSON.stringify(reporting(host)));
+    expect(config.reporters).toContainEqual([
+      'github-actions',
+      {jobSummary: {enabled: false}},
+    ]);
+    expect(config.reporters).toContainEqual([
+      'junit',
+      expect.objectContaining({
+        outputFile: join('/reports', (host ?? 'workspace') + '.xml'),
+        suiteNameTemplate: host
+          ? 'integration/{filename}'
+          : '{displayName}/{filename}',
+      }),
+    ]);
+  }
+});
 
 function report(...projects: string[]) {
   const suites = projects.map(

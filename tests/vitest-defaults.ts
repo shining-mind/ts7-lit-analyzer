@@ -1,25 +1,32 @@
 import {basename, dirname, join} from 'node:path';
 import type {InlineConfig} from 'vitest/node';
 
-function reporting(): Pick<InlineConfig, 'reporters'> {
+export function reporting(
+  host?: 'extension-host'
+): Pick<InlineConfig, 'reporters'> {
   const directory = process.env.LIT_JUNIT_DIR;
   if (!directory) return {};
   const root = process.cwd();
   const owner =
-    basename(dirname(root)) === 'packages' ? basename(root) : 'workspace';
-  return {
-    reporters: [
-      'default',
-      [
-        'junit',
-        {
-          outputFile: join(directory, owner + '.xml'),
-          suiteNameTemplate: '{displayName}/{filename}',
-          includeConsoleOutput: false,
-        },
-      ],
+    host ??
+    (basename(dirname(root)) === 'packages' ? basename(root) : 'workspace');
+  const reporters: InlineConfig['reporters'] = [
+    'default',
+    [
+      'junit',
+      {
+        outputFile: join(directory, owner + '.xml'),
+        suiteNameTemplate: host
+          ? 'integration/{filename}'
+          : '{displayName}/{filename}',
+        includeConsoleOutput: false,
+      },
     ],
-  };
+  ];
+  // Keep GitHub annotations. The queue summary checks all required projects together.
+  if (process.env.GITHUB_ACTIONS === 'true')
+    reporters.push(['github-actions', {jobSummary: {enabled: false}}]);
+  return {reporters};
 }
 
 export const defaults = {

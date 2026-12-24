@@ -65,20 +65,9 @@ export async function run() {
     configurable: true,
   });
   try {
-    const reports = process.env.LIT_JUNIT_DIR;
-    if (reports) {
-      options.reporters = [
-        'default',
-        [
-          'junit',
-          {
-            outputFile: resolve(reports, 'extension-host.xml'),
-            suiteNameTemplate: 'integration/{filename}',
-            includeConsoleOutput: false,
-          },
-        ],
-      ];
-    }
+    // The launcher loads the shared TypeScript defaults outside the native host.
+    const reporters = JSON.parse(process.env.LIT_VITEST_REPORTERS ?? 'null');
+    if (reporters) options.reporters = reporters;
 
     const context = await startVitest(
       filter,
