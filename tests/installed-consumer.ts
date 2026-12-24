@@ -101,19 +101,22 @@ try {
     const dependencyManifest = dependencyName.startsWith('@typescript/')
       ? dependencyRequire.resolve(`${dependencyName}/package.json`)
       : findPackageManifest(dependencyRequire.resolve(dependencyName));
-    // Treat installed dependencies as inputs, not as the active npm project.
-    const output = execFileSync(
-      'npm',
-      [
-        'pack',
-        '--offline',
-        '--ignore-scripts',
-        '--loglevel=error',
-        dirname(dependencyManifest),
-      ],
-      {cwd: archiveDirectory, encoding: 'utf8'}
+    // These are already published files. Repacking through npm can invoke
+    // package-specific build steps that require the unpublished source tree.
+    const directory = dirname(dependencyManifest);
+    const archive = join(
+      archiveDirectory,
+      'dependency-' + archives.length + '.tgz'
     );
-    archives.push(join(archiveDirectory, output.trim().split('\n').at(-1)!));
+    execFileSync('tar', [
+      '-czf',
+      archive,
+      '--exclude=node_modules',
+      '-C',
+      dirname(directory),
+      basename(directory),
+    ]);
+    archives.push(archive);
   }
 
   execFileSync(
@@ -121,6 +124,8 @@ try {
     [
       'install',
       '--offline',
+      '--cache',
+      join(temporaryDirectory, 'npm-cache'),
       '--ignore-scripts',
       '--no-audit',
       '--no-fund',
