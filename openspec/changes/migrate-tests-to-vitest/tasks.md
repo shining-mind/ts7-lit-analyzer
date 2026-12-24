@@ -38,4 +38,4 @@
 
 - [x] 7.1 Supersede the full-run scheduling in 4.2 with two pnpm queues after shared preparation. Verify package selection, failure propagation, isolation, overlap and the original functional inventory.
 - [x] 7.2 Address review findings 1 and 2. Bound desktop launchers, preserve the installed SDK and reload budgets, propagate cancellation, and verify process-tree cleanup before profile removal.
-- [ ] 7.3 Exercise the final aggregate with both queues and the restored scenarios. Check named selections, packaging, functional results and tooling. Update guidance and verification records.
+- [x] 7.3 Exercise the final aggregate with both queues and the restored scenarios. Check named selections, packaging, functional results and tooling. Update guidance and verification records.
