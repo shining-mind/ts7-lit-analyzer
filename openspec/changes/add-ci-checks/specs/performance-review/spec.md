@@ -1,0 +1,97 @@
+# Spec Delta
+
+## Purpose
+
+Give maintainers comparable evidence about performance changes and require an explicit decision before accepting a measured regression.
+
+## ADDED Requirements
+
+### Requirement: Performance coverage by trigger
+
+Each pull request SHALL check deterministic work contracts and compare representative end-to-end workloads plus the shared affected selection. Nightly scheduling SHALL run the full performance suite, stress cases and sustained memory checks for an unverified default-branch revision. Maintainers MUST be able to request the same full run manually. Automated checks MUST exclude historical legacy comparisons.
+
+#### Scenario: Select a pull request workload
+
+- **WHEN** a pull request changes code, tooling or documentation
+- **THEN** the selection includes full reference applications, saved changes through both hosts and a large workload even if the affected selection is empty
+- **AND** shared changes include downstream hosts, unknown impact widens coverage and overlapping selections run once
+- **AND** the report explains each selection and omission
+
+#### Scenario: Avoid repeating a successful full run
+
+- **WHEN** the most recent full attempt on the default branch succeeded on the current SHA
+- **THEN** a nightly trigger skips expensive measurements and reports the matching successful run
+- **AND** a previous skip, PR check or same-revision calibration cannot establish that success
+
+#### Scenario: Check new or unsuccessfully verified work overnight
+
+- **WHEN** the SHA changed, no prior attempt can be verified or the latest full attempt failed, was cancelled or was incomplete
+- **THEN** the nightly run checks that exact revision with the full performance suite, stress and sustained memory workloads
+- **AND** an earlier passing attempt cannot hide a later unsuccessful attempt on the same SHA
+
+#### Scenario: Request a full run manually
+
+- **WHEN** a maintainer requests a full run on the default branch
+- **THEN** the same complete checks run even if a previous attempt succeeded on this SHA
+- **AND** overlapping full runs are serialized and a manual calibration remains separate
+
+#### Scenario: Check cumulative drift
+
+- **WHEN** a scheduled or manually requested full run executes
+- **THEN** it verifies the current suite independently of any historical baseline
+- **AND** a comparable previous published revision supplies an additional drift comparison when available
+- **AND** an absent or incompatible optional baseline has a visible reason and yields no speed claim
+
+### Requirement: Comparable automated evidence
+
+Each required comparison SHALL use the exact event base and head commits, one driver, SDK, fixture and isolated measuring runner with alternating serial trials. CI SHALL preserve the shared runner's measurements and classifications in a readable summary and downloadable machine-readable evidence.
+
+#### Scenario: Reproduce a comparison
+
+- **WHEN** a reviewer inspects the run
+- **THEN** the evidence includes both commit IDs, tool and runner versions, workload identity and size, selection reasons, sample counts, attempts, work counters and a local reproduction command
+- **AND** it distinguishes medians, dispersion, paired absolute and relative changes, applicable pooled p95 values and their deltas
+- **AND** applicable resource measurements, provider wait and execution are distinct and missing values stay unavailable
+
+#### Scenario: Fail an unsupported comparison
+
+- **WHEN** an endpoint is missing, dependencies are incompatible or a required workload produces incomplete evidence
+- **THEN** the report identifies the affected input, any lockfile differences and the reason
+- **AND** the required comparison fails without a performance verdict or an approval option
+
+### Requirement: Calibrated merge decision
+
+The final performance check SHALL become required for merge after repeated same-revision calibration and validation of the reporting and approval paths. It MUST evaluate every prerequisite and permit exceptions only for confirmed timing or resource regressions.
+
+#### Scenario: Establish the decision policy
+
+- **WHEN** a new runner class or comparison policy is introduced
+- **THEN** repeated same-revision runs on the standard GitHub-hosted Ubuntu runner demonstrate noise and exercise the report before enforcement
+- **AND** failures remain visible while enforcement is pending
+- **AND** calibration cannot waive deterministic work failures, authorize a pull request or replace a full scheduled run
+
+#### Scenario: Resolve stable and noisy measurements
+
+- **WHEN** required checks complete with valid evidence
+- **THEN** stable or improved results pass automatically
+- **AND** noisy evidence receives at most one independent confirmation from the shared runner
+- **AND** persistent uncertainty blocks success with a reason for investigation
+
+#### Scenario: Review a measured trade-off
+
+- **WHEN** a confirmed regression is the only remaining obstacle
+- **THEN** a designated maintainer can inspect the changed metrics and approve or reject that exact comparison
+- **AND** success requires recorded approval, reviewer identity, a rationale and any supplied follow-up link bound to the pull request, both revisions and the measured run
+- **AND** missing, rejected, expired or superseded decisions cannot pass
+
+#### Scenario: Invalidate earlier approval
+
+- **WHEN** the head or base changes or the measurements are rerun
+- **THEN** the previous decision cannot authorize the new evidence
+- **AND** any new confirmed regression requires a fresh decision
+
+#### Scenario: Preserve non-negotiable failures
+
+- **WHEN** a required prerequisite fails, is cancelled or skipped, or either revision violates correctness or work contracts
+- **THEN** the final check cannot pass even with an approval or faster measurements
+- **AND** an explicitly unnecessary review on a clean comparison does not block success
