@@ -1,0 +1,117 @@
+name: Default branch performance
+run-name: ${{ inputs.mode == 'calibration' && 'Performance calibration' || 'Full performance' }}
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: Force the current suite or compare this commit with itself
+        required: true
+        default: full
+        options: [full, calibration]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ inputs.mode || 'full' }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Decide whether to measure
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.history.outputs.run }}
+      tag: ${{ steps.baseline.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.12.1'
+          package-manager-cache: false
+      - name: Check latest full attempt after serialization
+        id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/ci/history.ts
+      - name: Identify an optional published baseline
+        id: baseline
+        if: steps.history.outputs.run == 'true' && inputs.mode != 'calibration'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if tag=$(gh api 'repos/{owner}/{repo}/releases/latest' --jq '.tag_name') && git check-ref-format "refs/tags/$tag"; then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          else
+            echo "No published baseline could be verified. No drift comparison." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  measure:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    name: ${{ inputs.mode == 'calibration' && 'Performance calibration' || 'Full performance' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ github.sha }}
+          desktop: 'true'
+      - name: Measure every current scenario
+        if: inputs.mode != 'calibration'
+        run: xvfb-run -a pnpm --silent test:perf --all --format json > "$RUNNER_TEMP/report.json"
+      - name: Measure paired noise on identical revisions
+        if: inputs.mode == 'calibration'
+        run: |
+          xvfb-run -a pnpm --silent perf:compare --base "$GITHUB_SHA" --head "$GITHUB_SHA" \
+            --all --format json > "$RUNNER_TEMP/report.json"
+      - name: Render results
+        if: always()
+        run: |
+          test -s "$RUNNER_TEMP/report.json"
+          pnpm --silent perf:report "$RUNNER_TEMP/report.json" --format markdown > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare with the last published revision when available
+        if: needs.plan.outputs.tag != ''
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          if ! base=$(git rev-parse --verify --end-of-options "refs/tags/$TAG^{commit}") || [[ "$base" == "$GITHUB_SHA" ]]; then
+            echo "No distinct published revision is available for comparison." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "Published baseline $base" >> "$GITHUB_STEP_SUMMARY"
+          if xvfb-run -a pnpm --silent perf:compare --base "$base" --head "$GITHUB_SHA" \
+            --all --format json > "$RUNNER_TEMP/drift.json"; then
+            pnpm --silent perf:report "$RUNNER_TEMP/drift.json" --format markdown >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Published revision could not be compared. See drift.json and the job log. No drift verdict." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Preserve measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.mode || 'full' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/report.json
+            ${{ runner.temp }}/report.md
+            ${{ runner.temp }}/drift.json
+          retention-days: 7
+          if-no-files-found: error

@@ -99,6 +99,14 @@ Open **Performance measurements** to see the reproduction command. Download the 
 
 This assessment remains advisory until hosted calibration and the protected approval path have been verified. Observation-only memory workloads currently yield an inconclusive assessment. The assessment does not establish that candidate code produced truthful samples. Protect the workflows, workloads and policy through maintainer review before relying on them for merges.
 
+## Scheduled runs and calibration
+
+The [default branch workflow](../.github/workflows/performance.yml) checks at 03:17 UTC whether the latest full attempt succeeded on the current revision. A new SHA, failure, cancellation or unverifiable history triggers `pnpm test:perf --all --format json`. A successful schedule that skipped measurements does not count as a full attempt. The history check inspects up to 100 recent workflow runs. The job summary links the qualifying run when it skips measurements.
+
+Use **Run workflow** on the default branch and select **full** to force the same suite. It includes the registry's fixed-size controls and memory observations. Sustained memory coverage is still pending. When a distinct published revision is available, a separate paired comparison checks cumulative drift. A missing or incompatible release baseline gives no drift verdict.
+
+Select **calibration** to compare the event commit with itself. To reproduce it, replace both occurrences of `HEAD` with that SHA and run `pnpm perf:compare --base HEAD --head HEAD --all --format json` under the same desktop setup. Repeat on fresh runners. Look for false regressions, persistent uncertainty and changes in deterministic work. Inspect the paired medians, p95 and dispersion before enabling required checks. Calibration changes no thresholds and cannot authorize a pull request or satisfy the nightly check.
+
 ## Previous measurements
 
 - [Registry and template studies](research/2026-11-18-analysis-baselines.md) cover eager and lazy collection, memory and template analysis.
