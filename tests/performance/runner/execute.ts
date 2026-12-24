@@ -53,6 +53,16 @@ export async function execute(
         }
       }
 
+      // Keep diagnostic timings from both sides even when the first work
+      // contract fails. Only verified observations may lead to a verdict.
+      if (head.sample) {
+        for (const side of sides) {
+          phase = side + ' samples';
+          const series = current[side]!;
+          series.summary = summarize(series.samples);
+        }
+      }
+
       for (const side of sides) {
         const driver = drivers[side]!;
         const series = current[side]!;
@@ -66,7 +76,6 @@ export async function execute(
         }
 
         phase = side + ' checks';
-        if (driver.sample) series.summary = summarize(series.samples);
         if (driver.verify)
           series.summary = driver.verify(series.samples, series.observations);
       }

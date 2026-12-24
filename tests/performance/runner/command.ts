@@ -5,7 +5,12 @@ import {parseArgs} from 'node:util';
 import {registry} from '../registry.js';
 import {environment} from '../trials.js';
 import {compareCli} from '../scenarios/cli.js';
-import {printReport, exitCode, type Report} from '../reporting/report.js';
+import {
+  outputFormat,
+  render,
+  exitCode,
+  type Report,
+} from '../reporting/report.js';
 import type {Scenario} from '../types.js';
 import {execute} from './execute.js';
 import {
@@ -33,6 +38,8 @@ function options() {
       affected: {type: 'boolean'},
       list: {type: 'boolean'},
       json: {type: 'boolean'},
+      format: {type: 'string'},
+      verbose: {type: 'boolean'},
       help: {type: 'boolean'},
       base: {type: 'string'},
       head: {type: 'string'},
@@ -106,7 +113,7 @@ async function measure(
     baseline?: readonly Scenario[]
   ) {
     for (const {name} of selected) {
-      if (!values.json) console.error('Measuring', name);
+      console.error('Measuring', name);
       report.results[name] = await execute(
         find(candidate, name),
         baseline && find(baseline, name),
@@ -151,43 +158,58 @@ function historical(
       'Run cli-compare separately with the pinned historical project'
     );
   }
-  if (values.list) {
-    console.log(
-      values.json
-        ? JSON.stringify({name: 'cli-compare', historical: true})
-        : 'cli-compare (manual historical study)'
-    );
-    return;
-  }
+  const name = 'cli-compare';
+  report.selection = [
+    {
+      name,
+      product: 'cli',
+      workload: 'Pinned legacy and TS7 CLI controls',
+      selected: true,
+      reason: 'Explicit historical comparison',
+    },
+  ];
+  report.inputs = {head: describe(endpoint()), fixture: 'legacy'};
+  if (values.list) return;
   if (values.prepare || values.build) setup('build');
-  const result = compareCli(5);
-  if (values.json)
-    console.log(JSON.stringify({...report, results: {'cli-compare': result}}));
-  else {
-    console.table(result.summary);
-    console.dir(result.observations, {depth: null});
-  }
+  const {samples, summary, observations} = compareCli(5);
+  report.results[name] = {
+    status: 'measured',
+    reason: 'Historical controls passed',
+    attempts: [{head: {samples, summary, observations}}],
+  };
 }
 
 export async function command(mode: Mode) {
-  const script = mode === 'single' ? 'test:perf' : 'perf:compare';
+  const script =
+    mode === 'compare'
+      ? 'perf:compare'
+      : process.argv.includes('--build')
+        ? 'perf'
+        : 'test:perf';
   const argv = process.argv
     .slice(2)
     .filter((arg) => arg !== '--prepare' && arg !== '--build');
   const report: Report = {
+    schemaVersion: 1,
     command: ['pnpm', script, ...argv],
     selection: [],
     results: {},
   };
-  const json = argv.includes('--json');
+  let format = outputFormat(undefined, argv.includes('--json'));
+  let verbose = false;
   try {
     const parsed = options();
     const {values, positionals} = parsed;
+    format = outputFormat(values.format, values.json);
+    verbose = !!values.verbose;
     if (values.help) {
       console.log(
         'pnpm ' +
           script +
-          ' [--all | --affected | names...] [--base main] [--list] [--json]'
+          ' [--all | --affected | names...] [--base main] [--list] [--format json|markdown|terminal] [--verbose]'
+      );
+      console.log(
+        'Redirected output defaults to JSON. --json is an alias for --format json.'
       );
       if (mode === 'compare')
         console.log(
@@ -204,14 +226,13 @@ export async function command(mode: Mode) {
         throw new Error('Use pnpm perf:compare --capture [--json] on its own');
       }
       const ref = capture();
-      console.log(json ? JSON.stringify({ref}) : ref);
+      console.log(values.json ? JSON.stringify({ref}) : ref);
       return;
     }
 
     report.environment = environment();
-    if (positionals.includes('cli-compare'))
-      return historical(mode, parsed, report);
-    await measure(mode, report, parsed);
+    if (positionals.includes('cli-compare')) historical(mode, parsed, report);
+    else await measure(mode, report, parsed);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     report.error = reason;
@@ -221,6 +242,6 @@ export async function command(mode: Mode) {
     }
   }
 
-  printReport(report, json);
+  console.log(render(report, format, verbose));
   process.exitCode = exitCode(report);
 }

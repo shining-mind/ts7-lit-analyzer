@@ -5,6 +5,7 @@ type Delta = ReturnType<typeof pairedDeltas>[string];
 type Metric = Decision &
   Delta & {
     minimumMs: number;
+    tailMs: number | null;
     tailPercent: number | null;
   };
 
@@ -44,19 +45,17 @@ export function assess(
     const minimumMs = threshold(product, name);
     const tailMs =
       before.p95Ms === undefined || after.p95Ms === undefined
-        ? 0
+        ? null
         : after.p95Ms - before.p95Ms;
     const tailPercent =
-      before.p95Ms && after.p95Ms !== undefined
-        ? (100 * tailMs) / before.p95Ms
-        : null;
+      before.p95Ms && tailMs !== null ? (100 * tailMs) / before.p95Ms : null;
     const center = significant(
       change.deltaMs,
       change.deltaPercent,
       minimumMs,
       15
     );
-    const tail = significant(tailMs, tailPercent, minimumMs, 25);
+    const tail = significant(tailMs ?? 0, tailPercent, minimumMs, 25);
     const noisy = [before, after].some(
       (value) => value.madMs > Math.max(minimumMs, value.medianMs * 0.15)
     );
@@ -68,7 +67,14 @@ export function assess(
       differences.filter((value) => Math.sign(value) === center).length /
       differences.length;
     const decision = (status: Verdict, reason: string) => {
-      assessment[name] = {...change, minimumMs, tailPercent, status, reason};
+      assessment[name] = {
+        ...change,
+        minimumMs,
+        tailMs,
+        tailPercent,
+        status,
+        reason,
+      };
     };
 
     if (differences.length < 4 || change.deltaPercent === null) {

@@ -19,6 +19,7 @@
     "perf:setup": "pnpm run fixtures:setup",
     "perf:compare": "tsx tests/performance/compare.ts --prepare",
     "perf": "tsx tests/performance/run.ts --build",
+    "perf:report": "tsx tests/performance/reporting/replay.ts",
     "test": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test && vitest run --config tests/vitest.config.ts --project unit --project integration --project packaging && vitest run --config tests/vitest.config.ts --project consistency",
     "test:unit": "pnpm -r --workspace-concurrency=1 --if-present run test:unit && vitest run --config tests/vitest.config.ts --project unit",
     "test:integration": "pnpm build && pnpm run fixtures:setup && LIT_TEST_PREPARED=1 pnpm -r --workspace-concurrency=1 --if-present run test:integration && vitest run --config tests/vitest.config.ts --project integration",
