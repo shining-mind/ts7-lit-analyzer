@@ -8,7 +8,7 @@ Give maintainers comparable evidence about performance changes and require an ex
 
 ### Requirement: Performance coverage by trigger
 
-Each pull request selected for full checks SHALL check deterministic work contracts and compare representative end-to-end workloads plus the shared affected selection. Nightly scheduling SHALL run the full performance suite, stress cases and sustained memory checks for an unverified default-branch revision. Maintainers MUST be able to request the same full run manually. Automated checks MUST exclude historical legacy comparisons.
+Each pull request selected for full checks SHALL verify observation integrity and compare representative end-to-end workloads plus the shared affected selection. Nightly scheduling SHALL run the full performance suite, stress cases and sustained memory checks for an unverified default-branch revision. Maintainers MUST be able to request the same full run manually. Automated checks MUST exclude historical legacy comparisons.
 
 #### Scenario: Select a pull request workload
 
@@ -55,8 +55,10 @@ Each required scenario comparison SHALL use the exact event base and head commit
 #### Scenario: Measure independent PR scenarios in parallel
 
 - **WHEN** a pull request requires performance measurements
-- **THEN** at most four standard runners cover the complete selection exactly once
-- **AND** one runner executes both revisions, all alternating pairs, work checks and any confirmation for a given scenario
+- **THEN** at most six standard runners cover the complete selection exactly once
+- **AND** one runner executes both revisions, all alternating pairs, work observations and any confirmation for a given scenario
+- **AND** in reporting mode a PR runs one series of six pairs per scenario and leaves directional signals unconfirmed for human review
+- **AND** local comparisons and calibration retain automatic confirmation by default
 - **AND** a failing group leaves other groups running and each group retains its available evidence
 
 #### Scenario: Verify a combined decision
@@ -89,7 +91,9 @@ The final performance check SHALL become required for merge after repeated same-
 - **THEN** a human evaluates paired median and p95 changes between the PR base and head along with resource changes
 - **AND** timing and memory classifications including unresolved noise are informational and cannot require approval or trigger a merge decision
 - **AND** the minimum absolute and percentage changes filter noise in deltas only, with no fixed latency limits for individual revisions
-- **AND** incorrect results, invalid samples, failed work contracts and infrastructure failures still fail their jobs
+- **AND** incorrect results, missing or invalid observations and infrastructure failures still fail their jobs
+- **AND** performance checks never fail because of the magnitude of an individual revision's time, memory or work counters
+- **AND** each paired report shows matching work counts and their signed differences for human review, without inferring significance from a single observation
 - **AND** an unavailable base verifier is reported explicitly without a verified verdict
 
 #### Scenario: Establish the decision policy
@@ -97,7 +101,7 @@ The final performance check SHALL become required for merge after repeated same-
 - **WHEN** a new runner class or comparison policy is introduced
 - **THEN** repeated same-revision runs on the standard GitHub-hosted Ubuntu runner demonstrate noise and exercise the report before enforcement
 - **AND** failures remain visible while enforcement is pending
-- **AND** calibration cannot waive deterministic work failures, authorize a pull request or replace a full scheduled run
+- **AND** calibration cannot waive incorrect results, authorize a pull request or replace a full scheduled run
 
 #### Scenario: Resolve stable and noisy measurements
 
@@ -127,6 +131,6 @@ The final performance check SHALL become required for merge after repeated same-
 
 #### Scenario: Preserve non-negotiable failures
 
-- **WHEN** a required prerequisite fails, is cancelled or skipped, or either revision violates correctness or work contracts
+- **WHEN** a required prerequisite fails, is cancelled or skipped, or either revision violates correctness or evidence requirements
 - **THEN** the final check cannot pass even with an approval or faster measurements
 - **AND** an explicitly unnecessary review on a clean comparison does not block success

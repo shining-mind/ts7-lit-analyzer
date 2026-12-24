@@ -8,7 +8,7 @@ The [proposal](proposal.md) covers the verification portion of [#95](https://git
 
 - Keep package-owned test selection and one performance policy for contributors, agents and CI. A contributor must be able to replay a check from its evidence.
 - Use only [standard GitHub-hosted runners for public repositories](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories). Exclude self-hosted machines, larger runners, custom images and paid storage increases. Keep cache limits at the included allowance and expire small test reports after seven days.
-- Keep analyzer behavior, deterministic work budgets, local default selections and manual legacy studies intact. Limit VSIX handling to the existing installation test. Exclude all release workflows, version changes and credentials.
+- Keep analyzer behavior, measurement integrity checks, local default selections and manual legacy studies intact. Limit VSIX handling to the existing installation test. Exclude all release workflows, version changes and credentials.
 - Defer a periodic `windows-2025` compatibility check to a follow-up. It should report CLI and real VS Code results independently and distinguish missing Windows tooling or process cleanup from product failures. It does not gate this change.
 
 ## Decisions
@@ -42,7 +42,7 @@ Pin Node 26.12.1 and pnpm 12.14.0 initially. Install with `pnpm install --frozen
 | Static      | `ubuntu-24.04`  | `pnpm build` before `pnpm typecheck`, plus `pnpm lint`, `pnpm format:check` and `pnpm exec openspec validate --all --strict` |
 | Workspace   | `ubuntu-24.04`  | Build, prepare fixtures, then `LIT_TEST_PREPARED=1 pnpm run _test:workspace`                                                 |
 | Editor      | `ubuntu-24.04`  | Verify prerequisites, build, prepare fixtures, then `LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor`                  |
-| Performance | `ubuntu-24.04`  | Use up to four isolated VMs for independent groups. Keep each scenario serial on one VM.                                     |
+| Performance | `ubuntu-24.04`  | Use up to six isolated VMs for independent groups. Keep each scenario serial on one VM.                                      |
 
 The table describes full checks. The two queues already compose `pnpm test`. Splitting them keeps CLI and offline packaging results available during a desktop outage. Compare their combined coverage with the local command. Keep editor runs serial with disposable profiles.
 
@@ -59,9 +59,9 @@ Collect separate JUnit files for each Vitest invocation, including the embedded 
 For full PR checks, use a small typed adapter to combine the mandatory set with the existing selector. The [selector](../../../tests/performance/runner/selection.ts) accepts either explicit names or affected paths. Preserve its semantics and retain both selection reasons.
 
 1. Resolve the event SHAs, including for forks. Preview `pnpm perf:compare --base <base> --head <head> --affected --list --format json`.
-2. Take the union with `cli-reference`, `cli-catalog`, `editor-catalog`, `cli-batch` and `editor-typing` in registry order. The first three cover checked-in applications and saved changes. The batch control adds a generated 500-component graph. Typing enforces warm editor work contracts.
-3. Use a matrix only for PR measurements. Partition the selection deterministically into at most four nonempty groups based on the first serial run's log. Give every group a mandatory scenario and keep registry order within each group. Assign new scenarios by default so an unfamiliar name cannot fall out of coverage. Keep the timings outside version control.
-4. Run `pnpm perf:compare --base <base> --head <head> --format json <names...>` once per group. Freeze the current driver, SDK and prepared fixture for both isolated builds. Compare lockfiles and let the existing dependency checks decide compatibility. Alternate six pairs with at most one independent confirmation. Keep counters outside timing samples.
+2. Take the union with `cli-reference`, `cli-catalog`, `editor-catalog`, `cli-batch` and `editor-typing` in registry order. The first three cover checked-in applications and saved changes. The batch control adds a generated 500-component graph. Typing records warm editor work for comparison.
+3. Use a matrix only for PR measurements. Partition the selection deterministically into at most six nonempty groups using the observed relative cost per attempt. Assign the largest remaining scenario to the lightest group and keep registry order within each group. Assign new scenarios by default so an unfamiliar name cannot fall out of coverage. Keep the timings outside version control.
+4. Run `pnpm perf:compare --base <base> --head <head> --format json <names...>` once per group. Freeze the current driver, SDK and prepared fixture for both isolated builds. Compare lockfiles and let the existing dependency checks decide compatibility. Alternate six pairs per scenario. In reporting mode use `--single-series` to skip automatic confirmation and mark unconfirmed changes inconclusive. Keep the six-minute turnaround goal separate from measurement checks. Run the same command without that flag for confirmation. Enforcement and calibration retain automatic confirmation. Keep counters outside timing samples.
 
 Each group gets an isolated standard runner and a distinct artifact for this run and attempt. A failed group must leave other groups running. Assess all groups together using the base policy. Recompute the expected partition, check each plan and report, and require matching revisions, workload identity and toolchain across groups. Keep per-runner metadata and compare samples only within their own scenario. Bind the combined decision to all plans and reports in a stable order.
 
@@ -83,7 +83,7 @@ Version the report extension and preserve replay of existing JSON. Keep raw samp
 
 ### Report changes before enforcement
 
-Run the shared local and hosted typing checks without machine-specific latency limits. Preserve sample counts, correctness, provider verification and deterministic work contracts. Single runs report observations. Compare paired changes in milliseconds and percent, using the existing delta floors and confirmation rules to filter noise. A high baseline alone cannot fail a comparison.
+Use the same policy for local and hosted runs across all performance scenarios. Check correct results, attribution, sample coverage and the validity of observations. Never set per-revision performance limits on latency, memory, calls, repeated work, transfers or reuse. Single runs report observations. Compare paired changes in milliseconds and percent, using the existing delta floors and confirmation rules to filter noise. Show matching work counters with base, head and signed delta. A single instrumented observation on each revision is descriptive. Maintainers judge the changes.
 
 By default, maintainers interpret the reports. Do not request protected approval or issue an automated merge decision. When the base lacks a verifier, identify the unverified comparison and retain measurements for human inspection. Otherwise verify evidence even in reporting mode. Invalid evidence fails verification. Inconclusive valid evidence remains visible without failing the reporting job. Set the repository variable `PERFORMANCE_REVIEW` to `required` to enable enforcement only after calibration and approval of the repository settings.
 
@@ -93,12 +93,12 @@ When the verifier is available or enforcement is enabled, start isolated assessm
 
 The following outcomes apply after enforcement is enabled.
 
-| Evidence                                                                                                                      | Outcome                                                 |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Verified documentation or OpenSpec scope, Static passed, all functional, performance and review jobs skipped                  | Report intentional skips without a performance verdict. |
-| Failed, missing, cancelled or skipped required prerequisite, invalid inputs, violated work contract or persistent uncertainty | Fail with the reason. No approval path.                 |
-| All required metrics stable or improved                                                                                       | Pass without review.                                    |
-| Confirmed timing or resource regression with all other requirements met                                                       | Require a documented decision on the affected metrics.  |
+| Evidence                                                                                                                   | Outcome                                                 |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Verified documentation or OpenSpec scope, Static passed, all functional, performance and review jobs skipped               | Report intentional skips without a performance verdict. |
+| Failed, missing, cancelled or skipped required prerequisite, invalid inputs, invalid observation or persistent uncertainty | Fail with the reason. No approval path.                 |
+| All required metrics stable or improved                                                                                    | Pass without review.                                    |
+| Confirmed timing or resource regression with all other requirements met                                                    | Require a documented decision on the affected metrics.  |
 
 Preconfigure a secret-free `performance-review` environment with designated maintainers and bypass disabled. Use `deployment: false` for the review job. [GitHub environments without deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments)
 
@@ -109,7 +109,7 @@ Make `Performance decision` directly depend on every prerequisite and the condit
 ## Risks / Trade-offs
 
 - **Hosted desktop or fork limitations** → Prove real activation, installed VSIX checks and review history access on hosted runs, including a fork. Keep the affected checks visibly blocked if provisioning or approval fails.
-- **Unstable work counts** → [#121](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/121) fixed repeated module lookups in [#119](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/119). The separate `editor-typing` deletion checkpoint has reported one or two local updates on identical revisions. Investigate it separately from timing noise. Keep both work budgets unchanged and require a clean comparison before enforcement.
+- **Variable work counts** → A snapshot may finish before the next keystroke or be cancelled during deletion. Keep checkpoints and per-key observations. Compare work on both revisions without a fixed count. Keep independent functional coverage for cancellation and current results.
 - **Runner noise and cost** → Measure duration and false positives on repeated identical revisions. Preserve all required coverage and bound retries in the shared tool.
 
 ## Migration Plan

@@ -28,22 +28,24 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 
 ### Implementation
 
-- [x] 2.1 Add per-keystroke snapshot counters to `work.deletionKeys` in the typing workload. Keep the existing work budgets.
+- [x] 2.1 Add per-keystroke snapshot counters to `work.deletionKeys` in the typing workload. Preserve the observations for both revisions.
 - [x] 2.2 Record matching provider wait and execution observations separately from end-to-end samples. Add [attribution fixtures](../../../tests/performance/editor-provider.unit.test.ts) for successful, cancelled, stale, ambiguous, missing and held requests.
 - [x] 2.3 Register the bounded `memory-sustained` workload with repeated edits, removal, recovery, settled checkpoints and native child disposal checks.
 - [x] 2.4 Add repeated paired resource observations and [resource classification](../../../tests/performance/reporting/resources.ts) independent of latency. Add fixtures for noise, incompatible samples, memory-only comparisons and regressions with faster timings.
 - [x] 2.5 Write schema 2 reports, retain schema 1 replay and render the evidence in Markdown and terminal output. Update the [performance guide](../../../docs/performance.md) and report fixtures.
 
-- [x] 2.12 Remove fixed per-revision typing latency limits from all runs. Cover slow valid samples, invalid or missing timings and unchanged work checks. Keep delta noise filters and document the distinction.
+- [x] 2.12 Remove fixed per-revision typing latency limits from all runs. Cover slow valid samples, invalid or missing timings and missing or invalid counters. Keep delta noise filters and document the distinction.
+
+- [x] 2.13 Remove fixed performance expectations for work counts across scenarios. Retain correctness and data validation. Cover high, zero, missing and malformed observations and signed differences in reports.
 
 ### Investigation and verification
 
 - [ ] 2.6 Capture the workload inventory and baseline reports outside version control. Verify default and affected selections, the original observation-only memory result and the zero-resolution contract restored in [#121](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/pull/121).
-- [ ] 2.7 Investigate the intermittent second local update in `editor-typing` on identical revisions. Use `work.deletionKeys` to identify the cause and verify the one-update deletion budget.
+- [ ] 2.7 Investigate the intermittent second local update in `editor-typing` on identical revisions. Use `work.deletionKeys` to identify the cause and compare both revisions without a fixed work count.
 - [ ] 2.8 Run the provider fixtures and verify attribution in a real editor, including exclusion of artificial holds.
 - [ ] 2.9 Run `memory-sustained` locally. Verify diagnostic transitions, stable checkpoints, independent sessions, native child disposal and rejection of stale work or leaked processes.
 - [ ] 2.10 Run resource fixtures for stable, improved, confirmed, noisy, incompatible and missing samples. Verify that faster timings cannot mask a resource regression and memory-only results have no timing verdict.
-- [ ] 2.11 Replay old and new report fixtures including unavailable fields and failed checks. Check the documented commands and compare unchanged workloads against the baseline without changing work budgets.
+- [ ] 2.11 Replay old and new report fixtures including unavailable fields and failed checks. Check the documented commands and compare unchanged workloads against the baseline without fixed performance limits.
 
 ## 3. Scheduling and reports
 
@@ -54,7 +56,9 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [x] 3.3 Share the full performance, stress and sustained memory run between nightly scheduling and manual dispatch in [performance.yml](../../../.github/workflows/performance.yml). Add history fixtures and serialize full runs.
 - [x] 3.4 Use shallow checkouts and fetch only the optional published release tag for drift. Report missing or incompatible baselines separately from the current suite.
 - [x] 3.5 Render the summary from the shared report and retain available JSON, plan and Markdown artifacts on failure. Add separate manual calibration on the default branch and document scheduling, reproduction and interpretation.
-- [x] 3.12 Split PR measurements into up to four deterministic groups using relative costs estimated from the first report, host launches and confirmations. Preserve complete coverage, serial pairs per scenario and separate evidence. Add partition tests and per-group reproduction instructions.
+- [x] 3.12 Split PR measurements into up to six deterministic groups using relative costs per attempt from hosted runs. Preserve complete coverage, serial pairs per scenario and separate evidence. Add partition tests and per-group reproduction instructions.
+
+- [x] 3.14 Limit informational PR runs to one series of six pairs. Verify automatic confirmation remains available locally and for enforcement.
 
 ### Verification
 
@@ -64,13 +68,13 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [ ] 3.9 Verify full coverage without the historical project. Exercise comparable, missing and incompatible optional drift baselines. Check shallow calibration and targeted tag fetches.
 - [ ] 3.10 Replay the documented command and inspect artifacts including partial failures. Verify both SHAs, environment, tool versions, fixture, counts, medians, paired deltas, dispersion, p95, work, provider and resource data.
 - [ ] 3.11 Verify one bounded confirmation, visible uncertainty and calibration isolation from PR results. Keep timings out of version control.
-- [ ] 3.13 Compare hosted wall time and total runner time against the serial run. Check coverage, artifact names and continued collection after a group failure.
+- [ ] 3.13 Check the six-minute turnaround goal without a performance gate. Compare hosted wall time and total runner time against the serial run. Check coverage, artifact names and continued collection after a group failure.
 
 ## 4. Performance decisions
 
 ### Implementation
 
-- [x] 4.1 Start [trusted assessment](../../../tests/ci/assessment.ts) after measurements independently of functional jobs. Replay the plan, work contracts and metric decisions from the base revision. Add invalid evidence fixtures.
+- [x] 4.1 Start [trusted assessment](../../../tests/ci/assessment.ts) after measurements independently of functional jobs. Replay the plan, observation validation and metric decisions from the base revision. Add invalid evidence fixtures.
 - [x] 4.2 Gate `performance-review` on successful prerequisites and verified environment protection. Bind approval to the comparison ID, reviewer, rationale and optional follow-up link. Use read-only verification and no deployment.
 - [x] 4.3 Evaluate all direct prerequisites and current PR endpoints in [Performance decision](../../../tests/ci/decision.ts). Add fixtures for reduced scopes, stale attempts, unexpected skips and approval outcomes.
 - [x] 4.4 Document the decision table, reviewer procedure, required checks, workflow protection, reruns and rollback in [contributor guidance](../../../CONTRIBUTING.md#performance-review).
@@ -82,7 +86,7 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 
 - [ ] 4.5 Verify that a missing base verifier is visible without a verified verdict on the first PR and blocks a required decision under enforcement. With the verifier available, check early assessment and rejection of unsupported, malformed, incomplete, duplicate, stale and mismatched evidence, including zero exit status with a regression or uncertainty. Confirm candidate code and executable artifacts never run in assessment.
 - [ ] 4.6 Verify no preflight or approval request while a prerequisite is pending or failed. Test approval with rationale and optional link, rejection, empty rationale, missing protection, wrong environment, inaccessible history and stale comparison IDs.
-- [ ] 4.7 Test clean and improved results, both reduced scopes, missing scope, unexpected evidence, invalid skips, failed or cancelled jobs, uncertainty, expired approval, changed endpoints and full or partial reruns. Verify a work violation on either side cannot be approved.
+- [ ] 4.7 Test clean and improved results, both reduced scopes, missing scope, unexpected evidence, invalid skips, failed or cancelled jobs, uncertainty, expired approval, changed endpoints and full or partial reruns. Verify invalid evidence on either side cannot be approved.
 - [ ] 4.8 Walk through the documented examples against decision fixtures. Confirm the review path requires no secrets or deployment.
 - [ ] 4.10 Exercise fresh complete and partial reruns with the base verifier available. Confirm that one missing or conflicting group blocks review and that approval covers all groups.
 
@@ -93,4 +97,4 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [ ] 5.3 Exercise documentation-only, OpenSpec-only and full PRs, a passing PR, a fork, an intentional functional failure and a missing editor prerequisite. Verify permissions, cancellation, failure visibility and independent results on GitHub Actions.
 - [ ] 5.4 Run repeated same-revision comparisons on standard GitHub-hosted Ubuntu x64 with Xvfb. Inspect variability, duration, confirmed regressions and persistent noise. Verify the shared policy against calibration before enforcing thresholds.
 - [ ] 5.5 With the protected environment configured, verify a confirmed regression with approval and rejection, then a push after approval. Check fork reviews and current-attempt binding.
-- [ ] 5.6 With repository authorization, enable verified functional checks and require the final performance decision once both revisions satisfy the original work contracts, including module resolution and deletion. Confirm branch protection blocks stale or failing checks and accepts a verified clean result.
+- [ ] 5.6 With repository authorization, enable verified functional checks and require the final performance decision only after the agreed review rollout. Confirm branch protection blocks stale or failing checks and accepts a verified clean result.

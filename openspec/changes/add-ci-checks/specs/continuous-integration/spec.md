@@ -14,7 +14,7 @@ All automated checks SHALL run on standard GitHub-hosted runners available free 
 
 - **WHEN** a pull request requires full checks on the standard Ubuntu x64 image
 - **THEN** the editor job provisions Xvfb and the platform-matched Native Preview archive and verifies real VS Code activation with the pinned SDK
-- **AND** each PR measurement group uses a separate standard Ubuntu runner with the prerequisites for its scenarios
+- **AND** the PR plan uses up to six separate standard Ubuntu runners according to the selected work, each with the prerequisites for its scenarios
 - **AND** no job requires a physical desktop, a private machine or a paid fallback
 
 #### Scenario: Report a failed prerequisite
