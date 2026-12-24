@@ -14,14 +14,16 @@ Desktop checks require the [pinned Native Preview archive and real VS Code host]
 
 ## Pull request checks
 
-The [checks workflow](../.github/workflows/checks.yml) uses separate Ubuntu x64 machines for static checks and each functional queue. To reproduce a queue, install the pinned toolchain and dependencies, then run `pnpm build` and `pnpm fixtures:setup`. Set up [Native Preview](../packages/vscode-extension/README.md#native-preview-archive) for the editor queue.
+The [checks workflow](../.github/workflows/checks.yml) uses separate Ubuntu x64 machines for static checks and each functional queue. [actions/setup-node](https://github.com/actions/setup-node) reads the [CI Node version](../.github/.node-version). [pnpm/setup](https://github.com/pnpm/setup) reads the exact `packageManager` version in [package.json](../package.json). [actions/cache](https://github.com/actions/cache) restores the pnpm store only for the same PR or default branch scope, OS, architecture, tool versions and both lockfiles. The trusted assessment skips the cache.
+
+To reproduce a queue, install the pinned toolchain, run `pnpm install --frozen-lockfile`, then run `pnpm build` and `pnpm fixtures:setup`. Set up [Native Preview](../packages/vscode-extension/README.md#native-preview-archive) for the editor queue.
 
 ```sh
 LIT_TEST_PREPARED=1 pnpm run _test:workspace
 LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor
 ```
 
-Omit `xvfb-run -a` on a desktop. Set `LIT_JUNIT_DIR` to a fresh absolute directory per queue to retain separate Vitest reports, including the in-process Extension Host. The [summary step](../.github/actions/test-results/action.yml) uses the Ubuntu runner's Python standard library to read JUnit XML. A failed, missing, empty or entirely skipped required suite fails the job. Download the corresponding JUnit artifact within seven days to inspect individual failures and deliberate skips. The [focus-dependent check](#real-vs-code-runs) remains manual.
+Omit `xvfb-run -a` on a desktop. Set `LIT_JUNIT_DIR` to a fresh absolute directory per queue to retain separate Vitest reports, including the in-process Extension Host. Vitest provides [GitHub annotations](https://vitest.dev/guide/reporters#github-actions). The [summary step](../.github/actions/test-results/action.yml) reads JUnit XML with the Ubuntu runner's Python standard library and checks all expected projects together. A failed, missing, empty or entirely skipped required suite fails the job. Download the corresponding JUnit artifact within seven days to inspect individual failures and deliberate skips. The [focus-dependent check](#real-vs-code-runs) remains manual.
 
 ## TypeScript entry points
 

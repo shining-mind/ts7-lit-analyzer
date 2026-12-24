@@ -23,17 +23,21 @@ runs:
         echo "Checked out \`$HEAD_SHA\` on $RUNNER_OS $RUNNER_ARCH" >> "$GITHUB_STEP_SUMMARY"
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
-        node-version: '26.12.1'
+        node-version-file: .github/.node-version
         package-manager-cache: false
-    - name: Install pnpm
+    # Read the exact packageManager pin. setup-node owns the runtime.
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+      with:
+        node-version-file: 'false'
+        install: false
+    - name: Locate the pnpm store
+      if: inputs.cache == 'true'
       id: tools
       shell: bash
       run: |
-        npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.14.0
-        test "$(node --version)" = v26.12.1
-        test "$(pnpm --version)" = 12.14.0
         echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
         echo "versions=$(node --version)-$(pnpm --version)" >> "$GITHUB_OUTPUT"
+    # Require the same trust scope and toolchain. Never fall back to another lockfile.
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: inputs.cache == 'true'
       with:

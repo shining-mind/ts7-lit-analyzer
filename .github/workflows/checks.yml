@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+env:
+  PR_NUMBER: ${{ github.event.number }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
 # An unrelated description edit must not cancel an active check.
 concurrency:
   group: checks-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.number }}
@@ -23,13 +28,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.HEAD_SHA }}
           persist-credentials: false
       - uses: ./.github/actions/prepare
         with:
-          head: ${{ github.event.pull_request.head.sha }}
+          head: ${{ env.HEAD_SHA }}
           desktop: ${{ matrix.check == 'Editor' }}
       - run: pnpm build
       - if: matrix.check == 'Static'
@@ -44,14 +50,14 @@ jobs:
         run: pnpm fixtures:setup
       - name: Workspace tests and offline package installation
         if: matrix.check == 'Workspace'
-        env:
+        env: &functional-tests
           LIT_JUNIT_DIR: ${{ runner.temp }}/junit
-        run: LIT_TEST_PREPARED=1 pnpm run _test:workspace
+          LIT_TEST_PREPARED: '1'
+        run: pnpm run _test:workspace
       - name: Real VS Code, installed VSIX and CLI agreement
         if: matrix.check == 'Editor'
-        env:
-          LIT_JUNIT_DIR: ${{ runner.temp }}/junit
-        run: LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor
+        env: *functional-tests
+        run: xvfb-run -a pnpm run _test:editor
       - name: Account for each required suite
         if: always() && matrix.check != 'Static'
         uses: ./.github/actions/test-results
@@ -71,15 +77,8 @@ jobs:
     if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-24.04
     timeout-minutes: 180
-    env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      PR_NUMBER: ${{ github.event.number }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
+      - *checkout-head
       - name: Fetch the exact target revision
         run: |
           mkdir -p "$RUNNER_TEMP/performance"
@@ -88,7 +87,7 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA"
       - uses: ./.github/actions/prepare
         with:
-          head: ${{ github.event.pull_request.head.sha }}
+          head: ${{ env.HEAD_SHA }}
           desktop: 'true'
       - name: Select mandatory and affected scenarios
         run: pnpm exec tsx tests/ci/performance.ts plan "$RUNNER_TEMP/performance"
@@ -118,7 +117,7 @@ jobs:
   assessment:
     name: Performance assessment
     needs: [checks, performance]
-    permissions:
+    permissions: &decision-permissions
       contents: read
       actions: read
       pull-requests: read
@@ -129,19 +128,16 @@ jobs:
     if: always() && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      PR_NUMBER: ${{ github.event.number }}
     steps:
       - name: Require completed measurements
         if: needs.performance.result != 'success'
         run: |
           echo 'Measurements did not complete successfully. Check the workload and setup logs.' >> "$GITHUB_STEP_SUMMARY"
           exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.BASE_SHA }}
           persist-credentials: false
       - name: Require a verifier from the trusted base
         run: |
@@ -155,7 +151,7 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
       - uses: ./.github/actions/prepare
         with:
-          head: ${{ github.event.pull_request.base.sha }}
+          head: ${{ env.BASE_SHA }}
           cache: 'false'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -193,25 +189,23 @@ jobs:
     if: always() && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
+    permissions: *decision-permissions
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
+      - *checkout-base
+      - name: Require the decision verifier on the trusted base
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          if ! test -f tests/ci/decision.ts; then
+            echo 'The trusted base lacks the decision verifier.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.12.1'
+          node-version-file: .github/.node-version
           package-manager-cache: false
       - name: Verify prerequisites, current endpoints and any required approval
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_NUMBER: ${{ github.event.number }}
           CHECKS: ${{ needs.checks.result }}
           PERFORMANCE: ${{ needs.performance.result }}
           ASSESSMENT: ${{ needs.assessment.result }}
@@ -219,10 +213,4 @@ jobs:
           VERDICT: ${{ needs.assessment.outputs.verdict }}
           COMPARISON: ${{ needs.assessment.outputs.comparison }}
           MEASURED_ATTEMPT: ${{ needs.assessment.outputs.attempt }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$BASE_SHA"
-          if ! test -f tests/ci/decision.ts; then
-            echo 'The trusted base lacks the decision verifier.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          node tests/ci/decision.ts final
+        run: node tests/ci/decision.ts final
