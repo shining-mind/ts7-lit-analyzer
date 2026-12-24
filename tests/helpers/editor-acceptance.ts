@@ -66,7 +66,7 @@ async function buildExamples() {
   const popover = join(reference, 'packages/popover');
   compile(reference, popover);
   await symlink(relative(scope, popover), join(scope, 'popover'), 'dir');
-  for (const name of ['buttons', 'actions', 'search', 'rules'])
+  for (const name of ['buttons', 'actions', 'search', 'rules', 'examples'])
     compile(reference, join(reference, 'apps/playground', name));
 }
 

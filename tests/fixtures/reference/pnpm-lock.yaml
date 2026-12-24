@@ -69,6 +69,15 @@ importers:
 
   apps/playground:
     dependencies:
+      '@shop/components':
+        specifier: workspace:*
+        version: link:../../packages/components
+      '@shop/directives':
+        specifier: workspace:*
+        version: link:../../packages/directives
+      '@shop/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       lit:
         specifier: 3.3.2
         version: 3.3.2
@@ -81,6 +90,8 @@ importers:
       lit:
         specifier: 3.3.2
         version: 3.3.2
+
+  packages/badges: {}
 
   packages/components:
     dependencies:
@@ -106,6 +117,8 @@ importers:
         specifier: 3.3.2
         version: 3.3.2
 
+  packages/headless: {}
+
   packages/mixins:
     dependencies:
       lit:
@@ -113,6 +126,10 @@ importers:
         version: 3.3.2
 
   packages/models: {}
+
+  packages/popover: {}
+
+  packages/rules: {}
 
   packages/ui:
     dependencies:

@@ -7,7 +7,7 @@ const repository = resolve(import.meta.dirname, '../../..');
 const cli = join(repository, 'packages/analyzer-cli/dist/bin.js');
 const playground = join(repository, 'tests/fixtures/reference/apps/playground');
 
-function strictOutput(file: string) {
+function strictOutput(file: string, status = 1) {
   const result = spawnSync(
     process.execPath,
     [
@@ -23,7 +23,7 @@ function strictOutput(file: string) {
     {cwd: playground, encoding: 'utf8', timeout: 30000}
   );
   assert.ifError(result.error);
-  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.status, status, result.stderr);
   assert.equal(result.stderr, '');
   return result.stdout.trimEnd();
 }
@@ -79,4 +79,37 @@ test.skip('FIXME #99: constant decorator options preserve the alias, typo warnin
     /20:3–20:7  warning  Unknown attribute 'typo' on <referenced-options>/
   );
   assert.doesNotMatch(output, /Incomplete coverage/);
+});
+
+test('property writes distinguish setter values and reproduce #105 and #107', () => {
+  const output = strictOutput('bindings.ts');
+  const expected = [
+    ['25:21–25:30', 'string[]', '("back" | "menu")[]'],
+    ['26:21–26:30', 'string[]', '("back" | "menu")[]'],
+    ['32:18–32:26', 'false', 'string | number'],
+    ['36:18–36:23', 'string[]', 'T[]'],
+    ['36:34–36:42', '() => string[]', '() => T[]'],
+    ['37:18–37:23', 'number[]', 'T[]'],
+    ['37:32–37:40', '() => number[]', '() => T[]'],
+  ];
+  assert.deepEqual(output.split(/\r?\n/), [
+    ...expected.map(
+      ([range, source, target]) =>
+        `examples/bindings.ts:${range}  error  Type '${source}' is not assignable to '${target}'.  (no-incompatible-type-binding)`
+    ),
+    '',
+    'Checked 1 file. 7 errors.',
+  ]);
+});
+
+test('opaque directives report coverage separately from diagnostics (#109)', () => {
+  const output = strictOutput('directives.ts', 0);
+  assert.match(output, /Incomplete coverage — 3 issues/);
+  assert.match(
+    output,
+    /16:14–16:22  issue  .*\(unsupported-lit-binding-value\)/
+  );
+  assert.match(output, /17:14–17:29  issue  .*\(binding-type-unavailable\)/);
+  assert.match(output, /19:35–19:50  issue  .*\(binding-type-unavailable\)/);
+  assert.match(output, /Checked 1 file\. 0 errors\.$/);
 });

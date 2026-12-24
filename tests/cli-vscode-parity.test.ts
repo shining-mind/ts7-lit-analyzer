@@ -201,7 +201,7 @@ test.skip('FIXME #99: VS Code completes the inherited alias from constant decora
 
 test.each([
   [
-    'shared card diagnostics and independent Playground',
+    'Playground examples, shared card diagnostics and independent Playground',
     'tests/editor/reference-host.ts',
     ['--shared'],
   ],

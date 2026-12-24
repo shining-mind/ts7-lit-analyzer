@@ -1,5 +1,8 @@
 {
   "extends": "../../../tsconfig.base.json",
-  "compilerOptions": {"noEmit": true},
-  "files": ["cases.ts", "property-options.ts"]
+  "compilerOptions": {
+    "noEmit": true,
+    "plugins": [{"name": "ts7-lit-analyzer", "strict": true}]
+  },
+  "files": ["cases.ts", "property-options.ts", "bindings.ts", "directives.ts"]
 }

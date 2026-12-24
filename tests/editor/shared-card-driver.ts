@@ -14,7 +14,7 @@ import type {TestHost} from '../../packages/vscode-extension/test/helpers/host-a
 const workspace = process.env.REFERENCE_WORKSPACE;
 const apps = ['catalog', 'offers', 'playground'];
 
-function fresh(app: string) {
+function fresh(app: string, file = 'src/main.ts') {
   assert.ok(workspace);
   assert.ok(process.env.REFERENCE_NODE);
   const cli = join(
@@ -23,7 +23,7 @@ function fresh(app: string) {
   );
   const result = spawnSync(
     process.env.REFERENCE_NODE,
-    [cli, '--format', 'list', '--no-color', 'src/main.ts'],
+    [cli, '--format', 'list', '--no-color', file],
     {cwd: join(workspace, 'apps', app), encoding: 'utf8'}
   );
   assert.ifError(result.error);
@@ -33,6 +33,83 @@ function fresh(app: string) {
     .filter((line) => /  (error|warning)  /.test(line));
 }
 
+async function verifyDirectiveCoverage(host: TestHost) {
+  const logger = host.testing.logger;
+  const verbose = logger.verbose;
+  const issues = new Map<string, number>();
+  logger.verbose = function (event, fields) {
+    if (
+      event === 'analysis.incomplete.details' &&
+      Array.isArray(fields?.issues)
+    ) {
+      const matching = fields.issues.filter((issue) =>
+        issue.file?.endsWith('/examples/directives.ts')
+      );
+      if (matching.length && typeof fields.code === 'string') {
+        issues.set(fields.code, matching.length);
+      }
+    }
+    return verbose.call(this, event, fields);
+  };
+  try {
+    const doc = await open('apps/playground/examples/directives.ts');
+    await until('directive coverage in Output', () => issues.size >= 2);
+    await host.orchestration.idle();
+    assert.deepEqual(findings(doc), []);
+    assert.deepEqual(Object.fromEntries(issues), {
+      'unsupported-lit-binding-value': 1,
+      'binding-type-unavailable': 2,
+    });
+  } finally {
+    logger.verbose = verbose;
+  }
+}
+
+async function verifyExamples(host: TestHost) {
+  const project = 'playground/examples';
+  for (const [file, count] of [
+    ['bindings.ts', 7],
+    ['cases.ts', 11],
+    ['property-options.ts', 3],
+  ] as const) {
+    const expected = fresh(project, file).sort();
+    assert.equal(expected.length, count, file);
+    const doc = await open('apps/' + project + '/' + file);
+    await until(
+      'saved findings for ' + file,
+      () => findings(doc).length === count
+    );
+    await host.orchestration.idle();
+    assert.deepEqual(
+      findings(doc)
+        .map((item) => problemLine(doc, item, ''))
+        .sort(),
+      expected,
+      file
+    );
+
+    if (file === 'bindings.ts') {
+      const offset = doc.getText().indexOf('.quantity=');
+      assert.ok(offset >= 0);
+      const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+        'vscode.executeHoverProvider',
+        doc.uri,
+        doc.positionAt(offset + 2)
+      );
+      const descriptions = hovers.flatMap((hover) =>
+        hover.contents.map((content) =>
+          typeof content === 'string' ? content : content.value
+        )
+      );
+      // #100 tracks the getter type currently shown for a write binding.
+      assert.ok(
+        descriptions.some((value) => value.includes('.quantity: number\n')),
+        JSON.stringify(descriptions)
+      );
+    }
+  }
+}
+
 export async function run() {
   assert.ok(workspace);
   const extension = vscode.extensions.getExtension<TestHost>(
@@ -40,12 +117,14 @@ export async function run() {
   );
   assert.ok(extension);
   const host = await extension.activate();
+  await verifyDirectiveCoverage(host);
+  await verifyExamples(host);
   const docs: vscode.TextDocument[] = [];
   for (const app of apps) docs.push(await open('apps/' + app + '/src/main.ts'));
   const report = () =>
     docs.map((doc) => findings(doc).map((item) => problemLine(doc, item)));
   await host.orchestration.idle();
-  const initial = apps.map(fresh);
+  const initial = apps.map((app) => fresh(app));
   assert.deepEqual(
     initial.map((items) => items.length),
     [1, 0, 1]
@@ -117,7 +196,7 @@ export async function run() {
       )
     );
     await host.orchestration.idle();
-    const expected = apps.map(fresh);
+    const expected = apps.map((app) => fresh(app));
     assert.deepEqual(
       expected.map((items) => items.length),
       [2, 1, 1]
