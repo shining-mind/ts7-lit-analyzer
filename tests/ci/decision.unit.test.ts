@@ -17,6 +17,8 @@ const input = {
   workspace: 'success',
   editor: 'success',
   assessment: 'success',
+  plan: 'success',
+  groupCount: '4',
   performance: 'success',
   preflight: 'success',
   review: 'success',
@@ -44,7 +46,11 @@ const jobs = [
   'Static',
   'Workspace',
   'Editor',
-  'Performance measurements',
+  'Performance plan',
+  'Performance measurements (1)',
+  'Performance measurements (2)',
+  'Performance measurements (3)',
+  'Performance measurements (4)',
   'Performance assessment',
 ].map((name) => ({name, conclusion: 'success'}));
 function read(overrides: Record<string, unknown> = {}) {
@@ -80,6 +86,8 @@ test.each(['docs', 'openspec'])(
       measuredAttempt: '',
       workspace: 'skipped',
       editor: 'skipped',
+      plan: 'skipped',
+      groupCount: '',
       performance: 'skipped',
       assessment: 'skipped',
     };
@@ -96,6 +104,8 @@ test.each(['docs', 'openspec'])(
       {static: 'failure'},
       {workspace: 'cancelled'},
       {editor: 'failure'},
+      {plan: 'success'},
+      {groupCount: '1'},
       {performance: 'success'},
       {assessment: 'success'},
       {preflight: 'success'},
@@ -157,6 +167,7 @@ test('a trade-off cannot waive failed prerequisites, uncertainty or stale eviden
     'static',
     'workspace',
     'editor',
+    'plan',
     'performance',
     'assessment',
     'preflight',
@@ -209,6 +220,35 @@ test('approval must be unique, attributable and specific to the current comparis
 test('a full rerun needs fresh measurements and all required jobs in that attempt', () => {
   const rerun = {...clean, attempt: '2', measuredAttempt: '2'};
   expect(decide(rerun, 'final', read())).toContain('passed');
+  for (const groupCount of ['', '0', '5']) {
+    expect(() => decide({...rerun, groupCount}, 'final', read())).toThrow(
+      'group count'
+    );
+  }
+  expect(
+    decide(
+      {...rerun, groupCount: '2'},
+      'final',
+      read({
+        'actions/runs/30/attempts/2/jobs?per_page=100': {
+          jobs: jobs.filter(({name}) => !/\([34]\)$/.test(name)),
+        },
+      })
+    )
+  ).toContain('passed');
+  expect(() =>
+    decide(
+      rerun,
+      'final',
+      read({
+        'actions/runs/30/attempts/2/jobs?per_page=100': {
+          jobs: jobs.filter(
+            ({name}) => name !== 'Performance measurements (3)'
+          ),
+        },
+      })
+    )
+  ).toThrow('Performance measurements (3)');
   expect(() =>
     decide({...rerun, measuredAttempt: '1'}, 'final', read())
   ).toThrow();

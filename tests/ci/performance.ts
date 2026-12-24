@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {appendFileSync, lstatSync, readFileSync, writeFileSync} from 'node:fs';
+import {
+  appendFileSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import {join} from 'node:path';
 import {readReport} from '../performance/reporting/replay.js';
 import {changedFiles, endpoint} from '../performance/runner/inputs.js';
 import {pairs, verifyReport} from './assessment.js';
-import {pullRequestSelection} from './selection.js';
+import type {Selection} from '../performance/types.js';
+import {measurementGroups, pullRequestSelection} from './selection.js';
 
 function required(name: string, pattern: RegExp) {
   const value = process.env[name];
@@ -22,21 +29,113 @@ function readBounded(path: string, limit: number) {
   return readFileSync(path, 'utf8');
 }
 
+type Run = {
+  pr: string;
+  run: string;
+  attempt: string;
+  base: string;
+  head: string;
+  changedLockfiles: string[];
+};
+
+export function comparisonPlan(
+  run: Run,
+  group: number,
+  selection: Selection[]
+) {
+  const selected = selection
+    .filter((item) => item.selected)
+    .map((item) => item.name);
+  for (const name of selected) assert.match(name, /^[a-z][a-z0-9-]*$/);
+  assert.ok(selected.length, 'Empty measurement group');
+  return {
+    ...run,
+    group,
+    selection,
+    command: [
+      'pnpm',
+      'perf:compare',
+      '--base',
+      run.base,
+      '--head',
+      run.head,
+      '--pairs',
+      String(pairs),
+      '--format',
+      'json',
+      ...selected,
+    ],
+  };
+}
+
+type Plan = ReturnType<typeof comparisonPlan>;
+
+function artifact(plan: Plan) {
+  return `performance-${plan.run}-${plan.attempt}-${plan.group}`;
+}
+
+export function assessGroups(dir: string, plans: Plan[]) {
+  assert.ok(plans.length > 0 && plans.length <= 4, 'Invalid group count');
+  assert.deepEqual(
+    readdirSync(dir).sort(),
+    plans.map(artifact).sort(),
+    'Unexpected measurement groups'
+  );
+  const hash = createHash('sha256');
+  const decisions = new Map<string, string>();
+  let identity;
+  for (const plan of plans) {
+    const folder = join(dir, artifact(plan));
+    assert.ok(lstatSync(folder).isDirectory(), 'Expected group directory');
+    assert.deepEqual(
+      JSON.parse(readBounded(join(folder, 'plan.json'), 1024 * 1024)),
+      plan,
+      'Stale or incompatible comparison plan'
+    );
+    const data = readBounded(join(folder, 'report.json'), 32 * 1024 * 1024);
+    const report = readReport(data);
+    assert.deepEqual(report.command, plan.command, 'Wrong comparison command');
+    const group = verifyReport(report, plan.selection, plan.base, plan.head);
+    const {node, typescript, platform, arch, repeats, largeEditRepeats} =
+      report.environment!;
+    for (const value of [node, typescript, platform, arch]) {
+      assert.ok(
+        typeof value === 'string' && value.length,
+        'Missing runner information'
+      );
+    }
+    const current = {
+      workload: report.inputs?.workload,
+      node,
+      typescript,
+      platform,
+      arch,
+      repeats,
+      largeEditRepeats,
+    };
+    identity ??= current;
+    assert.deepEqual(current, identity, 'Incompatible measurement groups');
+    for (const [name, decision] of group) {
+      assert.ok(!decisions.has(name), 'Duplicate scenario across groups');
+      decisions.set(name, decision);
+    }
+    hash
+      .update(JSON.stringify(plan))
+      .update(createHash('sha256').update(data).digest());
+  }
+  return {decisions, digest: hash.digest('hex')};
+}
+
 function main() {
   const [mode, dir] = process.argv.slice(2);
   const sha = /^[0-9a-f]{40}$/;
   const number = /^[1-9][0-9]*$/;
   const base = required('BASE_SHA', sha);
   const head = required('HEAD_SHA', sha);
-  assert.ok(mode === 'plan' || mode === 'assess');
-  assert.equal(endpoint('HEAD').revision, mode === 'plan' ? head : base);
+  assert.ok(mode === 'matrix' || mode === 'plan' || mode === 'assess');
+  assert.equal(endpoint('HEAD').revision, mode === 'assess' ? base : head);
   const changed = changedFiles(endpoint(base), endpoint(head));
-  const selection = pullRequestSelection(changed);
-  const selected = selection
-    .filter((item) => item.selected)
-    .map((item) => item.name);
-  for (const name of selected) assert.match(name, /^[a-z][a-z0-9-]*$/);
-  const plan = {
+  const run = {
     pr: required('PR_NUMBER', number),
     run: required('GITHUB_RUN_ID', number),
     attempt: required('GITHUB_RUN_ATTEMPT', number),
@@ -46,25 +145,33 @@ function main() {
       'pnpm-lock.yaml',
       'tests/fixtures/reference/pnpm-lock.yaml',
     ].filter((file) => changed.includes(file)),
-    selection,
-    command: [
-      'pnpm',
-      'perf:compare',
-      '--base',
-      base,
-      '--head',
-      head,
-      '--pairs',
-      String(pairs),
-      '--format',
-      'json',
-      ...selected,
-    ],
   };
-  const manifest = join(dir, 'plan.json');
+  const plans = measurementGroups(pullRequestSelection(changed)).map(
+    (selection, index) => comparisonPlan(run, index + 1, selection)
+  );
   const summary = required('GITHUB_STEP_SUMMARY', /.+/);
+  if (mode === 'matrix') {
+    const groups = plans.map((plan) => plan.group);
+    appendFileSync(
+      required('GITHUB_OUTPUT', /.+/),
+      'groups=' + JSON.stringify(groups) + '\n'
+    );
+    for (const plan of plans) {
+      const names = plan.selection
+        .filter((item) => item.selected)
+        .map((item) => item.name);
+      appendFileSync(
+        summary,
+        'Group ' + plan.group + ' — ' + names.join(', ') + '\n\n'
+      );
+    }
+    return;
+  }
   if (mode === 'plan') {
-    writeFileSync(manifest, JSON.stringify(plan, null, 2));
+    const group = Number(required('PERF_GROUP', number));
+    const plan = plans[group - 1];
+    assert.ok(plan, 'Unexpected measurement group');
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify(plan, null, 2));
     writeFileSync(
       join(dir, 'arguments'),
       plan.command.slice(2).join('\n') + '\n'
@@ -72,7 +179,7 @@ function main() {
     appendFileSync(
       summary,
       [
-        '### Pull request comparison',
+        '### Pull request comparison — group ' + group + ' of ' + plans.length,
         'Changed lockfiles — ' + (plan.changedLockfiles.join(', ') || 'none'),
         'Reproduce after checking out the head commit and preparing Native Preview',
         '    ' + plan.command.join(' '),
@@ -83,19 +190,7 @@ function main() {
     return;
   }
 
-  assert.deepEqual(
-    JSON.parse(readBounded(manifest, 1024 * 1024)),
-    plan,
-    'Stale or incompatible comparison plan'
-  );
-  const data = readBounded(join(dir, 'report.json'), 32 * 1024 * 1024);
-  const report = readReport(data);
-  assert.deepEqual(report.command, plan.command, 'Wrong comparison command');
-  const decisions = verifyReport(report, selection, base, head);
-  const digest = createHash('sha256')
-    .update(JSON.stringify(plan))
-    .update(data)
-    .digest('hex');
+  const {decisions, digest} = assessGroups(dir, plans);
   const rows = [...decisions].map(
     ([name, value]) => '| ' + name + ' | ' + value + ' |'
   );
@@ -129,7 +224,8 @@ function main() {
     [
       'verdict=' + verdict,
       'comparison=' + digest,
-      'attempt=' + plan.attempt,
+      'attempt=' + run.attempt,
+      'count=' + plans.length,
       '',
     ].join('\n')
   );

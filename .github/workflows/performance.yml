@@ -75,17 +75,17 @@ jobs:
           desktop: 'true'
       - name: Measure every current scenario
         if: inputs.mode != 'calibration'
-        run: xvfb-run -a pnpm --silent test:perf --all --format json > "$RUNNER_TEMP/report.json"
+        run: xvfb-run -a node --import tsx/esm tests/performance/run.ts --prepare --all --format json > "$RUNNER_TEMP/report.json"
       - name: Measure paired noise on identical revisions
         if: inputs.mode == 'calibration'
         run: |
-          xvfb-run -a pnpm --silent perf:compare --base "$GITHUB_SHA" --head "$GITHUB_SHA" \
+          xvfb-run -a node --import tsx/esm tests/performance/compare.ts --prepare --base "$GITHUB_SHA" --head "$GITHUB_SHA" \
             --all --format json > "$RUNNER_TEMP/report.json"
       - name: Render results
         if: always()
         run: |
           test -s "$RUNNER_TEMP/report.json"
-          pnpm --silent perf:report "$RUNNER_TEMP/report.json" --format markdown > "$RUNNER_TEMP/report.md"
+          node --import tsx/esm tests/performance/reporting/replay.ts "$RUNNER_TEMP/report.json" --format markdown > "$RUNNER_TEMP/report.md"
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Compare with the last published revision when available
         if: needs.plan.outputs.tag != ''
@@ -102,9 +102,9 @@ jobs:
             exit 0
           fi
           echo "Published baseline $base" >> "$GITHUB_STEP_SUMMARY"
-          if xvfb-run -a pnpm --silent perf:compare --base "$base" --head "$GITHUB_SHA" \
+          if xvfb-run -a node --import tsx/esm tests/performance/compare.ts --prepare --base "$base" --head "$GITHUB_SHA" \
             --all --format json > "$RUNNER_TEMP/drift.json"; then
-            pnpm --silent perf:report "$RUNNER_TEMP/drift.json" --format markdown >> "$GITHUB_STEP_SUMMARY"
+            node --import tsx/esm tests/performance/reporting/replay.ts "$RUNNER_TEMP/drift.json" --format markdown >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Published revision could not be compared. See drift.json and the job log. No drift verdict." >> "$GITHUB_STEP_SUMMARY"
           fi

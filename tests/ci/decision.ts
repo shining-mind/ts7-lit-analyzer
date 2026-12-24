@@ -38,6 +38,8 @@ type Inputs = {
   static: string;
   workspace: string;
   editor: string;
+  plan: string;
+  groupCount: string;
   performance: string;
   assessment: string;
   preflight: string;
@@ -131,6 +133,7 @@ export function decide(
   const workloads = {
     Workspace: input.workspace,
     Editor: input.editor,
+    'Performance plan': input.plan,
     'Performance measurements': input.performance,
     'Performance assessment': input.assessment,
   };
@@ -149,6 +152,7 @@ export function decide(
       input.verdict,
       input.comparison,
       input.measuredAttempt,
+      input.groupCount,
     ])
       assert.equal(value, '', 'Unexpected performance evidence');
   } else {
@@ -157,6 +161,7 @@ export function decide(
       input.attempt,
       'Run all jobs again for a new comparison'
     );
+    assert.match(input.groupCount, /^[1-4]$/, 'Missing verified group count');
     assert.match(input.comparison, /^[a-f0-9]{64}$/);
   }
   const run = 'actions/runs/' + input.run;
@@ -165,7 +170,16 @@ export function decide(
     const {jobs} = read(
       run + '/attempts/' + input.attempt + '/jobs?per_page=100'
     ) as {jobs: Job[]};
-    for (const name of Object.keys(prerequisites)) {
+    // The matrix has one aggregate needs result but individual job names.
+    const expected = Object.keys(prerequisites).flatMap((name) =>
+      name === 'Performance measurements'
+        ? Array.from(
+            {length: Number(input.groupCount)},
+            (_, index) => name + ' (' + (index + 1) + ')'
+          )
+        : [name]
+    );
+    for (const name of expected) {
       const current = jobs.filter((job) => job.name === name);
       assert.ok(
         current.length === 1 && current[0].conclusion === 'success',
@@ -240,6 +254,8 @@ if (import.meta.main) {
         static: env.STATIC_RESULT!,
         workspace: env.WORKSPACE_RESULT!,
         editor: env.EDITOR_RESULT!,
+        plan: env.PLAN!,
+        groupCount: env.GROUP_COUNT!,
         performance: env.PERFORMANCE!,
         assessment: env.ASSESSMENT!,
         preflight: env.PREFLIGHT!,
