@@ -49,28 +49,45 @@ const workflow = (file: string) =>
       new URL('../../.github/workflows/' + file, import.meta.url),
       'utf8'
     )
-  ).jobs;
-const caller = workflow('pull-request.yml').checks;
-const checks = workflow('checks.yml');
-const jobs = [
+  );
+const revisions = workflow('pull-request.yml');
+const caller = revisions.jobs.checks;
+const checks = workflow('checks.yml').jobs;
+const checkName = (name: string) => caller.name + ' / ' + name;
+const requiredNames = [
   checks.scope.name,
   checks.static.name,
   checks.workspace.name,
   checks.editor.name,
+];
+const jobs = [
+  ...requiredNames,
   checks.plan.name,
   ...[1, 2, 3, 4].map(
     (group) => (checks.Benchmarks.name ?? 'Benchmarks') + ' (' + group + ')'
   ),
   checks.assessment.name,
-].map((name) => ({name: caller.name + ' / ' + name, conclusion: 'success'}));
+].map((name) => ({name: checkName(name), conclusion: 'success'}));
 
-test('metadata edits skip the caller without issuing required check names', () => {
+test('editing PR text cannot create a newer suite for the required workflow', () => {
+  expect(revisions.on).toEqual({
+    pull_request: {types: ['opened', 'reopened', 'synchronize']},
+  });
+  expect(revisions.concurrency).toEqual({
+    group: 'checks-${{ github.event.number }}',
+    'cancel-in-progress': true,
+  });
+  expect(caller.if).toBeUndefined();
   expect(caller.uses).toBe('./.github/workflows/checks.yml');
-  expect(caller.if).toBe(
-    "github.event.action != 'edited' || github.event.changes.base"
-  );
-  for (const job of Object.values(checks) as {name?: string}[])
+  expect(requiredNames.map(checkName)).toEqual([
+    'PR / Change scope',
+    'PR / Build, types, lint and formatting',
+    'PR / Analyzer, CLI and package tests',
+    'PR / VS Code extension tests',
+  ]);
+  for (const job of Object.values(checks) as {name?: string}[]) {
     expect(job.name ?? '').not.toContain('${{');
+  }
 });
 
 function read(overrides: Record<string, unknown> = {}) {

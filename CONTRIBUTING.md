@@ -136,6 +136,8 @@ The [protected-main ruleset](https://github.com/ts7-lit-analyzer/ts7-lit-analyze
 
 For documentation and OpenSpec changes, the scope check selects the applicable static steps and the workflow skips both test jobs. Inspect the required checks for your PR with `gh pr checks --required`. Performance comparisons remain informational during calibration.
 
+Editing the title or description leaves checks untouched. If you change the target branch, **close and reopen the PR or push a new commit before merging**. The edit alone does not start CI. Earlier results can still appear green even though they cover the previous base.
+
 ## Performance review
 
 The [PR workflow](.github/workflows/checks.yml) reports paired changes for human review by default. Inspect the [group reports](docs/performance.md#pull-request-measurements) and compare the base and head. Regression and uncertainty are informational. Invalid evidence and incorrect results still fail their jobs. If the base lacks a verifier, the summary flags the missing verification.

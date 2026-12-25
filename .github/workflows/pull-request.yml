@@ -2,21 +2,18 @@ name: Pull request checks
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited]
+    # A skipped run for an edit can hide the required checks on the same SHA.
+    types: [opened, reopened, synchronize]
 
 permissions: {}
 
-# An unrelated description edit must not cancel an active check.
 concurrency:
-  group: checks-${{ github.event.action == 'edited' && !github.event.changes.base && github.run_id || github.event.number }}
+  group: checks-${{ github.event.number }}
   cancel-in-progress: true
 
 jobs:
-  # Skipped checks can satisfy branch protection. A metadata edit must
-  # skip only the caller, without creating any of the required check names.
   checks:
     name: PR
-    if: github.event.action != 'edited' || github.event.changes.base
     permissions:
       contents: read
       actions: read

@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- Run read-only checks on new and updated pull requests, including forks, using only standard GitHub-hosted runners available free to this public repository.
+- Run read-only checks when a pull request opens, reopens or receives a new revision. Include forks and use only standard GitHub-hosted runners available free to this public repository.
 - Classify each revision using the base branch policy. Check formatting for documentation alone and also validate OpenSpec strictly for specification changes. Run all checks for code, fixtures, configuration and unknown paths. Keep review status independent of PR title and description edits.
 - For full checks, run the existing functional suites, offline package checks, installed VSIX and CLI/editor agreement on Ubuntu. Exercise the real editor under Xvfb with a platform-verified Native Preview archive. Preserve local macOS runs and report desktop-independent results separately.
 - Compare the exact base and head of each pull request requiring full checks using a fixed set of end-to-end workloads plus the shared affected selection. Split independent PR scenarios across up to six standard runners with one series of six alternating pairs during reporting. Keep paired trials together and verify the combined evidence before review. Check nightly for a new main revision or an unsuccessful full run. Run the full performance suite, stress checks and sustained memory checks when due or on manual request.

@@ -12,7 +12,7 @@ Keep this change active for post-merge verification, including task 3.18. Rechec
 
 ### Implementation
 
-- [x] 1.1 Define read-only jobs in [checks.yml](../../../.github/workflows/checks.yml) with pinned actions, immutable checkouts, isolated standard Ubuntu runners and cancellation per PR. Give metadata edits separate names and concurrency groups.
+- [x] 1.1 Define read-only jobs in [checks.yml](../../../.github/workflows/checks.yml) with pinned actions, immutable checkouts, isolated standard Ubuntu runners and cancellation per PR. Limit the PR trigger to `opened`, `reopened` and `synchronize` so edits cannot create a newer check suite.
 - [x] 1.2 Add weekly [Dependabot updates](../../../.github/dependabot.yml) for workflow and composite action pins.
 - [x] 1.3 Classify both sides of changes with the [base policy](../../../tests/ci/scope.ts). Add scope fixtures and document Static commands and deliberate skips in the [test guide](../../../tests/README.md#pull-request-checks).
 - [x] 1.4 Select the pinned Native Preview SHA-256 by host OS and architecture. Add exact digest assertions for all four targets, missing and corrupt files, target mismatches and unsupported hosts. Document local display and Xvfb setup.
@@ -24,7 +24,7 @@ Keep this change active for post-merge verification, including task 3.18. Rechec
 
 - [x] 1.8 Exercise the real Linux editor locally under Xvfb. Check SDK activation, installed VSIX behavior, cleanup and CLI/editor agreement. Recheck macOS startup and desktop-independent unit tests.
 - [x] 1.9 Inspect the parsed workflow graph, pinned actions, standard Ubuntu runner selection, checkout boundaries, Static commands and Dependabot directory coverage. Check shell and Python syntax.
-- [ ] 1.10 Exercise opening, reopening, synchronization and retargeting. Check that title and description edits preserve active and failed checks. Confirm free standard runners, included storage and weekly update coverage.
+- [ ] 1.10 Exercise opening, reopening and synchronization. Check that editing the title or description creates no new run and preserves active, successful and failed checks. After changing the target branch, verify the new base on reopen or push. Confirm free standard runners, included storage and weekly update coverage.
 - [x] 1.11 Run scope fixtures for documentation, OpenSpec, mixed changes, metadata, scripts inside documentation, renamed paths, fixtures, symlinks and unknown paths. Verify the first PR without a base policy runs full checks.
 - [ ] 1.12 Verify cold and warm caches, a changed lockfile and rejection of an outdated lockfile. Compare hosted suite discovery with local scripts and verify a failing CLI assertion leaves actionable results including offline package coverage.
 - [ ] 1.13 Run the revised four-digest assertions and check real archive selection on supported hosts. Verify hosted Linux startup with preinstalled and missing packages and independent jobs on desktop prerequisite failure.
