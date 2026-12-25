@@ -556,7 +556,7 @@ customElements.define('packed-element', PackedElement);`,
   assert.equal(valid.status, 0);
   assert.match(
     valid.stdout,
-    /0 problems · 0 affected files\nChecked 1 file\. 0 errors\. 0 warnings\./
+    /✔ 0 problems \(0 errors, 0 warnings\)\nChecked 1 file\. 0 affected files\./
   );
   const invalid = runCli('invalid.ts', '--no-color');
   assert.equal(invalid.status, 1, invalid.stdout);
@@ -564,7 +564,10 @@ customElements.define('packed-element', PackedElement);`,
     invalid.stdout,
     /Errors\n\ninvalid\.ts\n  3:19–3:24.*no-incompatible-type-binding/
   );
-  assert.match(invalid.stdout, /Checked 1 file\. 1 error/);
+  assert.match(
+    invalid.stdout,
+    /✖ 1 problem \(1 error, 0 warnings\)\nChecked 1 file\. 1 affected file\./
+  );
   const eventFile = 'event.ts';
   await writeFile(
     join(consumerDirectory, eventFile),

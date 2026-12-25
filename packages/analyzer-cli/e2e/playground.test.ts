@@ -182,7 +182,7 @@ test('code summarizes Playground coverage until details are requested', () => {
     );
     assert.match(
       summary.stdout,
-      /0 problems · 0 affected files\nChecked 1 file\. 0 errors\. 0 warnings\./
+      /0 problems \(0 errors, 0 warnings\) · 3 incomplete\nChecked 1 file\. 0 affected files\./
     );
     assert.doesNotMatch(
       summary.stdout,

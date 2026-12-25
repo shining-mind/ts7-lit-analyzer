@@ -1,4 +1,5 @@
 import {relative, sep} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {stripVTControlCharacters, styleText} from 'node:util';
 import type {
   AnalysisIssue,
@@ -59,6 +60,35 @@ function fileHeadings(paths: string[]) {
     shortenedPaths(path).find((candidate) => !reserved.has(candidate)) ?? path;
 }
 
+function codeRange(
+  location: Location,
+  file: string | undefined,
+  color: boolean
+) {
+  let {start} = location;
+  if (
+    color &&
+    file &&
+    process.env.TERM_PROGRAM === 'vscode' &&
+    process.stdout.isTTY &&
+    process.stdout.hasColors()
+  ) {
+    // VS Code can lose the file heading after a soft wrap or a source excerpt.
+    const url = pathToFileURL(file);
+    url.hash = start;
+    start = `\x1b]8;;${url.href}\x1b\\${start}\x1b]8;;\x1b\\`;
+  }
+
+  const range = `${start}–${location.end}`;
+  return color ? styleText('dim', range) : range;
+}
+
+const codeColors = {
+  error: 'red',
+  warning: 'yellow',
+  incomplete: 'cyan',
+} as const;
+
 function formatFinding(
   path: string,
   finding: Finding,
@@ -66,33 +96,62 @@ function formatFinding(
   options: CliOptions
 ): string {
   if (options.format === 'code') {
-    const detail = `${finding.message}  (${rule(finding)})`;
-    return location
-      ? `  ${location.span}  ${detail}\n${location.excerpt}`
-      : `  ${detail}`;
+    const level = 'severity' in finding ? finding.severity : 'incomplete';
+    const mark = (text: string) =>
+      options.color ? styleText(codeColors[level], text) : text;
+    const id = `(${rule(finding)})`;
+    const detail = `${mark(level)}  ${finding.message}  ${options.color ? styleText('dim', id) : id}`;
+    if (!location) {
+      return `  ${detail}`;
+    }
+
+    const range = codeRange(location, finding.fileName, options.color);
+    return `  ${range}  ${detail}\n${location.excerpt(mark)}`;
   }
 
+  const span = location ? `${location.start}–${location.end}` : '';
   const severity = 'severity' in finding ? finding.severity : 'issue';
   if (options.format === 'markdown') {
-    const cells = [
-      path,
-      location?.span ?? '',
-      severity,
-      rule(finding),
-      finding.message,
-    ];
+    const cells = [path, span, severity, rule(finding), finding.message];
     return `| ${cells.map(markdownCell).join(' | ')} |`;
   }
 
   const label = options.color
     ? styleText(severity === 'error' ? 'red' : 'yellow', severity)
     : severity;
-  const address = location ? `${path}:${location.span}` : path;
+  const address = location ? `${path}:${span}` : path;
   return `${address}  ${label}  ${finding.message}  (${rule(finding)})`;
 }
 
 function count(n: number, name: string) {
   return `${n} ${name}${n === 1 ? '' : 's'}`;
+}
+
+function codeTotals(
+  {errors, warnings, issues}: Report['outcome'],
+  color: boolean
+) {
+  const problems = count(errors + warnings, 'problem');
+  const totals = `${problems} (${count(errors, 'error')}, ${count(warnings, 'warning')})`;
+  let summary = totals;
+  if (errors || warnings) {
+    summary = `✖ ${totals}`;
+    if (color) {
+      summary = styleText(['bold', errors ? 'red' : 'yellow'], summary);
+    }
+  } else if (!issues) {
+    summary = `✔ ${totals}`;
+    if (color) {
+      summary = styleText(['bold', 'green'], summary);
+    }
+  }
+
+  if (issues) {
+    const coverage = `${issues} incomplete`;
+    summary += ' · ' + (color ? styleText('cyan', coverage) : coverage);
+  }
+
+  return summary;
 }
 
 export async function renderReport(
@@ -132,7 +191,7 @@ export async function renderReport(
 
     if (heading) {
       const name = heading(path);
-      const title = options.color ? styleText('bold', name) : name;
+      const title = options.color ? styleText('underline', name) : name;
       const groups = Object.groupBy(findings, (finding) =>
         'severity' in finding ? finding.severity : 'issue'
       );
@@ -200,19 +259,17 @@ export async function renderReport(
   const checked = report.selected
     ? report.fileCount + ' of ' + report.selected + ' files (stopped early)'
     : count(report.fileCount, 'file');
-  const warningsTotal =
-    code || outcome.warnings
-      ? ' ' + count(outcome.warnings, 'warning') + '.'
-      : '';
-  const summary = `Checked ${checked}. ${count(outcome.errors, 'error')}.${warningsTotal}`;
   if (code) {
     const affected = new Set(report.diagnostics.map((item) => item.fileName));
-    const problems = count(outcome.errors + outcome.warnings, 'problem');
-    blocks.push(
-      `${problems} · ${count(affected.size, 'affected file')}\n${summary}`
-    );
+    const filesSummary = `Checked ${checked}. ${count(affected.size, 'affected file')}.`;
+    blocks.push(`${codeTotals(outcome, options.color)}\n${filesSummary}`);
   } else {
-    blocks.push(summary);
+    const warnings = outcome.warnings
+      ? ' ' + count(outcome.warnings, 'warning') + '.'
+      : '';
+    blocks.push(
+      `Checked ${checked}. ${count(outcome.errors, 'error')}.${warnings}`
+    );
   }
 
   const output = blocks.join('\n\n');

@@ -72,7 +72,14 @@ pnpm exec ts7-lit-analyzer --max-warnings 0 --fail-on-incomplete --format list
 
 The default `code` report groups errors by file, followed by warnings. Each finding includes a highlighted excerpt, its rule ID and a one-based UTF-16 range with an exclusive end. An ellipsis in a long file heading stands for omitted directories. The summary counts errors and warnings as problems. A file with both counts once as affected. Checked files also include clean files and files with coverage gaps alone.
 
-Incomplete checks now appear as a separate count. Use `--show-incomplete` for issue codes, messages and available locations. With `--quiet`, warning details disappear but all totals and exit policies still apply. Use `--no-color` to disable styling.
+In the VS Code integrated terminal, Cmd+click (macOS) or Ctrl+click (Windows and Linux) the first coordinate in a range such as `59:23–59:42` to open the file at that location. Each link carries the full path, even if the heading wraps. The label and source markers are red for errors, yellow for warnings and cyan for incomplete checks. `--no-color` disables styling and links. Reports written with `--out-file` are always plain.
+
+```text
+✖ 3 problems (2 errors, 1 warning) · 1 incomplete
+Checked 5 files. 2 affected files.
+```
+
+Incomplete checks appear as a separate count. Use `--show-incomplete` for issue codes, messages and available locations. With `--quiet`, warning details disappear but all totals and exit policies still apply.
 
 ```sh
 pnpm exec ts7-lit-analyzer --show-incomplete --no-color

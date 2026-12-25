@@ -1,3 +1,5 @@
+import {pathToFileURL} from 'node:url';
+import {stripVTControlCharacters} from 'node:util';
 import {expect, test, vi, type TestContext} from 'vitest';
 import {createTestProject} from '../../../tests/project-builder.js';
 import type {Report} from './analysis.js';
@@ -130,7 +132,9 @@ test('coverage reads a source only for requested ranges, sharing it across secti
   );
 
   expect(reads).toHaveBeenCalledExactlyOnceWith(issue.fileName);
-  expect(mixed).toContain('2 problems · 1 affected file');
+  expect(mixed).toContain(
+    '✖ 2 problems (1 error, 1 warning) · 1 incomplete\nChecked 1 file. 1 affected file.'
+  );
   expect(mixed).toContain('2:2–2:6');
   expect(mixed).toContain('\tslot\n\t^^^^');
   expect(mixed.match(/^card\.ts$/gm)).toHaveLength(3);
@@ -216,9 +220,9 @@ test('code orders tied ranges by rule and message without reordering input', asy
   );
 
   expect(output.match(/^  1:4–1:7.*$/gm)).toEqual([
-    '  1:4–1:7  First  (bad-value)',
-    '  1:4–1:7  Second  (bad-value)',
-    '  1:4–1:7  Wrong type  (other)',
+    '  1:4–1:7  error  First  (bad-value)',
+    '  1:4–1:7  error  Second  (bad-value)',
+    '  1:4–1:7  error  Wrong type  (other)',
   ]);
 
   expect(diagnostics.map((item) => item.message)).toEqual([
@@ -226,6 +230,97 @@ test('code orders tied ranges by rule and message without reordering input', asy
     'Second',
     'First',
   ]);
+});
+
+test('VS Code links each range start across excerpts and shortened file headings', async (t) => {
+  const {root, write, error, issue} = example(t);
+  const fileName = write(
+    'long-directory/'.repeat(5) + 'views/a #50%.ts',
+    '🙂bad\nnext'
+  );
+  const report: Report = {
+    fileCount: 1,
+    diagnostics: [
+      {...error, fileName, range: {start: 2, end: 5}},
+      {...error, fileName, range: {start: 6, end: 10}},
+    ],
+    issues: [
+      {...issue, fileName},
+      {...issue, fileName, range: {start: 7, end: 9}},
+    ],
+    outcome: evaluatePolicy({errors: 2, warnings: 0, issues: 2}, {}),
+  };
+  const options = {format: 'code', color: true, showIncomplete: true} as const;
+  const terminal = Object.create(process.stdout, {
+    isTTY: {value: true},
+    hasColors: {value: () => true},
+  });
+  vi.spyOn(process, 'stdout', 'get').mockReturnValue(terminal);
+  vi.stubEnv('TERM_PROGRAM', 'vscode');
+  vi.stubEnv('FORCE_COLOR', '1');
+  vi.stubEnv('NO_COLOR', undefined);
+  t.onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const output = await renderReport(report, root, options);
+  const url = pathToFileURL(fileName).href;
+  expect(output).toContain('🙂\x1b[31m⟦\x1b[39mbad\x1b[31m⟧\x1b[39m');
+  const escape = '\x1b]8;;';
+  expect(output.split(escape)).toHaveLength(7);
+  for (const start of ['1:3', '2:1', '2:2']) {
+    expect(output).toContain(
+      `${escape}${url}#${start}\x1b\\${start}${escape}\x1b\\`
+    );
+  }
+
+  const plain = await renderReport(report, root, {...options, color: false});
+  expect(plain).toContain('…/views/a #50%.ts');
+  expect(plain).toContain('1:3–1:6  error  Wrong type');
+  expect(plain).toContain('2:2–2:4  incomplete  Unavailable');
+  expect(stripVTControlCharacters(output)).toBe(plain);
+  expect(plain).not.toContain('\x1b');
+
+  for (const format of ['list', 'markdown'] as const) {
+    expect(
+      await renderReport(report, root, {...options, format})
+    ).not.toContain('\x1b]8;');
+  }
+
+  vi.stubEnv('TERM_PROGRAM', 'other');
+  expect(await renderReport(report, root, options)).not.toContain('\x1b]8;');
+});
+
+test('code colors warning-only, clean and incomplete totals independently', async (t) => {
+  const {root, warning, issue} = example(t);
+  vi.stubEnv('FORCE_COLOR', '1');
+  vi.stubEnv('NO_COLOR', undefined);
+  t.onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function summary(warnings: number, issues: number) {
+    return renderReport(
+      {
+        fileCount: 1,
+        diagnostics: Array.from({length: warnings}, () => warning),
+        issues: issues ? [issue] : [],
+        outcome: evaluatePolicy({errors: 0, warnings, issues}, {}),
+      },
+      root,
+      {format: 'code', color: true, quiet: true}
+    );
+  }
+
+  expect(await summary(113, 0)).toContain(
+    '\x1b[1m\x1b[33m✖ 113 problems (0 errors, 113 warnings)\x1b[39m\x1b[22m'
+  );
+  expect(await summary(0, 0)).toContain('\x1b[32m✔ 0 problems');
+  const gap = await summary(0, 1);
+  expect(gap).toContain(
+    '0 problems (0 errors, 0 warnings) · \x1b[36m1 incomplete'
+  );
+  expect(gap).not.toContain('✔');
 });
 
 test('long duplicate suffixes stay distinct across severities and short paths', async (t) => {

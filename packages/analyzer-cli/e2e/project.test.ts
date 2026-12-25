@@ -47,13 +47,16 @@ test('no inputs selects the current directory and project lookup starts there', 
 
   const report = check(cwd, 1);
   assert.equal(check(cwd, 1, '.'), report);
-  assert.match(report, /Checked 2 files\. 1 error/);
+  assert.match(report, /1 error, 0 warnings\).*\nChecked 2 files\./);
   assert.match(report, /views\/card\.ts\n  3:24–3:29/);
   assert.equal(
     check(cwd, 1, 'views', 'views/card.ts', 'views/**/*.{ts,js}'),
     report
   );
-  assert.match(check(join(cwd, 'views/sub'), 0), /Checked 1 file\. 0 errors/);
+  assert.match(
+    check(join(cwd, 'views/sub'), 0),
+    /0 errors, 0 warnings\)\nChecked 1 file\./
+  );
   assert.match(
     check(cwd, 0, '--project', 'partial.json', 'views'),
     /Checked 1 file/
@@ -86,7 +89,7 @@ test('directory inputs include project dotfiles and nested hidden directories', 
   });
 
   const direct = check(cwd, 1, 'app.ts', '.entry.ts', 'views/.hidden/bad.ts');
-  assert.match(direct, /Checked 3 files\. 2 errors/);
+  assert.match(direct, /2 errors, 0 warnings\)\nChecked 3 files\./);
   assert.equal(check(cwd, 1), direct);
   assert.equal(check(cwd, 1, '.'), direct);
   assert.equal(check(cwd, 1, 'views'), check(cwd, 1, 'views/.hidden/bad.ts'));
@@ -112,7 +115,10 @@ test('imported non-roots are eligible, explicit dependency inputs invalidate the
     'shared.ts': tag + invalid,
     'other/ignored.ts': tag + invalid,
   });
-  assert.match(check(cwd, 1, 'shared.ts'), /Checked 1 file\. 1 error/);
+  assert.match(
+    check(cwd, 1, 'shared.ts'),
+    /1 error, 0 warnings\)\nChecked 1 file\./
+  );
   assert.match(check(cwd, 1, 'views/app.ts'), /no-incompatible-type-binding/);
   assert.match(
     check(cwd, 2, 'views/app.ts', component),
@@ -189,7 +195,7 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
     assert.ok(!output.includes('\x1b'));
     assert.match(
       output,
-      /2 problems · 1 affected file\nChecked 1 file\. 2 errors\. 0 warnings\./
+      /✖ 2 problems \(2 errors, 0 warnings\) · 1 incomplete\nChecked 1 file\. 1 affected file\./
     );
   }
 
@@ -202,7 +208,7 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
   assert.match(detailed, /5:31–5:38.*missing.*unknown-template-member/);
   assert.match(
     detailed,
-    /3 problems · 2 affected files\nChecked 3 files\. 2 errors\. 1 warning\./
+    /✖ 3 problems \(2 errors, 1 warning\) · 1 incomplete\nChecked 3 files\. 2 affected files\./
   );
 
   const styled = spawnSync(
@@ -212,7 +218,7 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
       cwd,
       encoding: 'utf8',
       timeout: 30000,
-      env: {...process.env, FORCE_COLOR: '1'},
+      env: {...process.env, FORCE_COLOR: '1', TERM_PROGRAM: 'vscode'},
     }
   );
 
@@ -220,6 +226,21 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
   assert.equal(styled.status, 1);
   assert.ok(styled.stdout.includes('\x1b[33mWarnings'));
   assert.ok(styled.stdout.includes('\x1b[36mIncomplete coverage'));
+  assert.ok(styled.stdout.includes('\x1b[2m5:15–5:20\x1b[22m'));
+  assert.ok(styled.stdout.includes('\x1b[31merror\x1b[39m'));
+  assert.ok(styled.stdout.includes('\x1b[33mwarning\x1b[39m'));
+  assert.ok(styled.stdout.includes('\x1b[36mincomplete\x1b[39m'));
+  assert.ok(
+    styled.stdout.includes('\x1b[2m(no-incompatible-type-binding)\x1b[22m')
+  );
+  assert.ok(styled.stdout.includes('\x1b[31m^^^^^\x1b[39m'));
+  assert.ok(styled.stdout.includes('\x1b[33m^'));
+  assert.ok(styled.stdout.includes('\x1b[36m^^^^^^^\x1b[39m'));
+  assert.ok(
+    styled.stdout.includes('\x1b[31m✖ 3 problems (2 errors, 1 warning)')
+  );
+  assert.ok(styled.stdout.includes('\x1b[36m1 incomplete\x1b[39m'));
+  assert.ok(!styled.stdout.includes('\x1b]8;'));
   assert.equal(stripVTControlCharacters(styled.stdout), detailed);
 
   await writeFile(
@@ -235,7 +256,7 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
   );
   assert.match(
     quiet,
-    /3 problems · 2 affected files\nChecked 3 files\. 2 errors\. 1 warning\./
+    /✖ 3 problems \(2 errors, 1 warning\) · 101 incomplete\nChecked 3 files\. 2 affected files\./
   );
   assert.match(quiet, /--max-warnings 0/);
   assert.match(quiet, /--fail-on-incomplete/);
@@ -304,7 +325,7 @@ declare const list: List;
 
   assert.match(
     check(cwd, 0, '--fail-on-incomplete'),
-    /Checked 1 file\. 0 errors/
+    /0 errors, 0 warnings\)\nChecked 1 file\./
   );
 });
 
@@ -326,7 +347,7 @@ test('issues describe incomplete coverage without changing diagnostic counts', a
   assert.match(issueOnly, /0 errors/);
   const mixed = check(cwd, 1);
   assert.match(mixed, /Incomplete coverage/);
-  assert.match(mixed, /Checked 2 files\. 1 error/);
+  assert.match(mixed, /1 error, 0 warnings\).*\nChecked 2 files\./);
 
   const missingRange = await renderReport(
     {
@@ -409,9 +430,15 @@ test('one session is disposed before publishing a result or reporting failure', 
 
   const issues = run('issues', ['--show-incomplete']);
   assert.equal(issues.status, 1, issues.stderr);
-  assert.match(issues.stdout, /views\/a\.ts\n  File omitted  \(fallback\)/);
-  assert.match(issues.stdout, /views\/b\.ts\n  Explicit source  \(origin\)/);
-  assert.match(issues.stdout, /Checked 2 files\. 1 error/);
+  assert.match(
+    issues.stdout,
+    /views\/a\.ts\n  incomplete  File omitted  \(fallback\)/
+  );
+  assert.match(
+    issues.stdout,
+    /views\/b\.ts\n  incomplete  Explicit source  \(origin\)/
+  );
+  assert.match(issues.stdout, /1 error, 0 warnings\).*\nChecked 2 files\./);
 
   const invalidInput = run('', [component]);
   assert.equal(invalidInput.status, 2);
@@ -449,10 +476,16 @@ test('warnings, errors and independent incomplete coverage in all formats', asyn
     }
 
     assert.match(warning, /no-unclosed-tag/);
-    assert.match(warning, /0 errors\. 1 warning/);
+    assert.match(
+      warning,
+      format === 'code' ? /0 errors, 1 warning/ : /0 errors\. 1 warning/
+    );
     assert.match(warning, /binding-type-unavailable/);
     assert.doesNotMatch(warning, /no-incompatible-type-binding/);
-    assert.match(check(cwd, 1, '--format', format), /1 error\. 1 warning/);
+    assert.match(
+      check(cwd, 1, '--format', format),
+      format === 'code' ? /1 error, 1 warning/ : /1 error\. 1 warning/
+    );
   }
 });
 
@@ -581,7 +614,7 @@ test('the selected project supplies effective JSONC plugin data and paths', asyn
   );
   assert.match(output, /no-incompatible-type-binding/);
   assert.doesNotMatch(output, /no-unknown/);
-  assert.match(output, /Checked 1 file. 1 error/);
+  assert.match(output, /1 error, 0 warnings\)\nChecked 1 file\./);
   const file = join(cwd, 'tsconfig.json');
   const replace = (plugins: unknown[]) =>
     writeFile(
@@ -780,7 +813,7 @@ test('strict precedence, scalar migration, aliases and explicit CLI overrides', 
     }),
   });
   assert.match(check(cwd, 1), /1 error. 1 warning/);
-  assert.match(check(cwd, 1, '--no-strict'), /1 error\. 0 warnings\.$/m);
+  assert.match(check(cwd, 1, '--no-strict'), /1 error, 0 warnings\)$/m);
   assert.match(
     check(
       cwd,
@@ -1000,7 +1033,7 @@ test('exports and package tsconfig bases protect the actual resolved entry', asy
       JSON.stringify({extends: '@test/settings' + suffix, include: ['views']})
     );
     await writeFile(join(base, 'package.json'), JSON.stringify(manifest));
-    assert.match(check(cwd, 0), /Checked 1 file. 0 errors/);
+    assert.match(check(cwd, 0), /0 errors, 0 warnings\)\nChecked 1 file\./);
     assert.match(
       check(cwd, 2, '--out-file', join(base, 'preset.json')),
       /conflicts/
@@ -1095,7 +1128,7 @@ test('early stop preserves shared metadata, checked prefixes and disposal', asyn
   const quietCode = check(cwd, 1, ...warnings, '--format', 'code', '--quiet');
   assert.equal(
     quietCode,
-    'Warning budget exceeded (--max-warnings 1)\n\n3 problems · 2 affected files\nChecked 2 of 3 files (stopped early). 0 errors. 3 warnings.\n'
+    'Warning budget exceeded (--max-warnings 1)\n\n✖ 3 problems (0 errors, 3 warnings)\nChecked 2 of 3 files (stopped early). 2 affected files.\n'
   );
 
   const skipped = join(cwd, 'views/c.ts');
@@ -1151,7 +1184,7 @@ test('early stop preserves shared metadata, checked prefixes and disposal', asyn
     const gap = check(cwd, 1, '--fail-fast', '--fail-on-incomplete', ...flags);
     assert.match(
       gap,
-      /0 problems · 0 affected files\nChecked 1 of 3 files \(stopped early\)\. 0 errors\. 0 warnings\./
+      /0 problems \(0 errors, 0 warnings\) · 1 incomplete\nChecked 1 of 3 files \(stopped early\)\. 0 affected files\./
     );
     assert.equal(gap.includes('binding-type-unavailable'), flags.length === 1);
   }

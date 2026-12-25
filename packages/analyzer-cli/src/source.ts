@@ -2,8 +2,9 @@ import {readFile} from 'node:fs/promises';
 import type {SourceRange} from '@ts7-lit-analyzer/analyzer-core';
 
 export interface Location {
-  span: string;
-  excerpt: string;
+  start: string;
+  end: string;
+  excerpt(mark: (marker: string) => string): string;
 }
 
 export async function readSource(file: string) {
@@ -36,8 +37,9 @@ export async function readSource(file: string) {
     const start = position(range.start);
     const end = position(range.end);
     return {
-      span: `${start.line}:${start.column}–${end.line}:${end.column}`,
-      get excerpt() {
+      start: `${start.line}:${start.column}`,
+      end: `${end.line}:${end.column}`,
+      excerpt(mark) {
         const lineStart = starts[start.line - 1]!;
         const lineEnd = starts[start.line] ?? text.length;
         const left = Math.max(lineStart, range.start - 100);
@@ -58,10 +60,11 @@ export async function readSource(file: string) {
         ) {
           const prefix = left > lineStart ? '…' : '';
           const suffix = right < lineEnd ? '…' : '';
-          return `${prefix}${before}⟦${selected}⟧${line.slice(to)}${suffix}`;
+          return `${prefix}${before}${mark('⟦')}${selected}${mark('⟧')}${line.slice(to)}${suffix}`;
         }
         const indent = before.replace(/[^\t]/g, ' ');
-        return `${line}\n${indent}${'^'.repeat(Math.max(1, selected.length))}`;
+        const carets = '^'.repeat(Math.max(1, selected.length));
+        return `${line}\n${indent}${mark(carets)}`;
       },
     };
   };
