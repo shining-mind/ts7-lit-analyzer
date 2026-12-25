@@ -59,6 +59,8 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [x] 3.12 Split PR measurements into up to six deterministic groups using relative costs per attempt from hosted runs. Preserve complete coverage, serial pairs per scenario and separate evidence. Add partition tests and per-group reproduction instructions.
 
 - [x] 3.14 Limit informational PR runs to one series of six pairs. Verify automatic confirmation remains available locally and for enforcement.
+- [x] 3.15 Render a compact category table and one collapsed legend with optional deviations from validated comparisons, including repeated sub-threshold increases. Document the first-run limitation and link to full evidence.
+- [x] 3.16 Isolate comment publication from PR checks, verify the current target and update one bot-owned comment.
 
 ### Verification
 
@@ -68,7 +70,10 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [ ] 3.9 Verify full coverage without the historical project. Exercise comparable, missing and incompatible optional drift baselines. Check shallow calibration and targeted tag fetches.
 - [ ] 3.10 Replay the documented command and inspect artifacts including partial failures. Verify both SHAs, environment, tool versions, fixture, counts, medians, paired deltas, dispersion, p95, work, provider and resource data.
 - [ ] 3.11 Verify one bounded confirmation, visible uncertainty and calibration isolation from PR results. Keep timings out of version control.
-- [ ] 3.13 Check the six-minute turnaround goal without a performance gate. Compare hosted wall time and total runner time against the serial run. Check coverage, artifact names and continued collection after a group failure.
+- [x] 3.13 Check the six-minute turnaround goal without a performance gate. Compare hosted wall time and total runner time against the serial run. Check coverage, artifact names and continued collection after a group failure.
+
+- [x] 3.17 Exercise stable, uncertain, fast operation, memory and repeated comparisons, incomplete evidence, fork association, stale revisions and repeated comment updates with fixtures and replay hosted artifacts.
+- [ ] 3.18 After installation on the default branch, confirm creation and replacement on branch and fork PRs, and no publication for documentation or metadata edits.
 
 ## 4. Performance decisions
 

@@ -45,6 +45,22 @@ Every new, reopened or updated pull request SHALL receive checks for its current
 - **THEN** no required check is replaced or cancelled
 - **AND** changing the target branch triggers normal checks against the new base
 
+### Requirement: Isolated performance comments
+
+A separate default-branch workflow SHALL publish the comparison after PR checks complete. Only the comment writer MAY have pull request write access. It MUST NOT execute candidate code, restore PR caches, or consume artifacts directly.
+
+#### Scenario: Publish for a branch or fork
+
+- **WHEN** a completed PR check run has measurement groups
+- **THEN** trusted read-only code identifies exactly one open PR from GitHub metadata, validates the run, attempt, endpoints and complete evidence, and prepares a bounded comment
+- **AND** the writer rechecks the target and updates only its own marked comment or creates one if absent
+
+#### Scenario: Ignore unrelated or obsolete checks
+
+- **WHEN** a run has no measurements, is cancelled, has stale or incomplete evidence, or cannot be associated with a unique current PR
+- **THEN** it cannot replace a comparison or create a misleading verdict
+- **AND** comment publication cannot change a check result or grant approval
+
 ### Requirement: Select checks from the complete change
 
 CI SHALL classify both sides of every changed path using trusted base policy and report the scope. Only recognized regular non-executable documentation and specification files MAY reduce coverage.

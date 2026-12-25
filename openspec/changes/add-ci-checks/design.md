@@ -13,6 +13,14 @@ The [proposal](proposal.md) covers the verification portion of [#95](https://git
 
 ## Decisions
 
+### Publish one compact comparison per pull request
+
+Listen for completion of the PR workflow with [workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run). This requires installation on the default branch. The first PR can use the same renderer manually. Scheduled and manual runs never post. A failed functional suite can still have a complete comparison.
+
+Identify the open PR from GitHub run metadata, including a unique repository, branch and SHA match when fork associations are absent. On a read-only runner use the trusted default-branch checkout, no cache and the existing group verifier. Fetch comparison commits as Git objects only. Treat downloaded reports as untrusted data. Render counts once per selected scenario and only numeric deviations and safe identifiers in a single details block. Include a separate informational table for large relative changes below the time filter. Count each pair once by comparing its session medians. Keep full reports in Actions.
+
+Serialize writes per PR. A separate runner rechecks the endpoints before writing. Give it only the repository read access needed for the pinned checkout and run metadata, plus pull request write access. Locate the bot's own comment by author and marker across pages. Reject ambiguous matches and older runs or attempts. Never copy PR Markdown or publish a decision from the comment. The writer has no role in merge protection.
+
 ### Run untrusted code in read-only jobs
 
 Use `pull_request` for opening, reopening and synchronization, plus retargeting when the base changes. Cancel superseded work per PR. Use no workflow path exclusions. Give title and description edits a separate concurrency group and distinct job names so their skipped statuses cannot replace required results. Retargeting uses the ordinary check names and fresh endpoints. Check out the event head by immutable SHA from the base repository's PR ref, verify both event commits and record the actual checkout. GitHub's default PR checkout uses a merge commit. A conflicting PR must first resolve its conflict and a fork may need permission to start. Neither condition grants a pass. [GitHub pull request events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)

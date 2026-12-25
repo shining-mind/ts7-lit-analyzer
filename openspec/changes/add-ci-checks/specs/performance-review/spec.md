@@ -75,6 +75,21 @@ Each required scenario comparison SHALL use the exact event base and head commit
 - **AND** it distinguishes medians, dispersion, paired absolute and relative changes, applicable pooled p95 values and their deltas
 - **AND** applicable resource measurements, provider wait and execution are distinct and missing values stay unavailable
 
+#### Scenario: Summarize the comparison on the pull request
+
+- **WHEN** a current comparison has complete evidence
+- **THEN** one comment identifies both revisions, scenario and pair counts, and links to the run and its artifacts
+- **AND** an emoji-free table counts stable, improved, regressed and inconclusive scenarios by Core, CLI, VS Code and Memory, with a total row
+- **AND** one collapsed section explains the category and four verdict columns and lists deviations with signed median and available p95 percentage changes, highlighting deltas crossing the shared noise filters
+- **AND** memory changes use paired memory deltas, unavailable values stay unavailable and a comparison without deviations keeps only the legend in the collapsed section
+- **AND** single-series signals remain unconfirmed for human review
+
+#### Scenario: Surface a repeated increase below the timing filter
+
+- **WHEN** an otherwise stable operation's paired median rises at least 30% but stays below the minimum time delta, with a slowdown in at least five of the six pairs
+- **THEN** the same collapsed section shows the absolute time difference, relative change and slower pair count separately from ordinary signals
+- **AND** this observation cannot change any verdict, trigger confirmation, duplicate a flagged operation or block a PR
+
 #### Scenario: Fail an unsupported comparison
 
 - **WHEN** an endpoint is missing, dependencies are incompatible or a required workload produces incomplete evidence
