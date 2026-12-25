@@ -54,7 +54,9 @@ export async function verifyReload(
       type: 'module',
       version: '0.0.0',
       engines: {vscode: '^1.140.0'},
-      activationEvents: ['*'],
+      // Join the analyzer's language activation on reload. The wildcard
+      // starts the driver in the initial window before any files are open.
+      activationEvents: ['onLanguage:typescript', '*'],
       main: './index.ts',
     })
   );
