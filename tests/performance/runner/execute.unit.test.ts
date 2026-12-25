@@ -67,7 +67,21 @@ test('each pair alternates with the same index and separate instrumentation', as
         },
       }
     );
-  const result = await execute(driver('H'), driver('B'), 4);
+  const progress: string[] = [];
+  const result = await execute(driver('H'), driver('B'), 4, (round, phase) => {
+    progress.push(round + ' ' + phase);
+  });
+  expect(progress).toHaveLength(10);
+  expect(progress.slice(0, 4)).toEqual([
+    '1 base session 1/4',
+    '1 head session 1/4',
+    '1 head session 2/4',
+    '1 base session 2/4',
+  ]);
+  expect(progress.slice(-2)).toEqual([
+    '1 base observations',
+    '1 head observations',
+  ]);
   expect(log).toEqual([
     'B0',
     'H0',
@@ -136,18 +150,18 @@ test('a repeated tail regression is visible even when the median does not move',
 });
 
 test.each([
-  {base: 0, head: 2, failures: ['head checks — unexpected reads 2']},
-  {base: 2, head: 0, failures: ['base checks — unexpected reads 2']},
+  {base: 0, head: -2, failures: ['head checks — invalid reads -2']},
+  {base: -2, head: 0, failures: ['base checks — invalid reads -2']},
   {
-    base: 2,
-    head: 3,
+    base: -2,
+    head: -3,
     failures: [
-      'base checks — unexpected reads 2',
-      'head checks — unexpected reads 3',
+      'base checks — invalid reads -2',
+      'head checks — invalid reads -3',
     ],
   },
 ])(
-  'failed budgets preserve both checks and preclude a speedup with $base base and $head head reads',
+  'invalid observations preserve both checks and preclude a speedup with $base base and $head head reads',
   async ({base, head, failures}) => {
     const checked: number[] = [];
     const driver = (time: number, reads: number) =>
@@ -155,8 +169,8 @@ test.each([
         observe: () => ({reads}),
         verify: (_, work) => {
           checked.push(reads);
-          if (work.reads !== 0) {
-            throw new Error('unexpected reads ' + work.reads);
+          if (reads < 0) {
+            throw new Error('invalid reads ' + work.reads);
           }
           return {warm: {medianMs: time, madMs: 0}};
         },

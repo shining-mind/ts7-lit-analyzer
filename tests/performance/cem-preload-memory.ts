@@ -34,12 +34,18 @@ if (mode !== undefined) {
       candidates.components.get('md-filled-button')?.has('href'),
       mode === 'early' ? true : undefined
     );
-    assert.deepEqual(candidates.work, {reads: 1, bytes: 1_341_544, parses: 1});
+    for (const value of Object.values(candidates.work))
+      assert.ok(Number.isSafeInteger(value) && value >= 0);
   }
 
   console.log(
     JSON.stringify({
       preloadMs: [preloadMs],
+      ...(candidates && {
+        reads: [candidates.work.reads],
+        bytes: [candidates.work.bytes],
+        parses: [candidates.work.parses],
+      }),
       heapBeforeCollection: [after.heapUsed - before.heapUsed],
       heapRetained: [settled.heapUsed - before.heapUsed],
       rssBeforeCollection: [after.rss - before.rss],

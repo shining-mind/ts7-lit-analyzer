@@ -1,0 +1,88 @@
+name: Summarize functional tests
+description: Require JUnit evidence from every invocation and Vitest project
+inputs:
+  queue:
+    description: Workspace or Editor
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check JUnit coverage
+      shell: python
+      env:
+        QUEUE: ${{ inputs.queue }}
+      run: |
+        from collections import Counter
+        import os
+        from pathlib import Path
+        import xml.etree.ElementTree as xml
+
+        queue = os.environ["QUEUE"]
+        expected = {
+            "Workspace": {
+                "workspace": ["unit", "integration", "packaging"],
+                "cem-analyzer-ts7": ["unit", "integration"],
+                "analyzer-core": ["unit", "integration"],
+                "analyzer-cli": ["unit", "integration", "e2e"],
+            },
+            "Editor": {
+                "extension-host": ["integration"],
+                "vscode-extension": ["unit", "e2e", "vsix"],
+                "workspace": ["consistency"],
+            },
+        }[queue]
+        reports = Path(os.environ["RUNNER_TEMP"]) / "junit"
+        lines = [f"### {queue} tests", "", "| Suite | Passed | Failed | Skipped |", "| --- | ---: | ---: | ---: |"]
+        failed = False
+        for owner, projects in expected.items():
+            counts = {name: Counter() for name in projects}
+            try:
+                root = xml.parse(reports / (owner + ".xml")).getroot()
+                if root.tag != "testsuites" or int(root.attrib["tests"]) != len(root.findall(".//testcase")):
+                    raise ValueError("Incomplete report")
+                for suite in root.findall("testsuite"):
+                    name = suite.attrib["name"]
+                    project = name.split("/", 1)[0]
+                    cases = suite.findall("testcase")
+                    if len(cases) != int(suite.attrib["tests"]):
+                        raise ValueError("Incomplete suite")
+                    if name == "vitest unhandled errors":
+                        counts.setdefault("unhandled", Counter())["failed"] += len(cases)
+                        failed = True
+                        continue
+                    if project not in projects:
+                        project = "unexpected coverage"
+                        counts.setdefault(project, Counter())
+                        failed = True
+                    for case in cases:
+                        if case.find("failure") is not None or case.find("error") is not None:
+                            counts[project]["failed"] += 1
+                        elif case.find("skipped") is not None:
+                            counts[project]["skipped"] += 1
+                        else:
+                            counts[project]["passed"] += 1
+            except (OSError, KeyError, ValueError, xml.ParseError):
+                lines.append(f"| {owner} (missing or invalid XML) | — | — | — |")
+                failed = True
+            for name, result in counts.items():
+                passed, failures, skipped = (result[k] for k in ("passed", "failed", "skipped"))
+                failed |= failures > 0 or passed == 0
+                label = "" if passed or failures else " (no executed tests)"
+                lines.append(f"| {owner} / {name}{label} | {passed} | {failures} | {skipped} |")
+
+        lines.extend(["", "See the JUnit artifact for individual failures and intentional skips."])
+        if queue == "Editor":
+            lines.append("Manual check for focus-dependent suggestion acceptance on a visible desktop")
+            lines.append("\n`LIT_TEST_SHOW_WINDOW=1 pnpm --filter ts7-lit-extension test:e2e -t 'markup editing'`")
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print("\n".join(lines), file=summary)
+        if failed:
+            raise SystemExit("Required tests failed, did not run or have no report. See the job summary.")
+    - name: Preserve JUnit reports
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: junit-${{ inputs.queue }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/junit/*.xml
+        if-no-files-found: error
+        retention-days: 7

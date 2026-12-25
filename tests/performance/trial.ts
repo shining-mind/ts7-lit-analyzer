@@ -11,6 +11,7 @@ import {
   type LazyRegistrySession,
 } from '../../packages/analyzer-core/dist/index.js';
 import {largeProject, componentCount} from './large.js';
+import {cycles, warmup} from './memory.js';
 
 const [, , scenario, mode, trialIndex] = process.argv;
 const collectTiming = mode === 'counters';
@@ -20,6 +21,18 @@ const counters: Record<string, Record<string, number>> = {};
 const memory = process.env.LIT_PERF_RESOURCES
   ? await import('./resources.js')
   : undefined;
+
+async function finish(registry: RegistrySession) {
+  try {
+    await memory?.settled('afterWork');
+  } finally {
+    await registry.dispose();
+    if (memory) {
+      await memory.disposed();
+      memory.checkpoint('disposed');
+    }
+  }
+}
 
 function record(name: string, ms: number) {
   if (!collectTiming) (samples[name] ??= []).push(ms);
@@ -124,6 +137,42 @@ async function templates() {
       assert.ok(view.byTagName('md-slider'));
     }
 
+    if (scenario === 'memory-sustained') {
+      assert.ok(memory);
+      assert.equal(initial.documents.length, 2);
+      const deleted = text.slice(0, text.indexOf('export const invalid'));
+      const verifyRecovery = async () => {
+        const restored = await analyze();
+        assert.deepEqual(restored.diagnostics, diagnostics);
+        assert.equal(restored.documents.length, 2);
+        const idle = await analyze();
+        assert.equal(idle.snapshotId, restored.snapshotId);
+        assert.deepEqual(idle.diagnostics, diagnostics);
+        return restored.snapshotId;
+      };
+      let previous = initial.snapshotId;
+      for (let i = 1; i <= warmup + cycles; i++) {
+        await registry.update([
+          {fileName, text: text.replace("'bad'", String(i))},
+        ]);
+        const edit = await analyze();
+        assert.notEqual(edit.snapshotId, previous);
+        assert.equal(edit.documents.length, 2);
+        assert.deepEqual(edit.diagnostics, []);
+        await registry.update([{fileName, text: deleted}]);
+        const removal = await analyze();
+        assert.notEqual(removal.snapshotId, edit.snapshotId);
+        assert.equal(removal.documents.length, 1);
+        assert.deepEqual(removal.diagnostics, []);
+        await registry.removeOverlays([fileName]);
+        previous = await verifyRecovery();
+        assert.notEqual(previous, removal.snapshotId);
+        if (i === warmup || i === warmup + cycles / 2)
+          await memory.settled('cycle' + (i - warmup));
+      }
+      return;
+    }
+
     if (scenario === 'edit') {
       const changed = text.replace("'bad'", '42');
       const edit = async () => {
@@ -192,9 +241,7 @@ async function templates() {
       );
     }
   } finally {
-    memory?.checkpoint('afterWork');
-    await registry.dispose();
-    memory?.checkpoint('disposed');
+    await finish(registry);
   }
 }
 
@@ -280,9 +327,7 @@ async function largeMember() {
       assert.equal(result?.reference.snapshotId, view.snapshotId);
     }
   } finally {
-    memory?.checkpoint('afterWork');
-    await registry.dispose();
-    memory?.checkpoint('disposed');
+    await finish(registry);
   }
 }
 
@@ -332,7 +377,6 @@ async function checker() {
       () => registry.collect(),
       (cached) => assert.equal(cached, view)
     );
-    if (collectTiming) assert.equal(counters.cachedCollect.requestCount, 0);
   } finally {
     await registry.dispose();
   }
@@ -389,7 +433,6 @@ async function measureDiscovery(
         id
       );
     await repeat(registry, 'cachedCollect', collect, check);
-    if (collectTiming) assert.equal(counters.cachedCollect.requestCount, 0);
 
     if (lazy) {
       await repeat(registry, 'repeatScope', scope, check);

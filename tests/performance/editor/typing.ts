@@ -9,7 +9,11 @@ import {
   completionLabel,
   until,
 } from '../../../packages/vscode-extension/e2e/providers.js';
-import {untilDiagnostic} from './performance.js';
+import {
+  untilDiagnostic,
+  traceProviders,
+  type ProviderLogger,
+} from './performance.js';
 
 type TestingHost = {
   orchestration: {
@@ -17,6 +21,7 @@ type TestingHost = {
     snapshot(): {runtimes: {acceptedRevision: number}[]};
   };
   testing: {
+    logger: ProviderLogger;
     connection(): {
       discoveryCheckpoint(): {records: Record<string, {enriched: boolean}>};
       pendingSnapshotCount(): number;
@@ -96,6 +101,9 @@ export async function run() {
       await realpath(join(process.env.LIT_PERF_SDK, 'package.json'))
     );
     const host = extension.exports;
+    const trace = process.env.TS_API_TIMING_DIR
+      ? traceProviders(host.testing.logger)
+      : undefined;
     async function observe(key: string) {
       await host.orchestration.idle();
       if (process.env.TS_API_TIMING_DIR) {
@@ -106,11 +114,13 @@ export async function run() {
       }
     }
     async function query(
+      operation: string,
       offset: number,
       name: string,
       typed: string,
       kind: vscode.CompletionItemKind
     ) {
+      const finish = trace?.begin(operation, 'completion', document, offset);
       const version = document.version;
       const items = await vscode.commands.executeCommand<vscode.CompletionList>(
         'vscode.executeCompletionItemProvider',
@@ -130,8 +140,10 @@ export async function run() {
         'replacing' in item.range ? item.range.replacing : item.range;
       assert.ok(range.contains(document.positionAt(offset)));
       assert.equal(document.getText(range), typed);
+      finish?.();
     }
     await query(
+      'firstCompletion',
       document.getText().indexOf('.count') - 1,
       'item-count',
       '',
@@ -171,7 +183,7 @@ export async function run() {
         );
         const start = performance.now();
         assert.ok(await vscode.workspace.applyEdit(change));
-        await query(offset + Number(add), name, typed, kind);
+        await query(key, offset + Number(add), name, typed, kind);
         samples[key].push(performance.now() - start);
         await observe(key + i);
         const invalid = vscode.languages
@@ -188,7 +200,7 @@ export async function run() {
           key + ' current Problems'
         );
         const warm = performance.now();
-        await query(offset + Number(add), name, typed, kind);
+        await query('unchanged', offset + Number(add), name, typed, kind);
         samples.unchanged.push(performance.now() - warm);
       }
     }
@@ -219,7 +231,7 @@ export async function run() {
         assert.ok(await vscode.workspace.applyEdit(change));
         const ready = document.getText().indexOf('@ready') + 2;
         assert.ok(ready > 1);
-        await query(ready, 'ready', 'ready', kinds.Event);
+        await query(key, ready, 'ready', 'ready', kinds.Event);
         samples[key].push(performance.now() - start);
         await observe(key + i);
         const errors = vscode.languages
@@ -256,6 +268,7 @@ export async function run() {
       const start = performance.now();
       assert.ok(await vscode.workspace.applyEdit(change));
       await query(
+        'rapid',
         event + Number(insert),
         'ready',
         insert ? 'reeady' : 'ready',
@@ -276,22 +289,45 @@ export async function run() {
     );
     const index = document.getText().indexOf('.expanded=') + 1;
     assert.ok(index > 0);
-    let last = 0;
-    for (let remaining = 'expanded'.length; remaining > 1; remaining--) {
-      const change = new vscode.WorkspaceEdit();
-      change.delete(
-        uri,
-        new vscode.Range(
-          document.positionAt(index + remaining - 1),
-          document.positionAt(index + remaining)
-        )
-      );
-      last = performance.now();
-      assert.ok(await vscode.workspace.applyEdit(change));
-      samples.keypress.push(performance.now() - last);
-      if (remaining > 2) await delay(25);
+    // Schedule against the start of the burst so applyEdit and timer delays
+    // do not accumulate. The 33-key burst spans 800 ms, crossing one 500 ms
+    // maximum wait with room for jitter before the second one.
+    async function erase(
+      start: number,
+      count: number,
+      key: 'keypress' | 'bindingKey'
+    ) {
+      const checkpoints: {elapsedMs: number; snapshots: number}[] = [];
+      const burstStart = performance.now();
+      let submitted = burstStart;
+      for (let i = 0; i < count; i++) {
+        const wait = burstStart + i * 25 - performance.now();
+        if (wait > 0) await delay(wait);
+        const end = start + count - i;
+        const change = new vscode.WorkspaceEdit();
+        change.delete(
+          uri,
+          new vscode.Range(
+            document.positionAt(end - 1),
+            document.positionAt(end)
+          )
+        );
+        submitted = performance.now();
+        assert.ok(await vscode.workspace.applyEdit(change));
+        samples[key].push(performance.now() - submitted);
+        if (trace)
+          checkpoints.push({
+            elapsedMs: performance.now() - burstStart,
+            snapshots: host.testing.connection().pendingSnapshotCount(),
+          });
+      }
+      if (trace)
+        work[key === 'keypress' ? 'deletionKeys' : 'bindingDeletionKeys'] =
+          checkpoints;
+      return submitted;
     }
-    await query(index + 1, 'expanded', 'e', kinds.Property);
+    let last = await erase(index + 1, 'expanded'.length - 1, 'keypress');
+    await query('deletion', index + 1, 'expanded', 'e', kinds.Property);
     samples.deletion.push(performance.now() - last);
     await observe('deletion');
     assert.ok(
@@ -307,26 +343,13 @@ export async function run() {
     const binding = '.e=${this.expandedUntilDismissed}';
     const begin = document.getText().indexOf(binding);
     assert.ok(begin >= 0);
-    for (let n = binding.length; n > 0; n--) {
-      const change = new vscode.WorkspaceEdit();
-      change.delete(
-        uri,
-        new vscode.Range(
-          document.positionAt(begin + n - 1),
-          document.positionAt(begin + n)
-        )
-      );
-      last = performance.now();
-      assert.ok(await vscode.workspace.applyEdit(change));
-      samples.bindingKey.push(performance.now() - last);
-      if (n > 1) await delay(Math.max(0, 30 - (performance.now() - last)));
-    }
+    last = await erase(begin, binding.length, 'bindingKey');
     if (process.env.TS_API_TIMING_DIR) {
       work.beforeFinalRequest = host.testing
         .connection()
         .pendingSnapshotCount();
     }
-    await query(begin, 'expanded', '', kinds.Field);
+    await query('bindingDeletion', begin, 'expanded', '', kinds.Field);
     samples.bindingDeletion.push(performance.now() - last);
     await observe('bindingDeletion');
     assert.ok(
@@ -348,7 +371,7 @@ export async function run() {
     insert.insert(uri, document.positionAt(tag), '0 .co');
     last = performance.now();
     assert.ok(await vscode.workspace.applyEdit(insert));
-    await query(tag + 5, 'count', 'co', kinds.Property);
+    await query('newReceiver', tag + 5, 'count', 'co', kinds.Property);
     samples.newReceiver.push(performance.now() - last);
     await observe('newReceiver');
 
@@ -403,7 +426,7 @@ export async function run() {
           'duplicate automatic list'
         );
         assert.ok(continuation.ready);
-        await query(cursor, name, typed, kind);
+        await query('automatic', cursor, name, typed, kind);
         samples.automatic.push(performance.now() - started);
         assert.ok(!continuation.ready);
         await host.orchestration.idle();
@@ -462,6 +485,7 @@ export async function run() {
       JSON.stringify({
         pid: process.pid,
         samples,
+        providers: trace?.points,
         work,
         memory,
         vscode: vscode.version,

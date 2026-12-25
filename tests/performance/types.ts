@@ -22,10 +22,15 @@ export type Scenario = {
   sizes?: readonly Scale[];
   sample?: (index: number) => Sample | Promise<Sample>;
   observe?: () => Observations | Promise<Observations>;
+  resources?: {
+    collect: () => Observations | Promise<Observations>;
+    metrics: (observation: Observations) => Record<string, number>;
+  };
   verify?: (samples: Sample[], observations: Observations) => Summary;
 };
 
 export type Series = {
+  resources?: Observations[];
   samples: Sample[];
   growth?: ReturnType<typeof compareSizes>;
   summary: Summary;

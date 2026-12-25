@@ -32,6 +32,25 @@ function significant(
     : 0;
 }
 
+export function timingSignals(
+  metric: Delta & Pick<Metric, 'minimumMs' | 'tailMs' | 'tailPercent'>
+) {
+  return {
+    center: significant(
+      metric.deltaMs,
+      metric.deltaPercent,
+      metric.minimumMs,
+      15
+    ),
+    tail: significant(
+      metric.tailMs ?? 0,
+      metric.tailPercent,
+      metric.minimumMs,
+      25
+    ),
+  };
+}
+
 /** One vote per fresh process pair, regardless of the number of warm operations. */
 export function assess(
   product: Product,
@@ -51,13 +70,12 @@ export function assess(
         : after.p95Ms - before.p95Ms;
     const tailPercent =
       before.p95Ms && tailMs !== null ? (100 * tailMs) / before.p95Ms : null;
-    const center = significant(
-      change.deltaMs,
-      change.deltaPercent,
+    const {center, tail} = timingSignals({
+      ...change,
       minimumMs,
-      15
-    );
-    const tail = significant(tailMs ?? 0, tailPercent, minimumMs, 25);
+      tailMs,
+      tailPercent,
+    });
     const noisy = [before, after].some(
       (value) => value.madMs > Math.max(minimumMs, value.medianMs * 0.15)
     );
@@ -106,7 +124,10 @@ export function assess(
   return assessment;
 }
 
-export function needsRepeat(assessment: Assessment, pairs: number) {
+export function needsRepeat(
+  assessment: Record<string, Decision>,
+  pairs: number
+) {
   return (
     pairs >= 4 &&
     Object.values(assessment).some((metric) => metric.status !== 'stable')
@@ -114,7 +135,9 @@ export function needsRepeat(assessment: Assessment, pairs: number) {
 }
 
 /** A directional claim needs independent confirmation for the same operation. */
-export function classify(rounds: readonly Assessment[]): Decision {
+export function classify(
+  rounds: readonly Record<string, Decision>[]
+): Decision {
   const first = rounds[0];
   if (!first || !Object.keys(first).length) {
     return {status: 'inconclusive', reason: 'No comparable timing samples'};

@@ -1,0 +1,76 @@
+name: Prepare the analyzer workspace
+description: Install the pinned toolchain and frozen dependencies on Ubuntu x64
+inputs:
+  cache:
+    description: Reuse the pnpm store within the current trust scope
+    default: 'true'
+  desktop:
+    description: Provision VS Code and a virtual display
+    default: 'false'
+  head:
+    description: Expected immutable commit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify the checkout
+      shell: bash
+      env:
+        HEAD_SHA: ${{ inputs.head }}
+      run: |
+        [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+        test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+        echo "Checked out \`$HEAD_SHA\` on $RUNNER_OS $RUNNER_ARCH" >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .github/.node-version
+        package-manager-cache: false
+    # Read the exact packageManager pin. setup-node owns the runtime.
+    - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+      with:
+        node-version-file: 'false'
+        install: false
+    - name: Locate the pnpm store
+      if: inputs.cache == 'true'
+      id: tools
+      shell: bash
+      run: |
+        echo "store=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+        echo "versions=$(node --version)-$(pnpm --version)" >> "$GITHUB_OUTPUT"
+    # Require the same trust scope and toolchain. Never fall back to another lockfile.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.cache == 'true'
+      with:
+        path: ${{ steps.tools.outputs.store }}
+        key: pnpm-${{ github.event.pull_request.number || 'default' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.versions }}-${{ hashFiles('pnpm-lock.yaml', 'tests/fixtures/reference/pnpm-lock.yaml') }}
+    - name: Install workspace dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: Prepare real VS Code under Xvfb
+      if: inputs.desktop == 'true'
+      shell: bash
+      run: |
+        packages=(
+          xvfb xauth unzip procps lsof libasound2t64 libatk-bridge2.0-0t64
+          libgtk-3-0t64 libgbm1 libnss3 libxss1 libxkbcommon0 fonts-liberation
+        )
+        missing=()
+        for package in "${packages[@]}"; do
+          if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
+            missing+=("$package")
+          fi
+        done
+        if (( ${#missing[@]} )); then
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "${missing[@]}"
+        fi
+        for tool in Xvfb xvfb-run xauth unzip ps lsof; do command -v "$tool"; done
+        export NATIVE_PREVIEW_VSIX="$RUNNER_TEMP/native-preview-linux-x64.vsix"
+        curl --fail --location --compressed --retry 3 --max-time 120 \
+          'https://marketplace.visualstudio.com/_apis/public/gallery/publishers/TypeScriptTeam/vsextensions/native-preview/1.0.2/vspackage?targetPlatform=linux-x64' \
+          --output "$NATIVE_PREVIEW_VSIX"
+        xvfb-run -a node --import tsx/esm --input-type=module -e '
+          import {nativePreview} from "./packages/vscode-extension/test/helpers/native-preview.ts";
+          console.log((await nativePreview()).executable);
+        '
+        echo "NATIVE_PREVIEW_VSIX=$NATIVE_PREVIEW_VSIX" >> "$GITHUB_ENV"

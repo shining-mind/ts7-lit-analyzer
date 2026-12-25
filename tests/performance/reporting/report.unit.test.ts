@@ -35,6 +35,39 @@ async function example(): Promise<Report> {
   };
 }
 
+test('paired work differences preserve equal, changed and unavailable counters for review', async () => {
+  const report = await example();
+  const driver = (frameworkScans: number, extra: Record<string, number>) => ({
+    ...fake([10]),
+    sample: () => ({warm: [10]}),
+    observe: () => ({
+      work: {bindingDeletion: {frameworkScans, localUpdates: 2, ...extra}},
+    }),
+  });
+  const result = await execute(
+    driver(1, {reads: 4, parses: 5}),
+    driver(2, {reads: 0})
+  );
+  report.results.probe = result;
+  expect(result.status).toBe('stable');
+  const replay = readReport(render(report, 'json'));
+  expect(replay.results.probe.attempts[0].workDeltas).toEqual({
+    'work.bindingDeletion.frameworkScans': {base: 2, head: 1, delta: -1},
+    'work.bindingDeletion.localUpdates': {base: 2, head: 2, delta: 0},
+    'work.bindingDeletion.reads': {base: 0, head: 4, delta: 4},
+    'work.bindingDeletion.parses': {base: null, head: 5, delta: null},
+  });
+  expect(render(replay, 'markdown')).toContain(
+    '| work.bindingDeletion.frameworkScans | 2 | 1 | -1 |'
+  );
+  expect(render(replay, 'terminal').replace(/\s+/g, ' ')).toContain(
+    'work.bindingDeletion.reads 0 4 +4'
+  );
+  expect(render(replay, 'markdown', true)).toContain(
+    '| work.bindingDeletion.localUpdates | 2 | 2 | 0 |'
+  );
+});
+
 test('pipes default to JSON and interactive terminals have an explicit override', () => {
   expect(outputFormat(undefined, false, false)).toBe('json');
   expect(outputFormat(undefined, false, true)).toBe('terminal');
@@ -135,7 +168,7 @@ test('single reports display samples, counter-only observations and failures wit
 
 test('replay rejects malformed or unsupported evidence', () => {
   expect(() => readReport('not json')).toThrow();
-  expect(() => readReport('{"schemaVersion":2}')).toThrow('schemaVersion');
+  expect(() => readReport('{"schemaVersion":3}')).toThrow('schemaVersion');
   expect(() =>
     readReport(
       '{"schemaVersion":1,"command":[],"results":{"bad":{}},"selection":[]}'

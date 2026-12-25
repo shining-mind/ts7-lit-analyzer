@@ -82,12 +82,13 @@ export function environment() {
   };
 }
 
-export function coreMemory() {
+export function coreMemory(scenarios: readonly string[]) {
   const measurements: Record<string, MemoryReport> = {};
-  for (const scenario of ['template', 'edit', 'large', 'large-member']) {
+  for (const scenario of scenarios) {
     measurements[scenario] = isolated((dir) => {
       launch(
         [
+          '--expose-gc',
           ...driverImports(true),
           join(import.meta.dirname, 'trial.ts'),
           scenario,

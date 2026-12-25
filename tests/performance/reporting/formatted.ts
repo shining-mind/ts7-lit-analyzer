@@ -1,4 +1,6 @@
 import {stripVTControlCharacters} from 'node:util';
+import {median} from '../statistics.js';
+import type {ProviderPoint} from '../editor/performance.js';
 import type {Attempt} from '../runner/execute.js';
 import type {Series} from '../types.js';
 import type {Report} from './report.js';
@@ -131,6 +133,34 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function providerRows(series: Series, side: string) {
+  const rows: string[][] = [];
+  function collect(name: string, data: Record<string, unknown>) {
+    if (!Array.isArray(data.providers)) return;
+    const groups = Map.groupBy(
+      data.providers as ProviderPoint[],
+      (point) => point.operation
+    );
+    for (const [operation, points] of groups) {
+      const duration = (key: 'waitingMs' | 'executionMs') =>
+        points.every((point) => Number.isFinite(point[key]))
+          ? decimal(median(points.map((point) => point[key])))
+          : '—';
+      rows.push([
+        name + operation,
+        side,
+        String(points.length),
+        duration('waitingMs'),
+        duration('executionMs'),
+      ]);
+    }
+  }
+  collect('', series.observations);
+  for (const [name, value] of Object.entries(series.observations))
+    if (record(value)) collect(name + '.', value);
+  return rows;
+}
+
 // Summarize known counters once per operation. The original observation tree
 // (including every editor checkpoint) is preserved in the saved document.
 function counters(series: Series, side: string) {
@@ -186,6 +216,10 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
     lines.push(prefix + safe(value));
   };
   title('Performance report', 1);
+  if (report.schemaVersion === 1)
+    lines.push(
+      'Schema 1 · provider attribution and paired resource evidence unavailable.'
+    );
   lines.push(safe(report.command.join(' ')));
   const env = report.environment;
   if (env)
@@ -247,6 +281,12 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
   }
   for (const [name, result] of entries) {
     title(name + ' · ' + result.status);
+    if (result.attempts.some((item) => item.head.resources)) {
+      const workload = report.selection.find(
+        (item) => item.name === name
+      )?.workload;
+      if (workload) lines.push(safe(workload));
+    }
     lines.push(safe(result.reason));
     for (const [index, attempt] of result.attempts.entries()) {
       const {head, base} = attempt;
@@ -267,18 +307,123 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
       if (detail.some(Boolean))
         lines.push(safe(detail.filter(Boolean).join(' · ')));
       lines.push(...timing(attempt, markdown));
+      const providers = [
+        ...(base ? providerRows(base, 'base') : []),
+        ...providerRows(head, 'head'),
+      ];
+      if (providers.length)
+        lines.push(
+          table(
+            ['Provider', 'Side', 'n', 'Median wait ms', 'Median execution ms'],
+            providers,
+            markdown
+          )
+        );
+      if (attempt.resources) {
+        lines.push(
+          table(
+            [
+              'Resource · MiB',
+              'Pairs',
+              'Base',
+              'MAD',
+              'Head',
+              'MAD',
+              'Paired Δ',
+              'Δ %',
+              'Signal',
+            ],
+            Object.entries(attempt.resources).map(([key, item]) => [
+              key,
+              String(item.pairs),
+              mib(item.base.median),
+              mib(item.base.mad),
+              mib(item.head.median),
+              mib(item.head.mad),
+              change(item.deltaBytes / 1024 / 1024),
+              percent(item.deltaPercent),
+              item.status,
+            ]),
+            markdown
+          )
+        );
+      } else {
+        for (const [side, series] of Object.entries({base, head})) {
+          for (const trial of series?.resources ?? []) {
+            const memoryRows: string[][] = [];
+            for (const [key, observation] of Object.entries(trial)) {
+              if (!record(observation) || !record(observation.samples))
+                continue;
+              for (const [label, point] of Object.entries(
+                observation.samples
+              )) {
+                if (record(point))
+                  memoryRows.push([
+                    key + '.' + label,
+                    side,
+                    mib(point.heapUsed),
+                    mib(point.rss),
+                    mib(point.nativeRss),
+                  ]);
+              }
+              memoryRows.push([
+                key + '.peak',
+                side,
+                '—',
+                mib(observation.hostPeakRssBytes),
+                mib(observation.sampledNativeRssBytes),
+              ]);
+            }
+            if (memoryRows.length)
+              lines.push(
+                table(
+                  [
+                    'Checkpoint · MiB',
+                    'Side',
+                    'Driver heap',
+                    'Driver RSS',
+                    'Native RSS',
+                  ],
+                  memoryRows,
+                  markdown
+                )
+              );
+          }
+        }
+      }
       for (const [side, series] of Object.entries({base, head})) {
         if (series?.growth?.length)
           lines.push(
             table(
-              ['Scale', 'Side', 'Input', 'Median ratio', 'Δ ms', 'Check'],
+              ['Scale', 'Side', 'Input', 'Median ratio', 'Δ ms'],
               series.growth.map((size) => [
                 size.small + ' → ' + size.large,
                 side,
                 size.factor + '×',
                 size.ratio === null ? '—' : decimal(size.ratio) + '×',
                 change(size.deltaMs),
-                size.investigate ? 'investigate' : '—',
+              ]),
+              markdown
+            )
+          );
+      }
+      if (attempt.workDeltas) {
+        const entries = Object.entries(attempt.workDeltas);
+        const changes = entries.filter(([, row]) => verbose || row.delta !== 0);
+        lines.push(
+          'Work counters · one observation per side · ' +
+            (entries.length - changes.length) +
+            ' unchanged rows omitted.'
+        );
+        if (changes.length)
+          lines.push(
+            table(
+              ['Counter', 'Base', 'Head', 'Δ'],
+              changes.map(([key, row]) => [
+                key,
+                decimal(row.base),
+                decimal(row.head),
+                change(row.delta),
               ]),
               markdown
             )

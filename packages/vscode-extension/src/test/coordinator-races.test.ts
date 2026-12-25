@@ -254,49 +254,61 @@ function runtimeForFile(
 
 suite('Coordinator deferred races', () => {
   test('disposes superseded session creation before admitting the next project', async () => {
+    const appUri = fixtureUri('app', 'index.ts');
+    const secondUri = fixtureUri('second', 'index.ts');
     const appSession = deferred<ControlledSession>();
-    const second = controlledSession(fixtureUri('second', 'index.ts').fsPath);
+    const app = controlledSession(appUri.fsPath);
+    const admissions: {session: ControlledSession; appDisposed: boolean}[] = [];
     let appCreated = false;
     const coordinator = new EditorAnalysisCoordinator({
       router,
       settings: settings(),
       createSession(options: DiscoveryOptions & {eagerness: 'lazy'}) {
-        if (options.currentDirectory === fixtureUri('app').fsPath) {
+        const isApp = options.currentDirectory === fixtureUri('app').fsPath;
+        if (isApp && !appCreated) {
           appCreated = true;
           return appSession.promise;
         }
-        return Promise.resolve(second);
+        // Opening and focusing an editor can supersede an admission. Never
+        // hand out a previously disposed session on the next attempt.
+        const session = controlledSession((isApp ? appUri : secondUri).fsPath);
+        admissions.push({session, appDisposed: app.disposed});
+        return Promise.resolve(session);
       },
     });
     coordinator.initialize();
     try {
       await vscode.window.showTextDocument(
-        await vscode.workspace.openTextDocument(fixtureUri('app', 'index.ts')),
+        await vscode.workspace.openTextDocument(appUri),
         {preview: false}
       );
       await waitFor(() => appCreated, 'app session creation');
       await vscode.window.showTextDocument(
-        await vscode.workspace.openTextDocument(
-          fixtureUri('second', 'index.ts')
-        ),
+        await vscode.workspace.openTextDocument(secondUri),
         {preview: false}
-      );
-      appSession.resolve(
-        controlledSession(fixtureUri('app', 'index.ts').fsPath)
       );
       await waitFor(
         () =>
-          [...coordinator['runtimes'].values()].find(
-            (runtime) =>
-              runtime.association.configFileName ===
-              fixtureUri('second', 'tsconfig.json').fsPath
-          )?.view !== undefined,
-        `second project admission: ${JSON.stringify(coordinator.snapshot())}`
+          runtimeForFile(coordinator, appUri.fsPath)?.controller?.signal
+            .aborted === true,
+        'superseded app session creation'
       );
-      const app = await appSession.promise;
+      appSession.resolve(app);
+      await waitFor(
+        () => runtimeForFile(coordinator, secondUri.fsPath)?.view !== undefined,
+        'second project admission'
+      );
+      await coordinator.idle();
       assert.equal(app.disposed, true);
-      assert.equal(second.disposed, false);
+      assert.ok(admissions.every(({appDisposed}) => appDisposed));
+      const live = admissions.filter(({session}) => !session.disposed);
+      assert.equal(live.length, 1);
+      assert.strictEqual(
+        runtimeForFile(coordinator, secondUri.fsPath)?.session,
+        live[0].session
+      );
     } finally {
+      appSession.resolve(app);
       await coordinator.dispose();
       await closeEditors();
     }

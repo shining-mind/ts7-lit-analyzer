@@ -1,0 +1,307 @@
+name: Check a pull request revision
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  PERFORMANCE_REVIEW: ${{ vars.PERFORMANCE_REVIEW }}
+  PR_NUMBER: ${{ github.event.number }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  scope:
+    name: Change scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      verifier: ${{ steps.scope.outputs.verifier }}
+    steps:
+      - &checkout-base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BASE_SHA }}
+          persist-credentials: false
+      - &fetch-head
+        name: Verify the base and fetch the exact PR head without checking it out
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: hashFiles('tests/ci/scope.ts') != ''
+        with: &node-settings
+          node-version-file: .github/.node-version
+          package-manager-cache: false
+      - name: Choose checks using the base policy
+        id: scope
+        run: |
+          if test -f tests/ci/performance.ts; then
+            echo 'verifier=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'verifier=false' >> "$GITHUB_OUTPUT"
+            echo 'The base lacks a performance verifier. Inspect the group reports manually. No verified verdict is available.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if test -f tests/ci/scope.ts; then
+            node tests/ci/scope.ts
+          else
+            echo 'Base policy unavailable. Run all PR checks.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'mode=full' >> "$GITHUB_OUTPUT"
+          fi
+
+  static:
+    name: Build, types, lint and formatting
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - &checkout-head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ env.HEAD_SHA }}
+      - name: Build, typecheck and lint
+        if: &full needs.scope.outputs.mode == 'full'
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm lint
+      - run: pnpm format:check
+      - run: pnpm exec openspec validate --all --strict
+        if: needs.scope.outputs.mode != 'docs'
+
+  workspace:
+    name: Analyzer, CLI and package tests
+    needs: scope
+    if: *full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *checkout-head
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ env.HEAD_SHA }}
+      - run: pnpm build
+      - run: pnpm fixtures:setup
+      - name: Workspace tests and offline package installation
+        env: &functional-tests
+          LIT_JUNIT_DIR: ${{ runner.temp }}/junit
+          LIT_TEST_PREPARED: '1'
+        run: pnpm run _test:workspace
+      - uses: ./.github/actions/test-results
+        if: always()
+        with:
+          queue: Workspace
+
+  editor:
+    name: VS Code extension tests
+    needs: scope
+    if: *full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *checkout-head
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ env.HEAD_SHA }}
+          desktop: 'true'
+      - run: pnpm build
+      - run: pnpm fixtures:setup
+      - name: Test VS Code and the installed VSIX, then compare diagnostics with the CLI
+        env: *functional-tests
+        run: xvfb-run -a pnpm run _test:editor
+      - uses: ./.github/actions/test-results
+        if: always()
+        with:
+          queue: Editor
+
+  plan:
+    name: Performance plan
+    needs: scope
+    if: *full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      groups: ${{ steps.matrix.outputs.groups }}
+    steps:
+      - *checkout-head
+      - &fetch-base
+        name: Fetch the exact target revision
+        run: |
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA"
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ env.HEAD_SHA }}
+      - name: Partition mandatory and affected scenarios
+        id: matrix
+        run: pnpm exec tsx tests/ci/performance.ts matrix
+
+  # GitHub appends the matrix group to the job ID for each scheduled run.
+  Benchmarks:
+    needs: plan
+    if: needs.plan.result == 'success'
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    env:
+      PERF_GROUP: ${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - *checkout-head
+      - *fetch-base
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ env.HEAD_SHA }}
+          desktop: 'true'
+      - name: Prepare the comparison for this group
+        run: |
+          mkdir -p "$RUNNER_TEMP/performance"
+          pnpm exec tsx tests/ci/performance.ts plan "$RUNNER_TEMP/performance"
+      - name: Compare both revisions on this runner
+        # Redirect only Node stdout inside Xvfb. Keep setup and progress in the job log.
+        shell: xvfb-run -a bash --noprofile --norc -eo pipefail {0}
+        run: |
+          reports="$RUNNER_TEMP/performance"
+          mapfile -t args < "$reports/arguments"
+          node --import tsx/esm tests/performance/compare.ts --prepare "${args[@]}" > "$reports/report.json"
+      - name: Render available measurements
+        if: always()
+        run: |
+          reports="$RUNNER_TEMP/performance"
+          test -s "$reports/report.json"
+          node --import tsx/esm tests/performance/reporting/replay.ts "$reports/report.json" --format markdown > "$reports/report.md"
+          cat "$reports/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/performance/*.json
+            ${{ runner.temp }}/performance/*.md
+          retention-days: 7
+          if-no-files-found: error
+
+  assessment:
+    name: Performance assessment
+    needs: [scope, Benchmarks]
+    if: needs.scope.outputs.verifier == 'true' || vars.PERFORMANCE_REVIEW == 'required'
+    outputs:
+      verdict: ${{ steps.assess.outputs.verdict }}
+      comparison: ${{ steps.assess.outputs.comparison }}
+      attempt: ${{ steps.assess.outputs.attempt }}
+      count: ${{ steps.assess.outputs.count }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout-base
+      - *fetch-head
+      - name: Require a verifier from the trusted base
+        run: |
+          if ! test -f tests/ci/performance.ts; then
+            echo 'The base revision lacks the verifier. Measurements are available for inspection only.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: ./.github/actions/prepare
+        with:
+          head: ${{ env.BASE_SHA }}
+          cache: 'false'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: performance-${{ github.run_id }}-${{ github.run_attempt }}-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/evidence
+      - name: Check coverage, counter differences and paired signals from the base revision
+        id: assess
+        run: pnpm exec tsx tests/ci/performance.ts assess "$RUNNER_TEMP/evidence"
+
+  preflight:
+    name: Review prerequisites
+    needs: [scope, static, workspace, editor, plan, Benchmarks, assessment]
+    if: vars.PERFORMANCE_REVIEW == 'required' && needs.assessment.outputs.verdict == 'regression'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: &decision-permissions
+      contents: read
+      actions: read
+      pull-requests: read
+    env: &decision-inputs
+      SCOPE_RESULT: ${{ needs.scope.result }}
+      SCOPE_MODE: ${{ needs.scope.outputs.mode }}
+      STATIC_RESULT: ${{ needs.static.result }}
+      WORKSPACE_RESULT: ${{ needs.workspace.result }}
+      EDITOR_RESULT: ${{ needs.editor.result }}
+      PLAN: ${{ needs.plan.result }}
+      GROUP_COUNT: ${{ needs.assessment.outputs.count }}
+      PERFORMANCE: ${{ needs.Benchmarks.result }}
+      ASSESSMENT: ${{ needs.assessment.result }}
+      VERDICT: ${{ needs.assessment.outputs.verdict }}
+      COMPARISON: ${{ needs.assessment.outputs.comparison }}
+      MEASURED_ATTEMPT: ${{ needs.assessment.outputs.attempt }}
+    steps:
+      - *checkout-base
+      - &setup-verifier
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: *node-settings
+      - name: Require existing protection before requesting approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/ci/decision.ts preflight
+
+  review:
+    name: Performance review
+    needs: preflight
+    runs-on: ubuntu-24.04
+    permissions: {}
+    environment:
+      name: performance-review
+      deployment: false
+    steps:
+      - run: echo 'Review completed. The decision job will verify the recorded approval.'
+
+  decision:
+    name: Performance decision
+    needs:
+      - scope
+      - static
+      - workspace
+      - editor
+      - plan
+      - Benchmarks
+      - assessment
+      - preflight
+      - review
+    env: *decision-inputs
+    if: always() && vars.PERFORMANCE_REVIEW == 'required'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: *decision-permissions
+    steps:
+      - *checkout-base
+      - name: Require the decision verifier on the trusted base
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          if ! test -f tests/ci/decision.ts; then
+            echo 'The trusted base lacks the decision verifier.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - *setup-verifier
+      - name: Verify prerequisites, current endpoints and any required approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFLIGHT: ${{ needs.preflight.result }}
+          REVIEW: ${{ needs.review.result }}
+        run: node tests/ci/decision.ts final

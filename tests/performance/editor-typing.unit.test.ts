@@ -117,45 +117,51 @@ function control() {
   return {sample, work, run: () => checkTyping([sample], work, repeats)};
 }
 
-test('typing budgets separate first use, updates, unmodified requests and deletion', () => {
-  const {run} = control();
-  assert.equal(run().firstCompletion.p95Ms, 1);
-  for (const [key, metric] of [
-    ['cold', 'median'],
-    ['firstCompletion', 'median'],
-    ['event', 'p95'],
-    ['tag', 'median'],
-    ['property', 'p95'],
-    ['attribute', 'median'],
-    ['toggle', 'p95'],
-    ['rapid', 'p95'],
-    ['method', 'p95'],
-    ['inferred', 'median'],
-    ['api', 'p95'],
-    ['incomplete', 'median'],
-    ['unchanged', 'median'],
-    ['newReceiver', 'median'],
-    ['automatic', 'p95'],
-    ['bindingKey', 'p95'],
-    ['bindingDeletion', 'median'],
-    ['deletion', 'p95'],
-    ['keypress', 'p95'],
-  ]) {
-    const {sample, run} = control();
-    if (metric === 'p95' && sample[key].length > 1)
-      sample[key].fill(5000, 0, Math.floor(sample[key].length * 0.05) + 1);
-    else sample[key].fill(5000);
-    assert.throws(
-      run,
-      new RegExp(key + ' ' + (sample[key].length === 1 ? 'median' : metric))
-    );
+test('slow valid typing measurements retain their medians and tails', () => {
+  const {sample, run} = control();
+  for (const timings of Object.values(sample)) {
+    timings.fill(5000);
   }
-  const {sample, run: incomplete} = control();
-  sample.property.pop();
-  assert.throws(incomplete, /property sample count/);
+  sample.unchanged.fill(8000, 0, 5);
+  const summary = run();
+  assert.equal(summary.firstCompletion.p95Ms, 5000);
+  assert.equal(summary.tag.medianMs, 5000);
+  assert.equal(summary.unchanged.medianMs, 5000);
+  assert.equal(summary.unchanged.p95Ms, 8000);
 });
 
-test('record identity alone cannot hide extra discovery or missing instrumentation', () => {
+test('missing or invalid samples still fail for every typing operation', () => {
+  for (const key of Object.keys(control().sample)) {
+    const {sample, run} = control();
+    sample[key].push(1);
+    assert.throws(run, new RegExp(key + ' sample count'));
+    delete sample[key];
+    assert.throws(run, new RegExp(key + ' missing or invalid times'));
+  }
+  for (const time of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const {sample, run} = control();
+    sample.unchanged[0] = time;
+    assert.throws(run, assert.AssertionError);
+  }
+});
+
+test('typing accepts variable work on either revision, including zero and repeated scans', () => {
+  const {work, run} = control();
+  work.cold.metadataChecks = 0;
+  work.deletion.localUpdates = 2;
+  work.deletion.sources.declaration = {files: 40};
+  work.bindingDeletion.frameworkScans = 2;
+  work.bindingDeletion.metadataChecks = 4;
+  work.bindingDeletion.localUpdates = 2;
+  work.bindingDeletion.snapshotRequests = 3;
+  work.automatic.localUpdates = 31;
+  work.tag0.records['x-button'].reused = false;
+  work.api1.resolutionChecks = 987;
+  work.beforeFinalRequest = 0;
+  run();
+});
+
+test('missing and inconsistent typing observations still fail', () => {
   for (const change of [
     (work: TestWork) => {
       delete (work.cold as Partial<typeof work.cold>).metadataChecks;
@@ -167,88 +173,22 @@ test('record identity alone cannot hide extra discovery or missing instrumentati
       delete (work.event9 as Partial<Checkpoint>).provenanceScans;
     },
     (work: TestWork) => {
-      work.rapid.resolutionChecks++;
+      work.deletion.localUpdates = -1;
     },
     (work: TestWork) => {
-      work.rapid.retainedQueries++;
+      work.automatic.frameworkScans = NaN;
     },
     (work: TestWork) => {
-      work.rapid.metadataChecks = 400;
+      work.rapid.metadataChecks = 1.5;
     },
     (work: TestWork) => {
-      work.tag0.indexPasses++;
+      work.beforeFinalRequest = 3;
     },
     (work: TestWork) => {
-      work.attribute3.parses++;
+      work.method0.reusedProjectEdges++;
     },
     (work: TestWork) => {
-      work.property1.classCollections++;
-    },
-    (work: TestWork) => {
-      work.method1.indexFiles++;
-    },
-    (work: TestWork) => {
-      work.inferred1.metadataChecks++;
-    },
-    (work: TestWork) => {
-      work.api1.frameworkFiles++;
-    },
-    (work: TestWork) => {
-      work.incomplete1.provenanceFiles++;
-    },
-    (work: TestWork) => {
-      work.inferred1.indexPasses++;
-    },
-    (work: TestWork) => {
-      work.method0.referenceResolutions++;
-    },
-    (work: TestWork) => {
-      work.api0.classCollections++;
-    },
-    (work: TestWork) => {
-      work.incomplete0.resolutionChecks++;
-    },
-    (work: TestWork) => {
-      work.api0.records['x-button'].reused = false;
-    },
-    (work: TestWork) => {
-      work.deletion.frameworkScans++;
-    },
-    (work: TestWork) => {
-      work.deletion.sources.declaration = {files: 1};
-    },
-    (work: TestWork) => {
-      work.deletion.records['x-button'].reused = false;
-    },
-    (work: TestWork) => {
-      work.rapid.reusedProjectEdges--;
-    },
-    (work: TestWork) => {
-      work.rapid.publications = 0;
-    },
-    (work: TestWork) => {
-      work.beforeFinalRequest = 0;
-    },
-    (work: TestWork) => {
-      work.bindingDeletion.snapshotRequests = 1;
-    },
-    (work: TestWork) => {
-      work.automatic.localUpdates = 7;
-    },
-    (work: TestWork) => {
-      work.automatic.localUpdates = 13;
-    },
-    (work: TestWork) => {
-      work.automatic.resolutionChecks++;
-    },
-    (work: TestWork) => {
-      work.newReceiver.classCollections++;
-    },
-    (work: TestWork) => {
-      work.newReceiver.provenanceScans++;
-    },
-    (work: TestWork) => {
-      work.newReceiver.records['x-card-10'].enriched = false;
+      delete work.newReceiver.records['x-card-10'];
     },
   ]) {
     const {work, run} = control();

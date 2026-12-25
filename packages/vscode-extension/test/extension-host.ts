@@ -65,6 +65,10 @@ export async function run() {
     configurable: true,
   });
   try {
+    // The launcher loads the shared TypeScript defaults outside the native host.
+    const reporters = JSON.parse(process.env.LIT_VITEST_REPORTERS ?? 'null');
+    if (reporters) options.reporters = reporters;
+
     const context = await startVitest(
       filter,
       {

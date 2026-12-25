@@ -63,18 +63,36 @@ async function verify(
   const host = await vscode.extensions
     .getExtension<TestHost>('ts7-lit-analyzer.ts7-lit-extension')!
     .activate();
-  const errors = () =>
-    findings(doc).filter((d) => doc.getText(d.range) === 'variant');
-  await until('property errors', () => errors().length === 4);
-  await host.orchestration.idle();
-  const coordinator = host.testing.coordinator();
-  const runtime = coordinator.runtimes.get(
-    coordinator.associations.get(doc.uri.toString(true))!
+  // activate() can finish before Native Preview reports a ready connection.
+  // Until then idle() is a no-op and the test coordinator is absent.
+  const coordinator = await until('Native Preview coordinator', () =>
+    host.testing.coordinator()
   );
-  assert.ok(runtime?.serverProject);
+  async function publication(label: string) {
+    // A follow-up watcher notification can clear Problems while the other
+    // project is being queried. Return the same publication that we inspect.
+    return until(
+      label + ' published diagnostics for ' + doc.fileName,
+      async () => {
+        await host.orchestration.idle();
+        assert.equal(host.testing.coordinator(), coordinator);
+        const key = coordinator.associations.get(doc.uri.toString(true));
+        const runtime = key && coordinator.runtimes.get(key);
+        if (!runtime || runtime.stale) return undefined;
+        const diagnostics = findings(doc);
+        return diagnostics.length ? {runtime, diagnostics} : undefined;
+      }
+    );
+  }
+  const {runtime, diagnostics} = await publication('initial');
+  const initialErrors = diagnostics.filter(
+    (d) => doc.getText(d.range) === 'variant'
+  );
+  assert.equal(initialErrors.length, 4);
+  assert.ok(runtime.serverProject);
   const view = runtime.serverProject.current();
   assert.ok(view);
-  for (const error of errors()) {
+  for (const error of initialErrors) {
     const {start, end} = error.range;
     assert.equal(error.severity, vscode.DiagnosticSeverity.Error);
     assert.ok(
@@ -233,6 +251,7 @@ async function verify(
         const current = runtime.serverProject?.current();
         return (
           current &&
+          !runtime.stale &&
           current !== prior &&
           current
             .byTagName('x-direct')
@@ -267,7 +286,6 @@ async function verify(
           assert.ok(link.targetRange.contains(link.targetSelectionRange));
         }
       }
-      assert.equal(errors().length, 4);
       if (control) {
         // Both applications register the same tag. Editing either dependency
         // must leave the other application's completion and definition local.
@@ -311,7 +329,14 @@ async function verify(
           4
         );
       }
+      const {diagnostics: published} = await publication(label);
+      assert.equal(
+        published.filter((d) => doc.getText(d.range) === 'variant').length,
+        4,
+        label
+      );
       console.log('Verified', label);
+      return published;
     };
     await query(
       'JS-only rename',
@@ -319,7 +344,7 @@ async function verify(
       'variant-name'
     );
     if (linked) {
-      await query(
+      const shadowed = await query(
         'shadowed converter in a static block',
         `import {LitElement} from 'lit';
          export class Base extends LitElement {
@@ -331,7 +356,7 @@ async function verify(
         'appearance'
       );
       assert.deepEqual(
-        findings(doc).map((finding) => doc.getText(finding.range)),
+        shadowed.map((finding) => doc.getText(finding.range)),
         Array(4).fill('variant')
       );
       const variant = runtime.serverProject

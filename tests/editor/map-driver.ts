@@ -1,3 +1,4 @@
+import {traceProviders} from '../performance/editor/performance.js';
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
@@ -84,11 +85,15 @@ export async function run() {
   assert.ok(connection);
   const {mapWork: work} = connection as typeof connection & {mapWork?: MapWork};
   const cold = {...work};
-  if (work) {
+  if (work && !report) {
     assert.equal(cold.maps, 0);
     assert.equal(cold.sources, 0);
   }
 
+  const trace =
+    report && process.env.TS_API_TIMING_DIR
+      ? traceProviders(host.testing.logger)
+      : undefined;
   async function request(
     doc: vscode.TextDocument,
     index: number,
@@ -98,6 +103,12 @@ export async function run() {
     const offset = doc.getText().indexOf('.' + name) + 1;
     assert.ok(offset > 0);
     const position = doc.positionAt(offset);
+    const finish = trace?.begin(
+      times === samples.firstF12 ? 'firstF12' : 'warmF12',
+      'definition',
+      doc,
+      offset
+    );
     const start = performance.now();
     const links = await vscode.commands.executeCommand<vscode.DefinitionLink[]>(
       'vscode.executeDefinitionProvider',
@@ -127,6 +138,7 @@ export async function run() {
       ),
       lines[selection.line].trim()
     );
+    finish?.();
   }
 
   for (const index of [0, 1]) {
@@ -148,7 +160,7 @@ export async function run() {
     host.orchestration.snapshot().runtimes.filter((r) => r.resident).length,
     1
   );
-  if (work) {
+  if (work && !report) {
     assert.equal(first.maps, source ? 2 : 0);
     assert.equal(first.sources, source ? 2 : 0);
     assert.equal(first.decodes, source ? 2 : 0);
@@ -158,6 +170,12 @@ export async function run() {
   }
 
   if (report) {
+    if (trace) {
+      assert.ok(work, 'Missing declaration map observations');
+      for (const value of Object.values(work))
+        assert.ok(Number.isSafeInteger(value) && value >= 0);
+      assert.equal(work.syntax, work.releases, 'Unreleased syntax resources');
+    }
     await writeFile(
       report,
       JSON.stringify({
@@ -167,6 +185,7 @@ export async function run() {
         cold,
         first,
         warm: work,
+        providers: trace?.points,
       })
     );
   } else {

@@ -29,6 +29,34 @@ export const version = '1.140.0';
 export const extensionRoot = resolve(import.meta.dirname, '../..');
 export const repository = resolve(extensionRoot, '../..');
 
+const nativePreviewVersion = '1.0.2';
+const archiveDigests = new Map([
+  [
+    'linux-x64',
+    'b337274bc4c275e4acb51e0bc06bc29e3e8b2b61e9e5da165988f81164b16967',
+  ],
+  [
+    'linux-arm64',
+    '0edce174a2f2a945c5dd281fb16ba3cbf874549123d8c95e6bbf6eb8263a9b0f',
+  ],
+  [
+    'darwin-x64',
+    '84338ddb305b47d92976b81cefaa3d79069ba0d624750da644ef8180264c1b42',
+  ],
+  [
+    'darwin-arm64',
+    '5c109385db6235fea538c303168266ae54036d839dfd5571c9f59daaea8ccde1',
+  ],
+]);
+
+export function nativePreviewDigest(target: string) {
+  const digest = archiveDigests.get(target);
+  if (!digest) {
+    throw new Error(`No pinned Native Preview archive for ${target}`);
+  }
+  return digest;
+}
+
 /** A managed run keeps all profiles until the owner stops the last host. */
 export async function releaseDesktopRoot(root: string) {
   if (dirname(root) === process.env.LIT_DESKTOP_ROOT) return;
@@ -36,21 +64,30 @@ export async function releaseDesktopRoot(root: string) {
 }
 
 export async function nativePreview(archive = process.env.NATIVE_PREVIEW_VSIX) {
+  const target = `${process.platform}-${process.arch}`;
+  const expected = `TypeScriptTeam.native-preview ${nativePreviewVersion} for ${target}`;
   assert.ok(
     archive,
-    'Set NATIVE_PREVIEW_VSIX to the pinned native-preview archive.'
+    `Set NATIVE_PREVIEW_VSIX to the pinned archive for ${expected}.`
   );
+  const digest = nativePreviewDigest(target);
   const bytes = await readFile(archive);
   assert.equal(
     createHash('sha256').update(bytes).digest('hex'),
-    '5c109385db6235fea538c303168266ae54036d839dfd5571c9f59daaea8ccde1',
-    'Expected TypeScriptTeam.native-preview 1.0.2 for darwin-arm64'
+    digest,
+    `Expected ${expected}`
   );
-  assert.equal(
-    process.platform + '-' + process.arch,
-    'darwin-arm64',
-    'The pinned native-preview archive requires macOS arm64'
-  );
+
+  if (
+    process.platform === 'linux' &&
+    !process.env.DISPLAY &&
+    !process.env.WAYLAND_DISPLAY
+  ) {
+    throw new Error(
+      'VS Code requires a display. On headless Linux, run the command with xvfb-run -a.'
+    );
+  }
+
   const executable = await downloadAndUnzipVSCode({
     version,
     cachePath: join(extensionRoot, '.vscode-test'),

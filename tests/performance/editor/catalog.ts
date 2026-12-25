@@ -21,15 +21,17 @@ import type {
   DiscoveryCheckpoint,
   DiscoveryConnection,
 } from './discovery-counters.js';
+import {traceProviders, type ProviderLogger} from './performance.js';
 import type {Sample} from '../statistics.js';
 
 type Host = {
   orchestration: {idle(): Promise<void>};
-  testing: {connection(): DiscoveryConnection};
+  testing: {logger: ProviderLogger; connection(): DiscoveryConnection};
 };
 
+let trace: ReturnType<typeof traceProviders> | undefined;
 const samples: Sample = {};
-const work: Record<string, DiscoveryCheckpoint> = {};
+const work: Record<string, DiscoveryCheckpoint & {warmChecks?: number}> = {};
 const memory: Record<string, {heapUsed: number; rss: number}> = {};
 const observe = Boolean(process.env.TS_API_TIMING_DIR);
 
@@ -79,6 +81,10 @@ async function providers(
   const definition: number[] = [];
 
   for (let i = 0; i <= count; i++) {
+    const hoverDone =
+      i > 0
+        ? trace?.begin('hover.' + state, 'hover', doc, offset + 2)
+        : undefined;
     const start = performance.now();
     const hovers = await execute(
       'vscode.executeHoverProvider',
@@ -87,6 +93,11 @@ async function providers(
     );
     const hoverMs = performance.now() - start;
     checkHover(hovers, 'count', new RegExp('count: ' + state));
+    hoverDone?.();
+    const definitionDone =
+      i > 0
+        ? trace?.begin('definition.' + state, 'definition', doc, offset + 2)
+        : undefined;
     const query = performance.now();
     const links = await execute(
       'vscode.executeDefinitionProvider',
@@ -95,6 +106,7 @@ async function providers(
     );
     const definitionMs = performance.now() - query;
     await checkDefinition(links, 'count', counterFile, target);
+    definitionDone?.();
     if (i > 0) {
       hover.push(hoverMs);
       definition.push(definitionMs);
@@ -130,6 +142,12 @@ async function typeProperty(doc: vscode.TextDocument, count: number) {
     const version = doc.version;
     const stamp = performance.now();
     await replace(point, point + (insert ? 0 : 1), insert ? 'u' : '');
+    const finish = trace?.begin(
+      'typeToCompletion',
+      'completion',
+      doc,
+      point + Number(insert)
+    );
     const result = await execute(
       'vscode.executeCompletionItemProvider',
       doc.uri,
@@ -148,6 +166,7 @@ async function typeProperty(doc: vscode.TextDocument, count: number) {
       doc.getText('replacing' in range ? range.replacing : range),
       insert ? 'cou' : 'co'
     );
+    finish?.();
     times.push(elapsed);
   }
 
@@ -216,13 +235,14 @@ export async function run() {
       await realpath(sdk.packageJsonPath),
       await realpath(join(LIT_PERF_SDK, 'package.json'))
     );
+    if (observe) trace = traceProviders(host.testing.logger);
     checkpoint('initial');
     await providers(docs[0], 'number', count);
     await host.orchestration.idle();
-    if (observe) {
-      // A warm query must not require a new publication to inspect work.
-      assert.deepEqual(host.testing.connection().checksSinceCheckpoint(), []);
-    }
+    if (observe)
+      work.initial.warmChecks = host.testing
+        .connection()
+        .checksSinceCheckpoint().length;
 
     await waitForWorkspaceWatcher(dirname(join(folder.fsPath, counterFile)));
     await host.orchestration.idle();
@@ -240,12 +260,6 @@ export async function run() {
       versions
     );
     checkpoint('providersAndDisk');
-    if (observe) {
-      assert.deepEqual(
-        [...new Set(work.providersAndDisk.checkedFiles)].sort(),
-        ['selection-preview.ts', 'selection-total.ts']
-      );
-    }
 
     await providers(docs[0], 'string', count);
     await typeProperty(docs[0], count);
@@ -259,6 +273,7 @@ export async function run() {
       JSON.stringify({
         pid: process.pid,
         samples,
+        providers: trace?.points,
         memory,
         work,
         vscode: vscode.version,

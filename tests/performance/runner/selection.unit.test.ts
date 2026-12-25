@@ -34,6 +34,7 @@ test('the registry preserves focused and optional workloads without historical d
       'editor-consumers',
       'editor-navigation',
       'metadata',
+      'memory-sustained',
     ])
   );
   expect(names).not.toContain('legacy-cli-compare');

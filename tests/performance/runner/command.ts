@@ -41,6 +41,7 @@ function options() {
       base: {type: 'string'},
       head: {type: 'string'},
       pairs: {type: 'string'},
+      'single-series': {type: 'boolean'},
       capture: {type: 'boolean'},
       prepare: {type: 'boolean'},
       build: {type: 'boolean'},
@@ -79,6 +80,8 @@ async function measure(
     throw new Error('Use --base with --affected or perf:compare');
   }
 
+  if (values['single-series'] && !comparison)
+    throw new Error('--single-series requires perf:compare');
   const pairs = Number(values.pairs ?? 6);
   if (comparison) checkPairs(pairs);
   const base =
@@ -110,13 +113,28 @@ async function measure(
     candidate: readonly Scenario[],
     baseline?: readonly Scenario[]
   ) {
-    for (const {name} of selected) {
+    for (const [index, {name}] of selected.entries()) {
+      const label = `[${index + 1}/${selected.length}] ${name}`;
+      const progress =
+        process.env.GITHUB_ACTIONS === 'true'
+          ? (round: number, phase: string) =>
+              console.error(`${label} attempt ${round} — ${phase}`)
+          : undefined;
       console.error('Measuring', name);
+      const start = performance.now();
       report.results[name] = await execute(
         find(candidate, name),
         baseline && find(baseline, name),
-        pairs
+        pairs,
+        progress,
+        values['single-series']
       );
+      if (progress) {
+        const elapsed = ((performance.now() - start) / 1000).toFixed(1);
+        console.error(
+          `${label} — ${report.results[name].status} (${elapsed}s)`
+        );
+      }
     }
   }
 
@@ -189,7 +207,7 @@ export async function command(mode: Mode) {
     .slice(2)
     .filter((arg) => arg !== '--prepare' && arg !== '--build');
   const report: Report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     command: ['pnpm', script, ...argv],
     selection: [],
     results: {},
@@ -212,7 +230,7 @@ export async function command(mode: Mode) {
       );
       if (mode === 'compare')
         console.log(
-          'Use --head <ref> and --pairs 6, or --capture to save the current product inputs.'
+          'Use --head <ref> and --pairs 6, --single-series to skip confirmation, or --capture to save the current product inputs.'
         );
       const {registry} = await import('../registry.js');
       console.log(registry.map((item) => item.name).join(', '));

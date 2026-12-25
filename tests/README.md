@@ -10,7 +10,32 @@ Use Node 26 and pnpm 12.14.0. Start with `pnpm install --frozen-lockfile` at the
 | `pnpm test:perf template` | Frozen fixtures and a selected [performance workload](../docs/performance.md)          | Only for editor workloads |
 | `pnpm test`               | All functional suites with shared preparation                                          | Yes                       |
 
-Desktop checks require the [pinned Native Preview archive and real VS Code host](../packages/vscode-extension/README.md#native-preview-archive). For a machine without VS Code, use the [desktop-independent checks](#check-without-a-desktop). Timing comparisons run separately. Use `pnpm perf:compare --base main template` for paired measurements with compatible lockfiles.
+Desktop checks require the [pinned Native Preview archive and real VS Code host](../packages/vscode-extension/README.md#native-preview-archive). On headless Linux, run `xvfb-run -a pnpm test`. For a machine without VS Code, use the [desktop-independent checks](#check-without-a-desktop). Timing comparisons run separately. Use `pnpm perf:compare --base main template` for paired measurements with compatible lockfiles.
+
+## Pull request checks
+
+**Change scope** reads the [policy](./ci/scope.ts) from the base branch and compares the two event commits. Title and description edits leave existing results alone. Changing the PR target starts new checks.
+
+| Changed files                                                               | Build and code checks                                             | Tests and benchmarks |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------- |
+| Documentation Markdown alone                                                | `pnpm format:check`                                               | Skipped              |
+| OpenSpec Markdown or change `.openspec.yaml`, with or without documentation | Formatting and `pnpm exec openspec validate --all --strict`       | Skipped              |
+| Any other change                                                            | Build, typecheck, lint, formatting and strict OpenSpec validation | Required             |
+
+Documentation includes the listed project and package guides, this file and Markdown under `docs/` and `.agents/docs/`. Both sides of a rename must qualify. Fixtures, executable files, configuration, CI, unknown paths and empty diffs trigger full checks. If the branch is behind the base, differences introduced on the base can also require full checks.
+
+The [PR trigger](../.github/workflows/pull-request.yml) calls the checks only for a new revision or target branch, or when a PR opens or reopens. **Build, types, lint and formatting** also validates OpenSpec when applicable. **Analyzer, CLI and package tests** includes offline installation. **VS Code extension tests** runs the real Extension Host and the installed VSIX.
+
+The [checks workflow](../.github/workflows/checks.yml) uses separate Ubuntu x64 machines for static checks and each functional queue. [actions/setup-node](https://github.com/actions/setup-node) reads the [CI Node version](../.github/.node-version). [pnpm/setup](https://github.com/pnpm/setup) reads the exact `packageManager` version in [package.json](../package.json). [actions/cache](https://github.com/actions/cache) restores the pnpm store only for the same PR or default branch scope, OS, architecture, tool versions and both lockfiles. The trusted assessment skips the cache.
+
+To reproduce a queue, install the pinned toolchain, run `pnpm install --frozen-lockfile`, then run `pnpm build` and `pnpm fixtures:setup`. Set up [Native Preview](../packages/vscode-extension/README.md#native-preview-archive) for the editor queue.
+
+```sh
+LIT_TEST_PREPARED=1 pnpm run _test:workspace
+LIT_TEST_PREPARED=1 xvfb-run -a pnpm run _test:editor
+```
+
+Omit `xvfb-run -a` on a desktop. Set `LIT_JUNIT_DIR` to a fresh absolute directory per queue to retain separate Vitest reports, including the in-process Extension Host. Vitest provides [GitHub annotations](https://vitest.dev/guide/reporters#github-actions). The [summary step](../.github/actions/test-results/action.yml) reads JUnit XML with the Ubuntu runner's Python standard library and checks all expected projects together. A failed, missing, empty or entirely skipped required suite fails the job. Download the corresponding JUnit artifact within seven days to inspect individual failures and deliberate skips. The [focus-dependent check](#real-vs-code-runs) remains manual.
 
 ## TypeScript entry points
 
@@ -117,7 +142,7 @@ LIT_CATALOG_ATOMIC=1 node --import tsx/esm tests/editor/editor-project.ts
 
 The [desktop driver](../packages/vscode-extension/test/helpers/desktop-driver.ts) reserves 30 seconds of each Vitest timeout for cleanup. Choose an enclosing timeout longer than this reserve. The installed VSIX gets enough time for both SDK sessions and reload. On cancellation, the Vitest finished hook waits for the driver before releasing test inputs. The integration suite, standalone probes and direct installed and reload commands use the same process owner.
 
-The owner checks process groups with macOS `ps` and uses `lsof` to find orphaned processes working anywhere inside its private directory. Keep unrelated processes out of that directory. The owner checks again after shutdown and retains the profile if it cannot verify that the processes exited. The [lifecycle tests](../packages/vscode-extension/test/e2e/desktop-driver.test.ts) exercise delayed phases, missing group leaders, failed lookups, cancellation, stalled shutdown and standalone setup failure.
+On Linux and macOS, the owner checks process groups with `ps` and uses `lsof` to find orphaned processes working anywhere inside its private directory. Keep unrelated processes out of that directory. The owner checks again after shutdown and retains the profile if it cannot verify that the processes exited. The [lifecycle tests](../packages/vscode-extension/test/e2e/desktop-driver.test.ts) exercise delayed phases, missing group leaders, failed lookups, cancellation, stalled shutdown and standalone setup failure.
 
 For [F5](fixtures/reference/README.md), the workspace suite resolves the checked-in launch configuration and runs its pre-launch task with a fresh profile. Only the pinned Native Preview extension is installed. The installation CLI and editor share the isolated extensions directory. The editor gets only the F5 user-data directory. The driver checks the active SDK, inherited attribute completion and hover, and the two mapped definition targets in the checked-in sources.
 

@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/prepare
+      - /.github/actions/test-results
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

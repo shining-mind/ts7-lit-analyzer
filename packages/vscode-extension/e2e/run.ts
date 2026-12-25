@@ -117,6 +117,12 @@ try {
     "import {html} from 'lit';\nimport type {Counter} from './counter.js';\ndeclare const counter: Counter;\nhtml`<x-counter .count=${'bad'}></x-counter>`;\ncounter.count = 'bad';\n"
   );
   if (!providers) {
+    // Bound NodeNext package lookup to each project. Otherwise the Linux
+    // server can register a watcher for the whole temporary directory.
+    for (const folder of [workspace, second]) {
+      await writeFile(join(folder, 'package.json'), '{"type":"commonjs"}');
+    }
+
     await writeFile(
       join(workspace, 'response.ts'),
       "import './unopened.js';\nexport const version = 1;"

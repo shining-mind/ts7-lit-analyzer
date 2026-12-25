@@ -1,13 +1,103 @@
 import assert from 'node:assert/strict';
 import {realpath, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
 import type * as vscode from 'vscode';
 
 type Sdk = {version: string; packageJsonPath: string; isCurrent(): boolean};
 type NativeApi = {
   onLanguageServerInitialized(listener: (sdk: Sdk) => void): vscode.Disposable;
 };
-type Host = {orchestration: {idle(): Promise<void>}};
+type Host = {
+  orchestration: {idle(): Promise<void>};
+  testing: {logger: ProviderLogger};
+};
+
+export type ProviderLogger = {
+  setLevel(level: 'debug'): void;
+  debug(event: string, fields?: Readonly<Record<string, unknown>>): void;
+};
+type Kind = 'hover' | 'completion' | 'definition';
+export type ProviderPoint = {
+  operation: string;
+  id: number;
+  kind: Kind;
+  file: string;
+  version: number;
+  offset: number;
+  outcome: 'returned';
+  waitingMs: number;
+  executionMs: number;
+};
+
+// Each instrumented session owns a disposable host. Observe only the events
+// emitted inside a verified command, never the controlled hold in the race suite.
+export function traceProviders(logger: ProviderLogger) {
+  logger.setLevel('debug');
+  const entries: Readonly<Record<string, unknown>>[] = [];
+  const points: ProviderPoint[] = [];
+  const original = logger.debug.bind(logger);
+  logger.debug = (event, fields) => {
+    if (event === 'work.feature' && fields) entries.push(fields);
+    original(event, fields);
+  };
+  function begin(
+    operation: string,
+    kind: Kind,
+    document: Pick<vscode.TextDocument, 'fileName' | 'version'>,
+    offset: number
+  ) {
+    const start = entries.length;
+    const {fileName, version} = document;
+    return () => {
+      assert.equal(
+        document.version,
+        version,
+        'Document changed during ' + operation
+      );
+      const matches = entries
+        .slice(start)
+        .filter(
+          (e) =>
+            e.file === fileName &&
+            e.version === version &&
+            e.offset === offset &&
+            e.kind === kind
+        );
+      assert.equal(
+        matches.length,
+        1,
+        'Missing or ambiguous provider evidence for ' + operation
+      );
+      const {id, outcome, waitingMs, executionMs, holdMs, results} = matches[0];
+      assert.equal(outcome, 'returned', operation);
+      assert.equal(holdMs, undefined, 'Artificial hold during ' + operation);
+      assert.ok(typeof results === 'number' && results > 0);
+      assert.ok(typeof id === 'number' && Number.isSafeInteger(id) && id > 0);
+      assert.ok(
+        typeof waitingMs === 'number' &&
+          Number.isFinite(waitingMs) &&
+          waitingMs >= 0
+      );
+      assert.ok(
+        typeof executionMs === 'number' &&
+          Number.isFinite(executionMs) &&
+          executionMs >= 0
+      );
+      points.push({
+        operation,
+        id,
+        kind,
+        file: basename(fileName),
+        version,
+        offset,
+        outcome,
+        waitingMs,
+        executionMs,
+      });
+    };
+  }
+  return {begin, points};
+}
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -144,20 +234,42 @@ export async function run() {
 
     assert.ok(document);
     const openedDocument = document;
+    const trace = process.env.TS_API_TIMING_DIR
+      ? traceProviders(
+          vscode.extensions.getExtension<Host>(
+            'ts7-lit-analyzer.ts7-lit-extension'
+          )!.exports.testing.logger
+        )
+      : undefined;
     const position = new vscode.Position(2, 24);
     const cursor = document.positionAt(
       document.getText().lastIndexOf('.co') + 3
     );
     async function repeat<T>(
-      name: string,
+      name: Kind,
       command: string,
       at: vscode.Position,
       check: (value: T) => void
     ) {
+      let warm = false;
+      let finish: (() => void) | undefined;
       samples[name] = await providerSamples<T>(
         count,
-        () => execute<T>(command, file, at),
-        check
+        () => {
+          if (warm)
+            finish = trace?.begin(
+              name,
+              name,
+              openedDocument,
+              openedDocument.offsetAt(at)
+            );
+          return execute<T>(command, file, at);
+        },
+        (value) => {
+          check(value);
+          finish?.();
+          warm = true;
+        }
       );
     }
 
@@ -247,6 +359,7 @@ export async function run() {
       JSON.stringify({
         pid: process.pid,
         samples,
+        providers: trace?.points,
         memory,
         vscode: vscode.version,
         nativePreview: native.packageJSON.version,

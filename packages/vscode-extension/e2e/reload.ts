@@ -63,6 +63,9 @@ export async function verifyReload(
     [
       workspace,
       '--new-window',
+      // This disposable reload driver bypasses @vscode/test-electron's
+      // launcher. Match its Linux startup without a setuid Chrome helper.
+      ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
       '--disable-workspace-trust',
       '--disable-updates',
       '--skip-welcome',

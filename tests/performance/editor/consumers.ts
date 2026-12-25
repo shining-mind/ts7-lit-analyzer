@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
+import {traceProviders, type ProviderLogger} from './performance.js';
 import {basename} from 'node:path';
 import * as vscode from 'vscode';
 import {waitForWorkspaceWatcher} from '../../editor/workspace-watcher.js';
@@ -43,7 +44,7 @@ type ProbeHost = {
   testing: {
     coordinator(): ProbeCoordinator;
     connection(): ServerConnection | undefined;
-    logger: object;
+    logger: ProviderLogger;
   };
 };
 
@@ -178,12 +179,19 @@ export async function run() {
     })
   );
   const execute = vscode.commands.executeCommand;
+  const trace = observe && !matrix ? traceProviders(logger) : undefined;
   async function warm(type: number) {
     await host.orchestration.idle();
     if (matrix) work.length = 0;
     for (let pass = 0; pass < 2; pass++) {
       for (const doc of docs.slice(0, 2)) {
         const pos = new vscode.Position(2, 18);
+        const hoverDone = trace?.begin(
+          'hover',
+          'hover',
+          doc,
+          doc.offsetAt(pos)
+        );
         const hover = await execute<vscode.Hover[]>(
           'vscode.executeHoverProvider',
           doc.uri,
@@ -197,12 +205,26 @@ export async function run() {
             )
           )
         );
+        hoverDone?.();
+        const definitionDone = trace?.begin(
+          'definition',
+          'definition',
+          doc,
+          doc.offsetAt(pos)
+        );
         const links = await execute<vscode.LocationLink[]>(
           'vscode.executeDefinitionProvider',
           doc.uri,
           pos
         );
         assert.ok(links.some((link) => link.targetUri?.fsPath === dependency));
+        definitionDone?.();
+        const completionDone = trace?.begin(
+          'completion',
+          'completion',
+          doc,
+          doc.offsetAt(new vscode.Position(3, 18))
+        );
         const list = await execute<vscode.CompletionList>(
           'vscode.executeCompletionItemProvider',
           doc.uri,
@@ -215,6 +237,7 @@ export async function run() {
               (!matrix || item.detail === String(type))
           )
         );
+        completionDone?.();
       }
     }
     await host.orchestration.idle();
@@ -225,7 +248,13 @@ export async function run() {
     assert.ok(process.env.LIT_REPORT);
     await writeFile(
       process.env.LIT_REPORT,
-      JSON.stringify({pid: process.pid, first, edit, warm: work})
+      JSON.stringify({
+        pid: process.pid,
+        first,
+        edit,
+        warm: work,
+        providers: trace?.points,
+      })
     );
     return;
   }

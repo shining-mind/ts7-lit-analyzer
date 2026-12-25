@@ -55,7 +55,13 @@ test('redirected selections and failures produce one JSON document that can be r
   expect(replay.status, replay.stderr).toBe(0);
   expect(replay.stdout).toContain('| template |');
   expect(replay.stdout).toContain('Run — Selected by name');
-  const failure = invoke('../compare.ts', ['bogus']);
+  const failure = invoke('../compare.ts', [
+    '--base',
+    'HEAD',
+    '--head',
+    'HEAD',
+    'bogus',
+  ]);
   expect(failure.status).toBe(1);
   expect(readReport(failure.stdout).error).toMatch(/Unknown scenario/);
 });
