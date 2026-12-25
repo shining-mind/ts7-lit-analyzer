@@ -29,7 +29,7 @@ export const rule = defineRule({
         if (instance && (await hasLocalTypeParameters(instance))) {
           report({
             range,
-            message: `Generic element '${tag}' needs a global HTMLElementTagNameMap entry to determine the type arguments for property bindings.`,
+            message: `Generic element '${tag}' requires a global HTMLElementTagNameMap entry. Without it, the analyzer cannot determine the type arguments and check property bindings.`,
           });
         }
       },

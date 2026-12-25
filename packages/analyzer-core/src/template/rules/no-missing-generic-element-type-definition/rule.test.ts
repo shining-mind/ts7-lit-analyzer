@@ -1,7 +1,7 @@
 import {testRule} from '../../../../test/rule-fixture.js';
 
 const message =
-  "Generic element 'x-list' needs a global HTMLElementTagNameMap entry to determine the type arguments for property bindings.";
+  "Generic element 'x-list' requires a global HTMLElementTagNameMap entry. Without it, the analyzer cannot determine the type arguments and check property bindings.";
 const list = 'class List<T = string> extends HTMLElement { items: T[] = []; }';
 
 testRule('no-missing-generic-element-type-definition', {
