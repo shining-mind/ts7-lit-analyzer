@@ -1,34 +1,63 @@
 import type {Checker, Type, TypeParameter} from 'typescript/async';
 import {isInferTypeNode} from 'typescript/ast';
 
-/**
- * Only inspect what the checker still exposes on the write type. In particular,
- * a reduced union is usable even if TypeScript diagnosed its original syntax.
- */
+/** Instantiated fields only need to exclude errors still exposed by TS7. */
+export function hasExposedErrorType(checker: Checker, type: Type) {
+  return hasWriteIssue(checker, type);
+}
+
+/** A setter parameter comes from the declaration and must also be closed. */
+export async function isResolvedSetterType(checker: Checker, type: Type) {
+  return !(await hasWriteIssue(checker, type, new SetterParameters()));
+}
+
+/** @deprecated Use hasExposedErrorType for fields or isResolvedSetterType for setters. */
 export async function isResolvedWriteType(
   checker: Checker,
   type: Type,
   role: 'field' | 'setter' = 'setter'
 ) {
-  const pending = [type];
-  const seen = new Set<number>();
+  return role === 'field'
+    ? !(await hasExposedErrorType(checker, type))
+    : isResolvedSetterType(checker, type);
+}
 
-  // TS7 specializes fields on the receiver. Setter types come from the
-  // declaration, where a component parameter can still be open.
-  const boundSymbols = role === 'setter' ? new Set<number>() : undefined;
+class SetterParameters {
+  private readonly symbols = new Set<number>();
 
   // Conditional types can clone a parameter. Its declaring signature or
   // mapped type still binds the same symbol in this checker snapshot.
-  async function bind(parameter: TypeParameter) {
-    if (!boundSymbols) {
-      return;
-    }
-
+  async bind(parameter: TypeParameter) {
     const symbol = await parameter.getSymbol();
     if (symbol) {
-      boundSymbols.add(symbol.id);
+      this.symbols.add(symbol.id);
     }
   }
+
+  async binding(parameter: TypeParameter) {
+    const symbol = await parameter.getSymbol();
+    if (!symbol) {
+      return 'unbound';
+    }
+
+    if (this.symbols.has(symbol.id)) {
+      return 'local';
+    }
+
+    const declaration = await symbol.declarations[0]?.resolve();
+    return declaration && isInferTypeNode(declaration.parent)
+      ? 'infer'
+      : 'unbound';
+  }
+}
+
+async function hasWriteIssue(
+  checker: Checker,
+  type: Type,
+  parameters?: SetterParameters
+) {
+  const pending = [type];
+  const seen = new Set<number>();
 
   while (pending.length) {
     const current = pending.pop()!;
@@ -38,23 +67,19 @@ export async function isResolvedWriteType(
     seen.add(current.id);
 
     if (current.isErrorType()) {
-      return false;
+      return true;
     }
 
     if (current.isTypeParameter()) {
-      if (boundSymbols) {
-        const symbol = await current.getSymbol();
-        if (!symbol) {
-          return false;
+      if (parameters) {
+        const binding = await parameters.binding(current);
+        if (binding === 'unbound') {
+          return true;
         }
 
-        if (boundSymbols.has(symbol.id)) {
+        // The declaring signature or mapped type already queued its constraint.
+        if (binding === 'local') {
           continue;
-        }
-
-        const declaration = await symbol.declarations[0]?.resolve();
-        if (!declaration || !isInferTypeNode(declaration.parent)) {
-          return false;
         }
       }
 
@@ -100,7 +125,10 @@ export async function isResolvedWriteType(
         await current.getFalseType()
       );
     } else if (current.isMappedType()) {
-      await bind(await current.getTypeParameter());
+      if (parameters) {
+        await parameters.bind(await current.getTypeParameter());
+      }
+
       pending.push(
         await current.getConstraintType(),
         await current.getTemplateType()
@@ -113,7 +141,10 @@ export async function isResolvedWriteType(
       ];
       for (const signature of signatures) {
         for (const parameter of await signature.getTypeParameters()) {
-          await bind(parameter);
+          if (parameters) {
+            await parameters.bind(parameter);
+          }
+
           const constraint = await parameter.getConstraint();
           const fallback = await parameter.getDefault();
           if (constraint) {
@@ -144,5 +175,5 @@ export async function isResolvedWriteType(
     }
   }
 
-  return true;
+  return false;
 }

@@ -19,7 +19,11 @@ export {sourceCalls} from './strategies/abstract.js';
 export {mayConfigureMembers} from './strategies/index.js';
 export {documentedIdentifier} from './discovery/jsdoc.js';
 export {selectDeclaration} from './semantics/declaration.js';
-export {isResolvedWriteType} from './semantics/write-type.js';
+export {
+  hasExposedErrorType,
+  isResolvedSetterType,
+  isResolvedWriteType,
+} from './semantics/write-type.js';
 export {
   type AnalyzerWork,
   withAnalyzerWork,

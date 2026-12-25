@@ -23,7 +23,7 @@ import {
   selectDeclaration,
 } from './collection.js';
 import type {SnapshotSemantics} from './snapshot-semantics.js';
-import {isResolvedWriteType} from './write-type.js';
+import {isResolvedSetterType} from './write-type.js';
 
 export interface MaterializedReference {
   memberName: string;
@@ -280,8 +280,7 @@ export async function resolveMemberWriteType(
   // specialized setter. An open write cannot use the getter as a substitute.
   const type = await checker.getTypeAtLocation(parameter);
   // Let the existing issue collector record an explicit checker error.
-  return type.isErrorType() ||
-    (await isResolvedWriteType(checker, type, 'setter'))
+  return type.isErrorType() || (await isResolvedSetterType(checker, type))
     ? {type, declaration: parameter}
     : undefined;
 }

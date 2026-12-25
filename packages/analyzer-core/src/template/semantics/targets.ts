@@ -1,5 +1,5 @@
 import {
-  isResolvedWriteType,
+  isResolvedSetterType,
   readProgramSource,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {SymbolFlags, type Type} from 'typescript/async';
@@ -398,9 +398,7 @@ export class Targets {
         }
 
         const type = await checker.getTypeAtLocation(parameter);
-        return (await isResolvedWriteType(checker, type, 'setter'))
-          ? type
-          : undefined;
+        return (await isResolvedSetterType(checker, type)) ? type : undefined;
       }
     }
 

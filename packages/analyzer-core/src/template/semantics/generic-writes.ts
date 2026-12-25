@@ -3,7 +3,7 @@ import {
   isPropertyDeclaration,
   isPropertySignatureDeclaration,
 } from 'typescript/ast';
-import {isResolvedWriteType} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {hasExposedErrorType} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {Targets} from './targets.js';
 
 /** Resolve one global mapping without changing the declaration used by reads. */
@@ -96,7 +96,5 @@ export async function genericField(
   }
 
   const field = await checker.getNonMissingTypeOfSymbol(member);
-  return (await isResolvedWriteType(checker, field, 'field'))
-    ? field
-    : undefined;
+  return (await hasExposedErrorType(checker, field)) ? undefined : field;
 }
