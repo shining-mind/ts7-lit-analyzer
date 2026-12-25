@@ -1218,9 +1218,14 @@ async function verifyProfiles(
       assert.deepEqual(neighbourResults(), before, 'independent project');
     }
     check(expected, 'inherited strict profile');
-    const rules = docs.flatMap((doc) =>
-      findings(doc).map((f) => problemLine(doc, f))
-    );
+    const capture = (config: string) => ({
+      config,
+      lines: docs.flatMap((doc) =>
+        findings(doc).map((item) => problemLine(doc, item))
+      ),
+    });
+
+    const rules = [capture(strict)];
     const write = async (
       path: string,
       value: string,
@@ -1278,11 +1283,72 @@ async function verifyProfiles(
     empty.compilerOptions = {plugins: []};
     await write(child, JSON.stringify(empty), [], 'plugin array replaced');
     await write(child, original, expected, 'root inheritance restored');
+
+    const eventProfile = (value: unknown) =>
+      strict.replace(
+        '[2]',
+        '[2], "no-unknown-event": ' + JSON.stringify(value)
+      );
+
+    for (const [value, severity] of [
+      [0, undefined],
+      [false, undefined],
+      [1, vscode.DiagnosticSeverity.Warning],
+      [true, vscode.DiagnosticSeverity.Warning],
+      [2, vscode.DiagnosticSeverity.Error],
+    ] as const) {
+      const both =
+        severity === undefined
+          ? expected
+          : [['no-unknown-event', severity], ...expected];
+
+      for (const input of [value, [value]]) {
+        const config = eventProfile(input);
+        await write(
+          parent,
+          config,
+          both,
+          'event level ' + JSON.stringify(input)
+        );
+
+        rules.push(capture(config));
+      }
+    }
+
     assert.equal(warnings.length, 0);
+    const invalidEvent = eventProfile('2');
+    await write(parent, invalidEvent, [], 'invalid event level');
+    assert.equal(warnings.length, 1);
+    assert.deepEqual(warnings[0], {
+      projectKey: runtime.association.key,
+      reason: 'Invalid level for rules.no-unknown-event',
+      fallback: 'default',
+    });
+
+    await hover(doc, '<button', 'button', /button/);
+    await edit(doc, '>Apply<', '>Active<');
+    await edit(doc, '>Active<', '>Apply<');
+    assert.equal(warnings.length, 1);
+
+    const repaired = eventProfile(2);
+    const events = [
+      ['no-unknown-event', vscode.DiagnosticSeverity.Error],
+      ...expected,
+    ];
+
+    await write(parent, repaired, events, 'event level repaired');
+    assert.deepEqual(
+      capture(repaired),
+      rules.find((profile) => profile.config === repaired)
+    );
+
+    assert.equal(warnings.length, 1);
+
     const invalid = strict.replace('[2]', '"private-invalid-value"');
+    const previousWarnings = warnings.length;
     for (let i = 1; i <= 2; i++) {
       await write(parent, invalid, [], 'invalid profile');
-      assert.equal(warnings.length, i);
+      assert.equal(warnings.length, previousWarnings + i);
       const warning = warnings.at(-1);
       assert.ok(warning);
       assert.equal(warning.projectKey, runtime.association.key);
@@ -1292,15 +1358,19 @@ async function verifyProfiles(
       await hover(doc, '<button', 'button', /button/);
       await edit(doc, '>Apply<', '>Active<');
       await edit(doc, '>Active<', '>Apply<');
-      assert.equal(warnings.length, i);
+      assert.equal(warnings.length, previousWarnings + i);
       await write(parent, strict, expected, 'profile repair');
     }
     console.log(
       'Verified inherited strict checks, multiple configurations, redirects, repair and profile isolation'
     );
-    return rules;
+    return {profiles: rules, invalidEvent};
   } finally {
     logger.normal = normal;
+    if ((await text(parent)) !== strict) {
+      await writeFile(parent, strict);
+    }
+
     for (const doc of docs) {
       if (!doc.isDirty) continue;
       await vscode.window.showTextDocument(doc);

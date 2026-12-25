@@ -30,11 +30,20 @@ const keys = new Set([
   'customHtmlData',
   ...ruleAliases,
 ]);
+
+const ruleScalars = new Map<string, boolean | number>([
+  ['false', false],
+  ['true', true],
+  ['0', 0],
+  ['1', 1],
+  ['2', 2],
+]);
+
 export const ruleOptions = ruleIds.map((id) => ({
   id,
   option: new Option('--rules.' + id + ' <level>')
     .hideHelp()
-    .argParser((value) => ruleLevel(id, value, true)),
+    .argParser((value) => ruleLevel(id, ruleScalars.get(value) ?? value)),
 }));
 
 const levels = ['off', 'error', 'warn', 'debug', 'verbose'];

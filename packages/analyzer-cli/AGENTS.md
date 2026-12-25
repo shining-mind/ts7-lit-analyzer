@@ -25,7 +25,7 @@
 
 ## Architecture notes
 
-- [BD-8](../../docs/known-deviations.md#bd-8-core-interprets-command-line-spellings-of-rule-levels) tracks CLI spellings still parsed in core. Preserve the distinction between command-line strings and typed project values.
+- [BD-8](../../docs/known-deviations.md#bd-8-core-interprets-command-line-spellings-of-rule-levels) describes how the CLI normalizes argument spellings before shared validation. Preserve the distinction between command-line strings and typed project values.
 - [BD-9](../../docs/known-deviations.md#bd-9-cli-outcome-calculation-is-split-across-modules) documents how the CLI shares one outcome. Keep policy decisions out of formatters and test the same selection across formats.
 
 ## Required checks

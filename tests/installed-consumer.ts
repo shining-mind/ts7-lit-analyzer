@@ -174,6 +174,68 @@ try {
   );
   assert.equal(coreManifest.dependencies['custom-elements-manifest'], '2.1.0');
   assert.equal(coreManifest.dependencies.parse5, '8.0.1');
+
+  const settingsClient = join(consumerDirectory, 'settings.mts');
+  await writeFile(
+    settingsClient,
+    `import type {RuleLevel} from '@ts7-lit-analyzer/analyzer-core';
+import {ruleLevel} from '@ts7-lit-analyzer/analyzer-core/project-settings';
+
+const id = 'no-unknown-event';
+const scalars = new Map<string, number | boolean>([
+  ['0', 0], ['1', 1], ['2', 2], ['true', true], ['false', false],
+]);
+
+export function migrated(token: string): RuleLevel {
+  return ruleLevel(id, scalars.get(token) ?? token);
+}
+
+export function previous(input: unknown): RuleLevel {
+  // @ts-expect-error The public validator no longer has a host switch.
+  return ruleLevel(id, input, true);
+}
+
+export {ruleLevel};`
+  );
+
+  const typecheck = spawnSync(
+    process.execPath,
+    [
+      join(consumerDirectory, 'node_modules/.bin/tsc'),
+      '--noEmit',
+      '--strict',
+      '--module',
+      'NodeNext',
+      '--skipLibCheck',
+      settingsClient,
+    ],
+    {cwd: consumerDirectory, encoding: 'utf8'}
+  );
+
+  assert.ifError(typecheck.error);
+  assert.equal(typecheck.status, 0, typecheck.stdout + typecheck.stderr);
+  const settings = await import(pathToFileURL(settingsClient).href);
+  const invalidLevel = /Invalid level for rules\.no-unknown-event/;
+  for (const [value, level] of [
+    [false, 'off'],
+    [0, 'off'],
+    [true, 'warn'],
+    [1, 'warn'],
+    [2, 'error'],
+  ] as const) {
+    const token = String(value);
+    assert.equal(settings.migrated(token), level);
+    assert.equal(settings.ruleLevel('no-unknown-event', [value]), level);
+    for (const input of [token, [token]]) {
+      assert.throws(
+        () => settings.ruleLevel('no-unknown-event', input),
+        invalidLevel
+      );
+
+      assert.throws(() => settings.previous(input), invalidLevel);
+    }
+  }
+
   const probe = join(consumerDirectory, 'embedded.mjs');
   await writeFile(
     probe,
@@ -497,6 +559,40 @@ customElements.define('packed-element', PackedElement);`,
     /Errors\n\ninvalid\.ts\n  3:19–3:24.*no-incompatible-type-binding/
   );
   assert.match(invalid.stdout, /Checked 1 file\. 1 error/);
+  const eventFile = 'event.ts';
+  await writeFile(
+    join(consumerDirectory, eventFile),
+    prelude + '\nhtml`<button @mystery=${() => {}}>Test</button>`;'
+  );
+
+  for (const [value, level] of [
+    ['0', 'off'],
+    ['false', 'off'],
+    ['1', 'warning'],
+    ['true', 'warning'],
+    ['2', 'error'],
+  ]) {
+    const report = runCli(
+      eventFile,
+      '--format',
+      'list',
+      '--no-color',
+      '--rules.no-unknown-event',
+      value
+    );
+
+    assert.equal(report.status, level === 'error' ? 1 : 0, report.stdout);
+    if (level === 'off') {
+      assert.doesNotMatch(report.stdout, /no-unknown-event/);
+    } else {
+      assert.ok(
+        report.stdout.includes('  ' + level + "  Unknown event 'mystery'"),
+        report.stdout
+      );
+      assert.match(report.stdout, /no-unknown-event/);
+    }
+  }
+
   const root = consumerDirectory;
   const config = join(root, 'tsconfig.json');
   const shared = join(root, 'shared.json');

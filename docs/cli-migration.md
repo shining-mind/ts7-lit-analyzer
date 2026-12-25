@@ -46,7 +46,9 @@ pnpm exec ts7-lit-analyzer --strict --rules.no-unknown-tag-name off src
 | Warning | `"warn"`, `"warning"`, `"on"`, `true`, `1` |
 | Error   | `"error"`, `2`                             |
 
-A single level can also appear in a one-element array. Boolean aliases apply when true.
+A single level can also appear in a one-element array. In project settings, write numbers and Booleans without quotes. For example, `2` and `[2]` select error. The strings `"2"`, `"1"`, `"0"`, `"true"` and `"false"` are invalid even in arrays. The CLI accepts these five spellings as arguments. A command-line override cannot repair a malformed project. VS Code reports the problem in Output and uses defaults for that project until you save a valid profile.
+
+Boolean aliases apply when true.
 
 | Legacy setting                                                       | Effect                                                                                 |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -106,6 +108,28 @@ Save this example as `names.json`.
 Custom choices are case-sensitive. The first row rejects `Dark`. The reserved `v` set models Boolean presence. Platform and component constraints still apply. An unresolved conversion can still leave a check incomplete.
 
 The `ondone` attribute adds the event `done` on buttons. For the global event `ready`, legacy lowercases names and accepts both `@ready` and `@Ready`. TS7 follows DOM event casing and reports `@Ready` when the unknown-event check is enabled.
+
+## Update a host using ruleLevel
+
+The core `./project-settings` entry point now exposes `ruleLevel(id, input)`. Remove a third argument of `false` or `undefined`. If you passed `true`, convert your command-line tokens before calling the validator. This migration also works with the previous package.
+
+```ts
+import {ruleLevel} from '@ts7-lit-analyzer/analyzer-core/project-settings';
+
+const scalars = new Map<string, boolean | number>([
+  ['false', false],
+  ['true', true],
+  ['0', 0],
+  ['1', 1],
+  ['2', 2],
+]);
+
+function argumentLevel(id: string, token: string) {
+  return ruleLevel(id, scalars.get(token) ?? token);
+}
+```
+
+If your parser supplied a one-element array of argument text, apply the conversion to that element. Pass saved project values directly to `ruleLevel`. TypeScript now rejects the old three-argument call. JavaScript ignores the extra argument, so an unconverted `"2"` fails validation.
 
 ## Update CI scripts
 

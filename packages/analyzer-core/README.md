@@ -70,7 +70,7 @@ Keep edits within exact static text. Expressions, escaped characters and names p
 
 ## Rule policy
 
-Pass options as the second argument to `createTemplateAnalysisSession`. The session reads them once at creation. Hosts can use `@ts7-lit-analyzer/analyzer-core/project-settings` to read the shared profile from `tsconfig.json`.
+Pass options as the second argument to `createTemplateAnalysisSession`. The session reads them once at creation. Hosts can use `@ts7-lit-analyzer/analyzer-core/project-settings` to read the shared profile from `tsconfig.json`. Its `ruleLevel(id, input)` validator accepts project values. Hosts that used the optional third argument must [convert command-line arguments before validation](../../docs/cli-migration.md#update-a-host-using-rulelevel).
 
 | Option                                                    | Effect                                                                                                                                                                |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

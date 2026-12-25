@@ -611,6 +611,109 @@ test('reject invalid settings and data before checking or disabling', async (t) 
     assert.match(check(cwd, 2, '--max-warnings', value), /--max-warnings/);
 });
 
+test('rule arguments match typed project levels without overriding other rules', async (t) => {
+  const cwd = fixture(t, {
+    'views/a.ts':
+      tag +
+      'html`<x-absent></x-absent><button @mystery=${() => {}}></button>`;',
+  });
+
+  const setEvent = (value: unknown) =>
+    writeFile(
+      join(cwd, 'tsconfig.json'),
+      settings({
+        checkUnknownEvents: true,
+        rules: {'no-unknown-event': value, 'no-unknown-tag-name': 'warn'},
+      })
+    );
+
+  const args = ['--format', 'list', '--no-color'];
+  const flag = '--rules.no-unknown-event';
+  for (const [values, level] of [
+    [[0, false, 'off'], 'off'],
+    [[1, true, 'on', 'warn', 'warning'], 'warning'],
+    [[2, 'error'], 'error'],
+  ] as const) {
+    const status = level === 'error' ? 1 : 0;
+    for (const value of values) {
+      await setEvent(value);
+      const project = check(cwd, status, ...args);
+      assert.match(project, /warning .*no-unknown-tag-name/);
+      if (level === 'off') {
+        assert.doesNotMatch(project, /no-unknown-event/);
+      } else {
+        assert.ok(
+          project.includes('  ' + level + "  Unknown event 'mystery'"),
+          project
+        );
+
+        assert.match(project, /no-unknown-event/);
+      }
+
+      await setEvent([value]);
+      assert.equal(check(cwd, status, ...args), project);
+
+      const other = level === 'error' ? 'off' : 'error';
+      await setEvent(other);
+      assert.equal(
+        check(cwd, status, ...args, flag + '=' + other, flag, String(value)),
+        project
+      );
+
+      assert.equal(
+        check(cwd, status, ...args, flag, other, flag + '=' + String(value)),
+        project
+      );
+    }
+  }
+});
+
+test('rule overrides cannot mask invalid project levels or invalid earlier flags', async (t) => {
+  const cwd = fixture(t, {
+    'views/a.ts': tag + valid,
+    'report.txt': 'previous report',
+  });
+
+  const project = join(cwd, 'tsconfig.json');
+  const flag = '--rules.no-unknown-event';
+  const save = ['--out-file', 'report.txt'];
+  for (const token of ['0', '1', '2', 'true', 'false']) {
+    for (const value of [token, [token]]) {
+      await writeFile(project, settings({rules: {'no-unknown-event': value}}));
+      const {stderr} = invoke(cwd, 2, [...save, flag, '2'], '');
+      assert.ok(stderr.includes(project), stderr);
+      assert.match(stderr, /Invalid level for rules\.no-unknown-event/);
+      assert.ok(stderr.includes(JSON.stringify(value)), stderr);
+      assert.doesNotMatch(stderr, /opened|batch/);
+      assert.equal(
+        await readFile(join(cwd, 'report.txt'), 'utf8'),
+        'previous report'
+      );
+    }
+  }
+
+  await writeFile(project, settings({rules: {'no-unknown-event': [2]}}));
+  for (const token of [
+    '02',
+    'TRUE',
+    ' 2',
+    '2 ',
+    '[2]',
+    '1.0',
+    'null',
+    'constructor',
+  ]) {
+    const {stderr} = invoke(cwd, 2, [...save, flag, token, flag + '=warn'], '');
+    assert.match(stderr, /Invalid level for rules\.no-unknown-event/);
+    assert.ok(stderr.includes(JSON.stringify(token)), stderr);
+    assert.doesNotMatch(stderr, /tsconfig\.json|opened|batch/);
+    assert.equal(
+      await readFile(join(cwd, 'report.txt'), 'utf8'),
+      'previous report'
+    );
+  }
+});
+
 test('strict precedence, scalar migration, aliases and explicit CLI overrides', async (t) => {
   const cwd = fixture(t, {
     'views/a.ts':
