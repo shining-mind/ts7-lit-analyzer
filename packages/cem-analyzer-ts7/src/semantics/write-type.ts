@@ -1,4 +1,4 @@
-import type {Checker, Type} from 'typescript/async';
+import type {Checker, Type, TypeParameter} from 'typescript/async';
 
 /**
  * Only inspect what the checker still exposes on the write type. In particular,
@@ -7,7 +7,16 @@ import type {Checker, Type} from 'typescript/async';
 export async function isResolvedWriteType(checker: Checker, type: Type) {
   const pending = [type];
   const seen = new Set<number>();
-  const bound = new Set<number>();
+  const boundSymbols = new Set<number>();
+
+  // Conditional types can clone a parameter. Its declaring signature or
+  // mapped type still binds the same symbol in this checker snapshot.
+  async function bind(parameter: TypeParameter) {
+    const symbol = await parameter.getSymbol();
+    if (symbol) {
+      boundSymbols.add(symbol.id);
+    }
+  }
 
   while (pending.length) {
     const current = pending.pop()!;
@@ -16,11 +25,16 @@ export async function isResolvedWriteType(checker: Checker, type: Type) {
     }
     seen.add(current.id);
 
-    if (
-      current.isErrorType() ||
-      (current.isTypeParameter() && !bound.has(current.id))
-    ) {
+    if (current.isErrorType()) {
       return false;
+    }
+
+    if (current.isTypeParameter()) {
+      const symbol = await current.getSymbol();
+      if (!symbol || !boundSymbols.has(symbol.id)) {
+        return false;
+      }
+      continue;
     }
 
     // Inspect the arguments of a named application directly. Expanding
@@ -52,10 +66,12 @@ export async function isResolvedWriteType(checker: Checker, type: Type) {
     } else if (current.isConditionalType()) {
       pending.push(
         await current.getCheckType(),
-        await current.getExtendsType()
+        await current.getExtendsType(),
+        await current.getTrueType(),
+        await current.getFalseType()
       );
     } else if (current.isMappedType()) {
-      bound.add((await current.getTypeParameter()).id);
+      await bind(await current.getTypeParameter());
       pending.push(
         await current.getConstraintType(),
         await current.getTemplateType()
@@ -68,7 +84,7 @@ export async function isResolvedWriteType(checker: Checker, type: Type) {
       ];
       for (const signature of signatures) {
         for (const parameter of await signature.getTypeParameters()) {
-          bound.add(parameter.id);
+          await bind(parameter);
           const constraint = await parameter.getConstraint();
           const fallback = await parameter.getDefault();
           if (constraint) {

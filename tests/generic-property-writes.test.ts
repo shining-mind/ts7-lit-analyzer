@@ -167,6 +167,64 @@ for (const mode of ['lazy', 'eager'] as const) {
     });
   }
 
+  test(`${mode} distinguishes local and component parameters in conditional writes`, async (t) => {
+    const source =
+      imports +
+      `
+class List<T = string> extends HTMLElement {
+  callback!: <U>(value: U) => U extends string ? U : U;
+  mapped!: { [K in 'a' | 'b']: K extends 'a' ? K : K };
+  fromTrue!: <U>(value: U) => U extends string ? T : U;
+  fromFalse!: <U>(value: U) => U extends string ? U : T;
+}
+customElements.define('x-open', List);
+declare global { interface HTMLElementTagNameMap { 'x-list': List } }
+declare const list: List;
+list.callback = list.callback;
+list.mapped = list.mapped;
+list.callback = false;
+` +
+      [
+        markup(
+          '<x-list .callback=${list.callback} .mapped=${list.mapped}></x-list>'
+        ),
+        markup(
+          '<x-list .fromTrue=${list.fromTrue} .fromFalse=${list.fromFalse}></x-list>'
+        ),
+        markup(
+          '<x-open .callback=${list.callback} .mapped=${list.mapped}></x-open>'
+        ),
+        markup(
+          '<x-open .fromTrue=${list.fromTrue} .fromFalse=${list.fromFalse}></x-open>'
+        ),
+        markup('<x-list .callback=${false}></x-list>'),
+      ].join('\n');
+
+    const {analyze, registry} = await project(t, source, mode);
+    const result = await analyze();
+    await contextFor(registry).read(registry.current()!, async ({program}) => {
+      const diagnostics = await program.getSemanticDiagnostics(fileName);
+      assert.deepEqual(
+        diagnostics.map(({code, pos}) => [code, pos]),
+        [[2322, source.indexOf('list.callback = false')]]
+      );
+    });
+
+    assert.deepEqual(result.ids, [mismatch]);
+    assert.deepEqual(result.names, ['callback']);
+    assert.equal(
+      result.diagnostics[0].range.start,
+      source.lastIndexOf('.callback') + 1
+    );
+    assert.deepEqual(
+      result.issues.map(({code, range}) => [code, range?.start]),
+      ['fromTrue', 'fromFalse'].map((name) => [
+        'binding-type-unavailable',
+        source.lastIndexOf('.' + name + '=') + 1,
+      ])
+    );
+  });
+
   test(`${mode} leaves only unverified generic writes incomplete`, async (t) => {
     const source =
       imports +
