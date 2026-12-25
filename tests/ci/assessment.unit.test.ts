@@ -171,3 +171,54 @@ test('assessment binds the two commit identities and the exact scenario set', as
     )
   ).toThrow();
 });
+
+function tails(repeats: number, votes: number[], value = 40): Scenario {
+  let round = -1;
+  return {
+    ...control(10),
+    sample(index) {
+      if (index === 0) round++;
+      const tail = index < votes[round] ? value : 20;
+      return {warm: [...Array<number>(repeats - 2).fill(10), tail, tail]};
+    },
+  };
+}
+
+test.each([
+  [19, [6, 6], 40, 'inconclusive'],
+  [20, [5, 4], 40, 'inconclusive'],
+  [20, [4, 5], 12, 'inconclusive'],
+  [20, [5, 5], 40, 'regression'],
+  [20, [5, 5], 12, 'improved'],
+] as const)(
+  'p95 with %i repeats and %j agreeing pairs at %i',
+  async (size, votes, ms, status) => {
+    const head = tails(size, [...votes], ms);
+    const result = await execute(head, tails(size, [0, 0]));
+    expect(result.attempts).toHaveLength(2);
+    expect(result.status).toBe(status);
+    expect(verifyResult(head, result)).toBe(status);
+  }
+);
+
+test('one burst in each series of seven keypresses cannot confirm a regression', async () => {
+  const driver = (burst: boolean, slow = false): Scenario => ({
+    ...control(slow ? 140 : 100),
+    sample: (i) => ({
+      open: [slow ? 140 : 100],
+      keypress:
+        burst && i === 2 ? [2, 2, 2, 2, 10, 12, 14] : Array<number>(7).fill(2),
+    }),
+  });
+  const result = await execute(driver(true), driver(false));
+  expect(result.attempts).toHaveLength(2);
+  expect(result.attempts[0].metrics?.keypress?.tailPercent).toBe(400);
+  expect(result.status).toBe('inconclusive');
+  expect(() =>
+    verifyResult(driver(true), {...result, status: 'regression'})
+  ).toThrow('Invalid reported decision');
+
+  const mixed = await execute(driver(true, true), driver(false));
+  expect(mixed.status).toBe('regression');
+  expect(verifyResult(driver(true, true), mixed)).toBe('inconclusive');
+});

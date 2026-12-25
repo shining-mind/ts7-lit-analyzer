@@ -124,12 +124,13 @@ test('a saved document replays both tables without resampling or inventing a mis
   const md = render(replay, 'markdown');
   expect(md).toContain('| Base median | Head median | Paired Δ ms |');
   expect(md).toContain('| Base p95 | Head p95 | Δ ms | Δ % |');
-  expect(md).toContain('| warm | 15 | 30 | +15 | +100% |');
+  expect(md).toContain('p95 increase');
+  expect(md).toContain('| warm | 15 | 30 | +15 | +100% | 4/4 |');
   expect(md).toContain('| cold | 0 | 0 | 0 | — |');
   expect(md).toContain('Series 2');
   expect(md).not.toContain('detailed evidence');
   expect(render(replay, 'markdown', true)).toContain('detailed evidence');
-  expect(render(replay, 'terminal')).toContain('Base p95');
+  expect(render(replay, 'terminal')).toContain('p95 support');
   expect(render(replay, 'json')).toBe(encoded);
 });
 

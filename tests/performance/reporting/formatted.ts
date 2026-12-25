@@ -1,4 +1,5 @@
 import {stripVTControlCharacters} from 'node:util';
+import {tailSupport, timingSignals} from './classification.js';
 import {median} from '../statistics.js';
 import type {ProviderPoint} from '../editor/performance.js';
 import type {Attempt} from '../runner/execute.js';
@@ -55,6 +56,21 @@ function table(headers: string[], rows: string[][], markdown: boolean) {
     .join('\n');
 }
 
+export function describeTail(
+  base: Series,
+  head: Series,
+  name: string,
+  direction: number
+) {
+  if (!direction) {
+    return '—';
+  }
+  const {repeats, agreeing, pairs} = tailSupport(base, head, name, direction);
+  return agreeing === null
+    ? repeats + '/session (short)'
+    : agreeing + '/' + pairs;
+}
+
 function timing({base, head, metrics}: Attempt, markdown: boolean) {
   const values = Object.entries(head.summary);
   if (!values.length) return [];
@@ -77,6 +93,15 @@ function timing({base, head, metrics}: Attempt, markdown: boolean) {
   for (const [name, stats] of values) {
     const before = base.summary[name];
     const delta = metrics?.[name];
+    const signals = delta && timingSignals(delta);
+    let signal = delta?.status ?? '—';
+    if (
+      signals?.tail &&
+      !signals.center &&
+      (signal === 'regression' || signal === 'improved')
+    ) {
+      signal = signals.tail > 0 ? 'p95 increase' : 'p95 decrease';
+    }
     medians.push([
       name,
       decimal(before?.medianMs),
@@ -85,7 +110,7 @@ function timing({base, head, metrics}: Attempt, markdown: boolean) {
       percent(delta?.deltaPercent),
       decimal(before?.madMs),
       decimal(stats.madMs),
-      delta?.status ?? '—',
+      signal,
     ]);
     if (before?.p95Ms != null || stats.p95Ms != null)
       tails.push([
@@ -94,6 +119,7 @@ function timing({base, head, metrics}: Attempt, markdown: boolean) {
         decimal(stats.p95Ms),
         change(delta?.tailMs),
         percent(delta?.tailPercent),
+        describeTail(base, head, name, signals?.tail ?? 0),
       ]);
   }
   return [
@@ -114,7 +140,7 @@ function timing({base, head, metrics}: Attempt, markdown: boolean) {
     ...(tails.length
       ? [
           table(
-            ['Operation', 'Base p95', 'Head p95', 'Δ ms', 'Δ %'],
+            ['Operation', 'Base p95', 'Head p95', 'Δ ms', 'Δ %', 'p95 support'],
             tails,
             markdown
           ),
@@ -276,7 +302,7 @@ export function formatted(report: Report, markdown: boolean, verbose: boolean) {
   }
   if (entries.some(([, result]) => result.attempts.some((a) => a.base))) {
     lines.push(
-      'Times in ms. Median deltas use paired differences. p95 deltas compare pooled percentiles. Signals apply to one series.'
+      'Times in ms. Median deltas use paired differences. p95 deltas compare pooled percentiles. Signals apply to one series. For flagged p95 changes, support counts pairs in the pooled direction. Tail confirmation needs at least 20 observations per session and 75% agreement in each series.'
     );
   }
   for (const [name, result] of entries) {

@@ -1,4 +1,4 @@
-import {median, pairedDeltas} from '../statistics.js';
+import {median, p95, pairedDeltas} from '../statistics.js';
 import type {Decision, Product, Series, Verdict} from '../types.js';
 
 type Delta = ReturnType<typeof pairedDeltas>[string];
@@ -10,6 +10,8 @@ type Metric = Decision &
   };
 
 export type Assessment = Record<string, Metric>;
+
+const agreementFraction = 0.75;
 
 function threshold(product: Product, name: string) {
   // Size labels such as "4-open" describe the setup for every operation.
@@ -102,7 +104,7 @@ export function assess(
         'inconclusive',
         'Need at least four pairs and positive baseline times'
       );
-    } else if (noisy || (center && agreement < 0.75)) {
+    } else if (noisy || (center && agreement < agreementFraction)) {
       decision(
         'inconclusive',
         'High dispersion or inconsistent pair direction'
@@ -134,22 +136,70 @@ export function needsRepeat(
   );
 }
 
-/** A directional claim needs independent confirmation for the same operation. */
-export function classify(
-  rounds: readonly Record<string, Decision>[]
-): Decision {
-  const first = rounds[0];
-  if (!first || !Object.keys(first).length) {
-    return {status: 'inconclusive', reason: 'No comparable timing samples'};
+/** One vote per independent session pair. Below 20 repeats p95 is the maximum. */
+export function tailSupport(
+  base: Series,
+  head: Series,
+  name: string,
+  direction: number
+) {
+  const pairs = base.samples.length;
+  const repeats = base.samples[0][name].length;
+  if (repeats < 20) {
+    return {repeats, pairs, agreeing: null};
   }
 
-  const decisions = Object.keys(first).map((name) => {
-    const verdicts = rounds.map((round) => round[name]?.status);
-    if (!verdicts.every((status) => status === verdicts[0]))
-      return 'inconclusive';
-    if (rounds.length === 1 && verdicts[0] !== 'stable') return 'inconclusive';
-    return verdicts[0];
+  const agreeing = base.samples.filter((sample, index) => {
+    const difference = p95(head.samples[index][name]) - p95(sample[name]);
+    return Math.sign(difference) === direction;
+  }).length;
+  return {repeats, pairs, agreeing};
+}
+
+export function confirm(statuses: Verdict[]): Verdict {
+  if (
+    !statuses.length ||
+    !statuses.every((status) => status === statuses[0]) ||
+    (statuses.length === 1 && statuses[0] !== 'stable')
+  ) {
+    return 'inconclusive';
+  }
+  return statuses[0];
+}
+
+type TimingRound = {base?: Series; head: Series; metrics?: Assessment};
+
+/** Preserve raw series signals. Only the same statistic can confirm a direction. */
+export function timingVerdicts(rounds: readonly TimingRound[]): Verdict[] {
+  return Object.keys(rounds[0].metrics ?? {}).map((name) => {
+    const status = confirm(
+      rounds.map(({metrics}) => metrics?.[name]?.status ?? 'inconclusive')
+    );
+    if (status !== 'regression' && status !== 'improved') {
+      return status;
+    }
+
+    const signals = rounds.map(({metrics}) => timingSignals(metrics![name]));
+    if (signals.every(({center}) => center)) {
+      return status;
+    }
+
+    const supported = rounds.every(({base, head}, index) => {
+      const {tail} = signals[index];
+      if (!base || !tail) {
+        return false;
+      }
+      const {agreeing, pairs} = tailSupport(base, head, name, tail);
+      return agreeing !== null && agreeing >= pairs * agreementFraction;
+    });
+    return supported ? status : 'inconclusive';
   });
+}
+
+export function classify(decisions: Verdict[]): Decision {
+  if (!decisions.length) {
+    return {status: 'inconclusive', reason: 'No comparable timing samples'};
+  }
 
   if (decisions.includes('regression'))
     return {
@@ -159,7 +209,8 @@ export function classify(
   if (decisions.includes('inconclusive'))
     return {
       status: 'inconclusive',
-      reason: 'Short, dispersed or conflicting comparisons',
+      reason:
+        'Insufficient, dispersed or conflicting evidence across pairs or series',
     };
   if (decisions.includes('improved'))
     return {

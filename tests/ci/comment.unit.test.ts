@@ -62,7 +62,7 @@ test('one collapsed section shows only deviations, pooled tails and fast operati
   expect(text.match(/<details>/g)).toHaveLength(1);
   expect(text).toContain('| VS Code | — | — | — | 1 |');
   expect(text).toContain(
-    '| `tail` | 10 → 10 ms | 0.0% | 10 → 15 ms | **+50.0%** |'
+    '| `tail` | 10 → 10 ms | 0.0% | 10 → 15 ms | **+50.0%** | 3/session (short) |'
   );
   expect(text).toContain('| `first` | 10 → 15 ms | **+50.0%** | — | — |');
   expect(text).toContain('| `micro` | 10 → 15 µs | +5 µs (+50.0%) | 5/6 |');
@@ -70,6 +70,20 @@ test('one collapsed section shows only deviations, pooled tails and fast operati
   const metrics = item.attempts[0].metrics!;
   metrics['x|@someone'] = metrics.first;
   expect(() => renderComment(source, [item])).toThrow();
+});
+
+test('a large pooled p95 stays visible when too few pairs agree', async () => {
+  const scenario = (votes: number): Scenario => ({
+    ...driver(),
+    sample: (i) => {
+      const tail = i < votes ? 40 : 20;
+      return {warm: [...Array<number>(18).fill(10), tail, tail]};
+    },
+  });
+  const text = renderComment(source, [await compare(scenario(4), scenario(0))]);
+  expect(text).toContain('| VS Code | — | — | — | 1 |');
+  expect(text).toContain('20 → 40 ms | **+100.0%** | 4/6 |');
+  expect(text).toContain('75% agreement');
 });
 
 test('the paired percentage is independent of the two session medians', async () => {

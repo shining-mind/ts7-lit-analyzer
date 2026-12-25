@@ -4,6 +4,7 @@ import {registry} from '../performance/registry.js';
 import {
   assess,
   needsRepeat,
+  timingVerdicts,
   type Assessment,
 } from '../performance/reporting/classification.js';
 import {compareSizes} from '../performance/reporting/growth.js';
@@ -106,17 +107,9 @@ export function verifyResult(
       'Different operations across confirmations'
     );
   }
-  for (const name of Object.keys(rounds[0])) {
-    if (
-      rounds.some(
-        (round) =>
-          round[name].status === 'inconclusive' ||
-          round[name].status !== rounds[0][name].status
-      )
-    )
-      return 'inconclusive';
-  }
-  return decision.status;
+  return timingVerdicts(result.attempts).includes('inconclusive')
+    ? 'inconclusive'
+    : decision.status;
 }
 
 export function verifyReport(
