@@ -25,6 +25,10 @@ export function medianAndMad(values: readonly number[]) {
   };
 }
 
+export function p95(values: readonly number[]) {
+  return values.toSorted((a, b) => a - b)[Math.ceil(0.95 * values.length) - 1];
+}
+
 export function summarize(samples: readonly Sample[]): Summary {
   assert.ok(
     samples.length && Object.keys(samples[0]).length,
@@ -50,8 +54,7 @@ export function summarize(samples: readonly Sample[]): Summary {
     summary[operation] = {medianMs, madMs};
 
     if (size > 1) {
-      const pooled = groups.flat().sort((a, b) => a - b);
-      summary[operation].p95Ms = pooled[Math.ceil(0.95 * pooled.length) - 1];
+      summary[operation].p95Ms = p95(groups.flat());
     }
   }
 
