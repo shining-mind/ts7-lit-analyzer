@@ -23,10 +23,10 @@
 - The public command is `ts7-lit-analyzer` (`src/bin.ts` builds to `dist/bin.js`). The package root currently exports no programmatic API. Keep command internals private.
 - Use `@ts7-lit-analyzer/analyzer-core` for analysis and its `./project-settings` export for shared configuration. Do not import discovery, editor code or another package's internal modules. Do not create a checker, parse templates or reclassify findings in a formatter.
 
-## Current exceptions
+## Architecture notes
 
 - [BD-8](../../docs/known-deviations.md#bd-8-core-interprets-command-line-spellings-of-rule-levels) tracks CLI spellings still parsed in core. Preserve the distinction between command-line strings and typed project values.
-- [BD-9](../../docs/known-deviations.md#bd-9-cli-outcome-calculation-is-split-across-modules) tracks duplicated counting and failure checks. Keep policy decisions out of formatters and test the same selection across formats.
+- [BD-9](../../docs/known-deviations.md#bd-9-cli-outcome-calculation-is-split-across-modules) documents how the CLI shares one outcome. Keep policy decisions out of formatters and test the same selection across formats.
 
 ## Required checks
 

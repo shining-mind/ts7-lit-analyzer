@@ -10,7 +10,9 @@ import {
   createRegistrySession,
   createTemplateAnalysisSession,
 } from '@ts7-lit-analyzer/analyzer-core';
-import {analyzeProject} from '../dist/analysis.js';
+import {analyzeProject, analyzeSelection} from '../dist/analysis.js';
+import {configure} from '../dist/options.js';
+import {evaluatePolicy} from '../dist/outcome.js';
 import {renderReport} from '../dist/report.js';
 import {selectFiles} from '../dist/selection.js';
 
@@ -179,6 +181,7 @@ test('issues describe incomplete coverage without changing diagnostic counts', a
   const missingRange = await renderReport(
     {
       fileCount: 1,
+      outcome: evaluatePolicy({errors: 0, warnings: 0, issues: 1}, {}),
       diagnostics: [],
       issues: [{code: 'missing', message: 'No source range'}],
     },
@@ -342,6 +345,7 @@ test('ordered batches reproduce sequential reports including CRLF, emoji and imp
 
   const report = {
     fileCount: files.length,
+    outcome: evaluatePolicy({errors: 2, warnings: 1, issues: 1}, {}),
     diagnostics: sequential.flatMap((result) => result.diagnostics),
     issues: sequential.flatMap((result) =>
       result.issues.map((issue) => ({
@@ -646,6 +650,7 @@ test('configured tags preserve suppression and canonical aliases and classify CS
     (await renderReport(
       {
         fileCount: 1,
+        outcome: evaluatePolicy({errors: 2, warnings: 0, issues: 0}, {}),
         diagnostics: [...direct.diagnostics],
         issues: [...direct.issues],
       },
@@ -695,6 +700,22 @@ test('quiet retains policy failures and totals across formats', async (t) => {
     );
     assert.match(combined, /1 error. 1 warning/);
     assert.match(combined, /--fail-on-incomplete/);
+    assert.match(combined, /Warning budget exceeded \(--max-warnings 0\)/);
+    assert.match(combined, /no-incompatible-type-binding/);
+    assert.doesNotMatch(combined, /no-unclosed-tag/);
+
+    const saved = invoke(cwd, 1, [
+      ...args,
+      'views/b.ts',
+      '--fail-on-incomplete',
+      '--max-warnings=0',
+      '--out-file',
+      'report.txt',
+    ]);
+
+    assert.equal(saved.stdout, '');
+    assert.equal(saved.stderr, '');
+    assert.equal(await readFile(join(cwd, 'report.txt'), 'utf8'), combined);
   }
 });
 test('exports and package tsconfig bases protect the actual resolved entry', async (t) => {
@@ -782,7 +803,11 @@ test('early stop preserves shared metadata, checked prefixes and disposal', asyn
   assert.match(full.stderr, /batch a.ts,b.ts,c.ts/);
   const early = invoke(cwd, 1, args, '');
   assert.match(early.stderr, /opened\nbatch a.ts\na.ts: 2 findings\ndisposed/);
-  assert.match(early.stdout, /Checked 1 of 3/);
+  assert.match(early.stdout, /Checked 1 of 3.*1 error\. 1 warning/);
+  assert.match(
+    early.stdout,
+    /not assignable to 'number'.*no-incompatible-type-binding/
+  );
   assert.deepEqual(
     early.stdout.split('\n').filter((line) => line.startsWith('views/')),
     full.stdout.split('\n').filter((line) => line.startsWith('views/a.ts'))
@@ -800,10 +825,44 @@ test('early stop preserves shared metadata, checked prefixes and disposal', asyn
     /opened\nbatch a.ts\na.ts: 1 findings\nbatch b.ts\nb.ts: 2 findings\ndisposed/
   );
   assert.match(middle.stdout, /Checked 2 of 3.*3 warnings/);
+  assert.equal(middle.stdout.match(/no-unclosed-tag/g)?.length, 3);
+  assert.match(middle.stdout, /Warning budget exceeded \(--max-warnings 1\)/);
+  const quiet = invoke(cwd, 1, [...warnings, '--quiet'], '');
+  assert.equal(quiet.stderr, middle.stderr);
   assert.equal(
-    invoke(cwd, 1, [...warnings, '--quiet'], '').stderr,
-    middle.stderr
+    quiet.stdout,
+    'Warning budget exceeded (--max-warnings 1)\n\nChecked 2 of 3 files (stopped early). 0 errors. 3 warnings.\n'
   );
+
+  const skipped = join(cwd, 'views/c.ts');
+  const original = await readFile(skipped);
+  assert.match(check(cwd, 2, ...warnings, '--out-file', skipped), /conflicts/);
+  assert.deepEqual(await readFile(skipped), original);
+
+  const flags = {format: 'list', color: false, maxWarnings: 1} as const;
+  const config = configure(join(cwd, 'tsconfig.json'), flags);
+  config.options.rules = {'no-incompatible-type-binding': 'off'};
+  const prefix = await analyzeSelection(
+    cwd,
+    ['views/a.ts', 'views/b.ts'],
+    config,
+    flags
+  );
+  const stopped = await analyzeSelection(cwd, ['views'], config, {
+    ...flags,
+    failFast: true,
+  });
+  assert.equal(prefix.selected, undefined);
+  assert.equal(prefix.fileCount, 2);
+  assert.deepEqual(prefix.outcome, {
+    errors: 0,
+    warnings: 3,
+    issues: 0,
+    reasons: [{kind: 'warning-budget', limit: 1}],
+    status: 1,
+  });
+  assert.deepEqual(stopped, {...prefix, selected: 3});
+
   assert.equal(
     check(cwd, 0, ...warnings, '--max-warnings=3'),
     check(cwd, 0, ...warnings.slice(1), '--max-warnings=3')

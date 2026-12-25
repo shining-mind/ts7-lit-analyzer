@@ -1,11 +1,29 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import {join, resolve} from 'node:path';
+import {text} from 'node:stream/consumers';
 import {test} from 'vitest';
 
 const repository = resolve(import.meta.dirname, '../../..');
 const cli = join(repository, 'packages/analyzer-cli/dist/bin.js');
 const playground = join(repository, 'tests/fixtures/reference/apps/playground');
+
+test('a closed stdout pipe takes precedence over a failed check', async () => {
+  const child = spawn(process.execPath, [cli, 'src/main.ts'], {
+    cwd: playground,
+    timeout: 30000,
+  });
+  const closed = once(child, 'close');
+  const errors = text(child.stderr);
+  child.stdout.destroy();
+
+  const [status] = await closed;
+  const stderr = await errors;
+  assert.equal(status, 2, stderr);
+  assert.match(stderr, /stdout.*(?:EPIPE|broken pipe|ECONNRESET)/i);
+  assert.doesNotMatch(stderr, /Checked|Unhandled 'error'/);
+});
 
 function strictOutput(file: string, status = 1) {
   const result = spawnSync(

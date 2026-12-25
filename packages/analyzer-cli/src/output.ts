@@ -2,6 +2,32 @@ import {randomUUID} from 'node:crypto';
 import {lstatSync, realpathSync, statSync} from 'node:fs';
 import {open, rename, unlink} from 'node:fs/promises';
 import {basename, dirname, join, resolve} from 'node:path';
+import type {Writable} from 'node:stream';
+
+export async function publishStdout(
+  stdout: Writable,
+  report: string
+): Promise<void> {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      // A failed write can also emit an error after its callback runs.
+      stdout.once('error', reject);
+      stdout.write(report, (error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+
+        stdout.off('error', reject);
+        resolve();
+      });
+    });
+  } catch (error) {
+    throw new Error('Cannot write report to stdout: ' + String(error), {
+      cause: error,
+    });
+  }
+}
 
 function identity(file: string) {
   const {dev, ino} = statSync(file, {bigint: true});

@@ -6,6 +6,7 @@ import type {
 } from '@ts7-lit-analyzer/analyzer-core';
 import type {Report} from './analysis.js';
 import type {CliOptions} from './command.js';
+import {describeFailure} from './outcome.js';
 import {readSource, type Location} from './source.js';
 
 type Finding = AnalyzerDiagnostic | AnalysisIssue;
@@ -108,23 +109,30 @@ export async function renderReport(
     return rows.join(options.format === 'list' ? '\n' : '\n\n');
   }
 
+  const {outcome} = report;
   const blocks: string[] = [];
-  if (diagnostics.length) blocks.push(section(diagnostics));
+  if (diagnostics.length) {
+    blocks.push(section(diagnostics));
+  }
+
   if (issues.length) {
     blocks.push(
-      `${markdown ? '## ' : ''}Incomplete coverage — ${count(issues.length, 'issue')}`,
+      `${markdown ? '## ' : ''}Incomplete coverage — ${count(outcome.issues, 'issue')}`,
       section(issues)
     );
   }
-  const warnings = report.diagnostics.filter(
-    (item) => item.severity === 'warning'
-  ).length;
-  if (report.failures) blocks.push(...report.failures);
+
+  for (const reason of outcome.reasons) {
+    if (reason.kind !== 'errors') {
+      blocks.push(describeFailure(reason));
+    }
+  }
+
   const checked = report.selected
     ? report.fileCount + ' of ' + report.selected + ' files (stopped early)'
     : count(report.fileCount, 'file');
   blocks.push(
-    `Checked ${checked}. ${count(report.diagnostics.length - warnings, 'error')}.${warnings ? ' ' + count(warnings, 'warning') + '.' : ''}`
+    `Checked ${checked}. ${count(outcome.errors, 'error')}.${outcome.warnings ? ' ' + count(outcome.warnings, 'warning') + '.' : ''}`
   );
   const output = blocks.join('\n\n');
   return markdown || !options.color ? stripVTControlCharacters(output) : output;

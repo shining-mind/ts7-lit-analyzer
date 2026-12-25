@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'vitest';
+import {evaluatePolicy} from '../dist/outcome.js';
 import {
   fixtureDirectory,
   pluginProject,
@@ -227,6 +228,7 @@ test('configured CLI matches direct core for finite values and opaque alternativ
     );
     const report = {
       fileCount: 1,
+      outcome: evaluatePolicy({errors, warnings: 0, issues: incomplete}, {}),
       diagnostics: [...direct.diagnostics],
       issues: [...direct.issues],
     };

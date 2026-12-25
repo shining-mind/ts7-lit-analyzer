@@ -101,9 +101,9 @@ Read and write types remain distinct throughout. [#100](https://github.com/ts7-l
 
 ## BD-9: CLI outcome calculation is split across modules
 
-**Today.** The [analysis loop](../packages/analyzer-cli/src/analysis.ts) counts errors and warnings for early termination and records warning budget and coverage failures as display strings. The [check command](../packages/analyzer-cli/src/commands/check.ts) combines those strings with a second check for errors to choose the exit code. The [renderer](../packages/analyzer-cli/src/report.ts) counts warnings again and derives the error total. These paths currently agree in the [CLI tests](../packages/analyzer-cli/e2e/project.test.ts). A change to one path could make the stopping point, summary and exit code disagree.
+**Resolved in [#131](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/131).** The [analysis loop](../packages/analyzer-cli/src/analysis.ts) counts errors, warnings and coverage issues as each file completes. The [CLI policy](../packages/analyzer-cli/src/outcome.ts) records every reason for failure, including the warning limit when exceeded. Early termination, logging, [rendering](../packages/analyzer-cli/src/report.ts) and the [check command](../packages/analyzer-cli/src/commands/check.ts) share that result. Previously the renderer recounted warnings and the command scanned for errors again.
 
-**Proposed change.** Accumulate totals once as each file completes. Evaluate the CLI failure policy against those totals and keep the reasons as structured data. Use the same decision for early termination and the final policy status. The renderer can format the reasons and filter visible details while preserving the totals. Execution and output failures still take precedence over a policy failure.
+The command sets the policy status after publication. An execution failure, a failed file replacement or a closed stdout pipe takes precedence and returns status 2. Disabled analysis bypasses publication.
 
 **Regression case.** In the [early termination scenario](../openspec/specs/cli-diagnostics/spec.md#scenario-earlier-consumers-need-later-metadata), file A has one warning, B has two and C registers a component used by A. With `--fail-fast --max-warnings 1`, the CLI checks A and B, counts three warnings and exits `1`. Adding `--quiet` hides the warning details while preserving all three outcomes. This also applies to the report changes proposed in [#106](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/106).
 
@@ -127,7 +127,7 @@ Read and write types remain distinct throughout. [#100](https://github.com/ts7-l
 
 Template extraction, edit classification and expression lookup share source ranges and snapshot lifetimes. Moving them together reduces the risk of indexing a file twice or losing access to the previous checker. Tracing has a separate constraint around asynchronous attribution. The startup scanner can move independently because it only needs text and an offset. Its main risk is delaying the first request after window restore.
 
-BD-7 can use the current registry interface while BD-6 changes where it is exported. Shared resolution works through that interface regardless of which package owns the index. BD-8 and BD-9 can proceed independently of each other and of the registry changes.
+BD-7 can use the current registry interface while BD-6 changes where it is exported. Shared resolution works through that interface regardless of which package owns the index. The CLI settings and outcome changes are independent of the registry changes.
 
 BD-5 and BD-10 can share text scanning utilities, but waiting for startup and retrying completion have different triggers. Neither requires BD-11, which starts from an already resolved definition.
 
