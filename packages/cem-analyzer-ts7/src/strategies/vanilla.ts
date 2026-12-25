@@ -21,13 +21,14 @@ import {
   type ArrayLiteralExpression,
   type CallExpression,
   type GetAccessorDeclaration,
+  type InterfaceDeclaration,
   type Node,
   type PropertyDeclaration,
   type SourceFile,
   type VariableDeclaration,
 } from 'typescript/ast';
 
-import {mapInBatches} from '../batches.js';
+import {mapInBatches, settledValue} from '../batches.js';
 import {countWork} from '../work.js';
 import type {RegistrationEvidence} from '../contracts.js';
 import {collectClassDocumentation} from '../discovery/jsdoc.js';
@@ -41,6 +42,7 @@ import {
   getOrCreateFragment,
   inheritsFrom,
   isStatic,
+  perChecker,
   resolveClassExpression,
   sourceRange,
   type ClassLikeDeclaration,
@@ -90,9 +92,21 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
     const fragments = new Map<string, MutableFragment>();
     const nodes = strategyNodes(context);
     const classes = nodes.flatMap((node) => node.classes);
-    const htmlElement = supplementary
-      ? undefined
-      : await checker.resolveName('HTMLElement', SymbolFlags.Interface);
+    const maps = nodes.flatMap((node) =>
+      node.interfaces.filter(
+        (item) => item.name.text === 'HTMLElementTagNameMap'
+      )
+    );
+
+    const [element, entries] = await Promise.allSettled([
+      supplementary
+        ? undefined
+        : checker.resolveName('HTMLElement', SymbolFlags.Interface),
+      globalMappings(context, maps),
+    ]);
+
+    const htmlElement = settledValue(element);
+    const mappings = settledValue(entries);
     if (!htmlElement && !supplementary) {
       return [];
     }
@@ -195,11 +209,6 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
       });
     }
 
-    const mappings = nodes.flatMap((node) =>
-      node.interfaces
-        .filter((item) => item.name.text === 'HTMLElementTagNameMap')
-        .flatMap((item) => [...item.members])
-    );
     const targets = await mapInBatches(mappings, 128, async (member) => {
       if (
         !isPropertySignatureDeclaration(member) ||
@@ -256,6 +265,41 @@ export class VanillaFrameworkStrategy implements FrameworkStrategy {
 
 export const vanillaFrameworkStrategy: FrameworkStrategy =
   new VanillaFrameworkStrategy();
+
+const tagMapDeclarations = perChecker(async (checker) => {
+  const symbol = await checker.resolveName(
+    'HTMLElementTagNameMap',
+    SymbolFlags.Type
+  );
+  return Map.groupBy(symbol?.declarations ?? [], (handle) => handle.path);
+});
+
+async function globalMappings(
+  {checker, program}: FrameworkStrategyContext,
+  candidates: readonly InterfaceDeclaration[]
+) {
+  if (!candidates.length) {
+    return [];
+  }
+
+  // Resolve only the global symbol's declarations in files already in this
+  // scan. A single file may also contain a module-local map with the same name.
+  const byPath = await tagMapDeclarations(checker, program);
+  const paths = new Set(candidates.map((item) => item.getSourceFile().path));
+  const declarations = new Set<Node>();
+  for (const path of paths) {
+    for (const handle of byPath.get(path) ?? []) {
+      const node = await handle.resolve();
+      if (node) {
+        declarations.add(node);
+      }
+    }
+  }
+
+  return candidates.flatMap((item) =>
+    declarations.has(item) ? [...item.members] : []
+  );
+}
 
 async function collectObservedAttributes(
   fragment: MutableFragment,

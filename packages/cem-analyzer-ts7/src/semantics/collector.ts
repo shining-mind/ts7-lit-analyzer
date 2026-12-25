@@ -14,7 +14,10 @@ import {
 import {
   isClassDeclaration,
   isClassExpression,
+  isGetAccessorDeclaration,
+  isSetAccessorDeclaration,
   SyntaxKind,
+  type Declaration,
   type PathKey,
 } from 'typescript/ast';
 
@@ -235,9 +238,11 @@ export class ComponentCollector {
     // A standalone TS class can close its field inventory. Merges,
     // inheritance and computed declarations need additional dependency proof.
     const source = classDeclaration.getSourceFile();
+    const isClass =
+      isClassDeclaration(classDeclaration) ||
+      isClassExpression(classDeclaration);
     const exhaustive =
-      (isClassDeclaration(classDeclaration) ||
-        isClassExpression(classDeclaration)) &&
+      isClass &&
       /\.[cm]?tsx?$/.test(source.fileName) &&
       !source.isDeclarationFile &&
       classSymbol.declarations.length === 1 &&
@@ -260,6 +265,9 @@ export class ComponentCollector {
       project: this.project,
       registrations: [],
       members,
+      ...(isClass && classDeclaration.typeParameters?.length
+        ? {hasTypeParameters: true}
+        : {}),
       ...(exhaustive && {
         publicFields:
           declaration.members
@@ -339,7 +347,7 @@ export class ComponentCollector {
     | undefined
   > {
     if (await this.onlyDefaultLibrary(memberSymbol)) return undefined;
-    const declaration = await this.selectDeclaration(memberSymbol);
+    let declaration = await this.selectDeclaration(memberSymbol);
     if (!declaration || memberSymbol.name.startsWith('#')) {
       return undefined;
     }
@@ -348,8 +356,16 @@ export class ComponentCollector {
     if (await this.isDefaultLibrary(sourceFile.path)) {
       return undefined;
     }
+
     if (isPrivateOrProtected(declaration)) {
-      return undefined;
+      if (!isSetAccessorDeclaration(declaration)) {
+        return undefined;
+      }
+
+      declaration = await publicGetter(memberSymbol, declaration);
+      if (!declaration) {
+        return undefined;
+      }
     }
 
     const inheritedFrom = getInheritedFrom(declaration, ownerId);
@@ -490,4 +506,20 @@ export class ComponentCollector {
       issues,
     };
   }
+}
+
+/** The first declaration may be a restricted setter. Keep the paired
+ * getter without granting access to the setter. */
+async function publicGetter(symbol: Symbol, declaration: Declaration) {
+  const owner = declaration.parent;
+  for (const handle of symbol.declarations) {
+    if (isGetAccessorDeclaration.Handle(handle)) {
+      const getter = await handle.resolve();
+      if (getter?.parent === owner && !isPrivateOrProtected(getter)) {
+        return getter;
+      }
+    }
+  }
+
+  return undefined;
 }

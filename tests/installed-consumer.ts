@@ -243,6 +243,7 @@ export {ruleLevel};`
   );
   const embedded = await import(pathToFileURL(probe).href);
   assert.equal(typeof embedded.createEmbeddedDiscovery, 'function');
+  assert.equal(typeof embedded.isResolvedWriteType, 'function');
   assert.equal(typeof embedded.ProjectContext, 'function');
   const serverProbe = join(consumerDirectory, 'server.mjs');
   await writeFile(
@@ -323,6 +324,7 @@ export {ruleLevel};`
   assert.equal(discoveryPackage.cemAnalyzerTs7PackageVersion, '0.0.0');
   assert.ok(!('ProjectContext' in discoveryPackage));
   assert.ok(!('createEmbeddedDiscovery' in discoveryPackage));
+  assert.ok(!('isResolvedWriteType' in discoveryPackage));
   const discoverySession = await discoveryPackage.createDiscoverySession({
     mode: 'standalone',
     currentDirectory: '/virtual',

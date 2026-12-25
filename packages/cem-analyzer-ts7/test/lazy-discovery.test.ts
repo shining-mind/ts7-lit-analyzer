@@ -207,6 +207,42 @@ test('indexes dependencies referenced only from out-of-scope roots', async () =>
   });
 });
 
+test('collected class type parameters follow edits in lazy and fresh eager discovery', async () => {
+  const generic = depSource.replace(
+    'DepElement extends',
+    'DepElement<T = string> extends'
+  );
+  const options = lazyOptions({
+    rootFiles: [depFile],
+    files: [{fileName: depFile, text: depSource}],
+  });
+  await withLazySession(options, async (session) => {
+    const index = await session.collectScope([depFile]);
+    const id = componentNamed(index, 'DepElement').declarationEvidence.id;
+    for (const text of [generic, depSource]) {
+      await session.update([{fileName: depFile, text}]);
+      const record = componentNamed(await session.enrich([id]), 'DepElement');
+      const eager = await createDiscoverySession({
+        ...options,
+        eagerness: 'eager',
+        files: [{fileName: depFile, text}],
+      });
+
+      try {
+        const fresh = componentNamed(await eager.collect(), 'DepElement');
+        assert.equal(
+          record.hasTypeParameters,
+          text === generic ? true : undefined
+        );
+        assert.equal(record.hasTypeParameters, fresh.hasTypeParameters);
+        assert.ok(!('hasTypeParameters' in record.declaration));
+      } finally {
+        await eager.dispose();
+      }
+    }
+  });
+});
+
 test('empty scope stays uninitialized', async () => {
   await withLazySession(lazyOptions(), async (session) => {
     const empty = await session.collectScope([]);

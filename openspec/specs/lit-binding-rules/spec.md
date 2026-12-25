@@ -109,7 +109,7 @@ The core SHALL resolve native HTML properties and inherited DOM members through 
 
 ### Requirement: Property assignments and boolean toggles
 
-The checker SHALL decide property writes against the effective write type. Boolean bindings SHALL check a boolean-capable target and the existing strict source policy independently. The target rule SHALL own a proven non-boolean target. A proven bad source for a valid target SHALL use `no-incompatible-type-binding`. One toggle MUST NOT produce duplicate type errors.
+The checker SHALL decide property writes against the effective write type, including type arguments verified for that tag. Boolean bindings SHALL check a boolean-capable target and the existing strict source policy independently. The target rule SHALL own a proven non-boolean target. A proven bad source for a valid target SHALL use `no-incompatible-type-binding`. One toggle MUST NOT produce duplicate type errors.
 
 #### Scenario: Literal union and generic property
 
@@ -128,6 +128,37 @@ The checker SHALL decide property writes against the effective write type. Boole
 - **WHEN** an explicitly aliased reactive boolean property uses the built-in Boolean converter
 - **THEN** its alias is a valid toggle target and a string source fails at the alias
 - **AND** an unresolved custom conversion cannot establish toggle compatibility from a property's spelling alone
+
+#### Scenario: Default argument for arrays and callbacks
+
+- **WHEN** the global tag map declares `item-list` as `ItemList` with `T = string`, `items: T[]` and `getItems: () => T[]`
+- **THEN** the string array and callback returning it pass, and the number array and callback returning it each produce one `no-incompatible-type-binding` on the original `items` or `getItems` token with target `string[]` or `() => string[]`
+- **AND** these verdicts agree with assignments to `HTMLElementTagNameMap['item-list']` in the same project and disabling the rule produces no substitute diagnostic
+
+#### Scenario: Multiple instances of the same declaration
+
+- **WHEN** two tags map to the same generic class with different concrete arguments, including through a type alias
+- **THEN** inherited and own fields use the argument of the receiving tag in either lookup order
+- **AND** a concrete subclass with a fixed base argument keeps its effective inherited writes even without a tag map entry
+
+#### Scenario: A registration does not require an export
+
+- **WHEN** the class registered in the default argument example has no module export
+- **THEN** eager and lazy analysis agree on both valid and invalid property writes
+- **AND** replacing the mapping with another owner's type cannot supply a field target for the original class
+- **AND** a module-local lookalike alongside a valid global mapping cannot hide a mismatch on a dependent field or an independent field, while a genuine second definition leaves the conflicting target incomplete
+
+#### Scenario: Generic auto-accessor
+
+- **WHEN** a class exposes `accessor items: T[]` and the verified global instance gives `T` the default `string`
+- **THEN** a string array passes and a number array fails on `items` against `string[]`, as in direct assignment
+- **AND** a missing mapping, an exposed error type or an unbound component parameter leaves the dependent write incomplete, while a usable reduced type retains the checker verdict and a fixed auto-accessor keeps its mismatch
+
+#### Scenario: Default changes and reverts
+
+- **WHEN** an edit changes the default from `string` to `number` and then restores it
+- **THEN** the CLI and editor reverse the accepted and rejected bindings after the edit and restore their original findings after the revert
+- **AND** independent mismatches remain on their original names throughout
 
 ### Requirement: Ordinary attributes and conversion
 
@@ -312,6 +343,12 @@ The core SHALL diagnose proven declaration mistakes only in the requested eligib
 
 - **WHEN** a binding writes to such a tuple property
 - **THEN** the analyzer accepts matching tuples and rejects incompatible lengths, element types or readonly-to-mutable writes according to TypeScript, independently of converter diagnostics
+
+#### Scenario: Registration of the same generic declaration
+
+- **WHEN** an enabled `no-missing-element-type-definition` checks an exported or module-local registered class and the global map references that generic declaration with defaulted or explicit arguments, including through a type alias
+- **THEN** the rule accepts the registration in both discovery modes without requiring the open instance to be assignable to its specialization
+- **AND** for an unambiguous owner a missing entry or an incompatible interface still produces the source-local registration diagnostic, while conflicting owners remain excluded
 
 ### Requirement: Import checks are independent of discovery
 

@@ -27,6 +27,8 @@ testRule('no-incompatible-type-binding', {
     markup('<input type="email">'),
     markup('<input ?disabled=${null}>'),
     navigation + markup('<x-navigation .icons=${typed}></x-navigation>'),
+    list + markup('<item-list .items=${names}></item-list>'),
+    list + markup('<item-list .getItems=${() => names}></item-list>'),
   ],
   invalid: [
     {
@@ -66,14 +68,13 @@ testRule('no-incompatible-type-binding', {
         markup('<x-navigation .[|icons|]=${["back"]}></x-navigation>'),
       message: `Type 'string[]' is not assignable to '("back" | "menu")[]'.`,
     },
-    // #107 should instantiate T as string, accepting names and rejecting ids.
     {
-      code: list + markup('<item-list .[|items|]=${names}></item-list>'),
-      message: "Type 'string[]' is not assignable to 'T[]'.",
+      code: list + markup('<item-list .[|items|]=${ids}></item-list>'),
+      message: "Type 'number[]' is not assignable to 'string[]'.",
     },
     {
       code: list + markup('<item-list .[|getItems|]=${() => ids}></item-list>'),
-      message: "Type '() => number[]' is not assignable to '() => T[]'.",
+      message: "Type '() => number[]' is not assignable to '() => string[]'.",
     },
   ],
 });

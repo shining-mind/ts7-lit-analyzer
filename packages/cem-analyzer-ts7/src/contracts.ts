@@ -185,6 +185,8 @@ export interface WebComponentRecord {
     readonly className: string;
     readonly packageRoot?: string;
   }[];
+  /** The collected TypeScript class declares its own type parameters. */
+  hasTypeParameters?: true;
   /** Present only when the collector can rule out missing public instance fields. */
   publicFields?: readonly string[];
   declaration: CustomElementDeclaration;

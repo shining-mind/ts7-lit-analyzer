@@ -134,16 +134,15 @@ test.skip('FIXME #99: constant decorator options preserve the alias, typo warnin
   assert.doesNotMatch(output, /Incomplete coverage/);
 });
 
-test('property writes distinguish setter values and reproduce #105 and #107', () => {
+test('property writes use setter and registered field types and reproduce #105', () => {
   const output = exampleOutput('bindings.ts');
   const expected = [
-    ['25:21–25:30', 'string[]', '("back" | "menu")[]'],
     ['26:21–26:30', 'string[]', '("back" | "menu")[]'],
-    ['32:18–32:26', 'false', 'string | number'],
-    ['36:18–36:23', 'string[]', 'T[]'],
-    ['36:34–36:42', '() => string[]', '() => T[]'],
-    ['37:18–37:23', 'number[]', 'T[]'],
-    ['37:32–37:40', '() => number[]', '() => T[]'],
+    ['27:21–27:30', 'string[]', '("back" | "menu")[]'],
+    ['33:18–33:26', 'false', 'string | number'],
+    ['38:18–38:23', 'number[]', 'string[]'],
+    ['38:32–38:40', '() => number[]', '() => string[]'],
+    ['40:18–40:27', 'number[]', 'string[]'],
   ];
   assert.deepEqual(output.split(/\r?\n/), [
     ...expected.map(
@@ -151,7 +150,7 @@ test('property writes distinguish setter values and reproduce #105 and #107', ()
         `examples/bindings.ts:${range}  error  Type '${source}' is not assignable to '${target}'.  (no-incompatible-type-binding)`
     ),
     '',
-    'Checked 1 file. 7 errors.',
+    'Checked 1 file. 6 errors.',
   ]);
 });
 

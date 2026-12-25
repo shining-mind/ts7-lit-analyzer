@@ -30,6 +30,17 @@ export const rule = defineRule({
           return;
         }
 
+        // An open instance need not be assignable to its specialization.
+        // A map reference to that class already establishes registration.
+        if (
+          instance.isClassOrInterface() &&
+          declared?.isTypeReference() &&
+          !declared.isClassOrInterface() &&
+          (await declared.getTarget()).id === instance.id
+        ) {
+          return;
+        }
+
         if (
           !declared ||
           !(await checker.isTypeAssignableTo(instance, declared))

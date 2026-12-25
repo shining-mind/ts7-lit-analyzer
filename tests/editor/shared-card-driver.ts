@@ -70,7 +70,7 @@ async function verifyDirectiveCoverage(host: TestHost) {
 async function verifyExamples(host: TestHost) {
   const project = 'playground/examples';
   for (const [file, count] of [
-    ['bindings.ts', 7],
+    ['bindings.ts', 6],
     ['cases.ts', 9],
     ['listeners.ts', 1],
     ['tuple-properties.ts', 1],
@@ -123,7 +123,52 @@ async function verifyExamples(host: TestHost) {
         descriptions.some((value) => value.includes('.quantity: number\n')),
         JSON.stringify(descriptions)
       );
+
+      await verifyListDefault(host, doc, expected);
     }
+  }
+}
+
+async function verifyListDefault(
+  host: TestHost,
+  doc: vscode.TextDocument,
+  saved: string[]
+) {
+  const numeric = [
+    ...saved.filter((line) => !/^bindings\.ts:(38|40):/.test(line)),
+    "bindings.ts:37:18–37:23  error  Type 'string[]' is not assignable to 'number[]'.  (no-incompatible-type-binding)",
+    "bindings.ts:37:34–37:42  error  Type '() => string[]' is not assignable to '() => number[]'.  (no-incompatible-type-binding)",
+    "bindings.ts:39:18–39:27  error  Type 'string[]' is not assignable to 'number[]'.  (no-incompatible-type-binding)",
+  ].sort();
+
+  const report = () =>
+    findings(doc)
+      .map((item) => problemLine(doc, item, ''))
+      .sort();
+
+  for (const [before, after, expected] of [
+    ['string', 'number', numeric],
+    ['number', 'string', saved],
+  ] as const) {
+    await change(
+      doc,
+      `ProductList<T = ${before}>`,
+      `ProductList<T = ${after}>`
+    );
+    await until(`list default ${after}`, () =>
+      report().some((line) => line.includes(`assignable to '() => ${after}[]'`))
+    );
+    await host.orchestration.idle();
+    assert.ok(doc.isDirty);
+    assert.deepEqual(report(), expected);
+
+    assert.ok(await doc.save());
+    await host.orchestration.idle();
+    assert.deepEqual(
+      fresh('playground/examples', 'bindings.ts').sort(),
+      expected
+    );
+    assert.deepEqual(report(), expected);
   }
 }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'vitest';
+import {test, vi} from 'vitest';
 
 import dedent from 'ts-dedent';
 import type {Checker, Program} from 'typescript/async';
@@ -9,6 +9,7 @@ import {createFileSystemWithLib} from 'typescript/fs';
 
 import {collectFrameworkMetadata} from '../dist/strategies/index.js';
 import {litFrameworkStrategy} from '../dist/strategies/lit.js';
+import {vanillaFrameworkStrategy} from '../dist/strategies/vanilla.js';
 
 import {spyOnSymbolLookup} from './semantic-test-program.js';
 
@@ -112,6 +113,49 @@ test('supplementary Lit class verification looks up each decorator and receiver 
         positions.map((start) => calls.filter((n) => n === start).length),
         [1, 1]
       );
+    }
+  );
+});
+
+test('indexing and collection share one global tag map lookup per checker', async () => {
+  await withProject(
+    {
+      '/virtual/index.ts': dedent`
+        export class List<T = string> extends HTMLElement {}
+        interface HTMLElementTagNameMap { 'x-local': List; }
+        declare global {
+          interface HTMLElementTagNameMap { 'x-first': List; }
+          interface HTMLElementTagNameMap { 'x-second': List<number>; }
+        }
+      `,
+      '/virtual/other.ts': 'export class Other extends HTMLElement {}',
+    },
+    async ({checker, program, sourceFile}) => {
+      const other = await program.getSourceFile('/virtual/other.ts');
+      assert.ok(other);
+      const lookups = vi.spyOn(checker, 'resolveName');
+      const mapLookups = () =>
+        lookups.mock.calls.filter(([name]) => name === 'HTMLElementTagNameMap');
+
+      await vanillaFrameworkStrategy.index({
+        checker,
+        program,
+        sourceFiles: [other],
+      });
+      assert.equal(mapLookups().length, 0);
+
+      const context = {checker, program, sourceFiles: [sourceFile]};
+      for (const fragments of [
+        await vanillaFrameworkStrategy.index(context),
+        await vanillaFrameworkStrategy.collect(context),
+      ]) {
+        assert.deepEqual(
+          fragments.flatMap((f) => f.registrations.map((r) => r.tagName)),
+          ['x-first', 'x-second']
+        );
+      }
+
+      assert.equal(mapLookups().length, 1);
     }
   );
 });
