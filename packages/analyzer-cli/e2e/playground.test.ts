@@ -120,6 +120,55 @@ test('property writes distinguish setter values and reproduce #105 and #107', ()
   ]);
 });
 
+test('code summarizes Playground coverage until details are requested', () => {
+  const args = [
+    cli,
+    '--project',
+    'examples/tsconfig.json',
+    '--strict',
+    '--no-color',
+    'examples/directives.ts',
+  ];
+  for (const flags of [
+    [],
+    ['--fail-on-incomplete', '--quiet', '--fail-fast'],
+  ]) {
+    const options = {
+      cwd: playground,
+      encoding: 'utf8',
+      timeout: 30000,
+    } as const;
+    const summary = spawnSync(process.execPath, [...args, ...flags], options);
+    assert.ifError(summary.error);
+    assert.equal(summary.status, flags.length ? 1 : 0, summary.stderr);
+    assert.equal(summary.stderr, '');
+    assert.match(
+      summary.stdout,
+      /Incomplete coverage — 3 issues.*--show-incomplete/
+    );
+    assert.match(
+      summary.stdout,
+      /0 problems · 0 affected files\nChecked 1 file\. 0 errors\. 0 warnings\./
+    );
+    assert.doesNotMatch(
+      summary.stdout,
+      /binding-type-unavailable|unsupported-lit-binding-value/
+    );
+
+    const details = spawnSync(
+      process.execPath,
+      [...args, ...flags, '--show-incomplete'],
+      options
+    );
+    assert.ifError(details.error);
+    assert.equal(details.status, summary.status);
+    assert.equal(details.stderr, '');
+    assert.match(details.stdout, /16:14–16:22.*unsupported-lit-binding-value/);
+    assert.match(details.stdout, /17:14–17:29.*binding-type-unavailable/);
+    assert.match(details.stdout, /19:35–19:50.*binding-type-unavailable/);
+  }
+});
+
 test('opaque directives report coverage separately from diagnostics (#109)', () => {
   const output = strictOutput('directives.ts', 0);
   assert.match(output, /Incomplete coverage — 3 issues/);

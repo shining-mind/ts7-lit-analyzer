@@ -81,7 +81,7 @@ For enabled analysis without `--fail-fast`, the CLI SHALL submit its full valida
 
 - **WHEN** a directory, glob and explicit file overlap and the selected files contain errors, warnings, incomplete checks and a file without findings
 - **THEN** the CLI requests one batch in stable selection order and counts each eligible file once, including the file without findings
-- **AND** code, list and Markdown reports match sequential output, including rule IDs, messages, severities, original ranges, totals and separate coverage issues
+- **AND** code, list and Markdown reports match sequential output, including rule IDs, messages, severities, original ranges, totals and separate coverage summaries or details for the requested format and options
 - **AND** an issue without a filename uses its consumer's filename and an explicit originating filename is preserved
 
 #### Scenario: Dependencies and unselected consumers
@@ -133,7 +133,7 @@ The CLI SHALL write the report and summary to stdout unless `--out-file` selects
 
 ### Requirement: Analysis coverage and exit status
 
-A completed check SHALL exit 1 for any error, exceeded warning budget or requested failure on incomplete coverage, and 0 otherwise. It SHALL display core analysis issues separately with code, message and available location, mark coverage incomplete and exclude them from diagnostic totals. A usage, selection or execution failure SHALL exit 2 with an actionable message on stderr, even after earlier diagnostics. It MUST NOT present a failed run as a completed check.
+A completed check SHALL exit 1 for any error, exceeded warning budget or requested failure on incomplete coverage, and 0 otherwise. It SHALL report incomplete coverage separately, exclude issues from diagnostic totals and preserve each issue's code, message and available location in detailed output. A usage, selection or execution failure SHALL exit 2 with an actionable message on stderr, even after earlier diagnostics. It MUST NOT present a failed run as a completed check.
 
 #### Scenario: Valid input
 
@@ -143,7 +143,7 @@ A completed check SHALL exit 1 for any error, exceeded warning budget or request
 #### Scenario: Unsupported syntax alongside a checked binding
 
 - **WHEN** under the default exit policy core reports a child interpolation with unresolved rendering semantics and a checked numeric binding
-- **THEN** the report shows incomplete coverage and the issue separately, with exit 0 for no errors or 1 for an incompatible binding, and empty stderr
+- **THEN** the report shows a separate coverage count, including the issue details when requested, with exit 0 for no errors or 1 for an incompatible binding, and empty stderr
 - **AND** a missing issue range never produces an invented location
 
 #### Scenario: Invalid request or empty selection
@@ -164,7 +164,7 @@ A completed check SHALL exit 1 for any error, exceeded warning budget or request
 #### Scenario: Errors, warnings and coverage issues
 
 - **WHEN** under the default exit policy a selected source has one warning, one error and one incomplete check
-- **THEN** the CLI counts one warning and one error, lists the issue separately and exits 1
+- **THEN** the CLI counts one warning and one error, reports the issue separately from both totals and exits 1
 - **AND** if HTML suppression hides only the error, the warning and issue remain and the exit status becomes 0
 
 ### Requirement: Declaration-backed CLI checks
@@ -406,3 +406,45 @@ The CLI SHALL accumulate errors, warnings and coverage issues once per completed
 - **THEN** the disabled notice goes to stderr, stdout and the destination stay untouched, and only `--fail-on-incomplete` changes the status from 0 to 1
 - **WHEN** analysis, cleanup, rendering or publication fails even after policy failures
 - **THEN** the CLI reports the failure on stderr and exits 2 without publishing a completed report or replacing a protected input or previous report
+
+### Requirement: Grouped code diagnostics
+
+The default `code` report SHALL group visible errors first and warnings second, then show incomplete coverage separately. Within each severity it SHALL print one unambiguous file heading per file and order findings by original range with deterministic ties. Each diagnostic SHALL retain its message, rule ID, original one-based UTF-16 range and marked source excerpt. The report SHALL remain readable without color.
+
+#### Scenario: Two bad writes alongside a missing member
+
+- **WHEN** a file contains two incompatible writes and one unresolved property, and a lexically earlier file has one warning
+- **THEN** both errors share one heading and precede the warning even with `--no-color`
+- **AND** the summary gives three problems in two affected files, checked file count, two errors and one warning
+- **AND** `--quiet` removes the warning details while retaining the same counts, errors and policy result
+
+#### Scenario: Distinguishable long paths and exact ranges
+
+- **WHEN** long paths share a basename and trailing directories, a file has both severities, and tabs and non-BMP characters precede the marked text
+- **THEN** headings shorten long paths where possible and keep enough directory components to distinguish them consistently across groups
+- **AND** each file contributes once to the affected count regardless of severity, with accurate exclusive range ends and visible markers
+
+#### Scenario: Checked files without diagnostics
+
+- **WHEN** some completed files contain only coverage issues or no findings, and others were skipped after a policy stop
+- **THEN** only files with errors or warnings count as affected, all completed files count as checked, and an early stop also shows the full selection count
+- **AND** a clean selection shows zero problems, zero affected files and both zero severity totals
+
+### Requirement: Coverage detail and source access
+
+The CLI SHALL summarize incomplete checks in `code` by default, showing the issue count and how to request details with `--show-incomplete`. It SHALL document this flag in help. List and Markdown SHALL retain their existing layouts, detailed coverage, ordering and summaries with or without the flag. Formatting SHALL read a source only when a visible detail needs a location, at most once per file.
+
+#### Scenario: Many incomplete checks
+
+- **WHEN** one or hundreds of issues occur alongside diagnostics or on their own
+- **THEN** default code output shows the coverage count without individual issues and keeps the diagnostic summary visible
+- **AND** `--show-incomplete` supplies all issue codes, messages and available locations in a distinct coverage section even under `--quiet`, without fabricating a missing range
+- **AND** neither option changes the warning budget, failure reasons, stopping file, exit policy or report destination
+
+#### Scenario: Hidden and mixed ranges
+
+- **WHEN** a file has only quiet warnings in any format, only summarized issues, or only visible details without ranges
+- **THEN** formatting reads no source for that file
+- **WHEN** a file has a visible ranged error alongside hidden warnings, or multiple visible ranged details across sections
+- **THEN** formatting reads that source once and preserves every visible range, including the error excerpt in code
+- **AND** an unreadable source required for a visible range still fails publication with exit 2

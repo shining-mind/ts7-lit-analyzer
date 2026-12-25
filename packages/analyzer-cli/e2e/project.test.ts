@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {test} from 'vitest';
 import {component, fixture, tag, valid} from '../test/project-fixture.js';
 import {fileURLToPath} from 'node:url';
+import {stripVTControlCharacters} from 'node:util';
 import {
   createRegistrySession,
   createTemplateAnalysisSession,
@@ -47,7 +48,7 @@ test('no inputs selects the current directory and project lookup starts there', 
   const report = check(cwd, 1);
   assert.equal(check(cwd, 1, '.'), report);
   assert.match(report, /Checked 2 files\. 1 error/);
-  assert.match(report, /views\/card.ts:3:24–3:29/);
+  assert.match(report, /views\/card\.ts\n  3:24–3:29/);
   assert.equal(
     check(cwd, 1, 'views', 'views/card.ts', 'views/**/*.{ts,js}'),
     report
@@ -65,7 +66,7 @@ test('no inputs selects the current directory and project lookup starts there', 
   assert.match(check(join(cwd, 'views'), 0), /Checked 1 file/);
   assert.match(
     check(join(cwd, 'views'), 1, '--project', '..', 'card.ts'),
-    /card.ts:/
+    /card\.ts\n  3:24–3:29/
   );
   assert.match(check(cwd, 2, 'views/card.ts', 'excluded.ts'), /excluded.ts/);
   assert.match(check(cwd, 2, 'views/types.d.ts'), /types.d.ts/);
@@ -164,13 +165,107 @@ test('the core and CLI agree on property, boolean and event diagnostics', async 
   }
 });
 
+test('code groups errors before warnings and summarizes repeated coverage gaps', async (t) => {
+  const card =
+    tag +
+    'class Card extends HTMLElement { count = 0; }\n' +
+    'customElements.define("x-card", Card);\n' +
+    'html`<x-card .count=${"bad"} .missing=${1}></x-card>`;\n' +
+    'html`<x-card .count=${"bad"}></x-card>`;\n';
+  const cwd = fixture(t, {
+    'views/card.ts': card,
+    'views/a.ts': tag + 'html`<div>`;',
+    'views/clean.ts': tag + valid,
+  });
+
+  for (const flags of [[], ['--quiet']]) {
+    const output = check(cwd, 1, '--no-color', 'views/card.ts', ...flags);
+    assert.equal(output.match(/^views\/card\.ts$/gm)?.length, 1);
+    assert.equal(output.match(/no-incompatible-type-binding/g)?.length, 2);
+    assert.match(output, /5:15–5:20[\s\S]*6:15–6:20/);
+    assert.equal(output.match(/\^{5}/g)?.length, 2);
+    assert.match(output, /Incomplete coverage — 1 issue.*--show-incomplete/);
+    assert.doesNotMatch(output, /unknown-template-member/);
+    assert.ok(!output.includes('\x1b'));
+    assert.match(
+      output,
+      /2 problems · 1 affected file\nChecked 1 file\. 2 errors\. 0 warnings\./
+    );
+  }
+
+  const args = ['--max-warnings=0', '--fail-on-incomplete'];
+  const detailed = check(cwd, 1, ...args, '--show-incomplete', '--no-color');
+  assert.match(
+    detailed,
+    /Errors\n\nviews\/card\.ts[\s\S]*Warnings\n\nviews\/a\.ts[\s\S]*Incomplete coverage/
+  );
+  assert.match(detailed, /5:31–5:38.*missing.*unknown-template-member/);
+  assert.match(
+    detailed,
+    /3 problems · 2 affected files\nChecked 3 files\. 2 errors\. 1 warning\./
+  );
+
+  const styled = spawnSync(
+    process.execPath,
+    [binPath, ...args, '--show-incomplete'],
+    {
+      cwd,
+      encoding: 'utf8',
+      timeout: 30000,
+      env: {...process.env, FORCE_COLOR: '1'},
+    }
+  );
+
+  assert.ifError(styled.error);
+  assert.equal(styled.status, 1);
+  assert.ok(styled.stdout.includes('\x1b[33mWarnings'));
+  assert.ok(styled.stdout.includes('\x1b[36mIncomplete coverage'));
+  assert.equal(stripVTControlCharacters(styled.stdout), detailed);
+
+  await writeFile(
+    join(cwd, 'views/card.ts'),
+    card + 'html`<x-card .missing=${1}></x-card>`;\n'.repeat(100)
+  );
+
+  const quiet = check(cwd, 1, ...args, '--quiet');
+  assert.match(quiet, /Incomplete coverage — 101 issues.*--show-incomplete/);
+  assert.doesNotMatch(
+    quiet,
+    /unknown-template-member|no-unclosed-tag|views\/a\.ts/
+  );
+  assert.match(
+    quiet,
+    /3 problems · 2 affected files\nChecked 3 files\. 2 errors\. 1 warning\./
+  );
+  assert.match(quiet, /--max-warnings 0/);
+  assert.match(quiet, /--fail-on-incomplete/);
+  const contents = check(cwd, 1, ...args, '--show-incomplete', '--quiet');
+  assert.equal(contents.match(/unknown-template-member/g)?.length, 101);
+  const saved = invoke(cwd, 1, [
+    ...args,
+    '--quiet',
+    '--out-file',
+    'report.txt',
+  ]);
+
+  assert.equal(saved.stdout, '');
+  assert.equal(saved.stderr, '');
+  assert.equal(await readFile(join(cwd, 'report.txt'), 'utf8'), quiet);
+});
+
 test('issues describe incomplete coverage without changing diagnostic counts', async (t) => {
   const child = 'html`<div>${missing}</div>`;';
   const cwd = fixture(t, {
     'views/a.ts': tag + child,
     'views/b.ts': tag + invalid,
   });
-  const issueOnly = check(cwd, 0, 'views/a.ts');
+  const issueOnly = check(
+    cwd,
+    0,
+    'views/a.ts',
+    '--show-incomplete',
+    '--max-warnings=0'
+  );
   assert.match(issueOnly, /Incomplete coverage/);
   assert.match(issueOnly, /binding-type-unavailable/);
   assert.match(issueOnly, /0 errors/);
@@ -257,16 +352,10 @@ test('one session is disposed before publishing a result or reporting failure', 
     'disposed',
   ]);
 
-  const issues = run('issues');
+  const issues = run('issues', ['--show-incomplete']);
   assert.equal(issues.status, 1, issues.stderr);
-  assert.match(
-    issues.stdout,
-    /views\/a\.ts  issue  File omitted  \(fallback\)/
-  );
-  assert.match(
-    issues.stdout,
-    /views\/b\.ts  issue  Explicit source  \(origin\)/
-  );
+  assert.match(issues.stdout, /views\/a\.ts\n  File omitted  \(fallback\)/);
+  assert.match(issues.stdout, /views\/b\.ts\n  Explicit source  \(origin\)/);
   assert.match(issues.stdout, /Checked 2 files\. 1 error/);
 
   const invalidInput = run('', [component]);
@@ -298,7 +387,12 @@ test('warnings, errors and independent incomplete coverage in all formats', asyn
     'views/b.ts': tag + invalid,
   });
   for (const format of ['list', 'markdown', 'code']) {
-    const warning = check(cwd, 0, '--format', format, 'views/a.ts');
+    const args = ['--format', format, 'views/a.ts'];
+    const warning = check(cwd, 0, ...args, '--show-incomplete');
+    if (format !== 'code') {
+      assert.equal(check(cwd, 0, ...args), warning);
+    }
+
     assert.match(warning, /no-unclosed-tag/);
     assert.match(warning, /0 errors\. 1 warning/);
     assert.match(warning, /binding-type-unavailable/);
@@ -528,7 +622,7 @@ test('strict precedence, scalar migration, aliases and explicit CLI overrides', 
     }),
   });
   assert.match(check(cwd, 1), /1 error. 1 warning/);
-  assert.match(check(cwd, 1, '--no-strict'), /1 error\.$/m);
+  assert.match(check(cwd, 1, '--no-strict'), /1 error\. 0 warnings\.$/m);
   assert.match(
     check(
       cwd,
@@ -679,7 +773,13 @@ test('quiet retains policy failures and totals across formats', async (t) => {
     'views/b.ts': tag + invalid,
   });
   for (const format of ['list', 'markdown', 'code']) {
-    const args = ['--quiet', '--format', format, 'views/a.ts'];
+    const args = [
+      '--quiet',
+      '--show-incomplete',
+      '--format',
+      format,
+      'views/a.ts',
+    ];
     for (const limit of ['-1', '1', '2'])
       assert.match(
         check(cwd, 0, ...args, '--max-warnings', limit),
@@ -834,6 +934,12 @@ test('early stop preserves shared metadata, checked prefixes and disposal', asyn
     'Warning budget exceeded (--max-warnings 1)\n\nChecked 2 of 3 files (stopped early). 0 errors. 3 warnings.\n'
   );
 
+  const quietCode = check(cwd, 1, ...warnings, '--format', 'code', '--quiet');
+  assert.equal(
+    quietCode,
+    'Warning budget exceeded (--max-warnings 1)\n\n3 problems · 2 affected files\nChecked 2 of 3 files (stopped early). 0 errors. 3 warnings.\n'
+  );
+
   const skipped = join(cwd, 'views/c.ts');
   const original = await readFile(skipped);
   assert.match(check(cwd, 2, ...warnings, '--out-file', skipped), /conflicts/);
@@ -882,6 +988,15 @@ test('early stop preserves shared metadata, checked prefixes and disposal', asyn
     check(cwd, 1, ...args, '--fail-on-incomplete'),
     /Checked 1 of 3/
   );
+
+  for (const flags of [[], ['--show-incomplete']]) {
+    const gap = check(cwd, 1, '--fail-fast', '--fail-on-incomplete', ...flags);
+    assert.match(
+      gap,
+      /0 problems · 0 affected files\nChecked 1 of 3 files \(stopped early\)\. 0 errors\. 0 warnings\./
+    );
+    assert.equal(gap.includes('binding-type-unavailable'), flags.length === 1);
+  }
 });
 
 test('report logging, replacement and failures stay isolated from stdout', async (t) => {

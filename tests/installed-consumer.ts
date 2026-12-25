@@ -486,12 +486,15 @@ customElements.define('packed-element', PackedElement);`,
 
   const valid = runCli('valid.ts');
   assert.equal(valid.status, 0);
-  assert.match(valid.stdout, /Checked 1 file\. 0 errors/);
+  assert.match(
+    valid.stdout,
+    /0 problems · 0 affected files\nChecked 1 file\. 0 errors\. 0 warnings\./
+  );
   const invalid = runCli('invalid.ts', '--no-color');
   assert.equal(invalid.status, 1, invalid.stdout);
   assert.match(
     invalid.stdout,
-    /invalid\.ts:3:19–3:24.*no-incompatible-type-binding/
+    /Errors\n\ninvalid\.ts\n  3:19–3:24.*no-incompatible-type-binding/
   );
   assert.match(invalid.stdout, /Checked 1 file\. 1 error/);
   const root = consumerDirectory;
@@ -633,11 +636,17 @@ customElements.define('packed-element', PackedElement);`,
     prelude + '\nview`<div>${missing}</div>`;'
   );
   for (const enforce of [false, true]) {
-    const gap = runNested([
-      '../issue.ts',
-      ...(enforce ? ['--fail-on-incomplete'] : []),
-    ]);
-    assert.equal(gap.status, enforce ? 1 : 0, gap.stderr);
+    const args = ['../issue.ts', ...(enforce ? ['--fail-on-incomplete'] : [])];
+    const summary = runNested(args);
+    assert.equal(summary.status, enforce ? 1 : 0, summary.stderr);
+    assert.match(
+      summary.stdout,
+      /Incomplete coverage — 1 issue.*--show-incomplete/
+    );
+    assert.doesNotMatch(summary.stdout, /binding-type-unavailable/);
+
+    const gap = runNested([...args, '--show-incomplete']);
+    assert.equal(gap.status, summary.status, gap.stderr);
     assert.match(gap.stdout, /binding-type-unavailable/);
     assert.match(gap.stdout, /1 issue/);
   }

@@ -66,7 +66,15 @@ pnpm exec ts7-lit-analyzer --max-warnings 0 --fail-on-incomplete --format list
 
 ### Read or save a report
 
-The default `code` format highlights source text. Use `list` for compact output or `markdown` for a table.
+The default `code` report groups errors by file, followed by warnings. Each finding includes a highlighted excerpt, its rule ID and a one-based UTF-16 range with an exclusive end. An ellipsis in a long file heading stands for omitted directories. The summary counts errors and warnings as problems. A file with both counts once as affected. Checked files also include clean files and files with coverage gaps alone.
+
+Incomplete checks now appear as a separate count. Use `--show-incomplete` for issue codes, messages and available locations. With `--quiet`, warning details disappear but all totals and exit policies still apply. Use `--no-color` to disable styling.
+
+```sh
+pnpm exec ts7-lit-analyzer --show-incomplete --no-color
+```
+
+Use `list` for compact output or `markdown` for a table. Both formats always include coverage details.
 
 ```sh
 pnpm exec ts7-lit-analyzer --format markdown --out-file report.md

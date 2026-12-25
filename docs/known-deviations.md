@@ -105,7 +105,7 @@ Read and write types remain distinct throughout. [#100](https://github.com/ts7-l
 
 The command sets the policy status after publication. An execution failure, a failed file replacement or a closed stdout pipe takes precedence and returns status 2. Disabled analysis bypasses publication.
 
-**Regression case.** In the [early termination scenario](../openspec/specs/cli-diagnostics/spec.md#scenario-earlier-consumers-need-later-metadata), file A has one warning, B has two and C registers a component used by A. With `--fail-fast --max-warnings 1`, the CLI checks A and B, counts three warnings and exits `1`. Adding `--quiet` hides the warning details while preserving all three outcomes. This also applies to the report changes proposed in [#106](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/106).
+**Regression case.** In the [early termination scenario](../openspec/specs/cli-diagnostics/spec.md#scenario-earlier-consumers-need-later-metadata), file A has one warning, B has two and C registers a component used by A. With `--fail-fast --max-warnings 1`, the CLI checks A and B, counts three warnings and exits `1`. Adding `--quiet` hides the warning details while preserving all three outcomes. This also applies to the grouped code report in [#106](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/issues/106).
 
 ## BD-10: The host recognizes Lit completion prefixes
 

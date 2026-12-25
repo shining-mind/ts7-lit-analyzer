@@ -25,6 +25,7 @@ test('help needs no project and exposes dash-case options', () => {
   assert.equal(result.status, 0);
   assert.equal(result.stderr, '');
   assert.match(result.stdout, /--no-color/);
+  assert.match(result.stdout, /--show-incomplete/);
   assert.doesNotMatch(result.stdout, /--noColor/);
   assert.match(result.stdout, /Exit codes/);
 });

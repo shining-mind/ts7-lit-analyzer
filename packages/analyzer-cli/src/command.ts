@@ -29,6 +29,10 @@ export function createCommand() {
     .option('--strict', 'use the strict rule profile')
     .option('--no-strict', 'use the default rule profile')
     .option('--quiet', 'hide warning details without changing counts')
+    .option(
+      '--show-incomplete',
+      'include coverage issue details in code reports'
+    )
     .option('--max-warnings <N>', 'warning budget (-1 for unlimited)', budget)
     .option('--fail-on-incomplete', 'fail on incomplete or disabled analysis')
     .option('--fail-fast', 'stop at the first failing file boundary')
