@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import {test} from 'vitest';
+import {test, vi} from 'vitest';
 
 import {createRegistrySession, type RegistrySession} from '../dist/index.js';
 
 import type {SnapshotAccess} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {Type} from 'typescript/async';
 import {contextFor} from '../dist/project-context.js';
+import {BindingContext} from '../dist/template/binding-context.js';
+import {Targets} from '../dist/template/semantics/targets.js';
 import {
   booleanBindingCompatibility,
   eventListenerCompatibility,
@@ -23,6 +25,8 @@ declare const anyValue: any;
 declare const unknownValue: unknown;
 declare const nullValue: null;
 declare const fn: () => void;
+declare const broad: Function;
+declare const method: {handleEvent: Function};
 declare const listener: {handleEvent(event: Event): void};
 declare const badListener: {handleEvent: number};
 declare const numberValue: number;
@@ -44,6 +48,8 @@ anyValue;
 unknownValue;
 nullValue;
 fn;
+broad;
+method;
 listener;
 badListener;
 numberValue;
@@ -147,7 +153,18 @@ test('checker-backed event listener accepts callables, handleEvent, nullish, and
   });
 
   try {
-    await contextFor(session).read(await session.collect(), async (access) => {
+    const view = await session.collect();
+    await contextFor(session).read(view, async (access) => {
+      const targets = new Targets({
+        view,
+        registry: session,
+        checks: new BindingContext(access, '/virtual', fileName),
+        options: undefined,
+      });
+
+      const resolve = vi.spyOn(access.checker, 'resolveName');
+      const functionLookups = () =>
+        resolve.mock.calls.filter(([name]) => name === 'Function').length;
       const lookup = (needle: string) =>
         referenceAt(access, session, source.lastIndexOf(`${needle};`));
       const expected = new Map([
@@ -159,14 +176,26 @@ test('checker-backed event listener accepts callables, handleEvent, nullish, and
         ['numberValue', 'incompatible'],
         ['unknownValue', 'incomplete'],
       ]);
+
       for (const [name, compatibility] of expected) {
         const reference = await lookup(name);
         assert.equal(
-          await eventListenerCompatibility(access.checker, reference),
+          await eventListenerCompatibility(targets, reference),
           compatibility,
           name
         );
       }
+
+      assert.equal(functionLookups(), 0);
+      for (const name of ['broad', 'method']) {
+        assert.equal(
+          await eventListenerCompatibility(targets, await lookup(name)),
+          'compatible',
+          name
+        );
+      }
+
+      assert.equal(functionLookups(), 1);
     });
   } finally {
     await session.dispose();

@@ -141,10 +141,8 @@ export async function inspectValue(
   if (kind === 'event-listener') {
     const listeners = [];
     for (const source of sources) {
-      const compatibility = await eventListenerCompatibility(
-        checks.checker,
-        source
-      );
+      const compatibility = await eventListenerCompatibility(targets, source);
+
       listeners.push({source, compatibility});
       if (compatibility === 'incomplete') {
         incomplete();

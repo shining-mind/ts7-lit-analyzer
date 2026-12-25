@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import * as vscode from 'vscode';
 import {
+  change,
   findings,
   open,
   until,
@@ -70,7 +71,8 @@ async function verifyExamples(host: TestHost) {
   const project = 'playground/examples';
   for (const [file, count] of [
     ['bindings.ts', 7],
-    ['cases.ts', 10],
+    ['cases.ts', 9],
+    ['listeners.ts', 1],
     ['tuple-properties.ts', 1],
     ['property-options.ts', 3],
   ] as const) {
@@ -99,6 +101,10 @@ async function verifyExamples(host: TestHost) {
       assert.equal(doc.getText(problem.range), 'Array');
     }
 
+    if (file === 'listeners.ts') {
+      await verifyListenerEdit(host, doc, expected);
+    }
+
     if (file === 'bindings.ts') {
       const offset = doc.getText().indexOf('.quantity=');
       assert.ok(offset >= 0);
@@ -119,6 +125,34 @@ async function verifyExamples(host: TestHost) {
       );
     }
   }
+}
+
+async function verifyListenerEdit(
+  host: TestHost,
+  doc: vscode.TextDocument,
+  saved: string[]
+) {
+  const report = () =>
+    findings(doc)
+      .map((item) => problemLine(doc, item, ''))
+      .sort();
+
+  await change(doc, 'handler: Function', 'handler: number');
+  await until('numeric handler error', () => findings(doc).length === 2);
+  await host.orchestration.idle();
+  assert.ok(doc.isDirty);
+  assert.deepEqual(
+    report(),
+    [
+      ...saved,
+      "listeners.ts:8:17–8:22  error  Event listener type 'number' is not callable and has no callable handleEvent.  (no-noncallable-event-binding)",
+    ].sort()
+  );
+
+  await change(doc, 'handler: number', 'handler: Function');
+  await until('repaired Function listener', () => findings(doc).length === 1);
+  await host.orchestration.idle();
+  assert.deepEqual(report(), saved);
 }
 
 export async function run() {

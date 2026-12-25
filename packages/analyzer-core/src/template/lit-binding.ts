@@ -1,5 +1,6 @@
 import {TypeFlags, type Checker, type Type} from 'typescript/async';
 import {selectDeclaration} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import type {Targets} from './semantics/targets.js';
 import type {
   BooleanBindingCompatibility,
   EventListenerCompatibility,
@@ -161,8 +162,20 @@ export async function acceptsBoolean(type: Type): Promise<boolean> {
   return Boolean(type.flags & (TypeFlags.Boolean | TypeFlags.BooleanLiteral));
 }
 
+async function isCallable(targets: Targets, type: Type) {
+  if ((await type.getCallSignatures()).length > 0) {
+    return true;
+  }
+
+  // TS7 exposes no call signature on the global Function interface.
+  return (
+    type.isClassOrInterface() &&
+    type.id === (await targets.global('Function'))?.id
+  );
+}
+
 export async function eventListenerCompatibility(
-  checker: Checker,
+  targets: Targets,
   type: Type
 ): Promise<EventListenerCompatibility> {
   if (type.flags & TypeFlags.Unknown || type.isErrorType()) {
@@ -178,7 +191,7 @@ export async function eventListenerCompatibility(
 
   if (type.isUnionType()) {
     for (const constituent of await type.getTypes()) {
-      const result = await eventListenerCompatibility(checker, constituent);
+      const result = await eventListenerCompatibility(targets, constituent);
       if (result !== 'compatible') {
         return result;
       }
@@ -187,7 +200,7 @@ export async function eventListenerCompatibility(
     return 'compatible';
   }
 
-  if ((await type.getCallSignatures()).length > 0) {
+  if (await isCallable(targets, type)) {
     return 'compatible';
   }
 
@@ -200,6 +213,7 @@ export async function eventListenerCompatibility(
     return 'incompatible';
   }
 
+  const {checker} = targets.context.checks;
   const handleEventType = await checker.getTypeOfSymbolAtLocation(
     handleEvent,
     declaration
@@ -216,7 +230,7 @@ export async function eventListenerCompatibility(
     return 'compatible';
   }
 
-  return (await handleEventType.getCallSignatures()).length > 0
+  return (await isCallable(targets, handleEventType))
     ? 'compatible'
     : 'incompatible';
 }

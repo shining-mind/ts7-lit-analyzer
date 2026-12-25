@@ -139,7 +139,7 @@ Both CLIs merge global and tag-local choices. In TS7, use `--fail-on-incomplete`
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Accessors                      | For a non-generic accessor, TS7 checks `.property` bindings against the setter type. Hover shows the getter type, which can be narrower.[^property-hover] Generic accessors, getter-only properties and `readonly` members can lack a usable write target. |
 | Attributes                     | In a mixed attribute, `null` and `undefined` contribute empty text. Lit's `noChange` preserves the previous value. An unknown converter can prevent value suggestions.                                                                                     |
-| Boolean bindings and listeners | Both analyzers check Boolean inputs more strictly than Lit's runtime truthiness check. TS7 requires a callable listener or a callable `handleEvent`. It does not infer callback parameters from event metadata.                                            |
+| Boolean bindings and listeners | Both analyzers check Boolean inputs more strictly than Lit's runtime truthiness check. TS7 accepts call signatures or the global `Function` type on a listener or its `handleEvent` member. TS7 does not infer callback parameters from event metadata.    |
 | Dynamic tags                   | TS7 can resolve a whole tag name from a Lit `literal` without substitutions, directly or through one same-file `const`. An unresolved value such as `unsafeStatic` can prevent checks in that template. Nested templates remain independent.               |
 | Imports                        | The missing-import check follows static paths to registration modules. It cannot tell whether a separate bootstrap or a dynamic import will run.                                                                                                           |
 | Installed packages             | **F12** can open original source through a verified declaration map. The CLI and editor check against the installed package until you rebuild it.                                                                                                          |
@@ -171,7 +171,7 @@ Structural checks take priority over value checks. Specialized attribute checks 
 | `no-legacy-attribute`                | off     | off    | Markup      | verified                      | Verified — Polymer suffixes and static double braces                   |
 | `no-missing-element-type-definition` | off     | off    | Declaration | verified                      | Verified — TypeScript global registrations only                        |
 | `no-missing-import`                  | off     | warn   | Import      | verified                      | Verified — Resolved static paths, independent of discovery             |
-| `no-noncallable-event-binding`       | error   | error  | Binding     | verified                      | Verified — Callability only, no payload inference                      |
+| `no-noncallable-event-binding`       | error   | error  | Binding     | verified                      | Verified — [Callability][listeners] only, no payload inference         |
 | `no-nullable-attribute-binding`      | error   | error  | Binding     | verified                      | Verified — Nullish interpolation commits empty text                    |
 | `no-property-visibility-mismatch`    | off     | warn   | Declaration | verified                      | Verified — Reactive public fields and internal state                   |
 | `no-unclosed-tag`                    | warn    | error  | Markup      | verified                      | Verified — Required HTML end tags, including non-void `/>`             |
@@ -183,6 +183,7 @@ Structural checks take priority over value checks. Specialized attribute checks 
 | `no-unknown-tag-name`                | off     | warn   | Binding     | verified                      | Verified — HTML and SVG global maps, component registry                |
 
 [tuples]: ./research/2026-12-25-tuple-array-converters.md
+[listeners]: ./research/2026-12-25-global-function-listeners.md
 
 ### Rule coverage gaps
 

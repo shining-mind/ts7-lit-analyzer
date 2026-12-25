@@ -9,6 +9,7 @@
     "property-options.ts",
     "bindings.ts",
     "directives.ts",
-    "tuple-properties.ts"
+    "tuple-properties.ts",
+    "listeners.ts"
   ]
 }

@@ -50,7 +50,6 @@ test('the Playground strict profile reports its exact findings and coverage gaps
   assert.equal(
     exampleOutput('cases.ts'),
     [
-      "examples/cases.ts:23:53–23:58  error  Event listener type 'Function' is not callable and has no callable handleEvent.  (no-noncallable-event-binding)",
       "examples/cases.ts:37:19–37:25  error  Type '42' is not assignable to '[number, number]'.  (no-incompatible-type-binding)",
       "examples/cases.ts:38:19–38:26  warning  Unknown slot 'missing'.  (no-unknown-slot)",
       "examples/cases.ts:40:11–40:19  warning  Unknown property 'readonly' on <input>.  (no-unknown-property)",
@@ -66,7 +65,7 @@ test('the Playground strict profile reports its exact findings and coverage gaps
       "examples/cases.ts:37:33–37:39  issue  Cannot establish property semantics for 'locked'.  (binding-type-unavailable)",
       "examples/cases.ts:40:11–40:19  issue  Cannot establish property semantics for 'readonly'.  (unknown-template-member)",
       '',
-      'Checked 1 file. 5 errors. 5 warnings.',
+      'Checked 1 file. 4 errors. 5 warnings.',
     ].join('\n')
   );
 });
@@ -88,6 +87,22 @@ test('the Array converter accepts both tuple forms and rejects a number', () => 
 
   assert.equal(
     exampleOutput(panel, 0, ['--rules.no-incompatible-property-type', 'off']),
+    'Checked 1 file. 0 errors.'
+  );
+});
+
+test('both profiles accept Function and flag only the numeric listener', () => {
+  const file = 'listeners.ts';
+  const expected = [
+    "examples/listeners.ts:11:17–11:22  error  Event listener type '42' is not callable and has no callable handleEvent.  (no-noncallable-event-binding)",
+    '',
+    'Checked 1 file. 1 error.',
+  ].join('\n');
+
+  assert.equal(exampleOutput(file, 1, ['--no-strict']), expected);
+  assert.equal(exampleOutput(file), expected);
+  assert.equal(
+    exampleOutput(file, 0, ['--rules.no-noncallable-event-binding', 'off']),
     'Checked 1 file. 0 errors.'
   );
 });

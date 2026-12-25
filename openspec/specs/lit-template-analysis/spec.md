@@ -565,7 +565,7 @@ The core SHALL project supported virtual edits onto exact original UTF-16 ranges
 
 ### Requirement: Core binding decisions from checker evidence
 
-For supported expression-only bindings the core SHALL choose the correct target and apply the configured property, boolean and listener rules. It SHALL preserve the distinction between incompatible, unavailable and unsupported values. For a property write the captured checker SHALL decide assignability from the expression type to the member write type.
+For supported expression-only bindings the core SHALL choose the correct target and apply the configured property, boolean and listener rules. It SHALL preserve the distinction between incompatible, unavailable and unsupported values. For a property write the captured checker SHALL decide assignability from the expression type to the member write type. Listeners and `handleEvent` members SHALL also pass if their type matches the captured snapshot's global `Function` by identity.
 
 #### Scenario: Property assignment uses the setter and hover uses the getter
 
@@ -602,6 +602,13 @@ For supported expression-only bindings the core SHALL choose the correct target 
 
 - **WHEN** a listener is a union of a function, a callable listener object and null
 - **THEN** it is accepted and adding a number branch produces a non-callable listener diagnostic at the event name excluding the modifier
+
+#### Scenario: Identity despite a missing signature
+
+- **WHEN** a listener or its `handleEvent` member resolves to the global `Function` type directly or through an alias, even with no exposed call signature
+- **THEN** the core accepts it without incomplete coverage
+- **AND** an unrelated module-local `Function` with no call signature or callable method still fails as a listener
+- **AND** a missing expression type, an unresolved type annotation or an unknown method type still produces `binding-type-unavailable` without a speculative error
 
 ### Requirement: Host-independent results after policy migration
 

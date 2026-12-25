@@ -139,6 +139,48 @@ for (const mode of ['lazy', 'eager'] as const) {
   );
 
   test(
+    mode + ' separates broad listeners from unavailable evidence',
+    async (t) => {
+      const source =
+        imports +
+        [
+          'type Callback = Function;',
+          'declare const broad: Function, alias: Callback, method: {handleEvent: Callback};',
+          'declare const missing: MissingType, opaque: unknown;',
+          'declare const unresolved: {handleEvent: MissingType};',
+          'declare const mixed: Function | {handleEvent(): void} | null | number;',
+          markup(
+            '<button @click=${broad} @blur=${alias} @focus=${method}></button>'
+          ),
+          markup(
+            '<button @keydown=${missing} @keyup=${opaque} @input=${unresolved} @drop=${absent}></button>'
+          ),
+          markup('<button @change=${mixed}></button>'),
+        ].join('\n');
+      const {analyze} = await project(t, source, mode);
+      const rule = 'no-noncallable-event-binding';
+
+      for (const level of ['error', 'off'] as const) {
+        const result = await analyze({rules: {[rule]: level}});
+        assert.deepEqual(result.ids, level === 'error' ? [rule] : []);
+        assert.deepEqual(result.names, level === 'error' ? ['change'] : []);
+        assert.deepEqual(
+          result.issues.map(({code, range}) => {
+            assert.ok(range);
+            return [code, source.slice(range.start, range.end)];
+          }),
+          [
+            ['binding-type-unavailable', 'keydown'],
+            ['binding-type-unavailable', 'keyup'],
+            ['binding-type-unavailable', 'input'],
+            ['binding-type-unavailable', 'drop'],
+          ]
+        );
+      }
+    }
+  );
+
+  test(
     mode + ' checks tuple writes independently of Array conversion',
     async (t) => {
       const source =
