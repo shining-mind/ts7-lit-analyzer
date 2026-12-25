@@ -139,6 +139,65 @@ for (const mode of ['lazy', 'eager'] as const) {
   );
 
   test(
+    mode + ' checks tuple writes independently of Array conversion',
+    async (t) => {
+      const source =
+        imports +
+        [
+          'export class Pairs extends LitElement {',
+          '  static properties = {pair: {type: Array}, frozen: {type: Array}};',
+          '  pair!: [string, string];',
+          '  frozen!: readonly [string, string];',
+          '}',
+          'customElements.define("x-pairs", Pairs);',
+          'declare global { interface HTMLElementTagNameMap { "x-pairs": Pairs } }',
+          'declare const el: Pairs, pair: [string, string], frozen: readonly [string, string];',
+          'declare const short: [string], mixed: [string, number];',
+          'el.pair = pair; el.frozen = frozen; el.frozen = pair;',
+          'el.pair = short; el.frozen = mixed; el.pair = frozen;',
+          markup('<x-pairs .pair=${pair} .frozen=${frozen}></x-pairs>'),
+          markup('<x-pairs .frozen=${pair}></x-pairs>'),
+          markup('<x-pairs .pair=${short} .frozen=${mixed}></x-pairs>'),
+          markup('<x-pairs .pair=${frozen}></x-pairs>'),
+        ].join('\n');
+      const {registry, analyze} = await project(t, source, mode);
+      const rejected = [
+        ['pair', 'short'],
+        ['frozen', 'mixed'],
+        ['pair', 'frozen'],
+      ] as const;
+
+      for (const level of ['off', 'error'] as const) {
+        const result = await analyze({
+          rules: {'no-incompatible-property-type': level},
+        });
+
+        assert.deepEqual(result.codes, []);
+        assert.deepEqual(result.ids, [mismatch, mismatch, mismatch]);
+        assert.deepEqual(
+          result.diagnostics.map(({range}) => range.start),
+          rejected.map(([field, value]) =>
+            source.indexOf(field + '=${' + value + '}')
+          )
+        );
+      }
+
+      await contextFor(registry).read(
+        registry.current()!,
+        async ({program}) => {
+          const direct = await program.getSemanticDiagnostics(fileName);
+          assert.deepEqual(
+            direct.map((item) => item.pos),
+            rejected.map(([field, value]) =>
+              source.indexOf('el.' + field + ' = ' + value)
+            )
+          );
+        }
+      );
+    }
+  );
+
+  test(
     mode + ' resolves DOM writes and separates toggle causes under overrides',
     async (t) => {
       const source =

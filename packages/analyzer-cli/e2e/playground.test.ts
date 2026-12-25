@@ -25,14 +25,14 @@ test('a closed stdout pipe takes precedence over a failed check', async () => {
   assert.doesNotMatch(stderr, /Checked|Unhandled 'error'/);
 });
 
-function strictOutput(file: string, status = 1) {
+function exampleOutput(file: string, status = 1, flags = ['--strict']) {
   const result = spawnSync(
     process.execPath,
     [
       cli,
       '--project',
       'examples/tsconfig.json',
-      '--strict',
+      ...flags,
       '--format',
       'list',
       '--no-color',
@@ -48,9 +48,8 @@ function strictOutput(file: string, status = 1) {
 
 test('the Playground strict profile reports its exact findings and coverage gaps', () => {
   assert.equal(
-    strictOutput('cases.ts'),
+    exampleOutput('cases.ts'),
     [
-      "examples/cases.ts:8:20–8:25  error  The Array converter does not match 'values'.  (no-incompatible-property-type)",
       "examples/cases.ts:23:53–23:58  error  Event listener type 'Function' is not callable and has no callable handleEvent.  (no-noncallable-event-binding)",
       "examples/cases.ts:37:19–37:25  error  Type '42' is not assignable to '[number, number]'.  (no-incompatible-type-binding)",
       "examples/cases.ts:38:19–38:26  warning  Unknown slot 'missing'.  (no-unknown-slot)",
@@ -67,13 +66,34 @@ test('the Playground strict profile reports its exact findings and coverage gaps
       "examples/cases.ts:37:33–37:39  issue  Cannot establish property semantics for 'locked'.  (binding-type-unavailable)",
       "examples/cases.ts:40:11–40:19  issue  Cannot establish property semantics for 'readonly'.  (unknown-template-member)",
       '',
-      'Checked 1 file. 6 errors. 5 warnings.',
+      'Checked 1 file. 5 errors. 5 warnings.',
     ].join('\n')
   );
 });
 
+test('the Array converter accepts both tuple forms and rejects a number', () => {
+  const panel = 'tuple-properties.ts';
+  const finding = (severity: string) =>
+    `examples/${panel}:10:20–10:25  ${severity}  The Array converter does not match 'bad'.  (no-incompatible-property-type)`;
+
+  assert.equal(
+    exampleOutput(panel, 0, ['--no-strict']),
+    finding('warning') + '\n\nChecked 1 file. 0 errors. 1 warning.'
+  );
+
+  assert.equal(
+    exampleOutput(panel),
+    finding('error') + '\n\nChecked 1 file. 1 error.'
+  );
+
+  assert.equal(
+    exampleOutput(panel, 0, ['--rules.no-incompatible-property-type', 'off']),
+    'Checked 1 file. 0 errors.'
+  );
+});
+
 test('inline decorator options recognize aka and preserve the label type', () => {
-  const output = strictOutput('property-options.ts');
+  const output = exampleOutput('property-options.ts');
   assert.match(
     output,
     /24:4–24:9  error  Type '123' is not assignable to 'string'/
@@ -86,7 +106,7 @@ test('inline decorator options recognize aka and preserve the label type', () =>
 });
 
 test.skip('FIXME #99: constant decorator options preserve the alias, typo warning and label type', () => {
-  const output = strictOutput('property-options.ts');
+  const output = exampleOutput('property-options.ts');
   assert.match(
     output,
     /19:4–19:9  error  Type '123' is not assignable to 'string'/
@@ -100,7 +120,7 @@ test.skip('FIXME #99: constant decorator options preserve the alias, typo warnin
 });
 
 test('property writes distinguish setter values and reproduce #105 and #107', () => {
-  const output = strictOutput('bindings.ts');
+  const output = exampleOutput('bindings.ts');
   const expected = [
     ['25:21–25:30', 'string[]', '("back" | "menu")[]'],
     ['26:21–26:30', 'string[]', '("back" | "menu")[]'],
@@ -170,7 +190,7 @@ test('code summarizes Playground coverage until details are requested', () => {
 });
 
 test('opaque directives report coverage separately from diagnostics (#109)', () => {
-  const output = strictOutput('directives.ts', 0);
+  const output = exampleOutput('directives.ts', 0);
   assert.match(output, /Incomplete coverage — 3 issues/);
   assert.match(
     output,

@@ -70,7 +70,8 @@ async function verifyExamples(host: TestHost) {
   const project = 'playground/examples';
   for (const [file, count] of [
     ['bindings.ts', 7],
-    ['cases.ts', 11],
+    ['cases.ts', 10],
+    ['tuple-properties.ts', 1],
     ['property-options.ts', 3],
   ] as const) {
     const expected = fresh(project, file).sort();
@@ -88,6 +89,15 @@ async function verifyExamples(host: TestHost) {
       expected,
       file
     );
+
+    if (file === 'tuple-properties.ts') {
+      const [problem] = findings(doc);
+      assert.ok(problem);
+      assert.equal(problem.code, 'no-incompatible-property-type');
+      assert.equal(problem.severity, vscode.DiagnosticSeverity.Error);
+      assert.equal(problem.range.start.line, 9);
+      assert.equal(doc.getText(problem.range), 'Array');
+    }
 
     if (file === 'bindings.ts') {
       const offset = doc.getText().indexOf('.quantity=');

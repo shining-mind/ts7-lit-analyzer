@@ -161,7 +161,7 @@ Structural checks take priority over value checks. Specialized attribute checks 
 | `no-boolean-in-attribute-binding`    | error   | error  | Binding     | verified                      | Verified — Presence, interpolated booleans and ARIA                    |
 | `no-complex-attribute-binding`       | error   | error  | Binding     | verified                      | Verified — Object serialization and complex targets                    |
 | `no-expressionless-property-binding` | error   | error  | Markup      | pending — no upstream fixture | Verified — Static property, event and toggle names                     |
-| `no-incompatible-property-type`      | warn    | error  | Declaration | verified                      | Verified — Constructor identity and missing conversion                 |
+| `no-incompatible-property-type`      | warn    | error  | Declaration | verified                      | Verified — Identity, missing conversion and [tuples][tuples]           |
 | `no-incompatible-type-binding`       | error   | error  | Binding     | verified                      | Verified — Writes, native keywords, toggle sources and element numbers |
 | `no-invalid-attribute-name`          | error   | error  | Declaration | pending — no upstream fixture | Verified — Effective literal names in the selected file                |
 | `no-invalid-boolean-binding`         | error   | error  | Binding     | pending — 3 skipped           | Verified — Non-Boolean targets, separate from value types              |
@@ -181,6 +181,8 @@ Structural checks take priority over value checks. Specialized attribute checks 
 | `no-unknown-property`                | off     | warn   | Binding     | verified                      | Verified — Known instances and writable evidence                       |
 | `no-unknown-slot`                    | off     | warn   | Binding     | verified                      | Verified — Literal slots on direct children                            |
 | `no-unknown-tag-name`                | off     | warn   | Binding     | verified                      | Verified — HTML and SVG global maps, component registry                |
+
+[tuples]: ./research/2026-12-25-tuple-array-converters.md
 
 ### Rule coverage gaps
 
