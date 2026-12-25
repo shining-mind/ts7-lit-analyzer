@@ -1,0 +1,95 @@
+name: Publish performance comparison
+
+on:
+  workflow_run:
+    workflows: [Pull request checks]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  prepare:
+    name: Validate benchmark reports
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/pull-request.yml' &&
+      github.event.workflow_run.head_repository &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.target.outputs.pr }}
+      source: ${{ steps.target.outputs.source }}
+      body: ${{ steps.render.outputs.body }}
+    steps:
+      # Under workflow_run github.sha is the default branch revision.
+      - &trusted
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .github/.node-version
+          package-manager-cache: false
+      - name: Identify the current PR and completed benchmark groups
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/ci/publish-comment.ts prepare
+      - name: Fetch comparison objects without checking out PR code
+        if: &measured steps.target.outputs.pr != ''
+        env:
+          BASE_SHA: ${{ fromJSON(steps.target.outputs.source).base }}
+          HEAD_SHA: ${{ fromJSON(steps.target.outputs.source).head }}
+          PR_NUMBER: ${{ steps.target.outputs.pr }}
+        run: |
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "refs/pull/$PR_NUMBER/head"
+          git cat-file -e "$HEAD_SHA^{commit}"
+      - if: *measured
+        uses: ./.github/actions/prepare
+        with:
+          head: ${{ github.sha }}
+          cache: 'false'
+      - if: *measured
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: performance-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/evidence
+      - name: Replay all groups and render the comparison
+        id: render
+        if: *measured
+        env:
+          COMPARISON_SOURCE: ${{ steps.target.outputs.source }}
+          PERFORMANCE_REVIEW: ${{ vars.PERFORMANCE_REVIEW }}
+        run: node --import tsx/esm tests/ci/comment.ts "$RUNNER_TEMP/evidence"
+
+  publish:
+    name: Update the PR comment
+    needs: prepare
+    if: needs.prepare.outputs.body != ''
+    concurrency: performance-comment-${{ needs.prepare.outputs.pr }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - *trusted
+      - *node
+      - name: Recheck the PR and update only the bot's own comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPARISON_SOURCE: ${{ needs.prepare.outputs.source }}
+          COMMENT_BODY: ${{ needs.prepare.outputs.body }}
+        run: node tests/ci/publish-comment.ts publish
