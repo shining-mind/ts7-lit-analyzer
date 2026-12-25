@@ -25,7 +25,7 @@ All automated checks SHALL run on standard GitHub-hosted runners available free 
 
 ### Requirement: Read-only pull request checks
 
-Every new, reopened or updated pull request SHALL receive checks for its current revision, including submissions from forks. Jobs executing candidate code MUST use isolated runners with read-only repository access, no secrets and no publishing permissions.
+CI SHALL check the current revision when a pull request opens, reopens or receives a new head commit, including submissions from forks. Jobs executing candidate code MUST use isolated runners with read-only repository access, no secrets and no publishing permissions.
 
 #### Scenario: Check an external contribution
 
@@ -42,8 +42,14 @@ Every new, reopened or updated pull request SHALL receive checks for its current
 #### Scenario: Edit pull request metadata
 
 - **WHEN** only the title or description changes
-- **THEN** no required check is replaced or cancelled
-- **AND** changing the target branch triggers normal checks against the new base
+- **THEN** the PR workflow does not start a new run
+- **AND** active checks continue running and completed checks retain their success or failure
+
+#### Scenario: Refresh checks after changing the target branch
+
+- **WHEN** a contributor changes the target branch without changing the head commit
+- **THEN** the edit alone does not trigger checks and previous results do not verify the new base
+- **AND** the contributor must reopen the PR or push a new commit before merging to run normal checks against the new base
 
 ### Requirement: Isolated performance comments
 

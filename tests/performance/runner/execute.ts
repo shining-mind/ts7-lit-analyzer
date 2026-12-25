@@ -5,6 +5,8 @@ import {summarize} from '../statistics.js';
 import {
   assess,
   classify,
+  confirm,
+  timingVerdicts,
   needsRepeat,
   type Assessment,
 } from '../reporting/classification.js';
@@ -34,8 +36,7 @@ function failure(phase: string, error: unknown) {
 }
 
 export function verdict(attempts: Attempt[]): Decision {
-  const timing =
-    attempts[0].metrics && classify(attempts.map((item) => item.metrics!));
+  const timing = attempts[0].metrics && classify(timingVerdicts(attempts));
   if (!attempts[0].resources)
     return (
       timing ?? {
@@ -50,9 +51,8 @@ export function verdict(attempts: Attempt[]): Decision {
       first,
       'Resource scopes changed across attempts'
     );
-  const memory = first.map(
-    (name) =>
-      classify(attempts.map((item) => ({[name]: item.resources![name]}))).status
+  const memory = first.map((name) =>
+    confirm(attempts.map((item) => item.resources![name].status))
   );
   if (memory.includes('inconclusive') || timing?.status === 'inconclusive')
     return {

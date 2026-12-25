@@ -125,6 +125,19 @@ Follow the [desktop-independent checks](tests/README.md#check-without-a-desktop)
 
 For runtime changes, use `pnpm perf:compare --base main --affected --list` to check the proposed coverage. Include the scenarios that exercise the change. If your starting tree has local edits, save the identifier from `pnpm perf:compare --capture` before editing. Follow the [comparison guide](docs/performance.md#compare-two-revisions) to measure that state and report the results. Keep timings out of version control.
 
+## Required pull request checks
+
+The [protected-main ruleset](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/rules/26948700) requires four checks from GitHub Actions on the default branch.
+
+- **PR / Change scope**
+- **PR / Build, types, lint and formatting**
+- **PR / Analyzer, CLI and package tests**
+- **PR / VS Code extension tests**
+
+For documentation and OpenSpec changes, the scope check selects the applicable static steps and the workflow skips both test jobs. Inspect the required checks for your PR with `gh pr checks --required`. Performance comparisons remain informational during calibration.
+
+Editing the title or description leaves checks untouched. If you change the target branch, **close and reopen the PR or push a new commit before merging**. The edit alone does not start CI. Earlier results can still appear green even though they cover the previous base.
+
 ## Performance review
 
 The [PR workflow](.github/workflows/checks.yml) reports paired changes for human review by default. Inspect the [group reports](docs/performance.md#pull-request-measurements) and compare the base and head. Regression and uncertainty are informational. Invalid evidence and incorrect results still fail their jobs. If the base lacks a verifier, the summary flags the missing verification.
@@ -142,4 +155,4 @@ Inspect the [comparison artifact](docs/performance.md#pull-request-measurements)
 
 The ID covers the PR, base, head, run, attempt, plan and report. Use **Re-run all jobs** for any rerun, including documentation changes. A partial rerun, previous approval or outdated PR cannot authorize a new comparison. Refresh the branch after a base change.
 
-Before rollout, configure a secret-free `performance-review` environment with individual maintainers as required reviewers and administrator bypass disabled. The verifier checks individual user IDs because it has no organization membership access. Verify bypass settings separately in repository settings. The review job [creates no deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments). Require maintainer review of workflows, CI scripts, benchmarks, fixtures and policy. Validate PR and fork behavior before requiring **PR / Build, types, lint and formatting**, **PR / Analyzer, CLI and package tests** and **PR / VS Code extension tests**. Enable enforcement and require **PR / Performance decision** with up-to-date branches only after [calibration](docs/performance.md#scheduled-runs-and-calibration), a clean real comparison and observed approval and rejection paths. If rollout fails, restore the previous required checks before removing jobs. Keep reports enabled while investigating.
+Before rollout, configure a secret-free `performance-review` environment with individual maintainers as required reviewers and administrator bypass disabled. The verifier checks individual user IDs because it has no organization membership access. Verify bypass settings separately in repository settings. The review job [creates no deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments). Require maintainer review of workflows, CI scripts, benchmarks, fixtures and policy. Enable enforcement and require **PR / Performance decision** with up-to-date branches only after [calibration](docs/performance.md#scheduled-runs-and-calibration), a clean real comparison and observed approval and rejection paths. If rollout fails, restore the previous required checks before removing jobs. Keep reports enabled while investigating.

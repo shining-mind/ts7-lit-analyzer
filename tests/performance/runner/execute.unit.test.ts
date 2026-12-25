@@ -1,6 +1,6 @@
 import {expect, test} from 'vitest';
-import {execute} from './execute.js';
-import {assess, classify} from '../reporting/classification.js';
+import {execute, verdict} from './execute.js';
+import {assess} from '../reporting/classification.js';
 import type {Scenario} from '../types.js';
 
 function fake(
@@ -106,8 +106,12 @@ test('a sustained directional change needs two agreeing series and can be replay
     const result = await execute(fake(value), fake(10));
     expect(result.status).toBe(status);
     expect(result.attempts).toHaveLength(2);
-    const replay = classify(
-      result.attempts.map(({base, head}) => assess('core', base!, head))
+    const replay = verdict(
+      result.attempts.map(({base, head}) => ({
+        base: base!,
+        head,
+        metrics: assess('core', base!, head),
+      }))
     );
     expect(replay.status).toBe(status);
     expect(result.attempts[0].metrics?.warm.deltaPercent).toBe(
@@ -220,4 +224,27 @@ test('invalid samples, incompatible operations and execution errors cannot pass'
     observe: () => ({memory: 42}),
   } as const;
   expect((await execute(work, work)).status).toBe('inconclusive');
+});
+
+test('a median signal cannot confirm a p95-only signal for the same operation', async () => {
+  let trial = 0;
+  const driver = (head: boolean) =>
+    fake(0, {
+      sample() {
+        const first = trial++ < 12;
+        const median = head && first ? 15 : 10;
+        const tail = head && !first ? 40 : 20;
+        return {warm: [...Array<number>(18).fill(median), tail, tail]};
+      },
+    });
+  const result = await execute(driver(true), driver(false));
+  expect(result.status).toBe('inconclusive');
+});
+
+test('sparse p95 evidence does not mask a confirmed median change', async () => {
+  const driver = (time: number) =>
+    fake(0, {
+      sample: () => ({warm: [time, time, time]}),
+    });
+  expect((await execute(driver(20), driver(10))).status).toBe('regression');
 });

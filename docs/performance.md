@@ -90,6 +90,10 @@ Each comparison attempt keeps the raw observations and reports matching counters
 
 The [comparison policy](../tests/performance/reporting/classification.ts) looks for a median change of at least 15% or a p95 change of at least 25%. To filter noise, the difference between revisions must also reach 5 ms for CLI and startup operations, 1 ms for other editor operations or 0.1 ms for other core operations. Directional median signals need at least 75% agreement. High MAD, opposite median and tail signals or fewer than four pairs limit the evidence.
 
+**Interpreting p95 support.** The pooled p95 can move because several slow observations came from a single process. For a pooled change that clears both filters, compare the nearest-rank p95 within each independent process pair. The report shows how many pairs move in the pooled direction. Ties give no vote and remain in the denominator. A tail change needs agreement in at least 75% of pairs in each of two series for the same operation. With six pairs, five must agree each time.
+
+Below 20 observations per session the nearest-rank p95 is the session maximum. The report shows the session size and keeps the pooled deviation visible for investigation. Such a tail alone stays inconclusive even after a repeat. A qualifying paired median can still confirm a change independently. A median-only signal in one series and a p95-only signal in another cannot confirm each other. Replaying a saved report preserves its recorded verdict.
+
 The runner repeats a suspicious or noisy series once. A sustained slowdown on the same operation yields `regression`. A confirmed improvement with no unresolved slowdown yields `improved`. Differences within tolerance are `stable`. Insufficient, conflicting or observation-only evidence is `inconclusive`. Two pairs are useful for testing the harness. Relative performance decisions are review signals. A maintainer decides whether a trade-off is acceptable.
 
 ### Interactive providers

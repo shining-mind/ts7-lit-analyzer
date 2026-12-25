@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {appendFileSync} from 'node:fs';
 import {timingSignals} from '../performance/reporting/classification.js';
+import {describeTail} from '../performance/reporting/formatted.js';
 import {memorySignal} from '../performance/reporting/resources.js';
 import {median} from '../performance/statistics.js';
 import type {Attempt} from '../performance/runner/execute.js';
@@ -71,7 +72,8 @@ function deviations(
           medians,
           percentage(metric.deltaPercent, center),
           values(base.p95Ms, head.p95Ms),
-          percentage(metric.tailPercent, tail)
+          percentage(metric.tailPercent, tail),
+          describeTail(round.base, round.head, key, tail)
         )
       );
       continue;
@@ -111,6 +113,7 @@ function deviations(
         key,
         values(metric.base.median, metric.head.median, true),
         percentage(metric.deltaPercent, signal),
+        '—',
         '—',
         '—'
       )
@@ -192,9 +195,9 @@ export function renderComment(source: Source, items: Comparison[]) {
     lines.push(
       '**Operation deviations**',
       '',
-      'Median Δ is the median of paired percentage changes. It can differ from the change between the two displayed medians. p95 uses pooled samples. Bold deltas cross both noise filters. A dash here means unavailable.',
+      'Median Δ is the median of paired percentage changes. It can differ from the change between the two displayed medians. p95 uses pooled samples. Bold deltas cross both noise filters. p95 support counts pairs in the pooled direction. Tail confirmation needs at least 20 observations per session and 75% agreement in each series. Short sessions are informational. A dash here means unavailable.',
       '',
-      '| Scenario | Operation | Median (base → PR) | Δ median | p95 (base → PR) | Δ p95 |',
+      '| Scenario | Operation | Median (base → PR) | Δ median | p95 (base → PR) | Δ p95 | p95 support |',
       '| --- | --- | ---: | ---: | ---: | ---: |',
       ...rows.slice(0, 120),
       ''
