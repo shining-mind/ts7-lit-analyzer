@@ -253,6 +253,27 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
   assert.equal(await readFile(join(cwd, 'report.txt'), 'utf8'), quiet);
 });
 
+test('a local infer parameter does not fail strict coverage', (t) => {
+  const cwd = fixture(t, {
+    'views/list.ts':
+      tag +
+      `
+class List<T = string> extends HTMLElement {
+  callback!: <U>(value: U) => U extends Array<infer V> ? V : U;
+}
+customElements.define('x-list', List);
+declare global { interface HTMLElementTagNameMap { 'x-list': List } }
+declare const list: List;
+` +
+      'html`<x-list .callback=${list.callback}></x-list>`;',
+  });
+
+  assert.match(
+    check(cwd, 0, '--fail-on-incomplete'),
+    /Checked 1 file\. 0 errors/
+  );
+});
+
 test('issues describe incomplete coverage without changing diagnostic counts', async (t) => {
   const child = 'html`<div>${missing}</div>`;';
   const cwd = fixture(t, {

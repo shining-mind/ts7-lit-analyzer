@@ -225,6 +225,62 @@ list.callback = false;
     );
   });
 
+  test(`${mode} recognizes local infer parameters in conditional writes`, async (t) => {
+    const source =
+      imports +
+      `
+class List<T = string> extends HTMLElement {
+  callback!: <U>(value: U) => U extends Array<infer V> ? V : U;
+  fromTrue!: <U>(value: U) => U extends Array<infer V> ? T : U;
+  fromFalse!: <U>(value: U) => U extends Array<infer V> ? V : T;
+  constrained!: <U>(value: U) => U extends Array<infer V extends T> ? V : U;
+}
+customElements.define('x-open', List);
+declare global { interface HTMLElementTagNameMap { 'x-list': List } }
+declare const list: List;
+list.callback = list.callback;
+list.callback = false;
+` +
+      [
+        markup('<x-list .callback=${list.callback}></x-list>'),
+        markup('<x-open .callback=${list.callback}></x-open>'),
+        markup('<x-list .callback=${false}></x-list>'),
+        markup('<x-open .callback=${false}></x-open>'),
+        markup(
+          '<x-list .fromTrue=${list.fromTrue} .fromFalse=${list.fromFalse}></x-list>'
+        ),
+        markup(
+          '<x-open .fromTrue=${list.fromTrue} .fromFalse=${list.fromFalse}></x-open>'
+        ),
+        markup('<x-open .constrained=${list.constrained}></x-open>'),
+      ].join('\n');
+
+    const {analyze, registry} = await project(t, source, mode);
+    const result = await analyze();
+    await contextFor(registry).read(registry.current()!, async ({program}) => {
+      const diagnostics = await program.getSemanticDiagnostics(fileName);
+      assert.deepEqual(
+        diagnostics.map(({code, pos}) => [code, pos]),
+        [[2322, source.indexOf('list.callback = false')]]
+      );
+    });
+
+    assert.deepEqual(result.ids, [mismatch, mismatch]);
+    assert.deepEqual(
+      result.diagnostics.map(({range}) => range.start),
+      [...source.matchAll(/\.callback=\$\{false\}/g)].map(
+        ({index}) => index + 1
+      )
+    );
+    assert.deepEqual(
+      result.issues.map(({code, range}) => [code, range?.start]),
+      ['fromTrue', 'fromFalse', 'constrained'].map((name) => [
+        'binding-type-unavailable',
+        source.lastIndexOf('.' + name + '=') + 1,
+      ])
+    );
+  });
+
   test(`${mode} leaves only unverified generic writes incomplete`, async (t) => {
     const source =
       imports +

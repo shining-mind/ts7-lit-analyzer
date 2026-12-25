@@ -1,4 +1,5 @@
 import type {Checker, Type, TypeParameter} from 'typescript/async';
+import {isInferTypeNode} from 'typescript/ast';
 
 /**
  * Only inspect what the checker still exposes on the write type. In particular,
@@ -31,9 +32,26 @@ export async function isResolvedWriteType(checker: Checker, type: Type) {
 
     if (current.isTypeParameter()) {
       const symbol = await current.getSymbol();
-      if (!symbol || !boundSymbols.has(symbol.id)) {
+      if (!symbol) {
         return false;
       }
+
+      if (boundSymbols.has(symbol.id)) {
+        continue;
+      }
+
+      // An infer parameter is bound by the conditional itself. Its
+      // constraint can still depend on an open component parameter.
+      const declaration = await symbol.declarations[0]?.resolve();
+      if (!declaration || !isInferTypeNode(declaration.parent)) {
+        return false;
+      }
+
+      const constraint = await current.getConstraint();
+      if (constraint) {
+        pending.push(constraint);
+      }
+
       continue;
     }
 
