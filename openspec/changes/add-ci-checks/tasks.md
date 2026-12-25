@@ -2,6 +2,12 @@
 
 Implementation checkboxes track delivered code, tests and documentation. Verification checkboxes track observed results. A checked implementation alone does not establish that the workflow passed on GitHub Actions. Keep enforcement disabled until rollout is approved.
 
+## Specification sync
+
+- [x] Synced on 2026-12-25 with [continuous-integration](../../specs/continuous-integration/spec.md), [package-testing](../../specs/package-testing/spec.md) and [performance-review](../../specs/performance-review/spec.md). All 15 affected requirements matched after synchronization.
+
+Keep this change active for post-merge verification, including task 3.18. Recheck the deltas against the main specifications before archiving.
+
 ## 1. Pull request checks
 
 ### Implementation
@@ -19,7 +25,7 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [x] 1.8 Exercise the real Linux editor locally under Xvfb. Check SDK activation, installed VSIX behavior, cleanup and CLI/editor agreement. Recheck macOS startup and desktop-independent unit tests.
 - [x] 1.9 Inspect the parsed workflow graph, pinned actions, standard Ubuntu runner selection, checkout boundaries, Static commands and Dependabot directory coverage. Check shell and Python syntax.
 - [ ] 1.10 Exercise opening, reopening, synchronization and retargeting. Check that title and description edits preserve active and failed checks. Confirm free standard runners, included storage and weekly update coverage.
-- [ ] 1.11 Run scope fixtures for documentation, OpenSpec, mixed changes, metadata, scripts inside documentation, renamed paths, fixtures, symlinks and unknown paths. Verify the first PR without a base policy runs full checks.
+- [x] 1.11 Run scope fixtures for documentation, OpenSpec, mixed changes, metadata, scripts inside documentation, renamed paths, fixtures, symlinks and unknown paths. Verify the first PR without a base policy runs full checks.
 - [ ] 1.12 Verify cold and warm caches, a changed lockfile and rejection of an outdated lockfile. Compare hosted suite discovery with local scripts and verify a failing CLI assertion leaves actionable results including offline package coverage.
 - [ ] 1.13 Run the revised four-digest assertions and check real archive selection on supported hosts. Verify hosted Linux startup with preinstalled and missing packages and independent jobs on desktop prerequisite failure.
 - [ ] 1.14 Exercise the JUnit action with a failed suite, missing or empty output, deliberate skips, unhandled errors and unexpected projects alongside passing tests. Check the documented reproduction commands.
@@ -44,7 +50,7 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [ ] 2.7 Investigate the intermittent second local update in `editor-typing` on identical revisions. Use `work.deletionKeys` to identify the cause and compare both revisions without a fixed work count.
 - [ ] 2.8 Run the provider fixtures and verify attribution in a real editor, including exclusion of artificial holds.
 - [ ] 2.9 Run `memory-sustained` locally. Verify diagnostic transitions, stable checkpoints, independent sessions, native child disposal and rejection of stale work or leaked processes.
-- [ ] 2.10 Run resource fixtures for stable, improved, confirmed, noisy, incompatible and missing samples. Verify that faster timings cannot mask a resource regression and memory-only results have no timing verdict.
+- [x] 2.10 Run resource fixtures for stable, improved, confirmed, noisy, incompatible and missing samples. Verify that faster timings cannot mask a resource regression and memory-only results have no timing verdict.
 - [ ] 2.11 Replay old and new report fixtures including unavailable fields and failed checks. Check the documented commands and compare unchanged workloads against the baseline without fixed performance limits.
 
 ## 3. Scheduling and reports
@@ -59,7 +65,7 @@ Implementation checkboxes track delivered code, tests and documentation. Verific
 - [x] 3.12 Split PR measurements into up to six deterministic groups using relative costs per attempt from hosted runs. Preserve complete coverage, serial pairs per scenario and separate evidence. Add partition tests and per-group reproduction instructions.
 
 - [x] 3.14 Limit informational PR runs to one series of six pairs. Verify automatic confirmation remains available locally and for enforcement.
-- [x] 3.15 Render a compact category table and one collapsed legend with optional deviations from validated comparisons, including repeated sub-threshold increases. Document the first-run limitation and link to full evidence.
+- [x] 3.15 Render a compact category table and one collapsed legend with optional deviations and absolute base and PR values from validated comparisons, including repeated sub-threshold increases. Document the first-run limitation and link to full evidence.
 - [x] 3.16 Isolate comment publication from PR checks, verify the current target and update one bot-owned comment.
 
 ### Verification
