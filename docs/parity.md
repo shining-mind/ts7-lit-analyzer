@@ -4,7 +4,7 @@
 
 ### What works
 
-The TS7 CLI and VS Code extension check Lit templates in TypeScript projects. All 23 legacy rule IDs have independent TS7 tests. VS Code also provides highlighting, completion, hover and Go to Definition.
+The TS7 CLI and VS Code extension share 24 rules. All 23 legacy rule IDs have independent TS7 tests. TS7 adds a check for [generic element registration](#generic-element-registration). VS Code also provides highlighting, completion, hover and Go to Definition.
 
 ### Where TS7 did better
 
@@ -135,52 +135,81 @@ Both CLIs merge global and tag-local choices. In TS7, use `--fail-on-incomplete`
 
 ### TS7 coverage limits
 
-| Area                           | What to expect                                                                                                                                                                                                                                             |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Accessors                      | For a non-generic accessor, TS7 checks `.property` bindings against the setter type. Hover shows the getter type, which can be narrower.[^property-hover] Generic accessors, getter-only properties and `readonly` members can lack a usable write target. |
-| Attributes                     | In a mixed attribute, `null` and `undefined` contribute empty text. Lit's `noChange` preserves the previous value. An unknown converter can prevent value suggestions.                                                                                     |
-| Boolean bindings and listeners | Both analyzers check Boolean inputs more strictly than Lit's runtime truthiness check. TS7 requires a callable listener or a callable `handleEvent`. It does not infer callback parameters from event metadata.                                            |
-| Dynamic tags                   | TS7 can resolve a whole tag name from a Lit `literal` without substitutions, directly or through one same-file `const`. An unresolved value such as `unsafeStatic` can prevent checks in that template. Nested templates remain independent.               |
-| Imports                        | The missing-import check follows static paths to registration modules. It cannot tell whether a separate bootstrap or a dynamic import will run.                                                                                                           |
-| Installed packages             | **F12** can open original source through a verified declaration map. The CLI and editor check against the installed package until you rebuild it.                                                                                                          |
-| Styles                         | Lit styles and closed HTML `<style>` blocks use CSS. Configured SCSS tags select SCSS. Expressions can limit diagnostics nearby.                                                                                                                           |
-| Standalone stylesheets         | VS Code suggests documented shadow parts in `::part()` and custom properties in `var()`. Part warnings require a resolved component with documented parts. Manifest hints alone never trigger them.                                                        |
-| SVG                            | Tag and property checks use the project's DOM declarations. The curated attribute list can miss uncommon names. Navigation requires a matching declaration. Geometry and path syntax are unchecked.                                                        |
-| SVG Boolean values             | Both profiles require [explicit text](svg.md#pass-boolean-values-as-text) for `focusable` and `preserveAlpha`. The `?` prefix controls attribute presence.                                                                                                 |
-| Highlighting                   | Grammars recognize `html`, `svg` and `css` spellings in TS, TSX, JS and JSX. Highlighting can differ from semantic checks for renamed imports or unrelated functions with the same name.                                                                   |
-| Editor updates                 | VS Code checks open project files on typing or saving. Closed files and dependencies can supply metadata. The extension keeps up to eight projects by default.                                                                                             |
+| Area                           | What to expect                                                                                                                                                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accessors                      | TS7 uses the setter parameter for writes. Open type parameters, receiver-dependent setters, getter-only properties and `readonly` members can leave a write incomplete. Hover shows the getter type.[^property-hover]                                   |
+| Generic fields                 | A generic component needs a [global mapping](#generic-element-registration) for property bindings. TS7 supplies the instantiated field type. Exposed errors, including errors inside arrays, make a write incomplete.                                   |
+| Attributes                     | In a mixed attribute, `null` and `undefined` contribute empty text. Lit's `noChange` preserves the previous value. An unknown converter can prevent value suggestions.                                                                                  |
+| Boolean bindings and listeners | Both analyzers check Boolean inputs more strictly than Lit's runtime truthiness check. TS7 accepts call signatures or the global `Function` type on a listener or its `handleEvent` member. TS7 does not infer callback parameters from event metadata. |
+| Dynamic tags                   | TS7 can resolve a whole tag name from a Lit `literal` without substitutions, directly or through one same-file `const`. An unresolved value such as `unsafeStatic` can prevent checks in that template. Nested templates remain independent.            |
+| Imports                        | The missing-import check follows static paths to registration modules. It cannot tell whether a separate bootstrap or a dynamic import will run.                                                                                                        |
+| Installed packages             | **F12** can open original source through a verified declaration map. The CLI and editor check against the installed package until you rebuild it.                                                                                                       |
+| Styles                         | Lit styles and closed HTML `<style>` blocks use CSS. Configured SCSS tags select SCSS. Expressions can limit diagnostics nearby.                                                                                                                        |
+| Standalone stylesheets         | VS Code suggests documented shadow parts in `::part()` and custom properties in `var()`. Part warnings require a resolved component with documented parts. Manifest hints alone never trigger them.                                                     |
+| SVG                            | Tag and property checks use the project's DOM declarations. The curated attribute list can miss uncommon names. Navigation requires a matching declaration. Geometry and path syntax are unchecked.                                                     |
+| SVG Boolean values             | Both profiles require [explicit text](svg.md#pass-boolean-values-as-text) for `focusable` and `preserveAlpha`. The `?` prefix controls attribute presence.                                                                                              |
+| Highlighting                   | Grammars recognize `html`, `svg` and `css` spellings in TS, TSX, JS and JSX. Highlighting can differ from semantic checks for renamed imports or unrelated functions with the same name.                                                                |
+| Editor updates                 | VS Code checks open project files on typing or saving. Closed files and dependencies can supply metadata. The extension keeps up to eight projects by default.                                                                                          |
 
 ## Rule matrix
 
-TS7 uses the legacy default and strict levels. The table shortens `warning` to `warn`. An explicit override wins over the profile. The core owns 22 rules and the stylesheet check supplies `no-invalid-css`.
+TS7 preserves the levels of the 23 legacy rules and adds one generic registration rule. The table shortens `warning` to `warn`. An explicit override wins over the profile. The core owns 23 rules and the stylesheet check supplies `no-invalid-css`.
 
 Structural checks take priority over value checks. Specialized attribute checks precede general type errors.
 
-| Rule ID                              | Default | Strict | Owner       | Legacy baseline               | TS7 verification and limits                                            |
-| ------------------------------------ | ------- | ------ | ----------- | ----------------------------- | ---------------------------------------------------------------------- |
-| `no-boolean-in-attribute-binding`    | error   | error  | Binding     | verified                      | Verified — Presence, interpolated booleans and ARIA                    |
-| `no-complex-attribute-binding`       | error   | error  | Binding     | verified                      | Verified — Object serialization and complex targets                    |
-| `no-expressionless-property-binding` | error   | error  | Markup      | pending — no upstream fixture | Verified — Static property, event and toggle names                     |
-| `no-incompatible-property-type`      | warn    | error  | Declaration | verified                      | Verified — Constructor identity and missing conversion                 |
-| `no-incompatible-type-binding`       | error   | error  | Binding     | verified                      | Verified — Writes, native keywords, toggle sources and element numbers |
-| `no-invalid-attribute-name`          | error   | error  | Declaration | pending — no upstream fixture | Verified — Effective literal names in the selected file                |
-| `no-invalid-boolean-binding`         | error   | error  | Binding     | pending — 3 skipped           | Verified — Non-Boolean targets, separate from value types              |
-| `no-invalid-css`                     | warn    | error  | CSS         | pending — no upstream fixture | Verified — Mapped CSS and configured SCSS                              |
-| `no-invalid-directive-binding`       | error   | error  | Binding     | verified                      | Verified — Identity, placement, arity and map output conversion        |
-| `no-invalid-tag-name`                | error   | error  | Declaration | pending — no upstream fixture | Verified — Global registrations including rejected names               |
-| `no-legacy-attribute`                | off     | off    | Markup      | verified                      | Verified — Polymer suffixes and static double braces                   |
-| `no-missing-element-type-definition` | off     | off    | Declaration | verified                      | Verified — TypeScript global registrations only                        |
-| `no-missing-import`                  | off     | warn   | Import      | verified                      | Verified — Resolved static paths, independent of discovery             |
-| `no-noncallable-event-binding`       | error   | error  | Binding     | verified                      | Verified — Callability only, no payload inference                      |
-| `no-nullable-attribute-binding`      | error   | error  | Binding     | verified                      | Verified — Nullish interpolation commits empty text                    |
-| `no-property-visibility-mismatch`    | off     | warn   | Declaration | verified                      | Verified — Reactive public fields and internal state                   |
-| `no-unclosed-tag`                    | warn    | error  | Markup      | verified                      | Verified — Required HTML end tags, including non-void `/>`             |
-| `no-unintended-mixed-binding`        | warn    | warn   | Markup      | verified                      | Verified — Accidental quote or brace, excluding the closing slash      |
-| `no-unknown-attribute`               | off     | warn   | Binding     | verified                      | Verified — Aliases, HTML and SVG names, directive coexistence          |
-| `no-unknown-event`                   | off     | off    | Binding     | verified                      | Verified — DOM and documented custom events                            |
-| `no-unknown-property`                | off     | warn   | Binding     | verified                      | Verified — Known instances and writable evidence                       |
-| `no-unknown-slot`                    | off     | warn   | Binding     | verified                      | Verified — Literal slots on direct children                            |
-| `no-unknown-tag-name`                | off     | warn   | Binding     | verified                      | Verified — HTML and SVG global maps, component registry                |
+| Rule ID                                      | Default | Strict | Owner       | Legacy baseline                | TS7 verification and limits                                              |
+| -------------------------------------------- | ------- | ------ | ----------- | ------------------------------ | ------------------------------------------------------------------------ |
+| `no-boolean-in-attribute-binding`            | error   | error  | Binding     | verified                       | Verified — Presence, interpolated booleans and ARIA                      |
+| `no-complex-attribute-binding`               | error   | error  | Binding     | verified                       | Verified — Object serialization and complex targets                      |
+| `no-expressionless-property-binding`         | error   | error  | Markup      | pending — no upstream fixture  | Verified — Static property, event and toggle names                       |
+| `no-incompatible-property-type`              | warn    | error  | Declaration | verified                       | Verified — Identity, missing conversion and [tuples][tuples]             |
+| `no-incompatible-type-binding`               | error   | error  | Binding     | verified                       | Verified — Writes, native keywords, toggle sources and element numbers   |
+| `no-invalid-attribute-name`                  | error   | error  | Declaration | pending — no upstream fixture  | Verified — Effective literal names in the selected file                  |
+| `no-invalid-boolean-binding`                 | error   | error  | Binding     | pending — 3 skipped            | Verified — Non-Boolean targets, separate from value types                |
+| `no-invalid-css`                             | warn    | error  | CSS         | pending — no upstream fixture  | Verified — Mapped CSS and configured SCSS                                |
+| `no-invalid-directive-binding`               | error   | error  | Binding     | verified                       | Verified — Identity, placement, arity and map output conversion          |
+| `no-invalid-tag-name`                        | error   | error  | Declaration | pending — no upstream fixture  | Verified — Global registrations including rejected names                 |
+| `no-legacy-attribute`                        | off     | off    | Markup      | verified                       | Verified — Polymer suffixes and static double braces                     |
+| `no-missing-element-type-definition`         | off     | off    | Declaration | verified                       | Verified — TypeScript global registrations only                          |
+| `no-missing-generic-element-type-definition` | error   | error  | Declaration | TS7 only — no upstream fixture | Verified — [Generic global registrations](#generic-element-registration) |
+| `no-missing-import`                          | off     | warn   | Import      | verified                       | Verified — Resolved static paths, independent of discovery               |
+| `no-noncallable-event-binding`               | error   | error  | Binding     | verified                       | Verified — [Callability][listeners] only, no payload inference           |
+| `no-nullable-attribute-binding`              | error   | error  | Binding     | verified                       | Verified — Nullish interpolation commits empty text                      |
+| `no-property-visibility-mismatch`            | off     | warn   | Declaration | verified                       | Verified — Reactive public fields and internal state                     |
+| `no-unclosed-tag`                            | warn    | error  | Markup      | verified                       | Verified — Required HTML end tags, including non-void `/>`               |
+| `no-unintended-mixed-binding`                | warn    | warn   | Markup      | verified                       | Verified — Accidental quote or brace, excluding the closing slash        |
+| `no-unknown-attribute`                       | off     | warn   | Binding     | verified                       | Verified — Aliases, HTML and SVG names, directive coexistence            |
+| `no-unknown-event`                           | off     | off    | Binding     | verified                       | Verified — DOM and documented custom events                              |
+| `no-unknown-property`                        | off     | warn   | Binding     | verified                       | Verified — Known instances and writable evidence                         |
+| `no-unknown-slot`                            | off     | warn   | Binding     | verified                       | Verified — Literal slots on direct children                              |
+| `no-unknown-tag-name`                        | off     | warn   | Binding     | verified                       | Verified — HTML and SVG global maps, component registry                  |
+
+[tuples]: ./research/2026-12-25-tuple-array-converters.md
+[listeners]: ./research/2026-12-25-global-function-listeners.md
+
+### Generic element registration
+
+[`no-missing-generic-element-type-definition`](../packages/analyzer-core/src/template/rules/no-missing-generic-element-type-definition/rule.test.ts) is an error in both profiles. It reports a missing global `HTMLElementTagNameMap` entry once at the tag name in `customElements.define` or `@customElement`, even in a file without templates. The opt-in `no-missing-element-type-definition` rule skips this missing entry to avoid a duplicate.
+
+If the registered class declares type parameters, add an entry for the tag even when those parameters have defaults. In a TypeScript module, use `declare global` so the checker can find the entry across the project.
+
+```ts
+export class ItemList<T = string> extends HTMLElement {
+  items: T[] = [];
+}
+
+customElements.define('item-list', ItemList);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    'item-list': ItemList;
+  }
+}
+```
+
+Here `ItemList` uses its default, so TS7 checks `.items` against `string[]`. To require numbers instead, change the entry to `'item-list': ItemList<number>`. A concrete subclass such as `class Numbers extends ItemList<number> {}` needs no entry for this rule.
+
+The rule checks for a missing entry. To check bindings, the analyzer also needs the entry to identify the registered class unambiguously. Until it does, writes to known properties on the generic component remain incomplete, including writes to fields with fixed types. Setting the rule to `off` hides the registration error and leaves [binding coverage](../tests/generic-property-writes.test.ts) unchanged.
 
 ### Rule coverage gaps
 

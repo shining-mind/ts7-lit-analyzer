@@ -93,15 +93,25 @@ try {
     names
   );
   for (let i = 0; i < (collectTiming ? 1 : 20); i++) await check('warm');
-  const output = await renderReport(
-    {
-      fileCount: files.length,
-      diagnostics: first.flatMap(({diagnostics}) => diagnostics),
-      issues: first.flatMap(({issues}) => issues),
-    },
-    cwd,
-    {format: 'list', color: false}
-  );
+  const diagnostics = first.flatMap((result) => result.diagnostics);
+  const report = {
+    fileCount: files.length,
+    diagnostics,
+    issues: first.flatMap((result) => result.issues),
+    // verify() established that every finding in this replay is an error.
+    outcome: {
+      errors: diagnostics.length,
+      warnings: 0,
+      issues: 0,
+      reasons: [{kind: 'errors'}],
+      status: 1,
+    } as const,
+  };
+
+  const output = await renderReport(report, cwd, {
+    format: 'list',
+    color: false,
+  });
   console.log(JSON.stringify({samples, work, output}));
 } finally {
   await registry.dispose();

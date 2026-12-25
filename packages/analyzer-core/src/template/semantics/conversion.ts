@@ -60,8 +60,14 @@ export async function incompatibleConversion(
       item.isErrorType() ||
       item.flags & (TypeFlags.Any | TypeFlags.Unknown | TypeFlags.Never) ||
       item.isTypeParameter()
-    )
+    ) {
       return false;
+    }
+
+    if (mode === 'Array' && item.isTupleType()) {
+      return false;
+    }
+
     const family =
       item.flags & (TypeFlags.String | TypeFlags.StringLiteral)
         ? 'String'

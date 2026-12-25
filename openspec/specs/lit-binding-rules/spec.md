@@ -14,6 +14,7 @@ The core SHALL preserve the legacy default and strict profiles for the built-in 
 
 - **WHEN** either profile is selected without overrides
 - **THEN** `no-boolean-in-attribute-binding`, `no-complex-attribute-binding`, `no-expressionless-property-binding`, `no-incompatible-type-binding`, `no-invalid-attribute-name`, `no-invalid-boolean-binding`, `no-invalid-directive-binding`, `no-invalid-tag-name`, `no-noncallable-event-binding` and `no-nullable-attribute-binding` are errors
+- **AND** `no-missing-generic-element-type-definition` is an error in both profiles and accepts the same level overrides
 
 #### Scenario: Warnings and CSS ownership
 
@@ -41,7 +42,7 @@ The core SHALL preserve the legacy default and strict profiles for the built-in 
 
 ### Requirement: Common rule execution
 
-The core SHALL apply the same policy, diagnostic collection, suppression and snapshot guarantees to every active rule definition. The 23 legacy IDs define built-in coverage. The common execution path MUST NOT depend on a closed list of those IDs. This change requires no public custom-rule API.
+The core SHALL apply the same policy, diagnostic collection, suppression and snapshot guarantees to every active rule definition. Built-in coverage includes the 23 legacy IDs and the generic registration rule. The common execution path MUST NOT depend on a closed list of those IDs. This change requires no public custom-rule API.
 
 #### Scenario: Additional definition uses the same policy and collector
 
@@ -109,7 +110,7 @@ The core SHALL resolve native HTML properties and inherited DOM members through 
 
 ### Requirement: Property assignments and boolean toggles
 
-The checker SHALL decide property writes against the effective write type. Boolean bindings SHALL check a boolean-capable target and the existing strict source policy independently. The target rule SHALL own a proven non-boolean target. A proven bad source for a valid target SHALL use `no-incompatible-type-binding`. One toggle MUST NOT produce duplicate type errors.
+The checker SHALL decide property writes against the effective write type, including type arguments verified for that tag. Boolean bindings SHALL check a boolean-capable target and the existing strict source policy independently. The target rule SHALL own a proven non-boolean target. A proven bad source for a valid target SHALL use `no-incompatible-type-binding`. One toggle MUST NOT produce duplicate type errors.
 
 #### Scenario: Literal union and generic property
 
@@ -128,6 +129,38 @@ The checker SHALL decide property writes against the effective write type. Boole
 - **WHEN** an explicitly aliased reactive boolean property uses the built-in Boolean converter
 - **THEN** its alias is a valid toggle target and a string source fails at the alias
 - **AND** an unresolved custom conversion cannot establish toggle compatibility from a property's spelling alone
+
+#### Scenario: Default argument for arrays and callbacks
+
+- **WHEN** the global tag map declares `item-list` as `ItemList` with `T = string`, `items: T[]` and `getItems: () => T[]`
+- **THEN** the string array and callback returning it pass, and the number array and callback returning it each produce one `no-incompatible-type-binding` on the original `items` or `getItems` token with target `string[]` or `() => string[]`
+- **AND** these verdicts agree with assignments to `HTMLElementTagNameMap['item-list']` in the same project and disabling the rule produces no substitute diagnostic
+
+#### Scenario: Multiple instances of the same declaration
+
+- **WHEN** two tags map to the same generic class with different concrete arguments, including through a type alias
+- **THEN** inherited and own fields use the argument of the receiving tag in either lookup order
+- **AND** a concrete subclass with a fixed base argument keeps its effective inherited writes even without a tag map entry
+
+#### Scenario: A registration does not require an export
+
+- **WHEN** the class registered in the default argument example has no module export
+- **THEN** eager and lazy analysis agree on both valid and invalid property writes
+- **AND** replacing the mapping with another owner's type cannot supply a field target for the original class
+- **AND** a module-local lookalike alongside a valid global mapping cannot hide a mismatch on a dependent field or an independent field, while a genuine second definition leaves the conflicting target incomplete
+
+#### Scenario: Generic auto-accessor
+
+- **WHEN** a class exposes `accessor items: T[]` and the verified global instance gives `T` the default `string`
+- **THEN** a string array passes and a number array fails on `items` against `string[]`, as in direct assignment
+- **AND** a missing mapping leaves every property binding on this generic component incomplete, including a fixed auto-accessor
+- **AND** with a verified mapping, an exposed error in the field leaves that write incomplete, while a usable reduced type retains the checker verdict and a fixed auto-accessor keeps its mismatch
+
+#### Scenario: Default changes and reverts
+
+- **WHEN** an edit changes the default from `string` to `number` and then restores it
+- **THEN** the CLI and editor reverse the accepted and rejected bindings after the edit and restore their original findings after the revert
+- **AND** independent mismatches remain on their original names throughout
 
 ### Requirement: Ordinary attributes and conversion
 
@@ -222,13 +255,25 @@ Canonical Lit values SHALL be identified by declaration provenance across import
 
 ### Requirement: Listener callability
 
-Event bindings SHALL accept functions, objects with callable `handleEvent` and Lit removal values. The core SHALL test every relevant union branch. Event documentation MUST NOT establish callback inference, parameter compatibility or `CustomEvent.detail` checking.
+Event bindings SHALL accept functions (including the global `Function` type and aliases of it), objects with callable `handleEvent` and Lit removal values. The core SHALL test every relevant union branch. Event documentation MUST NOT establish callback inference, parameter compatibility or `CustomEvent.detail` checking.
 
 #### Scenario: Independent event name and handler
 
 - **WHEN** a documented event is bound to a function, a callable listener object or a union of either with null
 - **THEN** callability succeeds without asserting a contextual payload type
 - **AND** a numeric branch yields `no-noncallable-event-binding` on the event name, an erroneous method type remains incomplete and missing event metadata does not block the listener check
+
+#### Scenario: Broad and non-callable listeners
+
+- **WHEN** a template binds the global `Function`, a type alias of it, a nullable broad listener, an explicit function, a callable listener object and a number
+- **THEN** only the number yields `no-noncallable-event-binding`, an error on the original event name excluding `@` in default and strict CLI reports
+- **AND** a union of `Function` with a number still fails, and disabling the rule removes its findings without replacement diagnostics
+- **AND** accepting a broad callback establishes no payload or parameter compatibility
+
+#### Scenario: Changing the handler in an open file
+
+- **WHEN** an unsaved edit changes the annotation of an accepted global `Function` listener to `number` and a later edit restores it
+- **THEN** the editor adds the listener error at the affected name and clears it on repair while retaining a separate numeric listener error
 
 ### Requirement: Structural and documented API diagnostics
 
@@ -262,7 +307,7 @@ The core SHALL check reliable markup and names against the applicable HTML and c
 
 ### Requirement: Source-local component checks
 
-The core SHALL diagnose proven declaration mistakes only in the requested eligible source, including files without templates. It MUST NOT publish declaration diagnostics on consumers or on dependencies. Option evidence SHALL stay separate from TS7 member types.
+The core SHALL diagnose proven declaration mistakes only in the requested eligible source, including files without templates. It MUST NOT publish declaration diagnostics on consumers or on dependencies. Option evidence SHALL stay separate from TS7 member types. The built-in `Array` converter SHALL accept mutable and readonly tuple values under the same union policy as arrays. Converter compatibility MUST NOT relax TypeScript checks on direct property writes.
 
 #### Scenario: Registration and attribute names
 
@@ -280,8 +325,45 @@ The core SHALL diagnose proven declaration mistakes only in the requested eligib
 #### Scenario: Global type registration
 
 - **WHEN** an enabled `no-missing-element-type-definition` checks a concrete global custom-element registration in an eligible TypeScript implementation
-- **THEN** a missing matching global `HTMLElementTagNameMap` entry is reported and an entry in another included declaration file satisfies the rule
+- **THEN** a missing global `HTMLElementTagNameMap` entry for a non-generic class is reported and an entry in another included declaration file satisfies the rule
 - **AND** JavaScript sources, scoped registrations and unavailable map evidence do not cause this diagnostic
+
+#### Scenario: Array converter on a writable tuple property
+
+- **WHEN** a Lit component declares writable reactive fields with the built-in `Array` converter for mutable and readonly tuples, mutable and readonly arrays, and a number named `bad`
+- **THEN** only `bad` produces `no-incompatible-property-type`, on its original `Array` token, as a warning by default, an error in strict mode, and no diagnostic with the rule off
+- **AND** the CLI and editor preserve the same source range and configured severity
+
+#### Scenario: Tuple shapes, alternatives and safeguards
+
+- **WHEN** the rule checks aliases, optional or rest elements, nullable tuples or a union with a tuple alternative
+- **THEN** those types are compatible with `Array`
+- **AND** a non-array object with a `length` property or a union of known incompatible alternatives still triggers the mismatch
+- **AND** disabled attributes, custom inbound converters and uncertain type evidence produce no speculative mismatch
+
+#### Scenario: Direct tuple writes
+
+- **WHEN** a binding writes to such a tuple property
+- **THEN** the analyzer accepts matching tuples and rejects incompatible lengths, element types or readonly-to-mutable writes according to TypeScript, independently of converter diagnostics
+
+#### Scenario: Registration of the same generic declaration
+
+- **WHEN** an enabled `no-missing-element-type-definition` checks an exported or module-local registered class and the global map references that generic declaration with defaulted or explicit arguments, including through a type alias
+- **THEN** the rule accepts the registration in both discovery modes without requiring the open instance to be assignable to its specialization
+- **AND** for an unambiguous owner an incompatible interface still produces the source-local registration diagnostic, while conflicting owners remain excluded
+
+#### Scenario: Missing mapping for a generic class
+
+- **WHEN** a valid global TypeScript registration names an unambiguous class with its own type parameters, including defaulted parameters, and the available global map has no entry for the tag
+- **THEN** `no-missing-generic-element-type-definition` reports once at the original tag literal, even without templates, and explains that a global `HTMLElementTagNameMap` entry supplies the type arguments for property bindings
+- **AND** the general registration rule never duplicates or takes over this missing-entry diagnostic, even when the generic rule is muted
+- **AND** muting or downgrading the rule does not change binding coverage or move the registration diagnostic to a consumer
+
+#### Scenario: Registration exclusions
+
+- **WHEN** the registration is scoped, invalid, ambiguous, in JavaScript or a declaration file, or the global map itself is unavailable
+- **THEN** the generic rule makes no missing-entry claim
+- **AND** ordinary classes, concrete subclasses and tags with existing global entries are outside this rule
 
 ### Requirement: Import checks are independent of discovery
 
@@ -429,3 +511,18 @@ The core SHALL check SVG names and writes using the current snapshot's global SV
 - **WHEN** SVG has a misspelled attribute, an incompatible property write or a non-callable listener
 - **THEN** applicable rules report the original binding names without modifiers
 - **AND** absent DOM types leave dependent type checks incomplete without speculative unknown-name errors
+
+### Requirement: Shared project rule levels
+
+The core `./project-settings` export SHALL expose `ruleLevel(id, input)` without a host mode. It SHALL validate the same levels as `ruleProfile` for known rule IDs. The validator SHALL unwrap at most one single-element array and reject unsupported values. Profile selection, aliases and validation of rule IDs SHALL remain shared.
+
+#### Scenario: Project vocabulary
+
+- **WHEN** a caller supplies a supported scalar or an array containing just that scalar
+- **THEN** `false`, `0` and `"off"` resolve to `off`, `true`, `1`, `"on"`, `"warn"` and `"warning"` to `warn`, and `2` and `"error"` to `error`
+
+#### Scenario: Host input cannot enable extra spellings
+
+- **WHEN** the value is `"0"`, `"1"`, `"2"`, `"true"`, `"false"`, an array containing one such string, an empty or nested array, or an array with additional options
+- **THEN** validation fails with the offending rule identified even if a JavaScript caller supplies an extra third argument
+- **AND** an invalid profile yields no partially applied settings

@@ -1,4 +1,7 @@
-import {validTag} from '../../semantics/declarations.js';
+import {
+  hasLocalTypeParameters,
+  isGlobalTypeRegistration,
+} from '../../semantics/declarations.js';
 import {defineRule} from '../../rule-engine/context.js';
 
 export const rule = defineRule({
@@ -8,18 +11,17 @@ export const rule = defineRule({
 
   create({targets, checks, fileName}, report) {
     return {
-      async registration({tag, range, global}) {
+      async registration(entry) {
+        const {tag, range} = entry;
         if (
-          !validTag(tag) ||
-          !global ||
-          !/\.[cm]?tsx?$/.test(fileName) ||
+          !isGlobalTypeRegistration(entry, fileName) ||
           targets.conflict(tag)
         ) {
           return;
         }
 
         const {checker} = checks;
-        const map = await targets.global('HTMLElementTagNameMap');
+        const map = await targets.elementMap();
         if (!map) {
           return;
         }
@@ -27,6 +29,21 @@ export const rule = defineRule({
         const declared = await checker.getTypeOfPropertyOfType(map, tag);
         const instance = await targets.instance(tag);
         if (!instance || instance.isErrorType() || declared?.isErrorType()) {
+          return;
+        }
+
+        if (!declared && (await hasLocalTypeParameters(instance))) {
+          return;
+        }
+
+        // An open instance need not be assignable to its specialization.
+        // A map reference to that class already establishes registration.
+        if (
+          instance.isClassOrInterface() &&
+          declared?.isTypeReference() &&
+          !declared.isClassOrInterface() &&
+          (await declared.getTarget()).id === instance.id
+        ) {
           return;
         }
 

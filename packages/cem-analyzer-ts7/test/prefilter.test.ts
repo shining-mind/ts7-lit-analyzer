@@ -73,6 +73,12 @@ const files: Record<string, string> = {
     export class NotAComponent {
       data = 'y';
     }
+    class LocalList<T> extends HTMLElement { items!: T[]; }
+    customElements.define('x-local', LocalList);
+    class Unregistered extends HTMLElement {}
+    /** @ignore */
+    class Ignored extends HTMLElement {}
+    customElements.define('x-ignored', Ignored);
   `,
 };
 
@@ -132,12 +138,61 @@ test('pre-filtered and unfiltered collection discover identical components', asy
 
     assert.deepEqual(
       filtered.components.map((c) => c.declaration.name).sort(),
-      ['LitComponent', 'VanillaElement']
+      ['LitComponent', 'LocalList', 'VanillaElement']
     );
     assert.deepEqual(projectResult(filtered), projectResult(unfiltered));
   } finally {
     await snapshot.dispose();
     await api.close();
+  }
+});
+
+test('eager local owners follow export and registration edits without inventing provenance', async (t) => {
+  const fileName = '/virtual/local.ts';
+  const base = `export {};
+class List<T = string> extends HTMLElement { items!: T[]; }`;
+  const local = base + "\ncustomElements.define('x-list', List);";
+  const exported = local + '\nexport {List as PublicList};';
+  const open = (text: string) =>
+    createDiscoverySession({
+      mode: 'standalone',
+      eagerness: 'eager',
+      currentDirectory: '/virtual',
+      rootFiles: [fileName],
+      files: [{fileName, text}],
+    });
+  const session = await open(local);
+  t.onTestFinished(() => session.dispose());
+  let result = await session.collect();
+
+  for (const [step, text] of [local, exported, local, base, local].entries()) {
+    if (step) {
+      result = await session.update([{fileName, text}]);
+    }
+
+    const fresh = await open(text);
+    try {
+      assert.deepEqual(
+        projectResult(result),
+        projectResult(await fresh.collect())
+      );
+    } finally {
+      await fresh.dispose();
+    }
+
+    assert.equal(result.components.length, text === base ? 0 : 1);
+    const [record] = result.components;
+    if (record) {
+      assert.equal(record.hasTypeParameters, true);
+      assert.deepEqual(
+        record.registrations.map((item) => item.tagName),
+        ['x-list']
+      );
+      assert.deepEqual(
+        record.consumerProvenance?.map((item) => item.exportName) ?? [],
+        text === exported ? ['PublicList'] : []
+      );
+    }
   }
 });
 

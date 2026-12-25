@@ -146,6 +146,40 @@ for (const eagerness of ['eager', 'lazy'] as const) {
     );
 }
 
+test('a directory redirect retains unrelated local registrations and member references', async (t) => {
+  const local = {
+    fileName: '/virtual/local.ts',
+    text: `export {};
+      class Local<T = string> extends HTMLElement { value!: T }
+      customElements.define('x-local', Local);`,
+  };
+  const session = await createDiscoverySession({
+    ...options,
+    eagerness: 'eager',
+    rootFiles: [root, local.fileName],
+    files: [...options.files, local],
+  });
+  t.onTestFinished(() => session.dispose());
+  const owner = (result: DiscoveryResult) =>
+    result.components.find(
+      (component) => component.declaration.tagName === 'x-local'
+    );
+  const initial = owner(await session.collect());
+  assert.ok(initial);
+  const reference = initial.members.find(
+    (member) => member.memberName === 'value'
+  )?.type;
+  assert.ok(reference);
+
+  for (const update of [
+    () => session.update([manifest('other')]),
+    () => session.removeOverlays([path]),
+  ]) {
+    assert.equal(owner(await update()), initial);
+    assert.equal(await session.getTypeText(reference), 'T');
+  }
+});
+
 test('NodeNext ESM does not gain a CommonJS directory fallback', async (t) => {
   const fileName = '/virtual/app.mts';
   const session = await createDiscoverySession({

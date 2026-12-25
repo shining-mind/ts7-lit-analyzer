@@ -31,6 +31,7 @@ const aliases = {
   'no-invalid-tag-name': undefined,
   'no-legacy-attribute': undefined,
   'no-missing-element-type-definition': undefined,
+  'no-missing-generic-element-type-definition': undefined,
   'no-property-visibility-mismatch': undefined,
   'no-unclosed-tag': undefined,
   'no-unintended-mixed-binding': undefined,
@@ -39,25 +40,26 @@ const aliases = {
 export const ruleAliases = Object.values(aliases);
 export const ruleIds = Object.keys(aliases) as BuiltinRuleId[];
 
-export function ruleLevel(id: string, input: unknown, cli = false): RuleLevel {
+export function ruleLevel(id: string, input: unknown): RuleLevel {
   const raw = Array.isArray(input) && input.length === 1 ? input[0] : input;
-  if (
-    raw === 'off' ||
-    raw === false ||
-    raw === 0 ||
-    (cli && (raw === 'false' || raw === '0'))
-  )
+  if (raw === 'off' || raw === false || raw === 0) {
     return 'off';
+  }
+
   if (
     raw === 'on' ||
     raw === 'warning' ||
     raw === 'warn' ||
     raw === true ||
-    raw === 1 ||
-    (cli && (raw === 'true' || raw === '1'))
-  )
+    raw === 1
+  ) {
     return 'warn';
-  if (raw === 'error' || raw === 2 || (cli && raw === '2')) return 'error';
+  }
+
+  if (raw === 'error' || raw === 2) {
+    return 'error';
+  }
+
   const reason = 'Invalid level for rules.' + id;
   throw new ProfileError(reason, reason + ': ' + JSON.stringify(input));
 }

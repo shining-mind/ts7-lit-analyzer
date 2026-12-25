@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import * as vscode from 'vscode';
 import {
+  change,
   findings,
   open,
   until,
@@ -69,8 +70,10 @@ async function verifyDirectiveCoverage(host: TestHost) {
 async function verifyExamples(host: TestHost) {
   const project = 'playground/examples';
   for (const [file, count] of [
-    ['bindings.ts', 7],
-    ['cases.ts', 11],
+    ['bindings.ts', 6],
+    ['cases.ts', 9],
+    ['listeners.ts', 1],
+    ['tuple-properties.ts', 1],
     ['property-options.ts', 3],
   ] as const) {
     const expected = fresh(project, file).sort();
@@ -88,6 +91,19 @@ async function verifyExamples(host: TestHost) {
       expected,
       file
     );
+
+    if (file === 'tuple-properties.ts') {
+      const [problem] = findings(doc);
+      assert.ok(problem);
+      assert.equal(problem.code, 'no-incompatible-property-type');
+      assert.equal(problem.severity, vscode.DiagnosticSeverity.Error);
+      assert.equal(problem.range.start.line, 9);
+      assert.equal(doc.getText(problem.range), 'Array');
+    }
+
+    if (file === 'listeners.ts') {
+      await verifyListenerEdit(host, doc, expected);
+    }
 
     if (file === 'bindings.ts') {
       const offset = doc.getText().indexOf('.quantity=');
@@ -107,8 +123,81 @@ async function verifyExamples(host: TestHost) {
         descriptions.some((value) => value.includes('.quantity: number\n')),
         JSON.stringify(descriptions)
       );
+
+      await verifyListDefault(host, doc, expected);
     }
   }
+}
+
+async function verifyListDefault(
+  host: TestHost,
+  doc: vscode.TextDocument,
+  saved: string[]
+) {
+  const numeric = [
+    ...saved.filter((line) => !/^bindings\.ts:(38|40):/.test(line)),
+    "bindings.ts:37:18–37:23  error  Type 'string[]' is not assignable to 'number[]'.  (no-incompatible-type-binding)",
+    "bindings.ts:37:34–37:42  error  Type '() => string[]' is not assignable to '() => number[]'.  (no-incompatible-type-binding)",
+    "bindings.ts:39:18–39:27  error  Type 'string[]' is not assignable to 'number[]'.  (no-incompatible-type-binding)",
+  ].sort();
+
+  const report = () =>
+    findings(doc)
+      .map((item) => problemLine(doc, item, ''))
+      .sort();
+
+  for (const [before, after, expected] of [
+    ['string', 'number', numeric],
+    ['number', 'string', saved],
+  ] as const) {
+    await change(
+      doc,
+      `ProductList<T = ${before}>`,
+      `ProductList<T = ${after}>`
+    );
+    await until(`list default ${after}`, () =>
+      report().some((line) => line.includes(`assignable to '() => ${after}[]'`))
+    );
+    await host.orchestration.idle();
+    assert.ok(doc.isDirty);
+    assert.deepEqual(report(), expected);
+
+    assert.ok(await doc.save());
+    await host.orchestration.idle();
+    assert.deepEqual(
+      fresh('playground/examples', 'bindings.ts').sort(),
+      expected
+    );
+    assert.deepEqual(report(), expected);
+  }
+}
+
+async function verifyListenerEdit(
+  host: TestHost,
+  doc: vscode.TextDocument,
+  saved: string[]
+) {
+  const report = () =>
+    findings(doc)
+      .map((item) => problemLine(doc, item, ''))
+      .sort();
+
+  await change(doc, 'handler: Function', 'handler: number');
+  await until('numeric handler error', () => findings(doc).length === 2);
+  await host.orchestration.idle();
+  assert.ok(doc.isDirty);
+  assert.deepEqual(
+    report(),
+    [
+      ...saved,
+      "listeners.ts:8:17–8:22  error  Event listener type 'number' is not callable and has no callable handleEvent.  (no-noncallable-event-binding)",
+    ].sort()
+  );
+
+  await change(doc, 'handler: number', 'handler: Function');
+  await until('repaired Function listener', () => findings(doc).length === 1);
+  await host.orchestration.idle();
+  assert.deepEqual(report(), saved);
 }
 
 export async function run() {

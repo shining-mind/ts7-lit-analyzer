@@ -7,6 +7,7 @@ The key difference is **how we check property bindings**. The original `lit-anal
 ## Key features
 
 - **Template diagnostics** — Check property types, attribute conversions, Boolean bindings and event listeners.
+- **Generic components** — The new [`no-missing-generic-element-type-definition` rule](docs/parity.md#generic-element-registration) reports an error when a globally registered generic component lacks an `HTMLElementTagNameMap` entry. TypeScript uses that entry to determine the type arguments for property bindings.
 - **SVG** — Check inline `<svg>` and Lit `svg` fragments, including HTML inside `foreignObject`. [Try an icon in the CLI and VS Code](docs/svg.md).
 - **Component discovery** — Check local and installed components, including inherited properties. For installed packages, the analyzer reads property types from TypeScript declarations (`.d.ts`) and uses JavaScript implementations and available [Custom Elements Manifests](docs/component-registry.md#declaration-backed-dependencies) (CEM) to recover attribute names and aliases.
 - **VS Code IntelliSense** — Complete tags, attributes, properties and events as you type. Hover for types and documentation or jump to the declaration.

@@ -24,12 +24,12 @@ const mismatch = 'no-incompatible-type-binding';
 const invalid = 'no-invalid-directive-binding';
 const toggle = 'no-invalid-boolean-binding';
 
-test('the legacy matrix stays exhaustive and session overrides are validated', () => {
+test('the built-in rule matrix stays exhaustive and session overrides are validated', () => {
   const groups = [
     [
       'error',
       'error',
-      'boolean-in-attribute-binding complex-attribute-binding expressionless-property-binding incompatible-type-binding invalid-attribute-name invalid-boolean-binding invalid-directive-binding invalid-tag-name noncallable-event-binding nullable-attribute-binding',
+      'boolean-in-attribute-binding complex-attribute-binding expressionless-property-binding incompatible-type-binding invalid-attribute-name invalid-boolean-binding invalid-directive-binding invalid-tag-name missing-generic-element-type-definition noncallable-event-binding nullable-attribute-binding',
     ],
     ['warn', 'error', 'invalid-css incompatible-property-type unclosed-tag'],
     ['warn', 'warn', 'unintended-mixed-binding'],
@@ -73,6 +73,31 @@ test('the legacy matrix stays exhaustive and session overrides are validated', (
 });
 
 for (const mode of ['lazy', 'eager'] as const) {
+  test(`${mode} reports the generic registration once at the configured level`, async (t) => {
+    const source =
+      imports +
+      `
+class List<T = string> extends HTMLElement { items!: T[]; }
+customElements.define('x-list', List);
+`;
+    const {analyze} = await project(t, source, mode);
+    const id = 'no-missing-generic-element-type-definition';
+    const general = 'no-missing-element-type-definition';
+
+    for (const strict of [false, true]) {
+      const result = await analyze({strict});
+      assert.deepEqual(result.ids, [id]);
+      assert.deepEqual(result.names, ["'x-list'"]);
+      assert.equal(result.diagnostics[0].severity, 'error');
+    }
+
+    const warning = await analyze({rules: {[general]: 'error', [id]: 'warn'}});
+    assert.deepEqual(warning.ids, [id]);
+    assert.equal(warning.diagnostics[0].severity, 'warning');
+    const muted = await analyze({rules: {[general]: 'error', [id]: 'off'}});
+    assert.deepEqual(muted.ids, []);
+  });
+
   test(
     mode +
       ' shares policy, ordering, suppression and immutable documents with an extra trusted rule',
@@ -134,6 +159,107 @@ for (const mode of ['lazy', 'eager'] as const) {
       assert.deepEqual(
         strict.diagnostics.map((item) => item.severity),
         ['warning', 'error', 'error', 'error', 'error']
+      );
+    }
+  );
+
+  test(
+    mode + ' separates broad listeners from unavailable evidence',
+    async (t) => {
+      const source =
+        imports +
+        [
+          'type Callback = Function;',
+          'declare const broad: Function, alias: Callback, method: {handleEvent: Callback};',
+          'declare const missing: MissingType, opaque: unknown;',
+          'declare const unresolved: {handleEvent: MissingType};',
+          'declare const mixed: Function | {handleEvent(): void} | null | number;',
+          markup(
+            '<button @click=${broad} @blur=${alias} @focus=${method}></button>'
+          ),
+          markup(
+            '<button @keydown=${missing} @keyup=${opaque} @input=${unresolved} @drop=${absent}></button>'
+          ),
+          markup('<button @change=${mixed}></button>'),
+        ].join('\n');
+      const {analyze} = await project(t, source, mode);
+      const rule = 'no-noncallable-event-binding';
+
+      for (const level of ['error', 'off'] as const) {
+        const result = await analyze({rules: {[rule]: level}});
+        assert.deepEqual(result.ids, level === 'error' ? [rule] : []);
+        assert.deepEqual(result.names, level === 'error' ? ['change'] : []);
+        assert.deepEqual(
+          result.issues.map(({code, range}) => {
+            assert.ok(range);
+            return [code, source.slice(range.start, range.end)];
+          }),
+          [
+            ['binding-type-unavailable', 'keydown'],
+            ['binding-type-unavailable', 'keyup'],
+            ['binding-type-unavailable', 'input'],
+            ['binding-type-unavailable', 'drop'],
+          ]
+        );
+      }
+    }
+  );
+
+  test(
+    mode + ' checks tuple writes independently of Array conversion',
+    async (t) => {
+      const source =
+        imports +
+        [
+          'export class Pairs extends LitElement {',
+          '  static properties = {pair: {type: Array}, frozen: {type: Array}};',
+          '  pair!: [string, string];',
+          '  frozen!: readonly [string, string];',
+          '}',
+          'customElements.define("x-pairs", Pairs);',
+          'declare global { interface HTMLElementTagNameMap { "x-pairs": Pairs } }',
+          'declare const el: Pairs, pair: [string, string], frozen: readonly [string, string];',
+          'declare const short: [string], mixed: [string, number];',
+          'el.pair = pair; el.frozen = frozen; el.frozen = pair;',
+          'el.pair = short; el.frozen = mixed; el.pair = frozen;',
+          markup('<x-pairs .pair=${pair} .frozen=${frozen}></x-pairs>'),
+          markup('<x-pairs .frozen=${pair}></x-pairs>'),
+          markup('<x-pairs .pair=${short} .frozen=${mixed}></x-pairs>'),
+          markup('<x-pairs .pair=${frozen}></x-pairs>'),
+        ].join('\n');
+      const {registry, analyze} = await project(t, source, mode);
+      const rejected = [
+        ['pair', 'short'],
+        ['frozen', 'mixed'],
+        ['pair', 'frozen'],
+      ] as const;
+
+      for (const level of ['off', 'error'] as const) {
+        const result = await analyze({
+          rules: {'no-incompatible-property-type': level},
+        });
+
+        assert.deepEqual(result.codes, []);
+        assert.deepEqual(result.ids, [mismatch, mismatch, mismatch]);
+        assert.deepEqual(
+          result.diagnostics.map(({range}) => range.start),
+          rejected.map(([field, value]) =>
+            source.indexOf(field + '=${' + value + '}')
+          )
+        );
+      }
+
+      await contextFor(registry).read(
+        registry.current()!,
+        async ({program}) => {
+          const direct = await program.getSemanticDiagnostics(fileName);
+          assert.deepEqual(
+            direct.map((item) => item.pos),
+            rejected.map(([field, value]) =>
+              source.indexOf('el.' + field + ' = ' + value)
+            )
+          );
+        }
       );
     }
   );

@@ -1,4 +1,7 @@
-import {readProgramSource} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
+import {
+  isResolvedSetterType,
+  readProgramSource,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import {SymbolFlags, type Type} from 'typescript/async';
 import {
   isClassDeclaration,
@@ -19,6 +22,7 @@ import type {SemanticInput} from './context.js';
 import type {HtmlVocabulary} from './html-data.js';
 import {conversion, type Conversion} from './conversion.js';
 import {evidence} from './evidence.js';
+import {genericField, genericReceiver} from './generic-writes.js';
 import {hasSvgAttribute} from './svg-data.js';
 import {nodeAt} from './nodes.js';
 
@@ -126,6 +130,7 @@ export class Targets {
   readonly context: SemanticInput;
   private readonly globals = new Map<string, Promise<Type | undefined>>();
   private readonly instances = new Map<string, Promise<Type | undefined>>();
+  private receivers?: Map<string, Promise<Type | undefined>>;
   private readonly writes = new Map<string, Promise<PropertyTarget>>();
   private readonly attributes = new Map<string, Promise<AttributeTarget>>();
   private readonly iterations = new Map<number, Promise<Type[] | undefined>>();
@@ -281,6 +286,17 @@ export class Targets {
     return map ? checker.getTypeOfPropertyOfType(map, tag) : undefined;
   }
 
+  private receiver(tag: string) {
+    const receivers = (this.receivers ??= new Map());
+    let receiver = receivers.get(tag);
+    if (!receiver) {
+      receiver = genericReceiver(this, tag);
+      receivers.set(tag, receiver);
+    }
+
+    return receiver;
+  }
+
   property(tag: string, name: string) {
     const key = JSON.stringify([tag, name]);
     let pending = this.writes.get(key);
@@ -294,9 +310,10 @@ export class Targets {
 
   private async lookupWrite(
     tag: string,
-    name: string
+    name: string,
+    role: 'attribute' | 'property' = 'property'
   ): Promise<PropertyTarget> {
-    const target = await this.writeType(tag, name);
+    const target = await this.writeType(tag, name, role);
     if (target && !target.isErrorType()) return target;
     const instance = await this.instance(tag);
     if (!instance) return 'unknown-template-component';
@@ -305,7 +322,11 @@ export class Targets {
     return 'binding-type-unavailable';
   }
 
-  private async writeType(tag: string, name: string) {
+  private async writeType(
+    tag: string,
+    name: string,
+    role: 'attribute' | 'property'
+  ) {
     const component = this.component(tag);
     const {registry, options, checks} = this.context;
     if (component && findProperty(component, name)) {
@@ -315,7 +336,25 @@ export class Targets {
         options
       );
 
-      return target ? checks.member(target.reference) : undefined;
+      if (!target) {
+        return;
+      }
+
+      const write = await checks.member(target.reference);
+      if (
+        component.hasTypeParameters &&
+        role === 'property' &&
+        !write.isErrorType()
+      ) {
+        return genericField(
+          checks.checker,
+          await this.receiver(tag),
+          name,
+          write
+        );
+      }
+
+      return write;
     }
 
     const instance = await this.instance(tag);
@@ -323,8 +362,13 @@ export class Targets {
     const {checker} = checks;
     const member = await checker.getPropertyOfType(instance, name);
     if (!member || (await checker.isReadonlySymbol(member))) return;
-    if (!component && !(member.flags & SymbolFlags.SetAccessor))
+
+    const generic = component
+      ? component.hasTypeParameters
+      : instance.isTypeReference() && !instance.isClassOrInterface();
+    if (!component && !generic && !(member.flags & SymbolFlags.SetAccessor)) {
       return checker.getTypeOfPropertyOfType(instance, name);
+    }
 
     for (const handle of member.declarations) {
       const declaration = await handle.resolve();
@@ -340,11 +384,26 @@ export class Targets {
       )
         return;
       if (isSetAccessorDeclaration(declaration)) {
+        if (
+          generic &&
+          (!component || role === 'property') &&
+          !(await this.receiver(tag))
+        ) {
+          return;
+        }
+
         const parameter = declaration.parameters[0];
-        if (!parameter) return;
+        if (!parameter) {
+          return;
+        }
+
         const type = await checker.getTypeAtLocation(parameter);
-        return type?.isTypeParameter() ? undefined : type;
+        return (await isResolvedSetterType(checker, type)) ? type : undefined;
       }
+    }
+
+    if (generic && role === 'property') {
+      return genericField(checker, await this.receiver(tag), name);
     }
 
     return checker.getTypeOfPropertyOfType(instance, name);
@@ -401,7 +460,9 @@ export class Targets {
         if (!field || !config) return {kind: 'known'};
         const mode = await conversion(this.context.checks, config);
         if (!mode) return {kind: 'known', config};
-        const type = await this.property(tag, field);
+        const type = component.hasTypeParameters
+          ? await this.lookupWrite(tag, field, 'attribute')
+          : await this.property(tag, field);
         return {
           kind: 'known',
           config,

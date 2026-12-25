@@ -46,7 +46,9 @@ pnpm exec ts7-lit-analyzer --strict --rules.no-unknown-tag-name off src
 | Warning | `"warn"`, `"warning"`, `"on"`, `true`, `1` |
 | Error   | `"error"`, `2`                             |
 
-A single level can also appear in a one-element array. Boolean aliases apply when true.
+A single level can also appear in a one-element array. In project settings, write numbers and Booleans without quotes. For example, `2` and `[2]` select error. The strings `"2"`, `"1"`, `"0"`, `"true"` and `"false"` are invalid even in arrays. The CLI accepts these five spellings as arguments. A command-line override cannot repair a malformed project. VS Code reports the problem in Output and uses defaults for that project until you save a valid profile.
+
+Boolean aliases apply when true.
 
 | Legacy setting                                                       | Effect                                                                                 |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -72,6 +74,18 @@ A single level can also appear in a one-element array. Boolean aliases apply whe
 </details>
 
 Remove editor formatting and suggestion options and import-depth limits. The CLI rejects these settings and Closure Safe Types. Omit `securitySystem` or set it to `"off"`.
+
+## Register generic elements
+
+TS7 adds `no-missing-generic-element-type-definition` as an error in both profiles. If a global registration of a generic class lacks an entry in `HTMLElementTagNameMap`, the [CLI reports the error at the registration](../packages/analyzer-cli/e2e/project.test.ts) and exits with status `1`. The opt-in `no-missing-element-type-definition` rule can stay off.
+
+[Declare the tag and its type arguments](parity.md#generic-element-registration) to restore property checks. During migration, you can lower the severity for one run and see which bindings still lack type information.
+
+```sh
+pnpm exec ts7-lit-analyzer --rules.no-missing-generic-element-type-definition warn --show-incomplete
+```
+
+For both the CLI and VS Code, add `"no-missing-generic-element-type-definition": "warn"` to the analyzer's `rules` in `tsconfig.json`. Setting it to `"off"` hides the registration error. In either case, `--fail-on-incomplete` still rejects incomplete checks.
 
 ## Custom HTML data
 
@@ -107,6 +121,28 @@ Custom choices are case-sensitive. The first row rejects `Dark`. The reserved `v
 
 The `ondone` attribute adds the event `done` on buttons. For the global event `ready`, legacy lowercases names and accepts both `@ready` and `@Ready`. TS7 follows DOM event casing and reports `@Ready` when the unknown-event check is enabled.
 
+## Update a host using ruleLevel
+
+The core `./project-settings` entry point now exposes `ruleLevel(id, input)`. Remove a third argument of `false` or `undefined`. If you passed `true`, convert your command-line tokens before calling the validator. This migration also works with the previous package.
+
+```ts
+import {ruleLevel} from '@ts7-lit-analyzer/analyzer-core/project-settings';
+
+const scalars = new Map<string, boolean | number>([
+  ['false', false],
+  ['true', true],
+  ['0', 0],
+  ['1', 1],
+  ['2', 2],
+]);
+
+function argumentLevel(id: string, token: string) {
+  return ruleLevel(id, scalars.get(token) ?? token);
+}
+```
+
+If your parser supplied a one-element array of argument text, apply the conversion to that element. Pass saved project values directly to `ruleLevel`. TypeScript now rejects the old three-argument call. JavaScript ignores the extra argument, so an unconverted `"2"` fails validation.
+
 ## Update CI scripts
 
 Replace `--noColor`, `--maxWarnings`, `--failFast` and `--outFile` with `--no-color`, `--max-warnings`, `--fail-fast` and `--out-file`. The old spellings fail.
@@ -125,5 +161,7 @@ pnpm exec ts7-lit-analyzer --max-warnings 0 --fail-on-incomplete --fail-fast --o
 | Reports    | `code`, `list` and `markdown` use one-based UTF-16 positions with exclusive ends. Legacy list columns started at zero.                                                                                                                           |
 | Output     | On exit 0 or 1, the CLI prints the report to stdout or atomically replaces the file specified by `--out-file`. File reports omit color. Status 2 preserves the previous report. See [exit codes](../packages/analyzer-cli/README.md#exit-codes). |
 | Logging    | Operational messages go to stderr. `logging` accepts `off` (default), `error`, `warn`, `debug` and `verbose`. Use `--debug` for the project, profile and stop reason. Failures and migration notices always appear.                              |
+
+The default `code` report now prints a file heading once per severity and labels each finding. In VS Code, follow the link on the start of a range to open the source. The first summary line reports errors and warnings with a separate incomplete count when needed. The next line gives checked and affected file counts. Add `--show-incomplete` to inspect the gaps. If a script expects a path on each finding, switch to `--format list`. Both `list` and `markdown` keep their previous layouts and include issue details automatically.
 
 The [CLI comparison](parity.md#cli-compatibility) summarizes verified differences. The [legacy baseline](../tests/legacy-cli-baseline.test.ts), [TS7 CLI configuration](../packages/analyzer-cli/e2e/configuration.test.ts), [TS7 CLI projects](../packages/analyzer-cli/e2e/project.test.ts) and [HTML data tests](../tests/lit-rules.test.ts) cover these cases.

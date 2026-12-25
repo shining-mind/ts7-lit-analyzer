@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, realpath} from 'node:fs/promises';
+import {mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {checkCatalog} from '../scenarios/catalog.js';
@@ -21,7 +21,7 @@ const native = await nativePreview();
 type Counts = Record<string, number>;
 interface EditorReport {
   problems: string[];
-  rules: string[];
+  rules: {profiles: {config: string; lines: string[]}[]; invalidEvent: string};
   catalog: {initial: string[]; updated: string[]};
   work: {
     members: number;
@@ -80,27 +80,58 @@ async function verify(scale: number) {
       catalog.updated,
       checkCatalog(workspace, 'string').problems
     );
-    const profile = spawnSync(
-      process.execPath,
-      [
-        join(repository, 'packages/analyzer-cli/dist/bin.js'),
-        '--format',
-        'list',
-        '--no-color',
-        'src/apply-button.ts',
-        'src/reset-button.ts',
-      ],
-      {cwd: join(workspace, 'apps/playground/rules'), encoding: 'utf8'}
-    );
-    assert.equal(profile.status, 1, profile.stdout + profile.stderr);
-    assert.equal(rules.length, 4);
-    assert.deepEqual(
-      profile.stdout
-        .split('\n')
-        .filter((line) => /  \((?:no-.*)\)$/.test(line))
-        .sort(),
-      rules.sort()
-    );
+
+    const parent = join(workspace, 'node_modules/@demo/rules/checks.json');
+    const original = await readFile(parent, 'utf8');
+    const runProfile = (...flags: string[]) =>
+      spawnSync(
+        process.execPath,
+        [
+          join(repository, 'packages/analyzer-cli/dist/bin.js'),
+          '--format',
+          'list',
+          '--no-color',
+          'src/apply-button.ts',
+          'src/reset-button.ts',
+          ...flags,
+        ],
+        {cwd: join(workspace, 'apps/playground/rules'), encoding: 'utf8'}
+      );
+
+    assert.equal(rules.profiles.length, 11);
+    assert.equal(rules.profiles[0].lines.length, 4);
+    try {
+      for (const {config, lines} of rules.profiles) {
+        await writeFile(parent, config);
+        const profile = runProfile();
+        assert.ifError(profile.error);
+        assert.equal(profile.status, 1, profile.stdout + profile.stderr);
+        assert.equal(profile.stderr, '');
+        assert.deepEqual(
+          profile.stdout
+            .split('\n')
+            .filter((line) => /  \((?:no-.*)\)$/.test(line))
+            .sort(),
+          lines.sort(),
+          config
+        );
+      }
+
+      await writeFile(parent, rules.invalidEvent);
+      for (const flags of [[], ['--rules.no-unknown-event', '2']]) {
+        const invalid = runProfile(...flags);
+        assert.ifError(invalid.error);
+        assert.equal(invalid.status, 2, invalid.stdout + invalid.stderr);
+        assert.equal(invalid.stdout, '');
+        assert.match(
+          invalid.stderr,
+          /checks\.json.*Invalid level for rules\.no-unknown-event: "2"/
+        );
+      }
+    } finally {
+      await writeFile(parent, original);
+    }
+
     assert.equal(problems.length, 2);
     for (const problem of problems) {
       assert.ok(

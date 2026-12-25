@@ -2,8 +2,9 @@ import {readFile} from 'node:fs/promises';
 import type {SourceRange} from '@ts7-lit-analyzer/analyzer-core';
 
 export interface Location {
-  span: string;
-  excerpt: string;
+  start: string;
+  end: string;
+  excerpt(mark: (marker: string) => string): string;
 }
 
 export async function readSource(file: string) {
@@ -36,11 +37,19 @@ export async function readSource(file: string) {
     const start = position(range.start);
     const end = position(range.end);
     return {
-      span: `${start.line}:${start.column}–${end.line}:${end.column}`,
-      get excerpt() {
-        const lineStart = starts[start.line - 1]!;
+      start: `${start.line}:${start.column}`,
+      end: `${end.line}:${end.column}`,
+      excerpt(mark) {
+        let contentStart = starts[start.line - 1]!;
+        while (
+          contentStart < range.start &&
+          (text[contentStart] === ' ' || text[contentStart] === '\t')
+        ) {
+          contentStart++;
+        }
+
         const lineEnd = starts[start.line] ?? text.length;
-        const left = Math.max(lineStart, range.start - 100);
+        const left = Math.max(contentStart, range.start - 100);
         const right = Math.min(lineEnd, range.end + 100);
         const line = text
           .slice(left, right)
@@ -53,15 +62,16 @@ export async function readSource(file: string) {
         // Terminal columns can differ from UTF-16 offsets for wide or combining characters.
         if (
           /[^\t -~]/.test(before + selected) ||
-          left !== lineStart ||
+          left !== contentStart ||
           right !== lineEnd
         ) {
-          const prefix = left > lineStart ? '…' : '';
+          const prefix = left > contentStart ? '…' : '';
           const suffix = right < lineEnd ? '…' : '';
-          return `${prefix}${before}⟦${selected}⟧${line.slice(to)}${suffix}`;
+          return `\t${prefix}${before}${mark('⟦')}${selected}${mark('⟧')}${line.slice(to)}${suffix}`;
         }
         const indent = before.replace(/[^\t]/g, ' ');
-        return `${line}\n${indent}${'^'.repeat(Math.max(1, selected.length))}`;
+        const carets = '^'.repeat(Math.max(1, selected.length));
+        return `\t${line}\n\t${indent}${mark(carets)}`;
       },
     };
   };

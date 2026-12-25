@@ -3,9 +3,7 @@ import {
   isGetAccessorDeclaration,
   isSetAccessorDeclaration,
   type Declaration,
-  type NodeArray,
   type SetAccessorDeclaration,
-  type TypeParameterDeclaration,
 } from 'typescript/ast';
 
 import {mapInBatches} from '../batches.js';
@@ -20,10 +18,12 @@ import {
   collectParameters,
   displayType,
   getTypeIssues,
+  isPrivateOrProtected,
   memberOrigin,
   selectDeclaration,
 } from './collection.js';
 import type {SnapshotSemantics} from './snapshot-semantics.js';
+import {isResolvedSetterType} from './write-type.js';
 
 export interface MaterializedReference {
   memberName: string;
@@ -271,22 +271,16 @@ export async function resolveMemberWriteType(
       : {type: readType, declaration: readDeclaration};
   }
 
-  const typeParameters = (
-    setter.parent as Declaration & {
-      typeParameters?: NodeArray<TypeParameterDeclaration>;
-    }
-  ).typeParameters;
-  if (typeParameters?.length) {
+  const parameter = setter.parameters[0];
+  if (!parameter || isPrivateOrProtected(setter)) {
     return undefined;
   }
 
-  const parameter = setter.parameters[0];
-  if (parameter) {
-    return {
-      type: await checker.getTypeAtLocation(parameter),
-      declaration: parameter,
-    };
-  }
-
-  return undefined;
+  // The public checker exposes the declaration parameter, never a
+  // specialized setter. An open write cannot use the getter as a substitute.
+  const type = await checker.getTypeAtLocation(parameter);
+  // Let the existing issue collector record an explicit checker error.
+  return type.isErrorType() || (await isResolvedSetterType(checker, type))
+    ? {type, declaration: parameter}
+    : undefined;
 }

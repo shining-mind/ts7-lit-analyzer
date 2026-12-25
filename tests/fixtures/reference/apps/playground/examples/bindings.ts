@@ -6,6 +6,7 @@ import type {ShopNavigation} from '@shop/ui';
 export class ProductList<T = string> extends HTMLElement {
   items: T[] = [];
   getItems!: () => T[];
+  accessor selection: T[] = [];
 }
 
 customElements.define('product-list', ProductList);
@@ -35,6 +36,8 @@ export const quantities = html`
 export const lists = html`
   <product-list .items=${names} .getItems=${() => names}></product-list>
   <product-list .items=${ids} .getItems=${() => ids}></product-list>
+  <product-list .selection=${names}></product-list>
+  <product-list .selection=${ids}></product-list>
 `;
 
 export const label = html`<span>${price(18)}</span>`;

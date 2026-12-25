@@ -1,6 +1,8 @@
 import {analyzeSelection} from '../analysis.js';
 import type {CliOptions} from '../command.js';
 import {configure} from '../options.js';
+import {evaluatePolicy} from '../outcome.js';
+import {publishStdout} from '../output.js';
 import {renderReport} from '../report.js';
 import {findConfig} from '../selection.js';
 
@@ -19,21 +21,25 @@ export async function check(
       ' profile ' +
       (config.options.strict ? 'strict' : 'default')
   );
+
   if (config.disabled) {
     console.error('Analysis disabled by ' + config.source);
-    process.exitCode = options.failOnIncomplete ? 1 : 0;
+    process.exitCode = evaluatePolicy('disabled', options).status;
     return;
   }
+
   const report = await analyzeSelection(cwd, inputs, config, options);
-  const failed =
-    report.failures?.length ||
-    report.diagnostics.some((item) => item.severity === 'error');
   const output = await renderReport(
     report,
     cwd,
     config.inputs ? {...options, color: false} : options
   );
-  if (config.inputs) await config.inputs.publish(output + '\n');
-  else console.log(output);
-  process.exitCode = failed ? 1 : 0;
+
+  if (config.inputs) {
+    await config.inputs.publish(output + '\n');
+  } else {
+    await publishStdout(process.stdout, output + '\n');
+  }
+
+  process.exitCode = report.outcome.status;
 }

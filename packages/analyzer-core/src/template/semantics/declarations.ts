@@ -1,4 +1,4 @@
-import {TypeFlags, SymbolFlags} from 'typescript/async';
+import {TypeFlags, SymbolFlags, type Type} from 'typescript/async';
 import {
   isClassDeclaration,
   isClassExpression,
@@ -51,6 +51,21 @@ export interface Registration {
   tag: string;
   range: {start: number; end: number};
   global: boolean;
+}
+
+export function isGlobalTypeRegistration(
+  {tag, global}: Registration,
+  fileName: string
+) {
+  return global && /\.[cm]?tsx?$/.test(fileName) && validTag(tag);
+}
+
+// A lazy registration can be checked before member enrichment.
+export async function hasLocalTypeParameters(instance: Type) {
+  return (
+    instance.isClassOrInterface() &&
+    (await instance.getLocalTypeParameters()).length > 0
+  );
 }
 
 export function* configurations(

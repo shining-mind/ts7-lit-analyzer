@@ -1,4 +1,5 @@
 import {isDeepStrictEqual} from 'node:util';
+import {isSourceFile} from 'typescript/ast';
 import {readProgramSource, countWork} from '../work.js';
 import {mapInBatches} from '../batches.js';
 import type {
@@ -140,6 +141,50 @@ export async function createDiscoveryResult(
     8,
     (target) => collector.collectClass(target, true)
   );
+  // A registered local class can own or compete for a tag without being exported.
+  // Leave export provenance to the export traversal below.
+  const retainedLocals = new Set<string>();
+  const locals = fragments.filter(
+    ({declaration, registrations}) =>
+      registrations.length &&
+      !seen.has(declaration.id) &&
+      modulesByFile.has(declaration.fileName) &&
+      /\.[cm]?tsx?$/.test(declaration.fileName)
+  );
+
+  const localRecords = await mapInBatches(locals, 8, async (fragment) => {
+    const evidence = fragment.declaration;
+    const prior = reusableComponents.get(evidence.id);
+    if (
+      prior &&
+      !filesToCollect.has(evidence.fileName) &&
+      !(previous?.refreshExports && prior.declarationEvidence.exportName)
+    ) {
+      retainedLocals.add(evidence.id);
+      return;
+    }
+
+    const metadata = await componentMetadata(program, evidence, fragment);
+    const node = metadata?.classDeclaration;
+    if (!node?.name || !isSourceFile(node.parent)) {
+      return;
+    }
+
+    const record = await collector.collectClassSemantics(evidence, true);
+    if (record && record.declarationEvidence.id === evidence.id) {
+      delete record.declarationEvidence.exportName;
+      return record;
+    }
+
+    return undefined;
+  });
+
+  for (const record of localRecords) {
+    if (record) {
+      collected.push(record);
+    }
+  }
+
   const collectedById = new Map(
     collected.map((record) => [record.declarationEvidence.id, record])
   );
@@ -201,7 +246,9 @@ export async function createDiscoveryResult(
       moduleFiles.has(component.declarationEvidence.fileName)
     ) {
       const copy = exported.get(id);
-      if (previous?.refreshExports && !copy) continue;
+      if (previous?.refreshExports && !copy && !retainedLocals.has(id)) {
+        continue;
+      }
       const updated =
         copy &&
         (!isDeepStrictEqual(

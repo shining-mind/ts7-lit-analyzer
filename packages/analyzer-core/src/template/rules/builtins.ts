@@ -11,6 +11,7 @@ import {rule as noInvalidDirectiveBinding} from './no-invalid-directive-binding/
 import {rule as noInvalidTagName} from './no-invalid-tag-name/rule.js';
 import {rule as noLegacyAttribute} from './no-legacy-attribute/rule.js';
 import {rule as noMissingElementTypeDefinition} from './no-missing-element-type-definition/rule.js';
+import {rule as noMissingGenericElementTypeDefinition} from './no-missing-generic-element-type-definition/rule.js';
 import {rule as noMissingImport} from './no-missing-import/rule.js';
 import {rule as noNoncallableEventBinding} from './no-noncallable-event-binding/rule.js';
 import {rule as noNullableAttributeBinding} from './no-nullable-attribute-binding/rule.js';
@@ -41,6 +42,7 @@ export const builtins = [
   noInvalidDirectiveBinding,
   noInvalidTagName,
   noMissingElementTypeDefinition,
+  noMissingGenericElementTypeDefinition,
   noMissingImport,
   noNoncallableEventBinding,
   noPropertyVisibilityMismatch,

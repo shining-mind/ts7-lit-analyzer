@@ -254,6 +254,16 @@ function runtimeForFile(
 
 suite('Coordinator deferred races', () => {
   test('disposes superseded session creation before admitting the next project', async () => {
+    // Initialization admits existing tabs before the session under test starts.
+    await closeEditors();
+    await waitFor(
+      () =>
+        vscode.window.tabGroups.all.every((group) =>
+          group.tabs.every((tab) => !(tab.input instanceof vscode.TabInputText))
+        ),
+      'previous editor tabs to close'
+    );
+
     const appUri = fixtureUri('app', 'index.ts');
     const secondUri = fixtureUri('second', 'index.ts');
     const appSession = deferred<ControlledSession>();

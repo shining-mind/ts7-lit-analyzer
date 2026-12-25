@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'vitest';
+import {evaluatePolicy} from '../dist/outcome.js';
 import {
   fixtureDirectory,
   pluginProject,
@@ -51,14 +52,19 @@ test('built TS7 CLI reports the core span for the real Lit fixture', async () =>
       assert.equal(cli.status, 1, cli.stderr);
       assert.equal(cli.stderr, '');
       if (format === 'code') {
-        assert.match(cli.stdout, /\n  \.count=.*\n   \^{5}\n/);
+        assert.match(cli.stdout, /\n\t\.count=.*\n\t \^{5}\n/);
       }
       assert.ok(cli.stdout.includes(input));
       assert.ok(cli.stdout.includes(diagnostic.source));
       assert.ok(cli.stdout.includes(diagnostic.message));
       assert.match(cli.stdout, /6:4–6:9/);
       assert.doesNotMatch(cli.stdout, /4:\d+/);
-      assert.match(cli.stdout, /Checked 1 file\. 1 error/);
+      assert.match(
+        cli.stdout,
+        format === 'code'
+          ? /1 error, 0 warnings\)\nChecked 1 file\./
+          : /Checked 1 file\. 1 error/
+      );
     }
   } finally {
     await registry.dispose();
@@ -98,7 +104,7 @@ test('TS7 plugin data, warning policy, inheritance and destinations', (t) => {
   );
   assert.match(
     readFileSync(join(cwd, 'report.txt'), 'utf8'),
-    /Checked 1 of 2.*1 warning/
+    /0 errors, 1 warning\)\nChecked 1 of 2/
   );
   writeFileSync(
     join(cwd, 'src/a.ts'),
@@ -227,6 +233,7 @@ test('configured CLI matches direct core for finite values and opaque alternativ
     );
     const report = {
       fileCount: 1,
+      outcome: evaluatePolicy({errors, warnings: 0, issues: incomplete}, {}),
       diagnostics: [...direct.diagnostics],
       issues: [...direct.issues],
     };
