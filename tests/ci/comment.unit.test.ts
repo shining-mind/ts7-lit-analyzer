@@ -61,13 +61,28 @@ test('one collapsed section shows only deviations, pooled tails and fast operati
   const text = renderComment(source, [item]);
   expect(text.match(/<details>/g)).toHaveLength(1);
   expect(text).toContain('| VS Code | — | — | — | 1 |');
-  expect(text).toContain('| `tail` | 0.0% | **+50.0%** |');
-  expect(text).toContain('| `first` | **+50.0%** | — |');
-  expect(text).toContain('| `micro` | +5 µs (+50.0%) | 5/6 |');
+  expect(text).toContain(
+    '| `tail` | 10 → 10 ms | 0.0% | 10 → 15 ms | **+50.0%** |'
+  );
+  expect(text).toContain('| `first` | 10 → 15 ms | **+50.0%** | — | — |');
+  expect(text).toContain('| `micro` | 10 → 15 µs | +5 µs (+50.0%) | 5/6 |');
   expect(text).not.toContain('unchanged');
   const metrics = item.attempts[0].metrics!;
   metrics['x|@someone'] = metrics.first;
   expect(() => renderComment(source, [item])).toThrow();
+});
+
+test('the paired percentage is independent of the two session medians', async () => {
+  const varying = (samples: number[]): Scenario => ({
+    ...driver(),
+    sample: (i) => ({warm: [samples[i]]}),
+  });
+  const item = await compare(
+    varying([20, 20, 20, 20, 50, 50]),
+    varying([10, 10, 10, 30, 30, 30])
+  );
+  const text = renderComment(source, [item]);
+  expect(text).toContain('20 → 20 ms | **+83.3%**');
 });
 
 test.each([
@@ -101,6 +116,8 @@ test('confirmed memory and timing results count once across both series', async 
   ]);
   expect(text).toContain('| Memory | — | — | 1 | — |');
   expect(text).toContain('| VS Code | — | 1 | — | — |');
-  expect(text).toContain('| memory (2) | `rss` | **+40.0%** | — |');
+  expect(text).toContain(
+    '| memory (2) | `rss` | 95.37 → 133.5 MiB | **+40.0%** | — | — |'
+  );
   expect(text).not.toContain('Single series');
 });

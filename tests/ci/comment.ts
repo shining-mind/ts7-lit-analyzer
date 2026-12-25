@@ -28,6 +28,20 @@ function counts(label: string, items: Comparison[]) {
   return '| ' + [label, ...values].join(' | ') + ' |';
 }
 
+function values(
+  base: number | undefined,
+  head: number | undefined,
+  memory = false
+) {
+  if (base === undefined || head === undefined) return '—';
+  assert.ok(Number.isFinite(base) && Number.isFinite(head));
+  const microseconds = !memory && Math.max(base, head) < 1;
+  const scale = memory ? 1 / 1024 ** 2 : microseconds ? 1000 : 1;
+  const unit = memory ? 'MiB' : microseconds ? 'µs' : 'ms';
+  const display = (value: number) => Number((value * scale).toPrecision(4));
+  return display(base) + ' → ' + display(head) + ' ' + unit;
+}
+
 function timeChange(ms: number) {
   if (ms >= 1) return '+' + ms.toFixed(2) + ' ms';
   return '+' + Number((ms * 1000).toPrecision(2)) + ' µs';
@@ -40,19 +54,23 @@ function deviations(
   fast: string[]
 ) {
   // Never interpolate artifact Markdown, messages, or arbitrary labels.
-  function row(operation: string, change: string, last: string) {
+  function row(operation: string, ...cells: string[]) {
     assert.match(operation, /^[a-zA-Z0-9][a-zA-Z0-9._ -]{0,119}$/);
-    return (
-      '| ' + [name, '`' + operation + '`', change, last].join(' | ') + ' |'
-    );
+    return '| ' + [name, '`' + operation + '`', ...cells].join(' | ') + ' |';
   }
   for (const [key, metric] of Object.entries(round.metrics ?? {})) {
+    assert.ok(round.base);
+    const base = round.base.summary[key];
+    const head = round.head.summary[key];
+    const medians = values(base.medianMs, head.medianMs);
     if (metric.status !== 'stable') {
       const {center, tail} = timingSignals(metric);
       rows.push(
         row(
           key,
+          medians,
           percentage(metric.deltaPercent, center),
+          values(base.p95Ms, head.p95Ms),
           percentage(metric.tailPercent, tail)
         )
       );
@@ -66,7 +84,6 @@ function deviations(
       deltaMs >= minimumMs
     )
       continue;
-    assert.ok(round.base);
     const before = round.base.samples;
     const slower = round.head.samples.filter(
       (sample, i) => median(sample[key]) > median(before[i][key])
@@ -75,6 +92,7 @@ function deviations(
       fast.push(
         row(
           key,
+          medians,
           timeChange(deltaMs) + ' (' + percentage(deltaPercent, false) + ')',
           slower + '/' + pairs
         )
@@ -88,7 +106,15 @@ function deviations(
       metric.deltaPercent,
       metric.minimumBytes
     );
-    rows.push(row(key, percentage(metric.deltaPercent, signal), '—'));
+    rows.push(
+      row(
+        key,
+        values(metric.base.median, metric.head.median, true),
+        percentage(metric.deltaPercent, signal),
+        '—',
+        '—'
+      )
+    );
   }
 }
 
@@ -166,10 +192,10 @@ export function renderComment(source: Source, items: Comparison[]) {
     lines.push(
       '**Operation deviations**',
       '',
-      'Bold changes cross both noise filters. Positive values mean slower execution or higher memory use. A dash here means unavailable.',
+      'Median Δ is the median of paired percentage changes. It can differ from the change between the two displayed medians. p95 uses pooled samples. Bold deltas cross both noise filters. A dash here means unavailable.',
       '',
-      '| Scenario | Operation | Δ median | Δ p95 |',
-      '| --- | --- | ---: | ---: |',
+      '| Scenario | Operation | Median (base → PR) | Δ median | p95 (base → PR) | Δ p95 |',
+      '| --- | --- | ---: | ---: | ---: | ---: |',
       ...rows.slice(0, 120),
       ''
     );
@@ -177,8 +203,8 @@ export function renderComment(source: Source, items: Comparison[]) {
     lines.push(
       '**Fast operations with large relative changes**',
       '',
-      '| Scenario | Operation | Paired Δ | Slower pairs |',
-      '| --- | --- | ---: | ---: |',
+      '| Scenario | Operation | Median (base → PR) | Paired Δ | Slower pairs |',
+      '| --- | --- | ---: | ---: | ---: |',
       ...fast.slice(0, 30),
       '',
       'Below the timing noise filter. Informational only.',
