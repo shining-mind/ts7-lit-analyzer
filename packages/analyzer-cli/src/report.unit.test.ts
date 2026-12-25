@@ -108,15 +108,20 @@ test('coverage reads a source only for requested ranges, sharing it across secti
   const options = {format: 'code', color: false} as const;
   const summary = await renderReport(report, root, options);
   expect(reads).not.toHaveBeenCalled();
-  expect(summary).toContain('--show-incomplete');
-  expect(summary).not.toContain('Unavailable');
+  expect(summary).toBe(
+    '0 problems (0 errors, 0 warnings) · 1 incomplete\n' +
+      'Checked 1 file. 0 affected files.\n' +
+      'Use --show-incomplete for details.'
+  );
 
   const detailed = await renderReport(report, root, {
     ...options,
     showIncomplete: true,
   });
 
-  expect(detailed).toContain('1:4–1:7');
+  expect(detailed).toContain('Incomplete coverage\n\ncard.ts\n  1:4–1:7');
+  expect(detailed).not.toContain('--show-incomplete');
+  expect(detailed.match(/1 incomplete/g)).toHaveLength(1);
   expect(detailed).toContain('Unavailable  (missing)');
   expect(reads).toHaveBeenCalledExactlyOnceWith(issue.fileName);
   reads.mockClear();
@@ -315,7 +320,9 @@ test('code colors warning-only, clean and incomplete totals independently', asyn
   expect(await summary(113, 0)).toContain(
     '\x1b[1m\x1b[33m✖ 113 problems (0 errors, 113 warnings)\x1b[39m\x1b[22m'
   );
-  expect(await summary(0, 0)).toContain('\x1b[32m✔ 0 problems');
+  const clean = await summary(0, 0);
+  expect(clean).toContain('\x1b[32m✔ 0 problems');
+  expect(clean).not.toContain('--show-incomplete');
   const gap = await summary(0, 1);
   expect(gap).toContain(
     '0 problems (0 errors, 0 warnings) · \x1b[36m1 incomplete'

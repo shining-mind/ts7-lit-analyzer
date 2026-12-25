@@ -744,16 +744,15 @@ customElements.define('packed-element', PackedElement);`,
     const args = ['../issue.ts', ...(enforce ? ['--fail-on-incomplete'] : [])];
     const summary = runNested(args);
     assert.equal(summary.status, enforce ? 1 : 0, summary.stderr);
-    assert.match(
-      summary.stdout,
-      /Incomplete coverage — 1 issue.*--show-incomplete/
-    );
+    assert.match(summary.stdout, /· 1 incomplete\nChecked 1 file/);
+    assert.ok(summary.stdout.endsWith('Use --show-incomplete for details.\n'));
     assert.doesNotMatch(summary.stdout, /binding-type-unavailable/);
 
     const gap = runNested([...args, '--show-incomplete']);
     assert.equal(gap.status, summary.status, gap.stderr);
     assert.match(gap.stdout, /binding-type-unavailable/);
-    assert.match(gap.stdout, /1 issue/);
+    assert.match(gap.stdout, /· 1 incomplete/);
+    assert.doesNotMatch(gap.stdout, /--show-incomplete|Incomplete coverage —/);
   }
   const injection = join(nested, 'fail-replace.mjs');
   await writeFile(

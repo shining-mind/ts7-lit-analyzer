@@ -241,13 +241,14 @@ export async function renderReport(
     );
   }
 
-  if (outcome.issues) {
-    const hint = showIssues ? '' : '. Use --show-incomplete for details.';
-    const title = `${markdown ? '## ' : ''}Incomplete coverage — ${count(outcome.issues, 'issue')}${hint}`;
-    blocks.push(code && options.color ? styleText('cyan', title) : title);
-    if (showIssues) {
-      blocks.push(section(issueRows));
-    }
+  if (outcome.issues && showIssues) {
+    const title = code
+      ? 'Incomplete coverage'
+      : `${markdown ? '## ' : ''}Incomplete coverage — ${count(outcome.issues, 'issue')}`;
+    blocks.push(
+      code && options.color ? styleText('cyan', title) : title,
+      section(issueRows)
+    );
   }
 
   for (const reason of outcome.reasons) {
@@ -262,7 +263,12 @@ export async function renderReport(
   if (code) {
     const affected = new Set(report.diagnostics.map((item) => item.fileName));
     const filesSummary = `Checked ${checked}. ${count(affected.size, 'affected file')}.`;
-    blocks.push(`${codeTotals(outcome, options.color)}\n${filesSummary}`);
+    const summary = [codeTotals(outcome, options.color), filesSummary];
+    if (outcome.issues && !showIssues) {
+      summary.push('Use --show-incomplete for details.');
+    }
+
+    blocks.push(summary.join('\n'));
   } else {
     const warnings = outcome.warnings
       ? ' ' + count(outcome.warnings, 'warning') + '.'

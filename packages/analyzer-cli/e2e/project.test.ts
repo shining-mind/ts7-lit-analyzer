@@ -190,7 +190,8 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
     assert.equal(output.match(/no-incompatible-type-binding/g)?.length, 2);
     assert.match(output, /5:15–5:20[\s\S]*6:15–6:20/);
     assert.equal(output.match(/\^{5}/g)?.length, 2);
-    assert.match(output, /Incomplete coverage — 1 issue.*--show-incomplete/);
+    assert.doesNotMatch(output, /Incomplete coverage/);
+    assert.ok(output.endsWith('Use --show-incomplete for details.\n'));
     assert.doesNotMatch(output, /unknown-template-member/);
     assert.ok(!output.includes('\x1b'));
     assert.match(
@@ -249,7 +250,8 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
   );
 
   const quiet = check(cwd, 1, ...args, '--quiet');
-  assert.match(quiet, /Incomplete coverage — 101 issues.*--show-incomplete/);
+  assert.doesNotMatch(quiet, /Incomplete coverage —/);
+  assert.ok(quiet.endsWith('Use --show-incomplete for details.\n'));
   assert.doesNotMatch(
     quiet,
     /unknown-template-member|no-unclosed-tag|views\/a\.ts/
@@ -346,7 +348,7 @@ test('issues describe incomplete coverage without changing diagnostic counts', a
   assert.match(issueOnly, /binding-type-unavailable/);
   assert.match(issueOnly, /0 errors/);
   const mixed = check(cwd, 1);
-  assert.match(mixed, /Incomplete coverage/);
+  assert.match(mixed, /· 1 incomplete/);
   assert.match(mixed, /1 error, 0 warnings\).*\nChecked 2 files\./);
 
   const missingRange = await renderReport(

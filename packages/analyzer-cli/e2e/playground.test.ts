@@ -176,10 +176,8 @@ test('code summarizes Playground coverage until details are requested', () => {
     assert.ifError(summary.error);
     assert.equal(summary.status, flags.length ? 1 : 0, summary.stderr);
     assert.equal(summary.stderr, '');
-    assert.match(
-      summary.stdout,
-      /Incomplete coverage — 3 issues.*--show-incomplete/
-    );
+    assert.doesNotMatch(summary.stdout, /Incomplete coverage —/);
+    assert.ok(summary.stdout.endsWith('Use --show-incomplete for details.\n'));
     assert.match(
       summary.stdout,
       /0 problems \(0 errors, 0 warnings\) · 3 incomplete\nChecked 1 file\. 0 affected files\./

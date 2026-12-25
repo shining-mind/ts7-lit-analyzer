@@ -77,9 +77,10 @@ In the VS Code integrated terminal, Cmd+click (macOS) or Ctrl+click (Windows and
 ```text
 ✖ 3 problems (2 errors, 1 warning) · 1 incomplete
 Checked 5 files. 2 affected files.
+Use --show-incomplete for details.
 ```
 
-Incomplete checks appear as a separate count. Use `--show-incomplete` for issue codes, messages and available locations. With `--quiet`, warning details disappear but all totals and exit policies still apply.
+The hint appears only when the report has incomplete checks and hides their details. Use `--show-incomplete` for issue codes, messages and available locations. With `--quiet`, warning details disappear but all totals and exit policies still apply.
 
 ```sh
 pnpm exec ts7-lit-analyzer --show-incomplete --no-color
