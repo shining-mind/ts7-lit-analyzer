@@ -14,7 +14,7 @@ Desktop checks require the [pinned Native Preview archive and real VS Code host]
 
 ## Pull request checks
 
-**Change scope** reads the [policy](./ci/scope.ts) from the base branch and compares the two event commits. Title and description edits leave existing results alone. Changing the PR target starts new checks.
+**Change scope** reads the [policy](./ci/scope.ts) from the base branch and compares the two event commits. Title and description edits leave existing results alone. After changing the target branch, [refresh the checks before merging](../CONTRIBUTING.md#required-pull-request-checks).
 
 | Changed files                                                               | Build and code checks                                             | Tests and benchmarks |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------- | -------------------- |
@@ -24,7 +24,7 @@ Desktop checks require the [pinned Native Preview archive and real VS Code host]
 
 Documentation includes the listed project and package guides, this file and Markdown under `docs/` and `.agents/docs/`. Both sides of a rename must qualify. Fixtures, executable files, configuration, CI, unknown paths and empty diffs trigger full checks. If the branch is behind the base, differences introduced on the base can also require full checks.
 
-The [PR trigger](../.github/workflows/pull-request.yml) calls the checks only for a new revision or target branch, or when a PR opens or reopens. **Build, types, lint and formatting** also validates OpenSpec when applicable. **Analyzer, CLI and package tests** includes offline installation. **VS Code extension tests** runs the real Extension Host and the installed VSIX.
+The [PR trigger](../.github/workflows/pull-request.yml) runs checks when a PR opens, reopens or receives a new commit. **Build, types, lint and formatting** also validates OpenSpec when applicable. **Analyzer, CLI and package tests** includes offline installation. **VS Code extension tests** runs the real Extension Host and the installed VSIX.
 
 The [checks workflow](../.github/workflows/checks.yml) uses separate Ubuntu x64 machines for static checks and each functional queue. [actions/setup-node](https://github.com/actions/setup-node) reads the [CI Node version](../.github/.node-version). [pnpm/setup](https://github.com/pnpm/setup) reads the exact `packageManager` version in [package.json](../package.json). [actions/cache](https://github.com/actions/cache) restores the pnpm store only for the same PR or default branch scope, OS, architecture, tool versions and both lockfiles. The trusted assessment skips the cache.
 
