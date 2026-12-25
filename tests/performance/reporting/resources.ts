@@ -44,6 +44,14 @@ export function resourceValues(
   );
 }
 
+export function memorySignal(
+  deltaBytes: number,
+  deltaPercent: number,
+  minimumBytes: number
+) {
+  return Math.abs(deltaBytes) >= minimumBytes && Math.abs(deltaPercent) >= 15;
+}
+
 // Provisional floors for same-revision calibration on the hosted runner.
 export function assessResources(
   scenario: Scenario,
@@ -62,8 +70,7 @@ export function assessResources(
     const deltaBytes = median(changes);
     const deltaPercent = median(changes.map((n, i) => (100 * n) / values[i]));
     const minimumBytes = (name.endsWith('.heap') ? 4 : 16) * 1024 * 1024;
-    const signal =
-      Math.abs(deltaBytes) >= minimumBytes && Math.abs(deltaPercent) >= 15;
+    const signal = memorySignal(deltaBytes, deltaPercent, minimumBytes);
     const agreement =
       changes.filter((n) => Math.sign(n) === Math.sign(deltaBytes)).length /
       pairs;

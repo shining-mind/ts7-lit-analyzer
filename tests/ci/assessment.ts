@@ -11,7 +11,12 @@ import type {Report} from '../performance/reporting/report.js';
 import {verdict, type Result} from '../performance/runner/execute.js';
 import {assessResources} from '../performance/reporting/resources.js';
 import {summarize} from '../performance/statistics.js';
-import type {Scenario, Series, Selection} from '../performance/types.js';
+import type {
+  Scenario,
+  Series,
+  Selection,
+  Verdict,
+} from '../performance/types.js';
 
 export const pairs = 6;
 
@@ -144,7 +149,7 @@ export function verifyReport(
     selection.map(({name, selected}) => ({name, selected}))
   );
   assert.deepEqual(Object.keys(report.results).sort(), names.toSorted());
-  const decisions = new Map<string, string>();
+  const decisions = new Map<string, Verdict>();
   for (const item of selection) {
     const result = report.results[item.name];
     if (!item.selected) {

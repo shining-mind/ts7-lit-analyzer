@@ -11,7 +11,8 @@ import {join} from 'node:path';
 import {readReport} from '../performance/reporting/replay.js';
 import {changedFiles, endpoint} from '../performance/runner/inputs.js';
 import {pairs, verifyReport} from './assessment.js';
-import type {Selection} from '../performance/types.js';
+import type {Attempt} from '../performance/runner/execute.js';
+import type {Selection, Verdict} from '../performance/types.js';
 import {
   maxGroups,
   measurementGroups,
@@ -80,6 +81,13 @@ function artifact(plan: Plan) {
   return `performance-${plan.run}-${plan.attempt}-${plan.group}`;
 }
 
+export type Comparison = {
+  name: string;
+  product: Selection['product'];
+  status: Verdict;
+  attempts: Attempt[];
+};
+
 export function assessGroups(dir: string, plans: Plan[]) {
   assert.ok(
     plans.length > 0 && plans.length <= maxGroups,
@@ -91,7 +99,8 @@ export function assessGroups(dir: string, plans: Plan[]) {
     'Unexpected measurement groups'
   );
   const hash = createHash('sha256');
-  const decisions = new Map<string, string>();
+  const comparisons: Comparison[] = [];
+  const decisions = new Map<string, Verdict>();
   let identity;
   for (const plan of plans) {
     const folder = join(dir, artifact(plan));
@@ -133,12 +142,34 @@ export function assessGroups(dir: string, plans: Plan[]) {
     for (const [name, decision] of group) {
       assert.ok(!decisions.has(name), 'Duplicate scenario across groups');
       decisions.set(name, decision);
+      const scenario = plan.selection.find((item) => item.name === name);
+      assert.ok(scenario);
+      comparisons.push({
+        name,
+        product: scenario.product,
+        status: decision,
+        attempts: report.results[name].attempts,
+      });
     }
     hash
       .update(JSON.stringify(plan))
       .update(createHash('sha256').update(data).digest());
   }
-  return {decisions, digest: hash.digest('hex')};
+  return {comparisons, decisions, digest: hash.digest('hex')};
+}
+
+export function comparisonPlans(
+  run: Omit<Run, 'changedLockfiles'>,
+  singleSeries: boolean
+) {
+  const changed = changedFiles(endpoint(run.base), endpoint(run.head));
+  const changedLockfiles = [
+    'pnpm-lock.yaml',
+    'tests/fixtures/reference/pnpm-lock.yaml',
+  ].filter((file) => changed.includes(file));
+  return measurementGroups(pullRequestSelection(changed)).map((group, i) =>
+    comparisonPlan({...run, changedLockfiles}, i + 1, group, singleSeries)
+  );
 }
 
 function main() {
@@ -149,26 +180,16 @@ function main() {
   const head = required('HEAD_SHA', sha);
   assert.ok(mode === 'matrix' || mode === 'plan' || mode === 'assess');
   assert.equal(endpoint('HEAD').revision, mode === 'assess' ? base : head);
-  const changed = changedFiles(endpoint(base), endpoint(head));
   const run = {
     pr: required('PR_NUMBER', number),
     run: required('GITHUB_RUN_ID', number),
     attempt: required('GITHUB_RUN_ATTEMPT', number),
     base,
     head,
-    changedLockfiles: [
-      'pnpm-lock.yaml',
-      'tests/fixtures/reference/pnpm-lock.yaml',
-    ].filter((file) => changed.includes(file)),
   };
-  const plans = measurementGroups(pullRequestSelection(changed)).map(
-    (selection, index) =>
-      comparisonPlan(
-        run,
-        index + 1,
-        selection,
-        process.env.PERFORMANCE_REVIEW !== 'required'
-      )
+  const plans = comparisonPlans(
+    run,
+    process.env.PERFORMANCE_REVIEW !== 'required'
   );
   const summary = required('GITHUB_STEP_SUMMARY', /.+/);
   if (mode === 'matrix') {
