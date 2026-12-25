@@ -198,7 +198,7 @@ export function renderComment(source: Source, items: Comparison[]) {
       'Median Δ is the median of paired percentage changes. It can differ from the change between the two displayed medians. p95 uses pooled samples. Bold deltas cross both noise filters. p95 support counts pairs in the pooled direction. Tail confirmation needs at least 20 observations per session and 75% agreement in each series. Short sessions are informational. A dash here means unavailable.',
       '',
       '| Scenario | Operation | Median (base → PR) | Δ median | p95 (base → PR) | Δ p95 | p95 support |',
-      '| --- | --- | ---: | ---: | ---: | ---: |',
+      '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
       ...rows.slice(0, 120),
       ''
     );

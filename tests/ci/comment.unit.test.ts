@@ -60,6 +60,18 @@ test('one collapsed section shows only deviations, pooled tails and fast operati
   const item = await compare(driver(5, 0.015, 5));
   const text = renderComment(source, [item]);
   expect(text.match(/<details>/g)).toHaveLength(1);
+  const tables = text.split('\n\n').filter((block) => block.startsWith('|'));
+  expect(tables).toHaveLength(3);
+  for (const table of tables) {
+    const [header, ...rows] = table
+      .split('\n')
+      .map((row) => row.slice(1, -1).split('|'));
+
+    for (const row of rows) {
+      expect(row).toHaveLength(header.length);
+    }
+  }
+
   expect(text).toContain('| VS Code | — | — | — | 1 |');
   expect(text).toContain(
     '| `tail` | 10 → 10 ms | 0.0% | 10 → 15 ms | **+50.0%** | 3/session (short) |'
