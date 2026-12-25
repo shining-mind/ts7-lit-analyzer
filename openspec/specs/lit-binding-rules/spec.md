@@ -14,6 +14,7 @@ The core SHALL preserve the legacy default and strict profiles for the built-in 
 
 - **WHEN** either profile is selected without overrides
 - **THEN** `no-boolean-in-attribute-binding`, `no-complex-attribute-binding`, `no-expressionless-property-binding`, `no-incompatible-type-binding`, `no-invalid-attribute-name`, `no-invalid-boolean-binding`, `no-invalid-directive-binding`, `no-invalid-tag-name`, `no-noncallable-event-binding` and `no-nullable-attribute-binding` are errors
+- **AND** `no-missing-generic-element-type-definition` is an error in both profiles and accepts the same level overrides
 
 #### Scenario: Warnings and CSS ownership
 
@@ -41,7 +42,7 @@ The core SHALL preserve the legacy default and strict profiles for the built-in 
 
 ### Requirement: Common rule execution
 
-The core SHALL apply the same policy, diagnostic collection, suppression and snapshot guarantees to every active rule definition. The 23 legacy IDs define built-in coverage. The common execution path MUST NOT depend on a closed list of those IDs. This change requires no public custom-rule API.
+The core SHALL apply the same policy, diagnostic collection, suppression and snapshot guarantees to every active rule definition. Built-in coverage includes the 23 legacy IDs and the generic registration rule. The common execution path MUST NOT depend on a closed list of those IDs. This change requires no public custom-rule API.
 
 #### Scenario: Additional definition uses the same policy and collector
 
@@ -152,7 +153,8 @@ The checker SHALL decide property writes against the effective write type, inclu
 
 - **WHEN** a class exposes `accessor items: T[]` and the verified global instance gives `T` the default `string`
 - **THEN** a string array passes and a number array fails on `items` against `string[]`, as in direct assignment
-- **AND** a missing mapping, an exposed error type or an unbound component parameter leaves the dependent write incomplete, while a usable reduced type retains the checker verdict and a fixed auto-accessor keeps its mismatch
+- **AND** a missing mapping leaves every property binding on this generic component incomplete, including a fixed auto-accessor
+- **AND** with a verified mapping, an exposed error in the field leaves that write incomplete, while a usable reduced type retains the checker verdict and a fixed auto-accessor keeps its mismatch
 
 #### Scenario: Default changes and reverts
 
@@ -323,7 +325,7 @@ The core SHALL diagnose proven declaration mistakes only in the requested eligib
 #### Scenario: Global type registration
 
 - **WHEN** an enabled `no-missing-element-type-definition` checks a concrete global custom-element registration in an eligible TypeScript implementation
-- **THEN** a missing matching global `HTMLElementTagNameMap` entry is reported and an entry in another included declaration file satisfies the rule
+- **THEN** a missing global `HTMLElementTagNameMap` entry for a non-generic class is reported and an entry in another included declaration file satisfies the rule
 - **AND** JavaScript sources, scoped registrations and unavailable map evidence do not cause this diagnostic
 
 #### Scenario: Array converter on a writable tuple property
@@ -348,7 +350,20 @@ The core SHALL diagnose proven declaration mistakes only in the requested eligib
 
 - **WHEN** an enabled `no-missing-element-type-definition` checks an exported or module-local registered class and the global map references that generic declaration with defaulted or explicit arguments, including through a type alias
 - **THEN** the rule accepts the registration in both discovery modes without requiring the open instance to be assignable to its specialization
-- **AND** for an unambiguous owner a missing entry or an incompatible interface still produces the source-local registration diagnostic, while conflicting owners remain excluded
+- **AND** for an unambiguous owner an incompatible interface still produces the source-local registration diagnostic, while conflicting owners remain excluded
+
+#### Scenario: Missing mapping for a generic class
+
+- **WHEN** a valid global TypeScript registration names an unambiguous class with its own type parameters, including defaulted parameters, and the available global map has no entry for the tag
+- **THEN** `no-missing-generic-element-type-definition` reports once at the original tag literal, even without templates, and explains that a global `HTMLElementTagNameMap` entry supplies the type arguments for property bindings
+- **AND** the general registration rule never duplicates or takes over this missing-entry diagnostic, even when the generic rule is muted
+- **AND** muting or downgrading the rule does not change binding coverage or move the registration diagnostic to a consumer
+
+#### Scenario: Registration exclusions
+
+- **WHEN** the registration is scoped, invalid, ambiguous, in JavaScript or a declaration file, or the global map itself is unavailable
+- **THEN** the generic rule makes no missing-entry claim
+- **AND** ordinary classes, concrete subclasses and tags with existing global entries are outside this rule
 
 ### Requirement: Import checks are independent of discovery
 

@@ -384,7 +384,11 @@ export class Targets {
       )
         return;
       if (isSetAccessorDeclaration(declaration)) {
-        if (!component && generic && !(await this.receiver(tag))) {
+        if (
+          generic &&
+          (!component || role === 'property') &&
+          !(await this.receiver(tag))
+        ) {
           return;
         }
 
@@ -394,17 +398,14 @@ export class Targets {
         }
 
         const type = await checker.getTypeAtLocation(parameter);
-        return (await isResolvedWriteType(checker, type)) ? type : undefined;
+        return (await isResolvedWriteType(checker, type, 'setter'))
+          ? type
+          : undefined;
       }
     }
 
     if (generic && role === 'property') {
-      return genericField(
-        checker,
-        await this.receiver(tag),
-        name,
-        component ? await checker.getNonMissingTypeOfSymbol(member) : undefined
-      );
+      return genericField(checker, await this.receiver(tag), name);
     }
 
     return checker.getTypeOfPropertyOfType(instance, name);

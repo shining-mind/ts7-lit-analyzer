@@ -253,6 +253,40 @@ test('code groups errors before warnings and summarizes repeated coverage gaps',
   assert.equal(await readFile(join(cwd, 'report.txt'), 'utf8'), quiet);
 });
 
+test('a generic registration explains missing coverage until the global mapping is added', async (t) => {
+  const file = 'views/list.ts';
+  const source =
+    tag +
+    `
+export class List<T = string> extends HTMLElement { items!: T[]; count = 0; }
+customElements.define('x-list', List);
+` +
+    'html`<x-list .items=${["ok"]} .count=${false}></x-list>`;';
+  const cwd = fixture(t, {[file]: source});
+  const args = ['--show-incomplete', '--format', 'list', '--no-color'];
+  const missing = check(cwd, 1, ...args);
+  assert.match(
+    missing,
+    /HTMLElementTagNameMap.*type arguments.*property bindings/
+  );
+  assert.equal(
+    missing.match(/no-missing-generic-element-type-definition/g)?.length,
+    1
+  );
+  assert.equal(missing.match(/binding-type-unavailable/g)?.length, 2);
+  assert.doesNotMatch(missing, /no-incompatible-type-binding/);
+
+  await writeFile(
+    join(cwd, file),
+    source +
+      "\ndeclare global { interface HTMLElementTagNameMap { 'x-list': List } }"
+  );
+  const mapped = check(cwd, 1, ...args);
+  assert.match(mapped, /no-incompatible-type-binding/);
+  assert.match(mapped, /1 error\./);
+  assert.doesNotMatch(mapped, /missing-generic-element|Incomplete coverage/);
+});
+
 test('a local infer parameter does not fail strict coverage', (t) => {
   const cwd = fixture(t, {
     'views/list.ts':

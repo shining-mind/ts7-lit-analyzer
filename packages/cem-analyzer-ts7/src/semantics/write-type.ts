@@ -5,14 +5,25 @@ import {isInferTypeNode} from 'typescript/ast';
  * Only inspect what the checker still exposes on the write type. In particular,
  * a reduced union is usable even if TypeScript diagnosed its original syntax.
  */
-export async function isResolvedWriteType(checker: Checker, type: Type) {
+export async function isResolvedWriteType(
+  checker: Checker,
+  type: Type,
+  role: 'field' | 'setter' = 'setter'
+) {
   const pending = [type];
   const seen = new Set<number>();
-  const boundSymbols = new Set<number>();
+
+  // TS7 specializes fields on the receiver. Setter types come from the
+  // declaration, where a component parameter can still be open.
+  const boundSymbols = role === 'setter' ? new Set<number>() : undefined;
 
   // Conditional types can clone a parameter. Its declaring signature or
   // mapped type still binds the same symbol in this checker snapshot.
   async function bind(parameter: TypeParameter) {
+    if (!boundSymbols) {
+      return;
+    }
+
     const symbol = await parameter.getSymbol();
     if (symbol) {
       boundSymbols.add(symbol.id);
@@ -31,20 +42,20 @@ export async function isResolvedWriteType(checker: Checker, type: Type) {
     }
 
     if (current.isTypeParameter()) {
-      const symbol = await current.getSymbol();
-      if (!symbol) {
-        return false;
-      }
+      if (boundSymbols) {
+        const symbol = await current.getSymbol();
+        if (!symbol) {
+          return false;
+        }
 
-      if (boundSymbols.has(symbol.id)) {
-        continue;
-      }
+        if (boundSymbols.has(symbol.id)) {
+          continue;
+        }
 
-      // An infer parameter is bound by the conditional itself. Its
-      // constraint can still depend on an open component parameter.
-      const declaration = await symbol.declarations[0]?.resolve();
-      if (!declaration || !isInferTypeNode(declaration.parent)) {
-        return false;
+        const declaration = await symbol.declarations[0]?.resolve();
+        if (!declaration || !isInferTypeNode(declaration.parent)) {
+          return false;
+        }
       }
 
       const constraint = await current.getConstraint();

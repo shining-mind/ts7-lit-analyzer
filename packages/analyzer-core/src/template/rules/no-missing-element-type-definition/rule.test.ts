@@ -2,6 +2,8 @@ import {testRule} from '../../../../test/rule-fixture.js';
 
 testRule('no-missing-element-type-definition', {
   valid: [
+    `class List<T = string> extends HTMLElement { items: T[] = []; }
+customElements.define('x-list', List);`,
     ...['', 'export '].flatMap((modifier) =>
       ['List', 'List<number>', 'Names'].map(
         (
@@ -24,11 +26,6 @@ const registry = new CustomElementRegistry();
 registry.define("x-panel", Panel);`,
   ],
   invalid: [
-    {
-      code: `class List<T = string> extends HTMLElement { items: T[] = []; }
-customElements.define([|'x-list'|], List);`,
-      message: "Declare 'x-list' in the global HTMLElementTagNameMap.",
-    },
     {
       code: `class List<T = string> extends HTMLElement { items: T[] = []; }
 customElements.define([|'x-list'|], List);

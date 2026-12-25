@@ -31,6 +31,7 @@ const aliases = {
   'no-invalid-tag-name': undefined,
   'no-legacy-attribute': undefined,
   'no-missing-element-type-definition': undefined,
+  'no-missing-generic-element-type-definition': undefined,
   'no-property-visibility-mismatch': undefined,
   'no-unclosed-tag': undefined,
   'no-unintended-mixed-binding': undefined,

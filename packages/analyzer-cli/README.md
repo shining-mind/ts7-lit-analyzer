@@ -48,6 +48,10 @@ For one run, override a rule with `off`, `warn` or `error`.
 pnpm exec ts7-lit-analyzer --rules.no-unknown-tag-name warn
 ```
 
+### Generic components
+
+Both profiles report `no-missing-generic-element-type-definition` as an error at the registration. [Add the tag to the global `HTMLElementTagNameMap`](../../docs/parity.md#generic-element-registration) so TypeScript can check property bindings. The [migration guide](../../docs/cli-migration.md#register-generic-elements) shows how to lower the severity temporarily and list incomplete checks.
+
 ## Run in CI
 
 By default, a check can pass with warnings or incomplete coverage. Use these flags to fail CI on either and print one line per finding.

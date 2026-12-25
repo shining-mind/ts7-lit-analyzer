@@ -24,12 +24,12 @@ const mismatch = 'no-incompatible-type-binding';
 const invalid = 'no-invalid-directive-binding';
 const toggle = 'no-invalid-boolean-binding';
 
-test('the legacy matrix stays exhaustive and session overrides are validated', () => {
+test('the built-in rule matrix stays exhaustive and session overrides are validated', () => {
   const groups = [
     [
       'error',
       'error',
-      'boolean-in-attribute-binding complex-attribute-binding expressionless-property-binding incompatible-type-binding invalid-attribute-name invalid-boolean-binding invalid-directive-binding invalid-tag-name noncallable-event-binding nullable-attribute-binding',
+      'boolean-in-attribute-binding complex-attribute-binding expressionless-property-binding incompatible-type-binding invalid-attribute-name invalid-boolean-binding invalid-directive-binding invalid-tag-name missing-generic-element-type-definition noncallable-event-binding nullable-attribute-binding',
     ],
     ['warn', 'error', 'invalid-css incompatible-property-type unclosed-tag'],
     ['warn', 'warn', 'unintended-mixed-binding'],
@@ -73,6 +73,31 @@ test('the legacy matrix stays exhaustive and session overrides are validated', (
 });
 
 for (const mode of ['lazy', 'eager'] as const) {
+  test(`${mode} reports the generic registration once at the configured level`, async (t) => {
+    const source =
+      imports +
+      `
+class List<T = string> extends HTMLElement { items!: T[]; }
+customElements.define('x-list', List);
+`;
+    const {analyze} = await project(t, source, mode);
+    const id = 'no-missing-generic-element-type-definition';
+    const general = 'no-missing-element-type-definition';
+
+    for (const strict of [false, true]) {
+      const result = await analyze({strict});
+      assert.deepEqual(result.ids, [id]);
+      assert.deepEqual(result.names, ["'x-list'"]);
+      assert.equal(result.diagnostics[0].severity, 'error');
+    }
+
+    const warning = await analyze({rules: {[general]: 'error', [id]: 'warn'}});
+    assert.deepEqual(warning.ids, [id]);
+    assert.equal(warning.diagnostics[0].severity, 'warning');
+    const muted = await analyze({rules: {[general]: 'error', [id]: 'off'}});
+    assert.deepEqual(muted.ids, []);
+  });
+
   test(
     mode +
       ' shares policy, ordering, suppression and immutable documents with an extra trusted rule',

@@ -12,6 +12,7 @@ import {
 } from '../packages/analyzer-core/test/rule-fixture.js';
 
 const mismatch = 'no-incompatible-type-binding';
+const missingMapping = 'no-missing-generic-element-type-definition';
 const unavailable = 'binding-type-unavailable';
 
 function component(declaration: boolean) {
@@ -270,15 +271,66 @@ declare const isString: (input:unknown) => input is string;
       ].join('\n');
     const {analyze} = await project(t, source, mode);
     const result = await analyze();
-    assert.deepEqual(result.names, ['fixed', 'fields', 'fixed']);
+    assert.deepEqual(result.names, ["'x-open-list'", 'fixed', 'fields']);
+    assert.deepEqual(result.ids, [missingMapping, mismatch, mismatch]);
     assert.deepEqual(
       result.issues.map(({code, range}) => [
         code,
         range && source.slice(range.start, range.end),
       ]),
-      ['patch', 'model', 'guard', 'patch', 'fields', 'model', 'guard'].map(
-        (name) => [unavailable, name]
-      )
+      [
+        'patch',
+        'model',
+        'guard',
+        'patch',
+        'fixed',
+        'fields',
+        'model',
+        'guard',
+      ].map((name) => [unavailable, name])
+    );
+  });
+
+  test(`${mode} checks bound parameters only on setter declarations`, async (t) => {
+    const source =
+      imports +
+      `
+class List<T = string> extends HTMLElement {
+  set callback(fn: <U>(value: U) => U extends Array<infer V> ? V : U) {}
+  set mapped(value: { [K in 'a' | 'b']: K extends 'a' ? K : K }) {}
+  set fromTrue(fn: <U>(value: U) => U extends string ? T : U) {}
+  set fromFalse(fn: <U>(value: U) => U extends string ? U : T) {}
+  set constrained(fn: <U>(value: U) => U extends Array<infer V extends T> ? V : U) {}
+  set broken(value: Missing[]) {}
+}
+customElements.define('x-list', List);
+declare global { interface HTMLElementTagNameMap { 'x-list': List } }
+declare const list: List;
+list.callback = list.callback;
+list.mapped = list.mapped;
+` +
+      [
+        markup(
+          '<x-list .callback=${list.callback} .mapped=${list.mapped}></x-list>'
+        ),
+        markup('<x-list .callback=${false} .mapped=${false}></x-list>'),
+        markup('<x-list .fromTrue=${false} .fromFalse=${false}></x-list>'),
+        markup('<x-list .constrained=${false} .broken=${[1]}></x-list>'),
+      ].join('\n');
+
+    const {analyze} = await project(t, source, mode);
+    const result = await analyze();
+    assert.deepEqual(result.ids, [mismatch, mismatch]);
+    assert.deepEqual(result.names, ['callback', 'mapped']);
+    assert.deepEqual(
+      result.issues.map(({code, range}) => [
+        code,
+        range && source.slice(range.start, range.end),
+      ]),
+      ['fromTrue', 'fromFalse', 'constrained', 'broken'].map((name) => [
+        unavailable,
+        name,
+      ])
     );
   });
 
@@ -319,12 +371,13 @@ list.items = [1];
       );
     });
 
-    assert.deepEqual(result.names, ['items', 'count', 'count']);
+    assert.deepEqual(result.names, ["'x-open'", 'items', 'count']);
+    assert.deepEqual(result.ids, [missingMapping, mismatch, mismatch]);
     assert.deepEqual(
       result.diagnostics.map(({targetTypeText}) => targetTypeText),
-      ['string[]', 'number', 'number']
+      [undefined, 'string[]', 'number']
     );
-    assert.deepEqual(result.codes, [unavailable, unavailable]);
+    assert.deepEqual(result.codes, [unavailable, unavailable, unavailable]);
   });
 
   test(`${mode} uses the same TS7 verdict for fields and auto-accessors after reduction`, async (t) => {
@@ -378,23 +431,26 @@ list.items = flags;
 
     const reduced = '(string | number | symbol)[]';
     assert.deepEqual(result.names, [
+      "'x-open'",
       'field',
       'items',
       'count',
       'count',
-      'count',
     ]);
-    assert.deepEqual(result.ids, Array(5).fill(mismatch));
+    assert.deepEqual(result.ids, [missingMapping, ...Array(4).fill(mismatch)]);
     assert.deepEqual(
       result.diagnostics.map(({targetTypeText}) => targetTypeText),
-      [reduced, reduced, 'number', 'number', 'number']
+      [undefined, reduced, reduced, 'number', 'number']
     );
     assert.deepEqual(
       result.issues.map(({code, range}) => [
         code,
         range && source.slice(range.start, range.end),
       ]),
-      ['field', 'items', 'field', 'items'].map((name) => [unavailable, name])
+      ['field', 'items', 'count', 'field', 'items'].map((name) => [
+        unavailable,
+        name,
+      ])
     );
   });
 
@@ -430,21 +486,22 @@ list.items = flags;
         ext === 'ts' ? {} : {'lists.d.ts': list}
       );
       const result = await analyze();
-      assert.deepEqual(result.names, ['price', 'price']);
-      assert.deepEqual(result.ids, [mismatch, mismatch]);
+      assert.deepEqual(result.names, ["'x-open'", 'price']);
+      assert.deepEqual(result.ids, [missingMapping, mismatch]);
       assert.deepEqual(
         result.diagnostics.map((item) => item.targetTypeText),
-        ['string | number', 'string | number']
+        [undefined, 'string | number']
       );
+      const incomplete = ['price', ...unavailableWrites, ...unavailableWrites];
       assert.deepEqual(
         result.codes,
-        Array(tags.length * unavailableWrites.length * 2).fill(unavailable)
+        Array(incomplete.length * 2).fill(unavailable)
       );
       assert.deepEqual(
         result.issues.map(
           ({range}) => range && source.slice(range.start, range.end)
         ),
-        tags.flatMap(() => unavailableWrites.flatMap((name) => [name, name]))
+        incomplete.flatMap((name) => [name, name])
       );
 
       const session = createTemplateAnalysisSession(registry);

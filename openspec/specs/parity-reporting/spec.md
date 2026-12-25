@@ -12,7 +12,7 @@ Every rule and feature row SHALL reference an existing local fixture, a pinned u
 
 #### Scenario: Audit all matrix rows
 
-- **WHEN** all 23 rule rows and every feature row are checked
+- **WHEN** all 24 rule rows and every feature row are checked
 - **THEN** each reference resolves to a real source or an explicit absence marker and each status reflects available evidence
 
 ### Requirement: Explicit rule coverage gaps
@@ -45,12 +45,13 @@ The document SHALL list evidenced false positives and false negatives found in t
 
 ### Requirement: Rule ownership and independent TS7 evidence
 
-The parity matrix SHALL account for each of the 23 built-in legacy IDs exactly once, naming its owner, default and strict levels, legacy evidence, TS7 verification status and limitations. A legacy pass, skip or missing test SHALL NOT substitute for an independent TS7 result. An intentional difference SHALL identify its semantic reason and regression fixture.
+The parity matrix SHALL account for each of the 23 legacy IDs and the TS7 generic registration rule exactly once, naming its owner, default and strict levels, legacy evidence, TS7 verification status and limitations. A legacy pass, skip or missing test SHALL NOT substitute for an independent TS7 result. An intentional difference SHALL identify its semantic reason and regression fixture.
 
 #### Scenario: Coverage by owner
 
 - **WHEN** auditing the matrix against the built-in rule definitions
-- **THEN** 22 IDs belong to the core binding, markup, import or declaration checks with positive and negative TS7 fixtures and configuration coverage
+- **THEN** 22 legacy IDs and `no-missing-generic-element-type-definition` belong to the core binding, markup, import or declaration checks with positive and negative TS7 fixtures and configuration coverage
+- **AND** the generic registration row identifies the rule as TS7-only and links to an example explaining why property checks need a global mapping, with a reference to the regression fixture
 - **AND** `no-invalid-css` records separate TS7 stylesheet fixtures and the absence of an upstream diagnostics fixture
 
 #### Scenario: Corrected legacy behavior

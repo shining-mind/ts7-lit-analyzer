@@ -75,6 +75,18 @@ Boolean aliases apply when true.
 
 Remove editor formatting and suggestion options and import-depth limits. The CLI rejects these settings and Closure Safe Types. Omit `securitySystem` or set it to `"off"`.
 
+## Register generic elements
+
+TS7 adds `no-missing-generic-element-type-definition` as an error in both profiles. If a global registration of a generic class lacks an entry in `HTMLElementTagNameMap`, the [CLI reports the error at the registration](../packages/analyzer-cli/e2e/project.test.ts) and exits with status `1`. The opt-in `no-missing-element-type-definition` rule can stay off.
+
+[Declare the tag and its type arguments](parity.md#generic-element-registration) to restore property checks. During migration, you can lower the severity for one run and see which bindings still lack type information.
+
+```sh
+pnpm exec ts7-lit-analyzer --rules.no-missing-generic-element-type-definition warn --show-incomplete
+```
+
+For both the CLI and VS Code, add `"no-missing-generic-element-type-definition": "warn"` to the analyzer's `rules` in `tsconfig.json`. Setting it to `"off"` hides the registration error. In either case, `--fail-on-incomplete` still rejects incomplete checks.
+
 ## Custom HTML data
 
 Use `globalTags`, `globalAttributes` and `globalEvents` for extra names. For value lists, `customHtmlData` accepts HTML Data 1 or 1.1 objects, local JSON paths or an array of both. It cannot load URLs or Custom Elements Manifests, register a component or establish its property types. Only the CLI reads `customHtmlData` and `disable`.

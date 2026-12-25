@@ -96,11 +96,14 @@ Save `tsconfig.json` to refresh open files. If you extend another configuration,
 | What the extension checks                                                                   | Default | Strict  |
 | ------------------------------------------------------------------------------------------- | ------- | ------- |
 | Type mismatches, invalid Boolean bindings, invalid event listeners and misplaced directives | Error   | Error   |
+| Missing global `HTMLElementTagNameMap` entries for generic components                       | Error   | Error   |
 | Unclosed tags, invalid CSS and mismatches between Lit property options and TypeScript types | Warning | Error   |
 | Unknown tags, properties, attributes and slots, plus missing component imports              | Off     | Warning |
 | Unknown event names                                                                         | Off     | Off     |
 
-To catch misspelled event names, add `"no-unknown-event": "warn"` to `rules`. See [all 23 rules and their default levels](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/main/docs/parity.md#rule-matrix) for the full list.
+If **Problems** shows `no-missing-generic-element-type-definition` on a tag registration, [declare the tag in the global `HTMLElementTagNameMap`](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/main/docs/parity.md#generic-element-registration). This lets TypeScript determine the type arguments for property bindings, even when the class has defaults.
+
+To catch misspelled event names, add `"no-unknown-event": "warn"` to `rules`. See [all 24 rules and their default levels](https://github.com/ts7-lit-analyzer/ts7-lit-analyzer/blob/main/docs/parity.md#rule-matrix) for the full list.
 
 ## Switching from lit-plugin
 

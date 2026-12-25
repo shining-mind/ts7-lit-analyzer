@@ -13,6 +13,7 @@ import {
 } from '../packages/analyzer-core/test/rule-fixture.js';
 
 const mismatch = 'no-incompatible-type-binding';
+const missingMapping = 'no-missing-generic-element-type-definition';
 const components = `
 class Prices extends HTMLElement {
   get price(): number { return 0; }
@@ -167,7 +168,7 @@ for (const mode of ['lazy', 'eager'] as const) {
     });
   }
 
-  test(`${mode} distinguishes local and component parameters in conditional writes`, async (t) => {
+  test(`${mode} checks conditional field types only with a verified mapping`, async (t) => {
     const source =
       imports +
       `
@@ -210,17 +211,17 @@ list.callback = false;
       );
     });
 
-    assert.deepEqual(result.ids, [mismatch]);
-    assert.deepEqual(result.names, ['callback']);
+    assert.deepEqual(result.ids, [missingMapping, mismatch]);
+    assert.deepEqual(result.names, ["'x-open'", 'callback']);
     assert.equal(
-      result.diagnostics[0].range.start,
+      result.diagnostics[1].range.start,
       source.lastIndexOf('.callback') + 1
     );
     assert.deepEqual(
       result.issues.map(({code, range}) => [code, range?.start]),
-      ['fromTrue', 'fromFalse'].map((name) => [
+      ['callback', 'mapped', 'fromTrue', 'fromFalse'].map((name) => [
         'binding-type-unavailable',
-        source.lastIndexOf('.' + name + '=') + 1,
+        source.indexOf('.' + name + '=', source.indexOf('<x-open')) + 1,
       ])
     );
   });
@@ -253,6 +254,7 @@ list.callback = false;
           '<x-open .fromTrue=${list.fromTrue} .fromFalse=${list.fromFalse}></x-open>'
         ),
         markup('<x-open .constrained=${list.constrained}></x-open>'),
+        markup('<x-list .constrained=${false}></x-list>'),
       ].join('\n');
 
     const {analyze, registry} = await project(t, source, mode);
@@ -265,19 +267,24 @@ list.callback = false;
       );
     });
 
-    assert.deepEqual(result.ids, [mismatch, mismatch]);
+    assert.deepEqual(result.ids, [missingMapping, mismatch, mismatch]);
+    assert.deepEqual(result.names, ["'x-open'", 'callback', 'constrained']);
     assert.deepEqual(
-      result.diagnostics.map(({range}) => range.start),
-      [...source.matchAll(/\.callback=\$\{false\}/g)].map(
-        ({index}) => index + 1
-      )
+      result.diagnostics.slice(1).map(({range}) => range.start),
+      [
+        source.indexOf('.callback=${false}'),
+        source.indexOf('.constrained=${false}'),
+      ].map((pos) => pos + 1)
     );
     assert.deepEqual(
       result.issues.map(({code, range}) => [code, range?.start]),
-      ['fromTrue', 'fromFalse', 'constrained'].map((name) => [
-        'binding-type-unavailable',
-        source.lastIndexOf('.' + name + '=') + 1,
-      ])
+      [
+        source.indexOf('.callback=', source.indexOf('<x-open')),
+        source.lastIndexOf('.callback='),
+        source.lastIndexOf('.fromTrue='),
+        source.lastIndexOf('.fromFalse='),
+        source.indexOf('.constrained='),
+      ].map((pos) => ['binding-type-unavailable', pos + 1])
     );
   });
 
@@ -324,8 +331,8 @@ const rows = ['name'];
 
     const {analyze} = await project(t, source, mode);
     const result = await analyze({rules: {'no-unknown-property': 'error'}});
-    assert.deepEqual(result.names, ['count', 'labels', 'items']);
-    assert.deepEqual(result.ids, [mismatch, mismatch, mismatch]);
+    assert.deepEqual(result.names, ["'x-local'", 'items']);
+    assert.deepEqual(result.ids, [missingMapping, mismatch]);
     assert.deepEqual(
       result.issues.map(({code, range}) => [
         code,
@@ -334,6 +341,8 @@ const rows = ['name'];
       [
         'items',
         'getItems',
+        'count',
+        'labels',
         'items',
         'getItems',
         'items',
@@ -373,10 +382,11 @@ declare global {
 
     const {analyze} = await project(t, source, mode);
     const result = await analyze();
-    assert.deepEqual(result.names, ['labels', 'address', 'items', 'extra']);
+    assert.deepEqual(result.names, ["'x-open'", 'items', 'extra']);
+    assert.deepEqual(result.ids, [missingMapping, mismatch, mismatch]);
     assert.deepEqual(
       result.diagnostics.map((item) => item.targetTypeText),
-      ['() => string[]', '{ city: string; }', 'string[]', 'number']
+      [undefined, 'string[]', 'number']
     );
     assert.deepEqual(
       result.issues.map(({code, range}) => [
@@ -385,6 +395,8 @@ declare global {
       ]),
       [
         ['binding-type-unavailable', 'load'],
+        ['binding-type-unavailable', 'labels'],
+        ['binding-type-unavailable', 'address'],
         ['binding-type-unavailable', 'extra'],
         ['binding-type-unavailable', 'items'],
       ]
@@ -422,17 +434,60 @@ declare global {
       },
     });
 
-    assert.deepEqual(result.names, ["'x-list'", 'count', 'missing']);
+    assert.deepEqual(result.names, ["'x-list'", 'missing']);
     assert.deepEqual(result.ids, [
       'no-missing-element-type-definition',
-      mismatch,
       'no-unknown-property',
     ]);
     assert.deepEqual(result.codes, [
       'binding-type-unavailable',
       'binding-type-unavailable',
+      'binding-type-unavailable',
       'unknown-template-member',
     ]);
+  });
+
+  test(`${mode} restores independent writes when a mapping is added in another file`, async (t) => {
+    const source =
+      imports +
+      `
+export class List<T = string> extends HTMLElement { count = 0; items!: T[]; }
+customElements.define('x-list', List);
+` +
+      markup('<x-list .count=${false} .items=${["valid"]}></x-list>');
+    const missing = 'export {};';
+    const mapped = `import type {List} from './rules.js';
+declare global { interface HTMLElementTagNameMap { 'x-list': List } }`;
+    const {registry, analyze} = await project(t, source, mode, {
+      'map.d.ts': missing,
+    });
+    const session = createTemplateAnalysisSession(registry);
+    const muted = await analyze({rules: {[missingMapping]: 'off'}});
+    assert.deepEqual(muted.ids, []);
+    assert.deepEqual(muted.codes, [
+      'binding-type-unavailable',
+      'binding-type-unavailable',
+    ]);
+
+    for (const text of [missing, mapped, missing]) {
+      await registry.update([
+        {fileName: join(currentDirectory, 'src/map.d.ts'), text},
+      ]);
+      const result = await session.analyzeFile(fileName);
+      const fresh = await project(t, source, mode, {'map.d.ts': text});
+      const control = await fresh.analyze();
+      assert.deepEqual(result.diagnostics, control.diagnostics);
+      assert.deepEqual(result.issues, control.issues);
+      assert.deepEqual(
+        control.ids,
+        text === missing ? [missingMapping] : [mismatch]
+      );
+      assert.deepEqual(
+        control.names,
+        text === missing ? ["'x-list'"] : ['count']
+      );
+      assert.deepEqual(control.codes, text === missing ? muted.codes : []);
+    }
   });
 
   test(`${mode} uses the global map and updates a competing registration`, async (t) => {
@@ -574,13 +629,12 @@ customElements.define('x-list', List);`;
       const expected = await fresh.analyze();
       assert.deepEqual(result.diagnostics, expected.diagnostics);
       assert.deepEqual(result.issues, expected.issues);
-      assert.deepEqual(
-        expected.names,
-        step === 2 ? ['items', 'count'] : ['count']
-      );
+      assert.deepEqual(expected.names, step === 2 ? ['items', 'count'] : []);
       assert.deepEqual(
         expected.codes,
-        step === 2 ? [] : ['binding-type-unavailable']
+        step === 2
+          ? []
+          : ['binding-type-unavailable', 'binding-type-unavailable']
       );
     }
   });

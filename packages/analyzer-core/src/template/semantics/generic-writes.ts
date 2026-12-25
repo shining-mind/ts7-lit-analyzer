@@ -77,9 +77,7 @@ export async function genericField(
   write?: Type
 ) {
   if (!receiver) {
-    return write && (await isResolvedWriteType(checker, write))
-      ? write
-      : undefined;
+    return;
   }
 
   const member = await receiver.getProperty(name);
@@ -98,5 +96,7 @@ export async function genericField(
   }
 
   const field = await checker.getNonMissingTypeOfSymbol(member);
-  return (await isResolvedWriteType(checker, field)) ? field : undefined;
+  return (await isResolvedWriteType(checker, field, 'field'))
+    ? field
+    : undefined;
 }
