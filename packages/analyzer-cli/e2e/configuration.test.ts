@@ -52,7 +52,7 @@ test('built TS7 CLI reports the core span for the real Lit fixture', async () =>
       assert.equal(cli.status, 1, cli.stderr);
       assert.equal(cli.stderr, '');
       if (format === 'code') {
-        assert.match(cli.stdout, /\n  \.count=.*\n   \^{5}\n/);
+        assert.match(cli.stdout, /\n\t\.count=.*\n\t \^{5}\n/);
       }
       assert.ok(cli.stdout.includes(input));
       assert.ok(cli.stdout.includes(diagnostic.source));

@@ -366,7 +366,8 @@ test('issues describe incomplete coverage without changing diagnostic counts', a
 });
 
 test('ranges use UTF-16, strip the BOM and preserve CRLF and repeated names', async (t) => {
-  const line = "html`🙂<counter-element .count=${'bad'}></counter-element>`;";
+  const line =
+    "  \t  html`🙂<counter-element .count=${'bad'}></counter-element>`;";
   const cwd = fixture(t, {
     'views/[card].ts':
       '\uFEFF' + (tag + valid + '\n').replaceAll('\n', '\r\n') + line,
@@ -385,7 +386,9 @@ test('ranges use UTF-16, strip the BOM and preserve CRLF and repeated names', as
     assert.ok(!text.includes('\x1b'));
     assert.match(text, /no-incompatible-type-binding/);
     if (format === 'code') {
-      assert.ok(text.includes(line.replace('.count', '.⟦count⟧')));
+      assert.ok(
+        text.includes('\n\t' + line.trimStart().replace('.count', '.⟦count⟧'))
+      );
     }
     if (format === 'markdown') assert.ok(text.includes('\\[card\\].ts'));
   }
