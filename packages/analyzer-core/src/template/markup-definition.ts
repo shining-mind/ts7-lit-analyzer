@@ -14,7 +14,7 @@ import {
   isIdentifier,
 } from 'typescript/ast';
 import type {SourceRange} from '../contracts.js';
-import {memberDeclaration, resolveAttribute} from '../registry.js';
+import {memberDeclaration} from '../registry.js';
 import type {MarkupPosition} from './markup-position.js';
 import type {SemanticInput} from './semantics/context.js';
 import {Targets} from './semantics/targets.js';
@@ -206,6 +206,9 @@ export async function markupDefinition(
       : documented(component, range, tagName, 'tag', 'tagname');
   }
   if (modifier === '@') {
+    if ((await targets.event(tagName, name)).kind !== 'known') {
+      return;
+    }
     const event = documented(component, range, name, 'fires', 'event');
     if (event) {
       return event;
@@ -219,10 +222,7 @@ export async function markupDefinition(
   const field =
     modifier === '.'
       ? name
-      : (
-          resolveAttribute(component, name) ??
-          resolveAttribute(component, name.toLowerCase())
-        )?.attribute.fieldName;
+      : targets.attributeResolution(tagName, name)?.attribute.fieldName;
   const target = field && memberDeclaration(component, field);
   if (target && target.identifierRange) {
     return {originRange: range, target};

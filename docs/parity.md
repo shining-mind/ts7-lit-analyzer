@@ -157,32 +157,32 @@ TS7 preserves the levels of the 23 legacy rules and adds one generic registratio
 
 Structural checks take priority over value checks. Specialized attribute checks precede general type errors.
 
-| Rule ID                                      | Default | Strict | Owner       | Legacy baseline                | TS7 verification and limits                                              |
-| -------------------------------------------- | ------- | ------ | ----------- | ------------------------------ | ------------------------------------------------------------------------ |
-| `no-boolean-in-attribute-binding`            | error   | error  | Binding     | verified                       | Verified — Presence, interpolated booleans and ARIA                      |
-| `no-complex-attribute-binding`               | error   | error  | Binding     | verified                       | Verified — Object serialization and complex targets                      |
-| `no-expressionless-property-binding`         | error   | error  | Markup      | pending — no upstream fixture  | Verified — Static property, event and toggle names                       |
-| `no-incompatible-property-type`              | warn    | error  | Declaration | verified                       | Verified — Identity, missing conversion and [tuples][tuples]             |
-| `no-incompatible-type-binding`               | error   | error  | Binding     | verified                       | Verified — Writes, native keywords, toggle sources and element numbers   |
-| `no-invalid-attribute-name`                  | error   | error  | Declaration | pending — no upstream fixture  | Verified — Effective literal names in the selected file                  |
-| `no-invalid-boolean-binding`                 | error   | error  | Binding     | pending — 3 skipped            | Verified — Non-Boolean targets, separate from value types                |
-| `no-invalid-css`                             | warn    | error  | CSS         | pending — no upstream fixture  | Verified — Mapped CSS and configured SCSS                                |
-| `no-invalid-directive-binding`               | error   | error  | Binding     | verified                       | Verified — Identity, placement, arity and map output conversion          |
-| `no-invalid-tag-name`                        | error   | error  | Declaration | pending — no upstream fixture  | Verified — Global registrations including rejected names                 |
-| `no-legacy-attribute`                        | off     | off    | Markup      | verified                       | Verified — Polymer suffixes and static double braces                     |
-| `no-missing-element-type-definition`         | off     | off    | Declaration | verified                       | Verified — TypeScript global registrations only                          |
-| `no-missing-generic-element-type-definition` | error   | error  | Declaration | TS7 only — no upstream fixture | Verified — [Generic global registrations](#generic-element-registration) |
-| `no-missing-import`                          | off     | warn   | Import      | verified                       | Verified — Resolved static paths, independent of discovery               |
-| `no-noncallable-event-binding`               | error   | error  | Binding     | verified                       | Verified — [Callability][listeners] only, no payload inference           |
-| `no-nullable-attribute-binding`              | error   | error  | Binding     | verified                       | Verified — Nullish interpolation commits empty text                      |
-| `no-property-visibility-mismatch`            | off     | warn   | Declaration | verified                       | Verified — Reactive public fields and internal state                     |
-| `no-unclosed-tag`                            | warn    | error  | Markup      | verified                       | Verified — Required HTML end tags, including non-void `/>`               |
-| `no-unintended-mixed-binding`                | warn    | warn   | Markup      | verified                       | Verified — Accidental quote or brace, excluding the closing slash        |
-| `no-unknown-attribute`                       | off     | warn   | Binding     | verified                       | Verified — Aliases, HTML and SVG names, directive coexistence            |
-| `no-unknown-event`                           | off     | off    | Binding     | verified                       | Verified — DOM and documented custom events                              |
-| `no-unknown-property`                        | off     | warn   | Binding     | verified                       | Verified — Known instances and writable evidence                         |
-| `no-unknown-slot`                            | off     | warn   | Binding     | verified                       | Verified — Literal slots on direct children                              |
-| `no-unknown-tag-name`                        | off     | warn   | Binding     | verified                       | Verified — HTML and SVG global maps, component registry                  |
+| Rule ID                                      | Default | Strict | Owner       | Legacy baseline                | TS7 verification and limits                                                                                                     |
+| -------------------------------------------- | ------- | ------ | ----------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `no-boolean-in-attribute-binding`            | error   | error  | Binding     | verified                       | Verified — Presence, interpolated booleans and ARIA                                                                             |
+| `no-complex-attribute-binding`               | error   | error  | Binding     | verified                       | Verified — Object serialization and complex targets                                                                             |
+| `no-expressionless-property-binding`         | error   | error  | Markup      | pending — no upstream fixture  | Verified — Static property, event and toggle names                                                                              |
+| `no-incompatible-property-type`              | warn    | error  | Declaration | verified                       | Verified — Identity, missing conversion and [tuples][tuples]                                                                    |
+| `no-incompatible-type-binding`               | error   | error  | Binding     | verified                       | Verified — Writes, native keywords, toggle sources and element numbers                                                          |
+| `no-invalid-attribute-name`                  | error   | error  | Declaration | pending — no upstream fixture  | Verified — Effective literal names in the selected file                                                                         |
+| `no-invalid-boolean-binding`                 | error   | error  | Binding     | pending — 3 skipped            | Verified — Non-Boolean targets, separate from value types                                                                       |
+| `no-invalid-css`                             | warn    | error  | CSS         | pending — no upstream fixture  | Verified — Mapped CSS and configured SCSS                                                                                       |
+| `no-invalid-directive-binding`               | error   | error  | Binding     | verified                       | Verified — Identity, placement, arity and map output conversion                                                                 |
+| `no-invalid-tag-name`                        | error   | error  | Declaration | pending — no upstream fixture  | Verified — Global registrations including rejected names                                                                        |
+| `no-legacy-attribute`                        | off     | off    | Markup      | verified                       | Verified — Polymer suffixes and static double braces                                                                            |
+| `no-missing-element-type-definition`         | off     | off    | Declaration | verified                       | Verified — TypeScript global registrations only                                                                                 |
+| `no-missing-generic-element-type-definition` | error   | error  | Declaration | TS7 only — no upstream fixture | Verified — [Generic global registrations](#generic-element-registration)                                                        |
+| `no-missing-import`                          | off     | warn   | Import      | verified                       | Verified — Resolved static paths, independent of discovery                                                                      |
+| `no-noncallable-event-binding`               | error   | error  | Binding     | verified                       | Verified — [Callability][listeners] only, no payload inference                                                                  |
+| `no-nullable-attribute-binding`              | error   | error  | Binding     | verified                       | Verified — Nullish interpolation commits empty text                                                                             |
+| `no-property-visibility-mismatch`            | off     | warn   | Declaration | verified                       | Verified — Reactive public fields and internal state                                                                            |
+| `no-unclosed-tag`                            | warn    | error  | Markup      | verified                       | Verified — Required HTML end tags, including non-void `/>`                                                                      |
+| `no-unintended-mixed-binding`                | warn    | warn   | Markup      | verified                       | Verified — Accidental quote or brace, excluding the closing slash                                                               |
+| `no-unknown-attribute`                       | off     | warn   | Binding     | verified                       | Verified — Aliases, HTML and SVG names, directive coexistence                                                                   |
+| `no-unknown-event`                           | off     | off    | Binding     | verified                       | Verified — Warns only on proven absence; incomplete evidence stays in coverage and CEM editor documentation is rule-independent |
+| `no-unknown-property`                        | off     | warn   | Binding     | verified                       | Verified — Known instances and writable evidence                                                                                |
+| `no-unknown-slot`                            | off     | warn   | Binding     | verified                       | Verified — Literal slots on direct children                                                                                     |
+| `no-unknown-tag-name`                        | off     | warn   | Binding     | verified                       | Verified — HTML and SVG global maps, component registry                                                                         |
 
 [tuples]: ./research/2026-12-25-tuple-array-converters.md
 [listeners]: ./research/2026-12-25-global-function-listeners.md

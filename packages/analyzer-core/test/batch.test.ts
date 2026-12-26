@@ -588,6 +588,55 @@ test('prepared names can join before and during rules without publishing the bat
   assert.equal(publish.mock.calls.length, 1);
 });
 
+test('prepared event names use the session HTML vocabulary before rules finish', async (t) => {
+  const registry = (await fixture(t)) as LazyRegistrySession;
+  const text = 'html`<x-a @></x-a>`;';
+  await registry.update([{fileName: a, text}]);
+  const options = {
+    ...tags,
+    htmlData: [{tag: 'x-a', events: ['custom']}],
+  };
+  const control = createTemplateAnalysisSession(registry, options);
+  await control.analyzeFile(a);
+  const offset = text.indexOf('@') + 1;
+  const expected = await control.complete(a, offset);
+  assert.ok(expected.some((item) => item.label === 'custom'));
+
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const session = new TemplateAnalysisSessionImpl(registry, options, [
+    ...builtins,
+    {
+      id: 'test-visit',
+      defaults: 'error',
+      strict: 'error',
+      create() {
+        return {
+          async file() {
+            entered.resolve();
+            await resume.promise;
+          },
+        };
+      },
+    },
+  ]);
+  const delivered = Promise.withResolvers<typeof expected>();
+  const pending = session.analyzeFiles([a], undefined, (accept) => {
+    accept({
+      fileName: a,
+      offset,
+      signal: new AbortController().signal,
+      deliver: delivered.resolve,
+    });
+    return () => {};
+  });
+
+  await entered.promise;
+  assert.deepEqual(await delivered.promise, expected);
+  resume.resolve();
+  await pending;
+});
+
 for (const failure of ['subscribe', 'unsubscribe']) {
   test(
     'a failed ' + failure + ' drains prepared name reads without publishing',

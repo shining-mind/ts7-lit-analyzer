@@ -543,6 +543,7 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
           view,
           registry: this.registry,
           options: currentSnapshotOnly(options),
+          htmlData: this.htmlData,
         },
         completeMarkup,
         this.manifestDocumentation?.(request.fileName)
@@ -942,6 +943,7 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
         view,
         registry: this.registry,
         options: currentSnapshotOnly(options),
+        htmlData: this.htmlData,
       };
       const answer =
         style && styleOffset !== undefined
@@ -974,16 +976,9 @@ export class TemplateAnalysisSessionImpl implements ServerTemplateSession {
     documentation: MarkupDocumentation | undefined
   ): Promise<T> {
     if (!documentation?.current()) return operation(position, input);
-    const checksEvents = this.selectPolicy().active.some(
-      ({id}) => id === 'no-unknown-event'
-    );
     const result = await operation(position, {
       ...input,
       manifestDocumentation: documentation.records,
-      ...(checksEvents && {
-        rejectsDocumentedEvent: (targets, tag, name) =>
-          targets.isUnknownEvent(tag, name, this.htmlData),
-      }),
     });
     if (!documentation.current()) return operation(position, input);
     if (result)

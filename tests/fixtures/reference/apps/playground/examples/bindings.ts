@@ -28,7 +28,7 @@ export const navigation = html`
 `;
 
 export const quantities = html`
-  <product-card .quantity=${'42'}></product-card>
+  <product-card amount="42" .quantity=${'42'}></product-card>
   <product-card .quantity=${42}></product-card>
   <product-card .quantity=${false}></product-card>
 `;

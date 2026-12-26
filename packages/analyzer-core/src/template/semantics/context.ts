@@ -11,11 +11,6 @@ import type {Targets} from './targets.js';
 
 export interface SemanticInput {
   readonly manifestDocumentation?: readonly ManifestClassDocumentation[];
-  readonly rejectsDocumentedEvent?: (
-    targets: Targets,
-    tag: string,
-    name: string
-  ) => Promise<boolean>;
   readonly htmlData?: HtmlVocabulary | undefined;
   readonly view: RegistryView;
   readonly registry: Pick<RegistrySession, 'memberType' | 'memberWriteType'>;

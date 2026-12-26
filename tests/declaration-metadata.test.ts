@@ -200,7 +200,7 @@ test('startup manifests follow the selected consumer routes and reject obsolete 
 });
 
 for (const documented of [false, true]) {
-  test(`retains CEM event prose under the unknown-event rule only when the event is eligible (${documented ? 'documented' : 'open'} coverage)`, async (t) => {
+  test(`retains CEM event prose independently of the unknown-event rule (${documented ? 'documented' : 'open'} coverage)`, async (t) => {
     const {root} = createTestProject(t.onTestFinished);
     const manifest = sampleManifest();
     manifest.modules[0].declarations[0].events = [
@@ -301,25 +301,38 @@ for (const documented of [false, true]) {
     });
     t.onTestFinished(() => registry.dispose());
     let remainingChecks = Infinity;
-    const session = new TemplateAnalysisSessionImpl(
+    const documentation = () => ({
+      records: data.documentation,
+      current: () => remainingChecks-- > 0,
+    });
+    const enabled = new TemplateAnalysisSessionImpl(
       registry,
       {rules: {'no-unknown-event': 'error'}},
       undefined,
       undefined,
-      () => ({
-        records: data.documentation,
-        current: () => remainingChecks-- > 0,
-      })
+      documentation
     );
-    const {diagnostics} = await session.analyzeFile(file);
+    const disabled = new TemplateAnalysisSessionImpl(
+      registry,
+      {rules: {'no-unknown-event': 'off'}},
+      undefined,
+      undefined,
+      documentation
+    );
+    const {diagnostics} = await enabled.analyzeFile(file);
     assert.equal(
       diagnostics.some(({source}) => source === 'no-unknown-event'),
       documented
     );
+    assert.ok(
+      !(await disabled.analyzeFile(file)).diagnostics.some(
+        ({source}) => source === 'no-unknown-event'
+      )
+    );
     assert.ok(!diagnostics.some(({source}) => source === 'no-invalid-css'));
     const variable = source.indexOf('--manifest-accent') + 5;
     const suggestions = async () =>
-      (await session.complete(file, variable)).filter(({label}) =>
+      (await enabled.complete(file, variable)).filter(({label}) =>
         label.startsWith('--manifest-')
       );
     const proposed = await suggestions();
@@ -327,29 +340,27 @@ for (const documented of [false, true]) {
       proposed.map(({documentation}) => documentation),
       ['Accent from CEM']
     );
-    assert.equal(await session.definition(file, variable), undefined);
+    assert.equal(await enabled.definition(file, variable), undefined);
     remainingChecks = 1;
     assert.deepEqual(await suggestions(), []);
     assert.equal(
-      session.isMarkupDocumentationCurrent(
-        await session.complete(file, variable)
+      enabled.isMarkupDocumentationCurrent(
+        await enabled.complete(file, variable)
       ),
       true
     );
     remainingChecks = Infinity;
     const start = source.indexOf('@opened') + 1;
-    const names = () => session.complete(file, start + 'opened'.length);
-    const hover = () => session.hover(file, start + 1);
-    assert.equal(
-      (await names()).some(({label}) => label === 'opened'),
-      !documented
-    );
-    const accepted = await hover();
-    assert.equal(
-      accepted?.documentation,
-      documented ? undefined : 'Copied opening event.'
-    );
-    if (!documented) {
+    for (const session of [enabled, disabled]) {
+      remainingChecks = Infinity;
+      const names = () => session.complete(file, start + 'opened'.length);
+      const hover = () => session.hover(file, start + 1);
+      assert.equal(
+        (await names()).some(({label}) => label === 'opened'),
+        true
+      );
+      const accepted = await hover();
+      assert.equal(accepted?.documentation, 'Copied opening event.');
       assert.equal(session.isMarkupDocumentationCurrent(accepted!), true);
       remainingChecks = 0;
       assert.equal(session.isMarkupDocumentationCurrent(accepted!), false);
@@ -360,7 +371,9 @@ for (const documented of [false, true]) {
         (await names()).some(({label}) => label === 'opened'),
         false
       );
+    }
 
+    if (!documented) {
       manifest.modules[0].declarations.push({kind: 'class', name: 'Base'});
       await writeFile(
         join(root, 'node_modules/metadata-kit/custom-elements.json'),
