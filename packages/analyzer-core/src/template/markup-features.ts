@@ -7,16 +7,12 @@ import type {
   ManifestClassDocumentation,
 } from '@ts7-lit-analyzer/cem-analyzer-ts7/embedded';
 import type {SourceRange} from '../contracts.js';
-import {
-  componentEntry,
-  findEvent,
-  findMember,
-  resolveAttribute,
-} from '../registry.js';
+import {componentEntry, findMember} from '../registry.js';
 import {settleAll} from './binding-context.js';
 import {valueInserter} from './edit-projection.js';
 import type {MarkupLocation, MarkupPosition} from './markup-position.js';
 import type {SemanticInput} from './semantics/context.js';
+import {builtInHtmlVocabulary} from './semantics/html-data.js';
 import {Targets, type AttributeTarget} from './semantics/targets.js';
 import {acceptsBoolean} from './lit-binding.js';
 
@@ -167,10 +163,10 @@ async function literalValues(target: AttributeTarget) {
 }
 
 async function platform(tag: string) {
-  const {tags, globals} = await import('./html-data.js');
-  const native = tags.find(([name]) => name === tag);
+  const html = await builtInHtmlVocabulary();
+  const native = html.tag(tag);
   const attributes = new Map(
-    [...globals, ...(native?.[2] ?? [])].map((item) => [item[0], item])
+    html.attributes(tag).map((item) => [item.name, item])
   );
   return {native, attributes};
 }
@@ -262,8 +258,7 @@ export async function completeMarkup(
         } else if (
           !answer &&
           modifier === '@' &&
-          !existing.has(bindingKey('@' + name)) &&
-          !(await input.rejectsDocumentedEvent?.(targets, tag, name))
+          !existing.has(bindingKey('@' + name))
         ) {
           add('event', name, description, undefined, name, {tagName: tag});
         }
@@ -301,9 +296,13 @@ async function tagNames(targets: Targets, add: AddChoice) {
   // without a checker round trip. Only its children need the SVG name map.
   add('tag', 'svg');
 
-  const {tags} = await import('./html-data.js');
-  for (const [name, description] of tags) {
+  const html = await builtInHtmlVocabulary();
+  const nativeTags = new Set(html.tags().map(({name}) => name));
+  for (const {name, description} of html.tags()) {
     add('tag', name, description);
+  }
+  for (const {name} of targets.context.htmlData?.tags() ?? []) {
+    if (!nativeTags.has(name)) add('tag', name);
   }
   for (const component of input.view.components()) {
     for (const registration of component.registrations) {
@@ -335,11 +334,9 @@ async function valueChoices(
   add: AddChoice
 ) {
   const {tagName: tag, name} = position;
-  const component = targets.component(tag);
   const input = targets.context;
 
   const slot = name === 'slot';
-  const mapped = component && resolveAttribute(component, name);
   let values: readonly string[];
   if (slot) {
     if (!position.parent) return;
@@ -352,11 +349,12 @@ async function valueChoices(
     }
 
     const target = await targets.attribute(tag, name);
-    values = mapped
+    const native = (await builtInHtmlVocabulary()).attribute(tag, name);
+    values = target.resolution
       ? [...(await literalValues(target))]
       : target.keywords
         ? [...target.keywords]
-        : ((await platform(tag)).attributes.get(name)?.[3] ?? []);
+        : [...(native?.choices ?? target.choices ?? [])];
   }
   if (!values.length) return;
   const source = await input.checks.source();
@@ -370,7 +368,7 @@ async function valueChoices(
       )
         return false;
       return (
-        !!(component && resolveAttribute(component, key)) ||
+        !!targets.attributeResolution(tag, key) ||
         (await platform(tag)).attributes.has(key)
       );
     }));
@@ -516,20 +514,31 @@ async function attributeNames(
   const declaration = component?.declaration;
   const {attributes} = await platform(tag);
   if (modifier === '@') {
-    for (const [name, description] of attributes.values()) {
+    const nativeEvents = new Set<string>();
+    for (const {name, description} of attributes.values()) {
       if (name.startsWith('on') && available(name.slice(2))) {
-        add('event', name.slice(2), description);
+        const eventName = name.slice(2);
+        nativeEvents.add(eventName);
+        add('event', eventName, description);
       }
+    }
+    for (const name of targets.context.htmlData?.events(tag) ?? []) {
+      if (available(name) && !nativeEvents.has(name)) add('event', name);
     }
     if (component) {
       const events = component.declaration.events ?? [];
+      const names = new Set([
+        ...events.map((event) => event.name),
+        ...(component.eventDispatches?.map((dispatch) => dispatch.name) ?? []),
+      ]);
       const documented = documentedEventTypes(component);
       await settleAll(
-        events.map(async (event) => {
-          if (available(event.name)) {
-            const type = await eventTypeText(component, event.name, targets);
-            const documentedType = !type && documented.get(event.name)?.type;
-            add('event', event.name, event.description, type, event.name, {
+        [...names].map(async (name) => {
+          const target = await targets.event(tag, name);
+          if (available(name) && target.kind === 'known') {
+            const type = await eventTypeText(component, name, targets);
+            const documentedType = !type && documented.get(name)?.type;
+            add('event', name, target.event?.description, type, name, {
               tagName: tag,
               ...(documentedType && {documentedType}),
             });
@@ -539,14 +548,28 @@ async function attributeNames(
     }
   } else {
     const toggle = modifier === '?';
-    for (const [name, description, boolean] of attributes.values()) {
+    for (const {name, description, boolean} of attributes.values()) {
       if (
         available(name) &&
         (!toggle || boolean) &&
         !name.startsWith('on') &&
-        !(component && resolveAttribute(component, name))
+        (!component || !targets.attributeResolution(tag, name))
       ) {
         add(toggle ? 'toggle' : 'attribute', name, description);
+      }
+    }
+    for (const attr of targets.context.htmlData?.attributes(tag) ?? []) {
+      if (
+        !available(attr.name) ||
+        (toggle && attr.conversion !== 'Boolean') ||
+        attr.name.startsWith('on') ||
+        attributes.has(attr.name)
+      ) {
+        continue;
+      }
+      const target = await targets.attribute(tag, attr.name);
+      if (target.kind === 'known' && !target.resolution) {
+        add(toggle ? 'toggle' : 'attribute', attr.name);
       }
     }
     for (const attr of declaration?.attributes ?? []) {
@@ -639,35 +662,27 @@ export async function markupHover(
     }
     knownTarget = true;
     kind = 'tag';
-    documentation = component?.declaration.description ?? native?.[1];
+    documentation = component?.declaration.description ?? native?.description;
     typeText = component?.declaration.name;
   } else if (modifier === '@') {
     kind = 'event';
-    const custom = component && findEvent(component, name);
-    if (custom) {
+    const target = await targets.event(tag, name, true);
+    if (target.kind === 'known') {
       knownTarget = true;
-      typeText = await eventTypeText(component, name, targets);
-      documentation = custom.description;
-    } else {
-      const events = await targets.eventMap();
-      const event =
-        events && (await checker.getTypeOfPropertyOfType(events, name));
-      if (event) {
-        typeText = await checker.typeToString(event);
-      }
-      if (!targets.svg) {
-        documentation = (await platform(tag)).attributes.get('on' + name)?.[1];
+      documentation = target.documentation;
+      if (target.component) {
+        typeText = await eventTypeText(target.component, name, targets);
+      } else if (target.type) {
+        typeText = await checker.typeToString(target.type);
       }
     }
   } else {
-    const attribute =
+    const attributeTarget =
       component && modifier !== '.'
-        ? (
-            resolveAttribute(component, name) ??
-            resolveAttribute(component, name.toLowerCase())
-          )?.attribute
+        ? await targets.attribute(tag, name)
         : undefined;
-    const field = modifier === '.' ? name : attribute?.fieldName;
+    const attribute = attributeTarget?.resolution?.attribute;
+    const field = modifier === '.' ? name : attributeTarget?.fieldName;
     if (modifier === '.') {
       kind = 'property';
     }
@@ -694,7 +709,7 @@ export async function markupHover(
           component.bindingEvidence?.some(
             (e) => e.status === 'confirmed' && e.name === attribute.name
           ) &&
-          !(await targets.attribute(tag, attribute.name)).conversion
+          !attributeTarget?.conversion
         ) {
           detail = ['Property .' + field + ': ' + typeText, detail]
             .filter(Boolean)
@@ -730,9 +745,9 @@ export async function markupHover(
       if (!native && target.kind !== 'known') {
         return;
       }
-      documentation = native?.[1];
+      documentation = native?.description ?? target.description;
       typeText =
-        native?.[2] || target.conversion === 'Boolean'
+        native?.boolean || target.conversion === 'Boolean'
           ? 'boolean'
           : target.conversion === 'Number'
             ? 'number'
@@ -753,19 +768,14 @@ export async function markupHover(
         )?.description;
       } else if (
         kind === 'attribute' &&
-        resolveAttribute(entry.component, name)
+        (await targets.attribute(tag, name)).resolution
       ) {
         documentation = manifest.attributes.find(
           (fact) => fact.name === name
         )?.description;
       } else if (kind === 'event') {
         const documented = manifest.events.find((fact) => fact.name === name);
-        if (
-          documented &&
-          (knownTarget ||
-            typeText ||
-            !(await input.rejectsDocumentedEvent?.(targets, tag, name)))
-        ) {
+        if (documented) {
           documentation = documented.description;
           knownTarget = true;
         }

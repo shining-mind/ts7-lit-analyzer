@@ -753,7 +753,7 @@ Core SHALL return serializable completion, hover and definition data for support
 
 - **WHEN** a verified binding or tag has no description and the manifest supplies prose for the same uniquely identified declaration
 - **THEN** the ordinary query can present that prose without changing the target, type, effective spelling or applicable rules
-- **AND** a documented event has one choice for the component class selected for the element unless current evidence or the active unknown-event check rejects it, and every eligible prepared query agrees with the settled list on that generation
+- **AND** a documented event has one choice for the component class selected for the element independently of the unknown-event rule level, and every eligible prepared query agrees with the settled list on that generation
 
 #### Scenario: An accepted documentation response races with a manifest change
 
@@ -767,6 +767,56 @@ Core SHALL return serializable completion, hover and definition data for support
 - **THEN** the query may obtain evidence for that component without enriching unrelated tags
 - **AND** the first hover can show prose from the matching manifest class
 - **AND** tag completion can list the indexed name while its optional description awaits that evidence
+
+### Requirement: Rule-independent shared markup targets
+
+Completion, hover and definition SHALL consume the same current native and component target evidence as diagnostics while applying their own eligibility and presentation rules. Rule levels, suppression and unavailable write or conversion evidence MUST NOT displace an independently eligible name or declaration.
+
+#### Scenario: An inherited alias is queried with its rule disabled
+
+- **WHEN** an inherited alias maps to a backing member and `no-unknown-attribute` is enabled, disabled or suppressed
+- **THEN** diagnostics follow that policy while hover and definition retain the same effective alias and declaring member
+- **AND** completion offers only the currently eligible spelling and a stale alias is not revived through documentation or a same-name property fallback
+
+#### Scenario: Documented events do not depend on diagnostic policy
+
+- **WHEN** completion and hover query an independently documented event with `no-unknown-event` explicitly enabled and then disabled
+- **THEN** the eligible event results, documentation, component origin and original ranges remain equivalent
+- **AND** a different event proven absent receives the enabled diagnostic without removing unrelated eligible editor results
+
+#### Scenario: CEM presentation and canonical event diagnostics coexist
+
+- **WHEN** applicable CEM documentation names an event that complete canonical evidence proves absent
+- **THEN** eligible completion and hover retain the CEM name and prose while enabled `no-unknown-event` reports that same name
+- **AND** disabling the rule suppresses only the diagnostic, leaving the documentation, component origin and original ranges unchanged
+
+#### Scenario: Shared facts remain current after an edit
+
+- **WHEN** an overlay changes an alias, backing declaration or event and markup positions shift
+- **THEN** subsequent diagnostics and feature queries use only the successor snapshot and current effective target with remapped original UTF-16 ranges
+- **AND** removing the overlay restores the disk-backed answer without reusing stale semantic evidence
+
+### Requirement: Shared member write evidence
+
+Binding rules and markup features SHALL resolve the same backing member and retain its available write type separately from read and display types. A missing or unavailable write target MUST NOT be replaced with a getter, type text or approximate generic substitution.
+
+#### Scenario: An asymmetric accessor is reached through an alias
+
+- **WHEN** an inherited attribute alias maps to a member whose getter and setter types differ
+- **THEN** attribute and property checks use the available setter write type from the current checker snapshot
+- **AND** hover preserves the getter read type and definition selects the same declaration without claiming that its presentation type is the write type
+
+#### Scenario: Write evidence is unavailable
+
+- **WHEN** the backing member is getter-only, readonly or has no usable setter type
+- **THEN** the required write check is incomplete and no getter type is substituted
+- **AND** an independently confirmed name, documentation or declaration remains eligible for the appropriate editor feature
+
+#### Scenario: A generic member retains its existing boundary
+
+- **WHEN** shared resolution reaches a generic member whose receiver instantiation is unavailable
+- **THEN** the write result remains unavailable under the existing generic receiver contract
+- **AND** sharing the target does not introduce new type argument inference or change independent read and navigation evidence
 
 ### Requirement: Contextual HTML candidates
 

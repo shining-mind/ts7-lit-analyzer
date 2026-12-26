@@ -6,8 +6,21 @@ import type {Product, ProductSelection} from '@shop/models';
 import '@shop/ui';
 
 export class GenericCard<T> extends ShopElement {
+  static override properties = {
+    ...super.properties,
+    quantity: {type: String, attribute: 'amount'},
+  };
+
   @property({attribute: false})
   item?: T;
+
+  get quantity(): number {
+    return this._quantity;
+  }
+  set quantity(value: number | string) {
+    this._quantity = Number(value);
+  }
+  private _quantity = 1;
 }
 
 export class ProductCard extends GenericCard<Product> {
@@ -21,14 +34,6 @@ export class ProductCard extends GenericCard<Product> {
 
   @property({type: Boolean})
   selected = false;
-
-  get quantity(): number {
-    return this._quantity;
-  }
-  set quantity(value: number | string) {
-    this._quantity = Number(value);
-  }
-  private _quantity = 1;
 
   private select(): void {
     if (this.item) {

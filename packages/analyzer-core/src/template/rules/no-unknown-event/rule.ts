@@ -5,7 +5,7 @@ export const rule = defineRule({
   defaults: 'off',
   strict: 'off',
   requires: ['events'],
-  create({targets}, report) {
+  create({targets, incomplete}, report) {
     return {
       async binding({document, binding, tag, range, name}) {
         if (
@@ -15,12 +15,17 @@ export const rule = defineRule({
           return;
         }
 
-        if (
-          await targets
-            .forNamespace(binding.namespace)
-            .isUnknownEvent(tag, name)
-        ) {
+        const target = await targets
+          .forNamespace(binding.namespace)
+          .event(tag, name);
+        if (target.kind === 'missing') {
           report({document, range, message: `Unknown event '${name}'.`});
+        } else if (target.kind === 'unavailable') {
+          incomplete(
+            'binding-type-unavailable',
+            `Event name evidence for '${name}' is unavailable.`,
+            range
+          );
         }
       },
     };

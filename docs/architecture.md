@@ -42,7 +42,7 @@ Template documents      Component registry      TypeScript checker
 
 A confirmed attribute name can support completion and navigation even when the analyzer lacks enough information to check a value. Conversely, suppressing a diagnostic leaves the declaration available for navigation. Each caller requests the facts it needs. A completion request need not wait for unrelated checks.
 
-Core already shares parts of target resolution. [BD-7](known-deviations.md#bd-7-rules-and-language-features-resolve-some-facts-separately) describes where the paths still diverge and how they could converge.
+Core shares native, alias and event target evidence across rules and language features. [BD-7](known-deviations.md#bd-7-rules-and-language-features-resolve-some-facts-separately) records that boundary and the native acceptance change still owned by #112.
 
 ## How a binding is checked
 

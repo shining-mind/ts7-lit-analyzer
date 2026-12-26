@@ -635,5 +635,6 @@ The registry SHALL derive a presentation entry from the current discovery view a
 #### Scenario: An empty event collection leaves documented events eligible
 
 - **WHEN** event extraction returns no documentation or only a subset of documented names
-- **THEN** the entry retains applicable CEM events for the verified component or declaring ancestor, subject to the active unknown-event check
+- **THEN** the entry retains applicable CEM events for the verified component or declaring ancestor independently of the unknown-event rule level
+- **AND** eligible completion and hover preserve that documentation even when canonical evidence supports an enabled unknown-event diagnostic for the same name; disabling the rule suppresses only the diagnostic
 - **AND** verified evidence for the same name and kind wins once, with the declaration that supplies it, and the canonical coverage still describes discovery's own extraction

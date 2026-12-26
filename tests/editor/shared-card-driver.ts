@@ -35,6 +35,25 @@ function fresh(app: string, file = 'src/main.ts') {
     .filter((line) => /  (error|warning)  /.test(line));
 }
 
+function freshCoverage(app: string, file: string) {
+  assert.ok(workspace);
+  assert.ok(process.env.REFERENCE_NODE);
+  const cli = join(
+    import.meta.dirname,
+    '../../packages/analyzer-cli/dist/bin.js'
+  );
+  const result = spawnSync(
+    process.env.REFERENCE_NODE,
+    [cli, '--format', 'list', '--no-color', '--fail-on-incomplete', file],
+    {cwd: join(workspace, 'apps', app), encoding: 'utf8'}
+  );
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  return result.stdout
+    .split(/\r?\n/)
+    .filter((line) => line.includes('  issue  '));
+}
+
 async function verifyDirectiveCoverage(host: TestHost) {
   const logger = host.testing.logger;
   const verbose = logger.verbose;
@@ -124,9 +143,36 @@ async function verifyExamples(host: TestHost) {
         JSON.stringify(descriptions)
       );
 
+      const aliasOffset = doc.getText().indexOf('amount=') + 1;
+      const aliasPosition = doc.positionAt(aliasOffset);
+      const aliasHovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+        'vscode.executeHoverProvider',
+        doc.uri,
+        aliasPosition
+      );
+      assert.ok(
+        aliasHovers.some((hover) =>
+          hover.contents.some(
+            (content) =>
+              typeof content !== 'string' &&
+              content.value.includes('amount: number')
+          )
+        )
+      );
+      const links = await vscode.commands.executeCommand<
+        vscode.DefinitionLink[]
+      >('vscode.executeDefinitionProvider', doc.uri, aliasPosition);
+      assert.ok(links[0]?.originSelectionRange);
+      assert.equal(doc.getText(links[0].originSelectionRange), 'amount');
+      const target = await vscode.workspace.openTextDocument(
+        links[0].targetUri
+      );
+      assert.equal(target.getText(links[0].targetSelectionRange), 'quantity');
+
       await verifyListDefault(host, doc, expected);
     }
   }
+  await verifyEventEvidence(host);
 }
 
 async function verifyListDefault(
@@ -172,6 +218,110 @@ async function verifyListDefault(
   }
 }
 
+async function verifyEventEvidence(host: TestHost) {
+  const logger = host.testing.logger;
+  const verbose = logger.verbose;
+  const coverage: number[] = [];
+  logger.verbose = function (event, fields) {
+    if (
+      event === 'analysis.incomplete.details' &&
+      fields?.code === 'binding-type-unavailable' &&
+      Array.isArray(fields.issues)
+    ) {
+      const matching = fields.issues.filter((issue) =>
+        issue.file?.endsWith('/event-evidence.ts')
+      );
+      if (matching.length) coverage.push(matching.length);
+    }
+    return verbose.call(this, event, fields);
+  };
+
+  let declaration: vscode.TextDocument | undefined;
+  try {
+    const project = 'playground/examples';
+    const saved = fresh(project, 'event-evidence.ts').sort();
+    const savedCoverage = freshCoverage(project, 'event-evidence.ts');
+    assert.equal(saved.length, 1);
+    assert.equal(savedCoverage.length, 1);
+    assert.ok(savedCoverage[0]?.includes("Event name evidence for 'unknown'"));
+
+    const consumer = await open('apps/playground/examples/event-evidence.ts');
+    const report = () =>
+      findings(consumer)
+        .map((item) => problemLine(consumer, item, ''))
+        .sort();
+    const text = consumer.getText();
+    const version = consumer.version;
+    await until(
+      'initial component event diagnostics and incomplete coverage',
+      () => report().length === 1 && coverage.length > 0
+    );
+    await host.orchestration.idle();
+    assert.deepEqual(report(), saved);
+    assert.deepEqual(coverage, [1]);
+
+    declaration = await open(
+      'apps/playground/examples/event-components.ts',
+      vscode.ViewColumn.Two
+    );
+    await host.orchestration.idle();
+    await change(declaration, '@fires current', '@fires updated');
+    await until('edited component event diagnostics', () => {
+      const current = report();
+      return (
+        current.length === 2 &&
+        current.some(
+          (line) =>
+            line.includes('current') && line.includes('no-unknown-event')
+        )
+      );
+    });
+    await host.orchestration.idle();
+    assert.ok(declaration.isDirty);
+    assert.equal(consumer.getText(), text);
+    assert.equal(consumer.version, version);
+    assert.deepEqual(fresh(project, 'event-evidence.ts'), saved);
+    assert.deepEqual(coverage, [1]);
+
+    assert.ok(await declaration.save());
+    await host.orchestration.idle();
+    const changed = fresh(project, 'event-evidence.ts').sort();
+    assert.equal(changed.length, 2);
+    assert.deepEqual(report(), changed);
+    assert.deepEqual(
+      freshCoverage(project, 'event-evidence.ts'),
+      savedCoverage
+    );
+    assert.equal(consumer.getText(), text);
+    assert.equal(consumer.version, version);
+
+    await change(declaration, '@fires updated', '@fires current');
+    await until('restored component event diagnostics', () => {
+      return report().length === 1;
+    });
+    await host.orchestration.idle();
+    assert.deepEqual(report(), saved);
+    assert.deepEqual(coverage, [1]);
+    assert.equal(consumer.getText(), text);
+    assert.equal(consumer.version, version);
+
+    assert.ok(await declaration.save());
+    await host.orchestration.idle();
+    assert.deepEqual(fresh(project, 'event-evidence.ts'), saved);
+    assert.deepEqual(
+      freshCoverage(project, 'event-evidence.ts'),
+      savedCoverage
+    );
+    assert.deepEqual(report(), saved);
+  } finally {
+    logger.verbose = verbose;
+    if (declaration?.getText().includes('@fires updated')) {
+      await change(declaration, '@fires updated', '@fires current');
+    }
+    if (declaration?.isDirty) await declaration.save();
+  }
+}
+
 async function verifyListenerEdit(
   host: TestHost,
   doc: vscode.TextDocument,
@@ -196,6 +346,29 @@ async function verifyListenerEdit(
 
   await change(doc, 'handler: number', 'handler: Function');
   await until('repaired Function listener', () => findings(doc).length === 1);
+  await host.orchestration.idle();
+  assert.deepEqual(report(), saved);
+
+  await change(doc, '@click=${listener}', '@input=${listener}');
+  await host.orchestration.idle();
+  const inputOffset = doc.getText().indexOf('@input') + 1;
+  const inputHovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+    'vscode.executeHoverProvider',
+    doc.uri,
+    doc.positionAt(inputOffset)
+  );
+  const inputDescriptions = inputHovers.flatMap((hover) =>
+    hover.contents.map((content) =>
+      typeof content === 'string' ? content : content.value
+    )
+  );
+  assert.ok(
+    inputDescriptions.some((content) =>
+      content.includes('(event) @input: InputEvent')
+    ),
+    JSON.stringify(inputDescriptions)
+  );
+  await change(doc, '@input=${listener}', '@click=${listener}');
   await host.orchestration.idle();
   assert.deepEqual(report(), saved);
 }

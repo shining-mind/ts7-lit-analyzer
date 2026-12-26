@@ -9,7 +9,11 @@ import {
   isSetAccessorDeclaration,
   SyntaxKind,
 } from 'typescript/ast';
-import type {MemberConfiguration} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import type {
+  MemberConfiguration,
+  WebComponentRecord,
+} from '@ts7-lit-analyzer/cem-analyzer-ts7';
+import type {Event as ComponentEvent} from 'custom-elements-manifest';
 import {AnalysisCapability} from '@ts7-lit-analyzer/cem-analyzer-ts7';
 import {
   findEvent,
@@ -17,9 +21,10 @@ import {
   optionalMetadataCoverage,
   resolveAttribute,
   capabilityStatus,
+  type AttributeResolution,
 } from '../../registry.js';
 import type {SemanticInput} from './context.js';
-import type {HtmlVocabulary} from './html-data.js';
+import {builtInHtmlVocabulary, nativeAttributeEvidence} from './html-data.js';
 import {conversion, type Conversion} from './conversion.js';
 import {evidence} from './evidence.js';
 import {genericField, genericReceiver} from './generic-writes.js';
@@ -38,60 +43,11 @@ const aria = new Set(
   )
 );
 
-const booleans = new Set(
-  'allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected'.split(
-    ' '
-  )
-);
-
-const numeric = new Set(
-  'cols colspan height maxlength minlength rows rowspan size span start tabindex width'.split(
-    ' '
-  )
-);
-
-const reflections = new Map(
-  Object.entries({
-    readonly: 'readOnly',
-    maxlength: 'maxLength',
-    minlength: 'minLength',
-    for: 'htmlFor',
-    tabindex: 'tabIndex',
-    rowspan: 'rowSpan',
-    colspan: 'colSpan',
-    formnovalidate: 'formNoValidate',
-    novalidate: 'noValidate',
-    acceptcharset: 'acceptCharset',
-    playsinline: 'playsInline',
-    allowfullscreen: 'allowFullscreen',
-  })
-);
-
 const native = new Set(
   'accept action alt autocomplete autoplay capture checked cols colspan controls default disabled download for form height href label list loop max maxlength min minlength multiple muted name open pattern placeholder readonly rel required reversed rows rowspan selected size span src start step target type value width wrap'.split(
     ' '
   )
 );
-
-// HTML keywords belong to the receiving attribute. In particular, "type"
-// on a link is a MIME type and does not share the input vocabulary.
-const keywords = new Map<string, ReadonlySet<string>>([
-  [
-    'input.type',
-    new Set(
-      'button checkbox color date datetime-local email file hidden image month number password radio range reset search submit tel text time url week'.split(
-        ' '
-      )
-    ),
-  ],
-  ['button.type', new Set(['button', 'reset', 'submit'])],
-  ['textarea.wrap', new Set(['hard', 'soft'])],
-  ['dir', new Set(['auto', 'ltr', 'rtl'])],
-  ['translate', new Set(['', 'yes', 'no'])],
-  ['contenteditable', new Set(['', 'true', 'false', 'plaintext-only'])],
-  ['spellcheck', new Set(['', 'true', 'false'])],
-  ['draggable', new Set(['true', 'false'])],
-]);
 
 type PropertyTarget =
   | Type
@@ -101,29 +57,26 @@ type PropertyTarget =
 
 export interface AttributeTarget {
   kind: 'known' | 'missing' | 'unavailable';
+  name?: string;
+  description?: string;
+  boolean?: boolean;
+  choices?: ReadonlySet<string>;
   conversion?: Conversion;
   type?: Type;
   acceptsBooleanText?: boolean;
   keywords?: ReadonlySet<string>;
   asciiCaseInsensitive?: boolean;
   config?: MemberConfiguration;
+  resolution?: AttributeResolution;
+  fieldName?: string;
 }
 
-function platform(tag: string, name: string): AttributeTarget {
-  const values = keywords.get(name) ?? keywords.get(`${tag}.${name}`);
-  const acceptsBooleanText =
-    name.startsWith('aria-') ||
-    ['contenteditable', 'spellcheck', 'draggable'].includes(name);
-  return {
-    kind: 'known',
-    acceptsBooleanText,
-    ...(values ? {keywords: values, asciiCaseInsensitive: true} : {}),
-    conversion: booleans.has(name)
-      ? 'Boolean'
-      : numeric.has(name)
-        ? 'Number'
-        : 'String',
-  };
+export interface EventTarget {
+  kind: 'known' | 'missing' | 'unavailable';
+  component?: WebComponentRecord;
+  event?: ComponentEvent;
+  type?: Type;
+  documentation?: string;
 }
 
 export class Targets {
@@ -133,6 +86,7 @@ export class Targets {
   private receivers?: Map<string, Promise<Type | undefined>>;
   private readonly writes = new Map<string, Promise<PropertyTarget>>();
   private readonly attributes = new Map<string, Promise<AttributeTarget>>();
+  private readonly events = new Map<string, Promise<EventTarget>>();
   private readonly iterations = new Map<number, Promise<Type[] | undefined>>();
 
   readonly svg: boolean;
@@ -171,26 +125,77 @@ export class Targets {
       : this.context.view.byTagName(tag);
   }
 
-  async isUnknownEvent(
+  event(tag: string, name: string, includePresentation = false) {
+    const key = JSON.stringify([tag, name, includePresentation]);
+    let pending = this.events.get(key);
+    if (!pending) {
+      pending = this.lookupEvent(tag, name, includePresentation);
+      this.events.set(key, pending);
+    }
+
+    return pending;
+  }
+
+  private async lookupEvent(
     tag: string,
     name: string,
-    vocabulary: HtmlVocabulary | undefined = this.context.htmlData
-  ) {
-    if (!this.svg && vocabulary?.hasEvent(tag, name)) return false;
+    includePresentation: boolean
+  ): Promise<EventTarget> {
+    const custom = !this.svg && this.context.htmlData?.hasEvent(tag, name);
     const component = this.component(tag);
     if (component) {
-      if (
-        optionalMetadataCoverage(component, AnalysisCapability.events) !==
-          'documented' ||
-        findEvent(component, name)
-      )
-        return false;
-    } else if (!(await this.instance(tag))) {
-      return false;
+      const event = findEvent(component, name);
+      const dispatched = component.eventDispatches?.some(
+        (dispatch) => dispatch.name === name
+      );
+      if (event || dispatched) {
+        return {
+          kind: 'known',
+          component,
+          ...(event && {event}),
+          ...(event?.description && {documentation: event.description}),
+        };
+      }
+    }
+
+    if (custom && !includePresentation) return {kind: 'known'};
+    if (!component) {
+      const instance = await this.instance(tag);
+      if ((!instance || instance.isErrorType()) && !custom) {
+        return {kind: 'unavailable'};
+      }
     }
 
     const events = await this.eventMap();
-    return !!events && !(await events.getProperty(name));
+    const member = events && (await events.getProperty(name));
+    if (member) {
+      if (!includePresentation) return {kind: 'known'};
+
+      const type = await this.context.checks.checker.getTypeOfPropertyOfType(
+        events,
+        name
+      );
+      const documentation = this.svg
+        ? undefined
+        : (await builtInHtmlVocabulary()).event(tag, name)?.description;
+      return {
+        kind: 'known',
+        ...(type && !type.isErrorType() && {type}),
+        ...(documentation && {documentation}),
+      };
+    }
+
+    if (custom) return {kind: 'known'};
+    if (
+      (component &&
+        optionalMetadataCoverage(component, AnalysisCapability.events) !==
+          'documented') ||
+      !events
+    ) {
+      return {kind: 'unavailable'};
+    }
+
+    return {kind: 'missing'};
   }
 
   global(name: string) {
@@ -409,6 +414,15 @@ export class Targets {
     return checker.getTypeOfPropertyOfType(instance, name);
   }
 
+  attributeResolution(tag: string, name: string) {
+    const component = this.component(tag);
+    return (
+      component &&
+      (resolveAttribute(component, name) ??
+        resolveAttribute(component, name.toLowerCase()))
+    );
+  }
+
   attribute(tag: string, name: string) {
     const key = JSON.stringify([tag, name]);
     let pending = this.attributes.get(key);
@@ -448,23 +462,27 @@ export class Targets {
     if (this.conflict(tag)) return {kind: 'unavailable'};
     const component = this.component(tag);
     if (component) {
-      const resolved =
-        resolveAttribute(component, name) ??
-        resolveAttribute(component, name.toLowerCase());
+      const resolved = this.attributeResolution(tag, name);
       const field = resolved?.attribute.fieldName;
       if (resolved) {
+        const target: AttributeTarget = {
+          kind: 'known',
+          name: resolved.attribute.name,
+          resolution: resolved,
+          ...(field && {fieldName: field}),
+        };
         const config = component.memberConfigurations?.find(
           (item) => item.memberName === field
         );
 
-        if (!field || !config) return {kind: 'known'};
+        if (!field || !config) return target;
         const mode = await conversion(this.context.checks, config);
-        if (!mode) return {kind: 'known', config};
+        if (!mode) return {...target, config};
         const type = component.hasTypeParameters
           ? await this.lookupWrite(tag, field, 'attribute')
           : await this.property(tag, field);
         return {
-          kind: 'known',
+          ...target,
           config,
           conversion: mode,
           ...(typeof type === 'string' ? {} : {type}),
@@ -474,8 +492,13 @@ export class Targets {
 
     name = name.toLowerCase();
     const custom = this.context.htmlData?.attribute(tag, name);
-    const nativeTarget = () => {
-      const target = platform(tag, name);
+    const nativeSemantics = nativeAttributeEvidence(tag, name);
+    const nativeEvidence = (await builtInHtmlVocabulary()).attribute(tag, name);
+    const nativeTarget = (): AttributeTarget => {
+      const target: AttributeTarget = {
+        ...nativeSemantics,
+        ...nativeEvidence,
+      };
       if (custom && !target.keywords && target.conversion === 'String')
         return {...target, ...custom};
       return target;
@@ -514,9 +537,9 @@ export class Targets {
     const instance = await this.instance(tag);
     if (!instance || instance.isErrorType())
       return custom ?? {kind: 'unavailable'};
-    const property = reflections.get(name) ?? name;
+    const property = nativeSemantics.propertyName ?? name;
     if (
-      (native.has(name) || reflections.has(name)) &&
+      (native.has(name) || nativeSemantics.propertyName !== undefined) &&
       (await instance.getProperty(property))
     )
       return nativeTarget();

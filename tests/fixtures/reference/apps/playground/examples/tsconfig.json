@@ -2,7 +2,13 @@
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "plugins": [{"name": "ts7-lit-analyzer", "strict": true}]
+    "plugins": [
+      {
+        "name": "ts7-lit-analyzer",
+        "strict": true,
+        "rules": {"no-unknown-event": "error"}
+      }
+    ]
   },
   "files": [
     "cases.ts",
@@ -10,6 +16,7 @@
     "bindings.ts",
     "directives.ts",
     "tuple-properties.ts",
-    "listeners.ts"
+    "listeners.ts",
+    "event-evidence.ts"
   ]
 }
